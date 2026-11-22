@@ -34,3 +34,5 @@ iOS/Shell/Info.plist
 
 # Personal Claude Code settings
 .claude/settings.local.json
+# A Claude Code session's transcript, to browse on this Mac (session-transcript/make.py builds it)
+/session-transcript/
