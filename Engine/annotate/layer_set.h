@@ -1,0 +1,68 @@
+// The annotation layers shown on what is open. Each is attached to one open file: the one its model
+// names, else the first. It resolves once that file has finished opening, giving a report of how
+// its targets resolved (Docs/api/annotations-1.md, "The report"). Layers last until everything
+// closes.
+#pragma once
+
+#include "annotate/layer.h"
+#include "base/types.h"
+#include "scene/scene.h"
+
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace geo::annotate {
+
+/// What is known of an open file.
+struct OpenFile {
+    FileFacts facts;
+    bool ready = false; // it has finished opening, its model and geometry all here
+};
+
+class LayerSet {
+public:
+    /// A layer's report, as JSON, to hand on.
+    struct Reported {
+        std::string id;
+        std::string json;
+    };
+
+    /// Reads a document and shows it, replacing a layer with the same id. Returns its report at
+    /// once if the document is refused (nothing then changes) or if its file is ready; otherwise
+    /// the report comes from `resolveReady` once the file is.
+    std::optional<Reported> set(std::string_view text, std::span<const OpenFile> files,
+                                const scene::Scene& scene);
+    /// Takes away the layer `id`, or every layer if `id` is empty. Returns whether any was shown.
+    bool clear(std::string_view id);
+    /// Resolves the layers whose files have become ready, and returns their reports.
+    std::vector<Reported> resolveReady(std::span<const OpenFile> files, const scene::Scene& scene);
+    /// Everything has closed: every layer goes, and with them what was read of the files.
+    void closeAll();
+
+    bool empty() const { return layers_.empty(); }
+    usize size() const { return layers_.size(); }
+
+    struct Shown {
+        Layer layer;
+        u32 document = 0;
+        std::optional<Report> report; // once resolved
+    };
+    const std::vector<Shown>& layers() const { return layers_; }
+
+private:
+    Reported resolve(Shown& shown, std::span<const OpenFile> files, const scene::Scene& scene);
+
+    std::vector<Shown> layers_;
+    std::vector<std::unique_ptr<Addresses>> addresses_; // per document, made on first need
+};
+
+/// A refused document's report: why, and its id if it got that far.
+std::string refusalJson(std::string_view id, std::string_view why);
+/// A resolved layer's report.
+std::string reportJson(const Layer& layer, u32 document, const Report& report);
+
+} // namespace geo::annotate

@@ -3,7 +3,7 @@ if(GEO_TARGET STREQUAL "wasm")
     # thread stay native.
     set(portable_tests
         address blob camera core edges face_state facts flight gallery indexed_mesh interaction json
-        name_index overlay packer parallel parallel_sort part21 pointer_controller refinement
+        layer name_index overlay packer parallel parallel_sort part21 pointer_controller refinement
         segment shell slice_ladder spsc_ring
         step_structure stl_reader style)
     list(TRANSFORM portable_tests PREPEND unit/)

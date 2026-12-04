@@ -505,6 +505,17 @@ EMSCRIPTEN_KEEPALIVE void geo_web_close() {
     web.core->close();
 }
 
+/// Shows an annotation layer, `length` bytes of a document at `text`, as geo_engine_set_annotations
+/// does. Its report comes as an event.
+EMSCRIPTEN_KEEPALIVE void geo_web_set_annotations(const char* text, u32 length) {
+    web.core->setAnnotations({text, length});
+}
+
+/// Takes away the annotation layer `id`, or every layer if it is empty.
+EMSCRIPTEN_KEEPALIVE void geo_web_clear_annotations(const char* id) {
+    web.core->clearAnnotations(id);
+}
+
 /// Where the page copies a file's bytes before handing them over: at least `size` bytes, reused.
 EMSCRIPTEN_KEEPALIVE u8* geo_web_staging(u32 size) {
     if (web.staging.size() < size) {
@@ -603,8 +614,10 @@ EMSCRIPTEN_KEEPALIVE void geo_web_stream_end(double token, const char* message) 
     }
     std::string error = message != nullptr ? message : "";
     const bool ok = error.empty() && found->second.reader->finish(error);
+    engine::ImportResult result{ok, true, error, ""};
+    result.sourceHash = found->second.reader->sourceHash();
     web.streams.erase(found);
-    web.core->importFinished(u64(token), {ok, true, error, ""});
+    web.core->importFinished(u64(token), result);
 }
 
 /// Draws the current view with all its samples into a texture and reads it back, with the view

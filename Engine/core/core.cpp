@@ -612,6 +612,7 @@ void Core::closeAll() {
     host_.cancelRefinement();
     refining_ = false;
     classifying_.reset();
+    layers_.closeAll(); // holds views of the documents' models
     documents_.clear();
     scene_.clear();
     interaction_.reset();
@@ -636,6 +637,34 @@ void Core::close() {
     closeAll();
     sceneChanged_ = true;
     requestFrame();
+}
+
+std::vector<annotate::OpenFile> Core::openFiles() const {
+    std::vector<annotate::OpenFile> files(documents_.size());
+    for (usize d = 0; d < documents_.size(); ++d) {
+        files[d].facts = {fileName(documents_[d].path), documents_[d].sourceBytes,
+                          documents_[d].sourceHash};
+        files[d].ready = documents_[d].opened && scene_.document(u32(d)).hasModel();
+    }
+    return files;
+}
+
+void Core::emitReports(const std::vector<annotate::LayerSet::Reported>& reports) {
+    for (const annotate::LayerSet::Reported& report : reports) {
+        emit(GeoEventAnnotations, report.json.c_str());
+    }
+}
+
+void Core::setAnnotations(std::string_view text) {
+    const std::optional<annotate::LayerSet::Reported> report =
+        layers_.set(text, openFiles(), scene_);
+    if (report) {
+        emitReports({*report});
+    }
+}
+
+void Core::clearAnnotations(std::string_view id) {
+    layers_.clear(id);
 }
 
 void Core::openFile(const std::string& path, bool add) {
@@ -735,8 +764,14 @@ void Core::importFinished(u64 token, const ImportResult& result) {
         return;
     }
     document.blobPath = result.blobPath;
+    document.opened = true;
+    document.sourceBytes = result.sourceBytes;
+    document.sourceHash = result.sourceHash;
     if (!result.fromCache) {
         evictCache();
+    }
+    if (!layers_.empty()) {
+        emitReports(layers_.resolveReady(openFiles(), scene_));
     }
     frameScene(false); // estimated bounds become exact now that all geometry is here
     if (seeThroughTarget_ > 0.0f) {

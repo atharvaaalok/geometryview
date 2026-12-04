@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <format>
 
 namespace geo::json {
@@ -12,281 +13,70 @@ const std::string kEmptyString;
 const std::vector<Value> kNoItems;
 const std::vector<Value::Member> kNoMembers;
 
-constexpr int kMaxDepth = 64;
-
-class Parser {
-public:
-    explicit Parser(std::string_view text) : text_(text) {}
-
-    bool parseDocument(Value& value, std::string& error) {
-        if (!parseValue(value, 0)) {
-            error = error_.empty() ? std::format("Unexpected text at {}.", at_) : error_;
-            return false;
-        }
-        skipSpace();
-        if (at_ != text_.size()) {
-            error = std::format("Unexpected text after the value at {}.", at_);
-            return false;
-        }
-        return true;
-    }
-
-private:
-    void skipSpace() {
-        while (at_ < text_.size() && (text_[at_] == ' ' || text_[at_] == '\n' ||
-                                      text_[at_] == '\r' || text_[at_] == '\t')) {
-            ++at_;
-        }
-    }
-
-    bool literal(std::string_view word) {
-        if (text_.substr(at_, word.size()) != word) {
-            return false;
-        }
-        at_ += word.size();
-        return true;
-    }
-
-    bool parseValue(Value& value, int depth) {
-        if (depth > kMaxDepth) {
-            error_ = "The JSON is nested too deeply.";
-            return false;
-        }
-        skipSpace();
-        if (at_ >= text_.size()) {
-            return false;
-        }
-        switch (text_[at_]) {
-        case '{':
-            return parseObject(value, depth);
-        case '[':
-            return parseArray(value, depth);
-        case '"': {
-            std::string text;
-            if (!parseString(text)) {
-                return false;
-            }
-            value = Value(std::move(text));
-            return true;
-        }
-        case 't':
-            value = Value(true);
-            return literal("true");
-        case 'f':
-            value = Value(false);
-            return literal("false");
-        case 'n':
-            value = Value();
-            return literal("null");
-        default:
-            return parseNumber(value);
-        }
-    }
-
-    bool parseObject(Value& value, int depth) {
-        ++at_; // {
+// Builds a value from what `reader` reads next.
+bool readValue(Reader& reader, Value& value) {
+    switch (reader.peek()) {
+    case Reader::Kind::Object: {
         value = Value::object();
-        skipSpace();
-        if (at_ < text_.size() && text_[at_] == '}') {
-            ++at_;
-            return true;
+        if (!reader.beginObject()) {
+            return false;
         }
-        while (true) {
-            skipSpace();
-            std::string name;
-            if (at_ >= text_.size() || text_[at_] != '"' || !parseString(name)) {
-                return false;
-            }
-            skipSpace();
-            if (at_ >= text_.size() || text_[at_] != ':') {
-                return false;
-            }
-            ++at_;
+        std::string name;
+        while (reader.nextMember(name)) {
             Value member;
-            if (!parseValue(member, depth + 1)) {
+            if (!readValue(reader, member)) {
                 return false;
             }
             value.set(name, std::move(member));
-            skipSpace();
-            if (at_ < text_.size() && text_[at_] == ',') {
-                ++at_;
-                continue;
-            }
-            if (at_ < text_.size() && text_[at_] == '}') {
-                ++at_;
-                return true;
-            }
+        }
+        return !reader.failed();
+    }
+    case Reader::Kind::Array: {
+        value = Value::array();
+        if (!reader.beginArray()) {
             return false;
         }
-    }
-
-    bool parseArray(Value& value, int depth) {
-        ++at_; // [
-        value = Value::array();
-        skipSpace();
-        if (at_ < text_.size() && text_[at_] == ']') {
-            ++at_;
-            return true;
-        }
-        while (true) {
+        while (reader.nextItem()) {
             Value item;
-            if (!parseValue(item, depth + 1)) {
+            if (!readValue(reader, item)) {
                 return false;
             }
             value.push(std::move(item));
-            skipSpace();
-            if (at_ < text_.size() && text_[at_] == ',') {
-                ++at_;
-                continue;
-            }
-            if (at_ < text_.size() && text_[at_] == ']') {
-                ++at_;
-                return true;
-            }
-            return false;
         }
+        return !reader.failed();
     }
-
-    bool parseNumber(Value& value) {
-        const usize start = at_;
-        if (at_ < text_.size() && text_[at_] == '-') {
-            ++at_;
-        }
-        const auto digits = [&] {
-            const usize from = at_;
-            while (at_ < text_.size() && text_[at_] >= '0' && text_[at_] <= '9') {
-                ++at_;
-            }
-            return at_ > from;
-        };
-        if (!digits()) {
+    case Reader::Kind::String: {
+        std::string text;
+        if (!reader.string(text)) {
             return false;
         }
-        if (at_ < text_.size() && text_[at_] == '.') {
-            ++at_;
-            if (!digits()) {
-                return false;
-            }
-        }
-        if (at_ < text_.size() && (text_[at_] == 'e' || text_[at_] == 'E')) {
-            ++at_;
-            if (at_ < text_.size() && (text_[at_] == '+' || text_[at_] == '-')) {
-                ++at_;
-            }
-            if (!digits()) {
-                return false;
-            }
-        }
-        const std::string copy(text_.substr(start, at_ - start));
-        value = Value(std::strtod(copy.c_str(), nullptr));
+        value = Value(std::move(text));
         return true;
     }
-
-    bool hex4(u32& code) {
-        if (text_.size() - at_ < 4) {
+    case Reader::Kind::Number: {
+        double number = 0.0;
+        if (!reader.number(number)) {
             return false;
         }
-        code = 0;
-        for (int i = 0; i < 4; ++i) {
-            const char c = text_[at_++];
-            code <<= 4;
-            if (c >= '0' && c <= '9') {
-                code |= u32(c - '0');
-            } else if (c >= 'a' && c <= 'f') {
-                code |= u32(c - 'a' + 10);
-            } else if (c >= 'A' && c <= 'F') {
-                code |= u32(c - 'A' + 10);
-            } else {
-                return false;
-            }
-        }
+        value = Value(number);
         return true;
     }
-
-    static void append(std::string& out, u32 code) {
-        if (code < 0x80) {
-            out += char(code);
-        } else if (code < 0x800) {
-            out += char(0xC0 | (code >> 6));
-            out += char(0x80 | (code & 0x3F));
-        } else if (code < 0x10000) {
-            out += char(0xE0 | (code >> 12));
-            out += char(0x80 | ((code >> 6) & 0x3F));
-            out += char(0x80 | (code & 0x3F));
-        } else {
-            out += char(0xF0 | (code >> 18));
-            out += char(0x80 | ((code >> 12) & 0x3F));
-            out += char(0x80 | ((code >> 6) & 0x3F));
-            out += char(0x80 | (code & 0x3F));
+    case Reader::Kind::Bool: {
+        bool flag = false;
+        if (!reader.boolean(flag)) {
+            return false;
         }
+        value = Value(flag);
+        return true;
     }
-
-    bool parseString(std::string& out) {
-        ++at_; // "
-        while (at_ < text_.size()) {
-            const char c = text_[at_++];
-            if (c == '"') {
-                return true;
-            }
-            if (u8(c) < 0x20) {
-                return false;
-            }
-            if (c != '\\') {
-                out += c;
-                continue;
-            }
-            if (at_ >= text_.size()) {
-                return false;
-            }
-            const char e = text_[at_++];
-            switch (e) {
-            case 'n':
-                out += '\n';
-                break;
-            case 't':
-                out += '\t';
-                break;
-            case 'r':
-                out += '\r';
-                break;
-            case 'b':
-                out += '\b';
-                break;
-            case 'f':
-                out += '\f';
-                break;
-            case '"':
-            case '\\':
-            case '/':
-                out += e;
-                break;
-            case 'u': {
-                u32 code = 0;
-                if (!hex4(code)) {
-                    return false;
-                }
-                if (code >= 0xD800 && code < 0xDC00 && text_.substr(at_, 2) == "\\u") {
-                    at_ += 2;
-                    u32 low = 0;
-                    if (!hex4(low) || low < 0xDC00 || low >= 0xE000) {
-                        return false;
-                    }
-                    code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
-                }
-                append(out, code);
-                break;
-            }
-            default:
-                return false;
-            }
-        }
-        return false;
+    case Reader::Kind::Null:
+        value = Value();
+        return reader.null();
+    case Reader::Kind::Error:
+        break;
     }
-
-    std::string_view text_;
-    usize at_ = 0;
-    std::string error_;
-};
+    return reader.fail("Expected a value");
+}
 
 void writeValue(std::string& out, const Value& value) {
     switch (value.kind()) {
@@ -400,9 +190,386 @@ std::string Value::write() const {
     return out;
 }
 
-bool parse(std::string_view text, Value& value, std::string& error) {
-    Parser parser(text);
-    return parser.parseDocument(value, error);
+bool parse(std::string_view text, Value& value, std::string& error, const Limits& limits) {
+    Reader reader(text, limits);
+    if (!readValue(reader, value) || !reader.atEnd()) {
+        if (!reader.failed()) {
+            reader.fail("Unexpected text after the value");
+        }
+        error = reader.error();
+        return false;
+    }
+    return true;
+}
+
+// ---- Reader -------------------------------------------------------------------------------------
+
+Reader::Reader(std::string_view text, const Limits& limits) : text_(text), limits_(limits) {
+    if (text_.size() > limits_.bytes) {
+        error_ = std::format("The JSON is {} bytes, more than the {} allowed.", text_.size(),
+                             limits_.bytes);
+        failed_ = true;
+    }
+}
+
+bool Reader::fail(std::string_view message) {
+    if (!failed_) {
+        failed_ = true;
+        error_ = std::format("{} at {}.", message, at_);
+    }
+    return false;
+}
+
+void Reader::skipSpace() {
+    while (at_ < text_.size() &&
+           (text_[at_] == ' ' || text_[at_] == '\n' || text_[at_] == '\r' || text_[at_] == '\t')) {
+        ++at_;
+    }
+}
+
+bool Reader::counted() {
+    if (++values_ > limits_.values) {
+        failed_ = true;
+        error_ = std::format("The JSON has more than {} values.", limits_.values);
+        return false;
+    }
+    return true;
+}
+
+Reader::Kind Reader::peek() {
+    if (failed_) {
+        return Kind::Error;
+    }
+    skipSpace();
+    if (at_ >= text_.size()) {
+        return Kind::Error;
+    }
+    switch (text_[at_]) {
+    case '{':
+        return Kind::Object;
+    case '[':
+        return Kind::Array;
+    case '"':
+        return Kind::String;
+    case 't':
+    case 'f':
+        return Kind::Bool;
+    case 'n':
+        return Kind::Null;
+    default:
+        return (text_[at_] == '-' || (text_[at_] >= '0' && text_[at_] <= '9')) ? Kind::Number
+                                                                               : Kind::Error;
+    }
+}
+
+bool Reader::literal(std::string_view word) {
+    if (text_.substr(at_, word.size()) != word) {
+        return fail("Expected a value");
+    }
+    at_ += word.size();
+    return true;
+}
+
+bool Reader::null() {
+    return peek() == Kind::Null && counted() ? literal("null") : fail("Expected null");
+}
+
+bool Reader::boolean(bool& out) {
+    if (peek() != Kind::Bool || !counted()) {
+        return fail("Expected true or false");
+    }
+    out = text_[at_] == 't';
+    return literal(out ? "true" : "false");
+}
+
+bool Reader::number(double& out) {
+    if (peek() != Kind::Number || !counted()) {
+        return fail("Expected a number");
+    }
+    const usize start = at_;
+    if (text_[at_] == '-') {
+        ++at_;
+    }
+    const auto digits = [&] {
+        const usize from = at_;
+        while (at_ < text_.size() && text_[at_] >= '0' && text_[at_] <= '9') {
+            ++at_;
+        }
+        return at_ > from;
+    };
+    if (!digits()) {
+        return fail("Expected a number");
+    }
+    if (at_ < text_.size() && text_[at_] == '.') {
+        ++at_;
+        if (!digits()) {
+            return fail("Expected a number");
+        }
+    }
+    if (at_ < text_.size() && (text_[at_] == 'e' || text_[at_] == 'E')) {
+        ++at_;
+        if (at_ < text_.size() && (text_[at_] == '+' || text_[at_] == '-')) {
+            ++at_;
+        }
+        if (!digits()) {
+            return fail("Expected a number");
+        }
+    }
+    // The token is JSON's number, which strtod reads whole; it needs a copy that ends, which most
+    // fit on the stack. (std::from_chars would need none, but adds 15 KB of tables to the page's
+    // engine, where strtod is there already.) Too large a number reads as infinite, too small as 0.
+    const usize length = at_ - start;
+    char small[64];
+    std::string large;
+    char* copy = small;
+    if (length < sizeof(small)) {
+        std::memcpy(small, text_.data() + start, length);
+        small[length] = '\0';
+    } else {
+        large.assign(text_.substr(start, length));
+        copy = large.data();
+    }
+    out = std::strtod(copy, nullptr);
+    return true;
+}
+
+bool Reader::hex4(u32& code) {
+    if (text_.size() - at_ < 4) {
+        return false;
+    }
+    code = 0;
+    for (int i = 0; i < 4; ++i) {
+        const char c = text_[at_++];
+        code <<= 4;
+        if (c >= '0' && c <= '9') {
+            code |= u32(c - '0');
+        } else if (c >= 'a' && c <= 'f') {
+            code |= u32(c - 'a' + 10);
+        } else if (c >= 'A' && c <= 'F') {
+            code |= u32(c - 'A' + 10);
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+namespace {
+
+void appendUtf8(std::string& out, u32 code) {
+    if (code < 0x80) {
+        out += char(code);
+    } else if (code < 0x800) {
+        out += char(0xC0 | (code >> 6));
+        out += char(0x80 | (code & 0x3F));
+    } else if (code < 0x10000) {
+        out += char(0xE0 | (code >> 12));
+        out += char(0x80 | ((code >> 6) & 0x3F));
+        out += char(0x80 | (code & 0x3F));
+    } else {
+        out += char(0xF0 | (code >> 18));
+        out += char(0x80 | ((code >> 12) & 0x3F));
+        out += char(0x80 | ((code >> 6) & 0x3F));
+        out += char(0x80 | (code & 0x3F));
+    }
+}
+
+} // namespace
+
+bool Reader::scanString(std::string& out, bool keep) {
+    out.clear();
+    ++at_; // "
+    while (at_ < text_.size()) {
+        if (out.size() > limits_.string) {
+            if (keep) {
+                failed_ = true;
+                error_ = std::format("A JSON string is longer than {} bytes.", limits_.string);
+                return false;
+            }
+            out.clear(); // skipped, so not kept, and not limited
+        }
+        const char c = text_[at_++];
+        if (c == '"') {
+            return true;
+        }
+        if (u8(c) < 0x20) {
+            return fail("A control character in a string");
+        }
+        if (c != '\\') {
+            out += c;
+            continue;
+        }
+        if (at_ >= text_.size()) {
+            break;
+        }
+        const char e = text_[at_++];
+        switch (e) {
+        case 'n':
+            out += '\n';
+            break;
+        case 't':
+            out += '\t';
+            break;
+        case 'r':
+            out += '\r';
+            break;
+        case 'b':
+            out += '\b';
+            break;
+        case 'f':
+            out += '\f';
+            break;
+        case '"':
+        case '\\':
+        case '/':
+            out += e;
+            break;
+        case 'u': {
+            u32 code = 0;
+            if (!hex4(code)) {
+                return fail("A bad escape in a string");
+            }
+            if (code >= 0xD800 && code < 0xDC00 && text_.substr(at_, 2) == "\\u") {
+                at_ += 2;
+                u32 low = 0;
+                if (!hex4(low) || low < 0xDC00 || low >= 0xE000) {
+                    return fail("A bad escape in a string");
+                }
+                code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+            }
+            appendUtf8(out, code);
+            break;
+        }
+        default:
+            return fail("A bad escape in a string");
+        }
+    }
+    return fail("A string that does not end");
+}
+
+bool Reader::string(std::string& out) {
+    if (peek() != Kind::String || !counted()) {
+        return fail("Expected a string");
+    }
+    return scanString(out);
+}
+
+bool Reader::open() {
+    if (first_.size() >= usize(limits_.depth)) {
+        failed_ = true;
+        error_ = "The JSON is nested too deeply.";
+        return false;
+    }
+    if (!counted()) {
+        return false;
+    }
+    ++at_;
+    first_.push_back(1);
+    return true;
+}
+
+// Before a container's next entry: false at its end, which is passed, or on an error.
+bool Reader::next(char close) {
+    if (failed_ || first_.empty()) {
+        return false;
+    }
+    skipSpace();
+    if (at_ < text_.size() && text_[at_] == close) {
+        ++at_;
+        first_.pop_back();
+        return false;
+    }
+    if (first_.back() == 0) {
+        if (at_ >= text_.size() || text_[at_] != ',') {
+            return fail(close == '}' ? "Expected , or }" : "Expected , or ]");
+        }
+        ++at_;
+        skipSpace();
+    }
+    first_.back() = 0;
+    return true;
+}
+
+bool Reader::beginObject() {
+    return peek() == Kind::Object ? open() : fail("Expected an object");
+}
+
+bool Reader::nextMember(std::string& name) {
+    if (!next('}')) {
+        return false;
+    }
+    if (at_ >= text_.size() || text_[at_] != '"') {
+        return fail("Expected a member's name");
+    }
+    if (!scanString(name)) {
+        return false;
+    }
+    skipSpace();
+    if (at_ >= text_.size() || text_[at_] != ':') {
+        return fail("Expected :");
+    }
+    ++at_;
+    return true;
+}
+
+bool Reader::beginArray() {
+    return peek() == Kind::Array ? open() : fail("Expected an array");
+}
+
+bool Reader::nextItem() {
+    return next(']');
+}
+
+bool Reader::skip() {
+    switch (peek()) {
+    case Kind::Object: {
+        if (!beginObject()) {
+            return false;
+        }
+        std::string name;
+        while (nextMember(name)) {
+            if (!skip()) {
+                return false;
+            }
+        }
+        return !failed_;
+    }
+    case Kind::Array:
+        if (!beginArray()) {
+            return false;
+        }
+        while (nextItem()) {
+            if (!skip()) {
+                return false;
+            }
+        }
+        return !failed_;
+    case Kind::String: {
+        if (!counted()) {
+            return false;
+        }
+        std::string ignored;
+        return scanString(ignored, false);
+    }
+    case Kind::Number: {
+        double ignored = 0.0;
+        return number(ignored);
+    }
+    case Kind::Bool: {
+        bool ignored = false;
+        return boolean(ignored);
+    }
+    case Kind::Null:
+        return null();
+    case Kind::Error:
+        break;
+    }
+    return fail("Expected a value");
+}
+
+bool Reader::atEnd() {
+    skipSpace();
+    return !failed_ && first_.empty() && at_ == text_.size();
 }
 
 void writeString(std::string& out, std::string_view text) {

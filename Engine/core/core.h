@@ -3,6 +3,7 @@
 // all its state, and reaches the platform only through its Host and render Backend.
 #pragma once
 
+#include "annotate/layer_set.h"
 #include "base/types.h"
 #include "core/host.h"
 #include "core/look_state.h"
@@ -22,6 +23,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -74,6 +76,14 @@ public:
     void openFile(const std::string& path, bool add);
     /// Closes everything open, its imports included, and draws the empty view.
     void close();
+    /// Shows an annotation layer (Docs/api/annotations-1.md) on the open file it names, else the
+    /// first, replacing one with the same id. Its report comes as GeoEventAnnotations: at once if
+    /// the document is refused, else once its file has finished opening. Layers go when
+    /// everything closes.
+    void setAnnotations(std::string_view text);
+    /// Takes away the annotation layer `id`, or every layer if `id` is empty.
+    void clearAnnotations(std::string_view id);
+    const annotate::LayerSet& annotations() const { return layers_; }
     /// Which occurrences see-through fades, one flag each in global order; empty until it has been
     /// asked for. For tests and tools.
     const std::vector<u8>& shells() const { return look_.shells(); }
@@ -111,6 +121,9 @@ private:
         double started = 0.0;
         std::vector<u32> requestedLevels; // the finest level asked for, per definition
         std::string blobPath;             // its cache file, once known
+        bool opened = false;              // it finished opening without failing
+        std::optional<u64> sourceBytes;
+        std::optional<std::array<u8, 16>> sourceHash;
     };
 
     void emit(GeoEventKind kind, const char* message = "", u32 document = 0, u32 node = GEO_NO_NODE,
@@ -132,6 +145,8 @@ private:
     std::optional<u32> documentOf(u64 token) const;
     void closeAll();
     void publishModel(u32 index);
+    std::vector<annotate::OpenFile> openFiles() const;
+    void emitReports(const std::vector<annotate::LayerSet::Reported>& reports);
     void frameScene(bool reset);
     void evictCache();
     void applyInsets();
@@ -237,6 +252,8 @@ private:
         double started = 0.0;
     };
     std::optional<ShellClassification> classifying_;
+    // Annotation layers, attached to the open files.
+    annotate::LayerSet layers_;
     u64 classifyGeneration_ = 0;
     // Held weakly by callbacks the renderer makes later, so none reaches a core that is gone.
     std::shared_ptr<int> alive_ = std::make_shared<int>(0);

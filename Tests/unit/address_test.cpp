@@ -455,8 +455,11 @@ TEST_CASE("faces wait for their geometry rather than being guessed") {
     const Resolution found =
         addresses.resolve(pathTarget(addresses.pathOf(left), {face}), false,
                           [](u32) { return std::span<const format::FaceRecord>(); });
-    CHECK(found.status == Status::Missing);
+    // Neither found nor missing: unread, the target's parts resolved.
+    CHECK(found.status == Status::Ok);
     CHECK(found.faces.empty());
+    CHECK(found.missingFaces.empty());
+    CHECK(found.unreadFaces == std::vector<u32>{face});
 }
 
 TEST_CASE("a model without the file's ids says so, and names still work") {

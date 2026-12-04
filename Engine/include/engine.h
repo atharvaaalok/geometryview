@@ -191,6 +191,8 @@ typedef enum GeoEventKind {
     // What is hidden or ghosted changed: read rows again with geo_engine_node_state. done: bodies
     // with anything hidden; total: bodies with anything ghosted.
     GeoEventVisibilityChanged = 8,
+    // message: an annotation layer's report, as JSON (Docs/api/annotations-1.md, "The report")
+    GeoEventAnnotations = 9,
 } GeoEventKind;
 
 #define GEO_NO_NODE UINT32_MAX
@@ -285,6 +287,16 @@ void geo_engine_add_file(GeoEngine* engine, const char* path);
 
 /// Closes everything shown, stopping its imports, and draws the empty view.
 void geo_engine_close(GeoEngine* engine);
+
+/// Shows an annotation layer: `length` bytes of a geometryview.annotations/1 document
+/// (Docs/api/annotations-1.md). It goes on the open file its model names, else the first, and
+/// replaces a layer with the same id. Its report arrives as GeoEventAnnotations: at once if the
+/// document is refused, else once the file has finished opening. Layers last until the files they
+/// are on close.
+void geo_engine_set_annotations(GeoEngine* engine, const char* text, size_t length);
+
+/// Takes away the annotation layer `id`, or every layer if `id` is NULL or empty.
+void geo_engine_clear_annotations(GeoEngine* engine, const char* id);
 
 void geo_engine_perform(GeoEngine* engine, GeoAction action);
 

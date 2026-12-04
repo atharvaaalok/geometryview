@@ -1,5 +1,6 @@
 #include "annotate/address.h"
 
+#include "base/parallel.h"
 #include "base/parallel_sort.h"
 
 #include <algorithm>
@@ -11,11 +12,17 @@ namespace geo::annotate {
 namespace {
 
 constexpr u32 kNone = 0xFFFFFFFF;
+constexpr u32 kUnread = 0xFFFFFFFE; // faceOf: the records to look in are not in memory
 
 // Sorts (key, value) pairs whose pairs are all distinct, the same on every platform and thread
 // count.
 void sortPairs(std::vector<std::pair<u32, u32>>& pairs) {
+#if GEO_HAS_THREADS
     parallelSort(pairs, [](const std::pair<u32, u32>& p) { return u64(p.first) << 32 | p.second; });
+#else
+    // With one thread, the plain sort gives the same order for less code in the page's engine.
+    std::sort(pairs.begin(), pairs.end());
+#endif
 }
 
 } // namespace
@@ -83,33 +90,34 @@ void Addresses::buildPathIndex() const {
         childStart_[k] = childStart_[k - 1];
     }
     childStart_[0] = 0;
-    // Siblings by id, and siblings of one id in tree order, as they were placed.
+    // Siblings by id, and siblings of one id in tree order: nodes are distinct, so sorting the
+    // pairs keeps the order they were placed in.
     for (u32 k = 0; k < parents; ++k) {
         const auto first = children_.begin() + childStart_[k];
         const auto last = children_.begin() + childStart_[k + 1];
         if (last - first > 1) {
-            std::stable_sort(first, last, [](const Child& a, const Child& b) {
-                return a.sourceId < b.sourceId;
-            });
+            std::sort(first, last);
         }
     }
 }
 
 bool Addresses::childById(u32 parent, u32 id, u32 step, Resolution& out, u32& child) const {
     const u32 key = parent == format::kNoParent ? 0 : parent + 1;
-    const std::span<const Child> siblings(children_.data() + childStart_[key],
-                                          childStart_[key + 1] - childStart_[key]);
-    const auto placed = std::ranges::equal_range(siblings, id, {}, &Child::sourceId);
-    u32 found = u32(placed.size());
-    child = found != 0 ? placed.front().node : 0;
+    const std::span<const std::pair<u32, u32>> siblings(children_.data() + childStart_[key],
+                                                        childStart_[key + 1] - childStart_[key]);
+    const auto placed =
+        std::equal_range(siblings.begin(), siblings.end(), std::pair<u32, u32>(id, 0),
+                         [](const auto& a, const auto& b) { return a.first < b.first; });
+    u32 found = u32(placed.second - placed.first);
+    child = found != 0 ? placed.first->second : 0;
     if (found == 0) {
         // A body placed through a mapped item is also named by its solid.
-        for (const Child& sibling : siblings) {
-            const format::NodeRecord& row = node(sibling.node);
+        for (const auto& [sourceId, sibling] : siblings) {
+            const format::NodeRecord& row = node(sibling);
             if (row.kind == u32(format::NodeKind::Body) &&
                 row.occurrenceEnd == row.firstOccurrence + 1 &&
                 model_.occurrences[row.firstOccurrence].sourceId == id && found++ == 0) {
-                child = sibling.node;
+                child = sibling;
             }
         }
     }
@@ -275,7 +283,7 @@ u32 Addresses::faceOf(u32 o, u32 id, const FaceRecords& faceRecords) const {
         const std::span<const format::FaceRecord> records =
             faceRecords ? faceRecords(d) : std::span<const format::FaceRecord>();
         if (records.size() != model_.definitionInfos[d].faceCount) {
-            return kNone; // its geometry has not arrived
+            return kUnread; // its geometry has not arrived, or is not kept in memory
         }
         byId.reserve(records.size());
         for (u32 f = 0; f < records.size(); ++f) {
@@ -293,21 +301,26 @@ void Addresses::resolveFaces(std::span<const u32> faceIds, const FaceRecords& fa
     std::vector<u32> wanted(faceIds.begin(), faceIds.end());
     std::sort(wanted.begin(), wanted.end());
     wanted.erase(std::unique(wanted.begin(), wanted.end()), wanted.end());
+    // Per id: 1 once found, 2 where some body's records could not be read.
     std::vector<u8> found(wanted.size(), 0);
     for (const u32 n : out.nodes) {
         const format::NodeRecord& row = node(n);
         for (u32 o = row.firstOccurrence; o < row.occurrenceEnd; ++o) {
             for (usize w = 0; w < wanted.size(); ++w) {
                 const u32 face = faceOf(o, wanted[w], faceRecords);
-                if (face != kNone) {
+                if (face == kUnread) {
+                    found[w] |= 2;
+                } else if (face != kNone) {
                     out.faces.push_back({o, face});
-                    found[w] = 1;
+                    found[w] |= 1;
                 }
             }
         }
     }
     for (usize w = 0; w < wanted.size(); ++w) {
-        if (found[w] == 0) {
+        if (found[w] == 2) {
+            out.unreadFaces.push_back(wanted[w]);
+        } else if (found[w] == 0) {
             out.missingFaces.push_back(wanted[w]);
         }
     }

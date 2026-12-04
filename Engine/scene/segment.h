@@ -7,8 +7,10 @@
 #include "base/types.h"
 #include "format/blob.h"
 
+#include <array>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -110,6 +112,8 @@ public:
     u64 received() const { return received_; }
     /// The file's size, from its header, or 0 until the header is in.
     u64 size() const { return fileSize_; }
+    /// The hash of the file it was imported from, from its header, once that is in.
+    const std::optional<std::array<u8, 16>>& sourceHash() const { return sourceHash_; }
 
 private:
     struct Current;
@@ -125,6 +129,7 @@ private:
     u64 received_ = 0;
     u64 fileSize_ = 0;
     u64 expectedSize_ = 0;
+    std::optional<std::array<u8, 16>> sourceHash_;
     bool failed_ = false;
     std::unique_ptr<Current> current_;
 };

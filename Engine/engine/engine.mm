@@ -11,6 +11,7 @@
 #include "engine/allocation_counter.h"
 #include "engine/latency_probe.h"
 #include "engine/png.h"
+#include "format/blob.h"
 #include "gpu/frame_source.h"
 #include "gpu/renderer.h"
 #include "ipc/cache_eviction.h"
@@ -39,6 +40,7 @@
 #include <pthread.h>
 #include <string>
 #include <sys/proc_info.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
 #include <unordered_map>
@@ -74,6 +76,11 @@ struct NodeCommand {
     GeoNodeAction action;
 };
 
+struct TextCommand {
+    char* bytes; // owned, released by the engine thread
+    usize length;
+};
+
 struct Command {
     enum class Kind : u8 {
         AttachLayer,
@@ -98,6 +105,8 @@ struct Command {
         Picture,
         RequestFrame,
         SetCovered,
+        SetAnnotations,
+        ClearAnnotations,
         Stop
     };
     Kind kind;
@@ -106,6 +115,7 @@ struct Command {
         ResizeCommand resize;
         GeoPointerEvent pointer;
         char* path; // owned, released by the engine thread
+        TextCommand text;
         GeoAction action;
         GeoSelectionMode mode;
         GeoTool tool;
@@ -178,6 +188,22 @@ struct GeoEngine final : engine::Host {
         if (commands.tryPush(command)) {
             CFRunLoopSourceSignal(source);
             CFRunLoopWakeUp(runLoop);
+            return;
+        }
+        // Dropped: what it owned is released here instead.
+        switch (command.kind) {
+        case Command::Kind::OpenFile:
+        case Command::Kind::AddFile:
+        case Command::Kind::Snapshot:
+        case Command::Kind::Picture:
+        case Command::Kind::ClearAnnotations:
+            std::free(command.path);
+            break;
+        case Command::Kind::SetAnnotations:
+            std::free(command.text.bytes);
+            break;
+        default:
+            break;
         }
     }
 
@@ -235,8 +261,29 @@ struct GeoEngine final : engine::Host {
         u64 token_;
     };
 
-    static engine::ImportResult resultOf(const ipc::ImportOutcome& outcome) {
-        return {outcome.ok, outcome.fromCache, outcome.message, outcome.blobPath};
+    // Reads, on the importing thread, what is known of the source file: its size, and the hash its
+    // cache file's header keeps.
+    static engine::ImportResult resultOf(const ipc::ImportOutcome& outcome,
+                                         const std::string& file) {
+        engine::ImportResult result{outcome.ok, outcome.fromCache, outcome.message,
+                                    outcome.blobPath};
+        if (!outcome.ok) {
+            return result;
+        }
+        struct stat info{};
+        if (stat(file.c_str(), &info) == 0) {
+            result.sourceBytes = u64(info.st_size);
+        }
+        const int fd = outcome.blobPath.empty() ? -1 : ::open(outcome.blobPath.c_str(), O_RDONLY);
+        if (fd >= 0) {
+            format::Header header{};
+            if (pread(fd, &header, sizeof(header), 0) == ssize_t(sizeof(header)) &&
+                header.magic == format::kMagic && header.version == format::kVersion) {
+                result.sourceHash = header.sourceHash;
+            }
+            ::close(fd);
+        }
+        return result;
     }
 
     void startImport(u64 token, const std::string& path) override {
@@ -251,7 +298,7 @@ struct GeoEngine final : engine::Host {
             const ipc::ImportOutcome outcome = ipc::importFile(file, paths, bridge, cancel.get());
             onEngineThread([=, this] {
                 imports.erase(token);
-                core->importFinished(token, resultOf(outcome));
+                core->importFinished(token, resultOf(outcome, file));
             });
         });
     }
@@ -357,6 +404,14 @@ struct GeoEngine final : engine::Host {
                 break;
             case Command::Kind::Close:
                 core->close();
+                break;
+            case Command::Kind::SetAnnotations:
+                core->setAnnotations({command->text.bytes, command->text.length});
+                std::free(command->text.bytes);
+                break;
+            case Command::Kind::ClearAnnotations:
+                core->clearAnnotations(command->path);
+                std::free(command->path);
                 break;
             case Command::Kind::Action:
                 core->perform(command->action);
@@ -622,6 +677,27 @@ void geo_engine_add_file(GeoEngine* engine, const char* path) {
 void geo_engine_close(GeoEngine* engine) {
     Command command{};
     command.kind = Command::Kind::Close;
+    engine->post(command);
+}
+
+void geo_engine_set_annotations(GeoEngine* engine, const char* text, size_t length) {
+    Command command{};
+    command.kind = Command::Kind::SetAnnotations;
+    command.text.bytes = static_cast<char*>(std::malloc(std::max<size_t>(length, 1)));
+    if (command.text.bytes == nullptr) {
+        return;
+    }
+    if (length != 0) {
+        std::memcpy(command.text.bytes, text, length);
+    }
+    command.text.length = length;
+    engine->post(command);
+}
+
+void geo_engine_clear_annotations(GeoEngine* engine, const char* id) {
+    Command command{};
+    command.kind = Command::Kind::ClearAnnotations;
+    command.path = strdup(id != nullptr ? id : "");
     engine->post(command);
 }
 

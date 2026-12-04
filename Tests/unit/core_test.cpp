@@ -1,5 +1,6 @@
 // The engine core driven as a platform drives it, through a fake renderer and a fake host that
 // record what they are asked. Runs natively and as WebAssembly, since the core is portable.
+#include "base/json.h"
 #include "cache/blob_writer.h"
 #include "core/core.h"
 #include "import.h"
@@ -9,6 +10,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <format>
 #include <functional>
 #include <string>
 #include <vector>
@@ -451,4 +453,94 @@ TEST_CASE("the shell is classified at once by a renderer that can wait for the G
     rig.core.perform(GeoActionToggleSeeThrough);
     CHECK(rig.renderer.pendingIds.empty());
     CHECK(rig.host.framesRunning);
+}
+
+namespace {
+
+// The reports of annotation layers the core has sent, parsed.
+std::vector<json::Value> annotationReports(const FakeHost& host) {
+    std::vector<json::Value> reports;
+    for (usize e = 0; e < host.events.size(); ++e) {
+        if (host.events[e] == GeoEventAnnotations) {
+            json::Value report;
+            std::string error;
+            REQUIRE_MESSAGE(json::parse(host.messages[e], report, error), error);
+            reports.push_back(std::move(report));
+        }
+    }
+    return reports;
+}
+
+std::string rigLayer(std::string_view id, std::string_view model, std::string_view targets) {
+    return std::format(R"({{"schema": "geometryview.annotations/1", "id": "{}", "title": "T",
+                          "model": {{"name": "{}"}}, "items": [{{"id": "a", "title": "A",
+                          "emphasis": [{}]}}]}})",
+                       id, model, targets);
+}
+
+} // namespace
+
+TEST_CASE("a layer is refused when no model is open, and says why") {
+    Rig rig;
+    rig.core.setAnnotations(rigLayer("l", "rig.step", ""));
+    const std::vector<json::Value> reports = annotationReports(rig.host);
+    REQUIRE(reports.size() == 1);
+    CHECK(reports[0]["layer"].asString() == "l");
+    CHECK(reports[0]["refused"].asString().find("No model") != std::string::npos);
+    CHECK(rig.core.annotations().empty());
+    rig.core.setAnnotations("{not json");
+    CHECK(annotationReports(rig.host).back()["refused"].isString());
+}
+
+TEST_CASE("a layer resolves once its file has finished opening, and reports how") {
+    Rig rig;
+    rig.core.openFile("/models/rig.step", false);
+    const u64 token = rig.host.imports.back().first;
+    for (const auto& segment : rigSegments()) {
+        rig.core.addSegment(token, segment);
+    }
+    // The rig keeps no source ids, so ids are unsupported; its nodes have no names, and a name
+    // must have one character at least, so the first emphasis is skipped as it is read.
+    rig.core.setAnnotations(rigLayer("l", "rig.step",
+                                     R"({"target": {"names": [""]}, "tone": "note"},
+                                        {"target": {"part": "#5"}, "tone": "caution"},
+                                        {"target": {"names": ["nothing"]}, "tone": "note"})"));
+    CHECK(annotationReports(rig.host).empty()); // not yet: the file is still opening
+    CHECK(rig.core.annotations().size() == 1);
+    engine::ImportResult result{true, false, "", "/cache/rig.geoblob"};
+    result.sourceBytes = 1234;
+    rig.core.importFinished(token, result);
+    std::vector<json::Value> reports = annotationReports(rig.host);
+    REQUIRE(reports.size() == 1);
+    const json::Value& report = reports[0];
+    CHECK(report["layer"].asString() == "l");
+    CHECK(report["file"].asNumber() == 0);
+    CHECK_FALSE(report["stale"].asBool(true));
+    CHECK(report["targets"]["ok"].asNumber() == 0);
+    CHECK(report["targets"]["unsupported"].asNumber() == 1);
+    CHECK(report["targets"]["missing"].asNumber() == 1);
+    REQUIRE(report["problems"].size() == 2);
+    CHECK(report["problems"][0]["status"].asString() == "unsupported");
+    CHECK(report["problems"][1]["item"].asString() == "a");
+    CHECK(report["problems"][1]["emphasis"].asNumber() == 2); // its place in the document
+    CHECK(report["problems"][1]["step"].asNumber() == 0);
+    REQUIRE(report["skipped"].size() == 1);
+    CHECK(report["skipped"][0].asString().find("emphasis[0]") != std::string::npos);
+
+    // Set again with the same id, now that the file is open, it replaces the first and reports at
+    // once; made for another file, what does not resolve is stale.
+    rig.core.setAnnotations(rigLayer("l", "other.step", R"({"target": {"names": ["x"]},
+                                                           "tone": "note"})"));
+    reports = annotationReports(rig.host);
+    REQUIRE(reports.size() == 2);
+    CHECK(reports[1]["stale"].asBool());
+    CHECK(reports[1]["targets"]["stale"].asNumber() == 1);
+    CHECK(rig.core.annotations().size() == 1);
+
+    rig.core.setAnnotations(rigLayer("m", "rig.step", ""));
+    CHECK(rig.core.annotations().size() == 2);
+    rig.core.clearAnnotations("l");
+    CHECK(rig.core.annotations().size() == 1);
+    rig.core.close();
+    CHECK(rig.core.annotations().empty()); // layers go with the files they are on
 }

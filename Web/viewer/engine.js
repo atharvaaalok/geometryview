@@ -7,7 +7,7 @@ import createGeometryView from "./build/geometryview-web.mjs";
 // GeoEventKind, as engine.h numbers them.
 export const Events = Object.freeze({
   Loading: 0, SceneReady: 1, Failed: 2, Progress: 3, ModelReady: 4, SelectionChanged: 5,
-  HoverChanged: 6, LooksChanged: 7, VisibilityChanged: 8,
+  HoverChanged: 6, LooksChanged: 7, VisibilityChanged: 8, Annotations: 9,
 });
 export const Actions = Object.freeze({
   Fit: 0, ClearSelection: 1, ToggleProjection: 2, ShowAll: 3, UnghostAll: 4, Isolate: 5,
@@ -245,6 +245,23 @@ export class Engine {
   // Closes everything open, stopping its imports, and draws the empty view.
   close() {
     this.#module._geo_web_close();
+  }
+
+  // Shows an annotation layer, a geometryview.annotations/1 document as text, on the open file it
+  // names, else the first; one with the same id is replaced. Its report comes as an Annotations
+  // event, whose message is the report as JSON.
+  setAnnotations(text) {
+    const m = this.#module;
+    const bytes = new TextEncoder().encode(text);
+    const pointer = m._malloc(Math.max(bytes.length, 1));
+    m.HEAPU8.set(bytes, pointer);
+    m._geo_web_set_annotations(pointer, bytes.length);
+    m._free(pointer);
+  }
+
+  // Takes away the annotation layer `id`, or every layer if none is given.
+  clearAnnotations(id = "") {
+    this.#withString(id, (pointer) => this.#module._geo_web_clear_annotations(pointer));
   }
 
   // One whole segment, for the import of `token`. False if the engine refused it or the import

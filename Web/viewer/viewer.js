@@ -1465,6 +1465,18 @@ function bridgeHandlers() {
       return describe();
     },
 
+    // Shows an annotation layer, given as its text, and answers with its report: how its targets
+    // resolved, or why it was refused. The file it goes on has finished opening by now, so the
+    // report comes at once.
+    async annotations({ text }) {
+      if (typeof text !== "string") throw new Error("An annotation layer is sent as its text.");
+      const reported = waitFor(Events.Annotations);
+      engine.setAnnotations(text);
+      const event = await reported;
+      if (event.kind === Events.Failed) throw new Error(event.message);
+      return JSON.parse(event.message);
+    },
+
     async structure({ document = 0 }) {
       const model = engine.model(document);
       if (!model) throw new Error("Nothing is open in the viewer.");

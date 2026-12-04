@@ -64,6 +64,9 @@ struct Resolution {
     std::vector<FaceRef> faces;
     /// The face ids asked for that no occurrence named has.
     std::vector<u32> missingFaces;
+    /// The face ids not found because some body's face records are not in memory: its geometry has
+    /// not arrived, or lives only on the GPU. Neither found nor missing.
+    std::vector<u32> unreadFaces;
 };
 
 /// A definition's face records, as its geometry gives them; empty if it has not arrived.
@@ -115,13 +118,10 @@ private:
     const format::SegmentView& model_;
 
     // Built on first use, then only read. Not safe to use from two threads at once.
-    struct Child {
-        u32 sourceId;
-        u32 node;
-    };
     mutable bool pathIndexed_ = false;
     mutable std::vector<u32> childStart_; // by parentKey: where its children start in children_
-    mutable std::vector<Child> children_; // each parent's children, by sourceId, then tree order
+    // Each parent's children as (sourceId, node), sorted: by id, then in tree order.
+    mutable std::vector<std::pair<u32, u32>> children_;
     mutable bool partIndexed_ = false;
     mutable std::vector<std::pair<u32, u32>> nodesOfProduct_;   // (product, node), sorted
     mutable std::vector<std::pair<u32, u32>> occurrenceSolids_; // (solid, occurrence), sorted

@@ -8,18 +8,29 @@
 #include "model/visibility.h"
 #include "scene/segment.h"
 
+#include <array>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace geo::engine {
 
 /// How an import or refinement ended.
 struct ImportResult {
+    ImportResult() = default;
+    ImportResult(bool ok, bool fromCache, std::string message, std::string blobPath)
+        : ok(ok), fromCache(fromCache), message(std::move(message)), blobPath(std::move(blobPath)) {
+    }
+
     bool ok = false;
     bool fromCache = false;
     std::string message;  // why it failed
     std::string blobPath; // its cache file, if it has one
+    // What the host knows of the file itself, to tell whether a layer was made for it.
+    std::optional<u64> sourceBytes;
+    std::optional<std::array<u8, 16>> sourceHash; // XXH3-128, as the cache file's header keeps it
 };
 
 /// What the app reads of the selection, and the counts it shows.

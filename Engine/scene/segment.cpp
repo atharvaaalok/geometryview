@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -201,6 +202,9 @@ bool CacheStream::takeHeader(std::span<const u8>& bytes, std::string& error) {
         return false;
     }
     entries_.assign(entries.begin(), entries.end());
+    std::array<u8, 16> hash;
+    std::memcpy(hash.data(), prefix_.data() + offsetof(format::Header, sourceHash), hash.size());
+    sourceHash_ = hash;
     std::sort(entries_.begin(), entries_.end(),
               [](const format::SegmentEntry& a, const format::SegmentEntry& b) {
                   return a.offset < b.offset;
