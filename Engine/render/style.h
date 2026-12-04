@@ -145,6 +145,10 @@ struct Raster {
     bool operator==(const Raster&) const = default;
 };
 
+/// The width of each triangle's sides while they are shown, in points at full weight: thinner than
+/// every style's creases. Drawn in ink at a share of the style's own (surface.metal).
+inline constexpr float kTriangleLinePoints = 0.6f;
+
 /// The style's uniforms for shaders, rasterised as `raster` says.
 StyleUniforms makeStyleUniforms(const Style& style, const LookSettings& settings,
                                 const Raster& raster);

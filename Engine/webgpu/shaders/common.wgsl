@@ -92,6 +92,7 @@ struct Style {
     fold: f32,
     ghostLine: f32,
     sheetAlpha: f32,
+    triangleLine: f32,
 }
 
 // One per definition. Geometry lives in one buffer of words, so a definition records where each
@@ -184,8 +185,12 @@ const kEdgeNoFace = 0x3FFFFFFFu;
 const kEdgeClassShift = 30u;
 
 const kMeshletMaxVertices = 124u;
-// An index of the surface passes is slot << kSlotShift | vertex within the meshlet.
+// An index of the surface passes is slot << kSlotShift | vertex within the meshlet. While triangle
+// lines are shown, the lists' indices are wide, and each also carries its corner of its triangle,
+// 0 to 2, above kCornerShift: so no two triangles share a vertex, and each corner knows which it is.
 const kSlotShift = 7u;
+const kCornerShift = 30u;
+const kCornerMask = 0x3FFFFFFFu;
 
 // ---- The scene, in group 0 -----------------------------------------------------------------
 
@@ -363,6 +368,13 @@ const kInsideSinkPixels = 0.5;
 fn lineReach() -> f32 {
     return 0.5 * max(max(style.crease, style.highlight), style.ghostLine) + 1.0;
 }
+
+// Each triangle's sides, while they are shown (surface.wgsl): ink at this share of the style's,
+// fading to kTriangleCrowdedShare of that where the lines crowd, from kTriangleCrowding's second
+// width across a triangle down to its first, in points. As geometry.h has them.
+const kTriangleInk = 0.45;
+const kTriangleCrowdedShare = 0.35;
+const kTriangleCrowding = vec2f(1.5, 4.0);
 
 fn texelColor(texel: u32) -> vec3f {
     return unpack4x8unorm(texel).rgb;

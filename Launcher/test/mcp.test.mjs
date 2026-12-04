@@ -71,6 +71,15 @@ test("render_view offers every drawing style, studio last", async () => {
                    ["illustration", "metal", "clay", "blueprint", "technical", "studio"]);
 });
 
+test("render_view and open_in_viewer can show the triangles", async () => {
+  const { result } = await call("tools/list", {});
+  for (const name of ["render_view", "open_in_viewer"]) {
+    const tool = result.tools.find((t) => t.name === name);
+    assert.equal(tool.inputSchema.properties.triangles.type, "boolean", name);
+    assert.match(tool.description, /triangles/, name);
+  }
+});
+
 test("a missing file is a tool error the model can read", async () => {
   const { result } = await call("tools/call", {
     name: "open_model",
@@ -109,6 +118,20 @@ test("it opens a model, lists its parts and pictures one alone", { skip: !exists
   });
   assert.notEqual(studio.result.isError, true, studio.result.content[0].text);
   assert.match(studio.result.content.find((item) => item.type === "text").text, /studio/);
+
+  // The same picture with each triangle's sides drawn differs, and says so.
+  const plain = await call("tools/call", {
+    name: "render_view",
+    arguments: { path: model, isolate: ["rotor"], width: 400, height: 300 },
+  });
+  const lined = await call("tools/call", {
+    name: "render_view",
+    arguments: { path: model, isolate: ["rotor"], width: 400, height: 300, triangles: true },
+  });
+  assert.notEqual(lined.result.isError, true, lined.result.content[0].text);
+  assert.match(lined.result.content.find((item) => item.type === "text").text, /with its triangles/);
+  const pictureOf = (answer) => answer.result.content.find((item) => item.type === "image").data;
+  assert.notEqual(pictureOf(lined), pictureOf(plain));
 
   const nothing = await call("tools/call", {
     name: "render_view",

@@ -1,0 +1,28 @@
+pack run1 off metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 331520, "gpu": [6.04, 7.25, 7.79]}
+pack run1 off dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 331520, "wall": [1.60, 2.09, 2.62], "gpu": [1.21, 1.70, 2.20], "timed": 300, "bufferMB": 5.6, "targetMB": 154.5}
+pack run1 on metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 331520, "gpu": [5.87, 7.31, 8.03]}
+pack run1 on dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 331520, "wall": [1.70, 2.07, 2.99], "gpu": [1.28, 1.61, 2.66], "timed": 300, "bufferMB": 9.4, "targetMB": 154.5}
+gearbox run1 off metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [5.01, 5.71, 6.31]}
+gearbox run1 off dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.35, 1.54, 2.08], "gpu": [0.98, 1.04, 1.26], "timed": 300, "bufferMB": 3.0, "targetMB": 154.5}
+gearbox run1 on metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [5.04, 5.66, 6.24]}
+gearbox run1 on dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.41, 1.72, 2.06], "gpu": [1.03, 1.36, 1.65], "timed": 300, "bufferMB": 4.2, "targetMB": 154.5}
+stl10m run1 off metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [7.85, 9.25, 11.12]}
+stl10m run1 off dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [5.96, 6.54, 7.28], "gpu": [5.39, 5.96, 6.59], "timed": 300, "bufferMB": 268.8, "targetMB": 154.5}
+stl10m run1 on metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [8.07, 9.40, 11.26]}
+stl10m run1 on dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [6.99, 7.46, 7.88], "gpu": [6.52, 7.01, 7.34], "timed": 300, "bufferMB": 384.3, "targetMB": 154.5}
+pack run2 off metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 331520, "gpu": [2.20, 6.01, 7.34]}
+pack run2 off dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 331520, "wall": [1.70, 1.99, 2.35], "gpu": [1.22, 1.54, 1.90], "timed": 300, "bufferMB": 5.6, "targetMB": 154.5}
+pack run2 on metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 331520, "gpu": [5.86, 7.33, 7.90]}
+pack run2 on dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 331520, "wall": [1.63, 1.89, 2.28], "gpu": [1.27, 1.53, 1.82], "timed": 300, "bufferMB": 9.4, "targetMB": 154.5}
+gearbox run2 off metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [4.99, 5.65, 6.30]}
+gearbox run2 off dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.43, 2.24, 2.86], "gpu": [1.00, 1.69, 2.40], "timed": 300, "bufferMB": 3.0, "targetMB": 154.5}
+gearbox run2 on metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [5.04, 5.71, 6.10]}
+gearbox run2 on dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.50, 1.75, 1.98], "gpu": [1.15, 1.35, 1.48], "timed": 300, "bufferMB": 4.2, "targetMB": 154.5}
+stl10m run2 off metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [7.75, 9.07, 10.67]}
+stl10m run2 off dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [5.74, 6.04, 6.81], "gpu": [5.27, 5.52, 6.17], "timed": 300, "bufferMB": 268.8, "targetMB": 154.5}
+stl10m run2 on metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [8.05, 9.77, 11.90]}
+stl10m run2 on dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [7.22, 14.18, 22.10], "gpu": [6.45, 6.84, 7.96], "timed": 300, "bufferMB": 384.3, "targetMB": 154.5}
+pack style1 metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 331520, "gpu": [5.31, 6.44, 7.28]}
+pack style1 dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 331520, "wall": [1.96, 2.18, 2.91], "gpu": [1.57, 1.77, 2.57], "timed": 300, "bufferMB": 5.6, "targetMB": 154.5}
+stl10m style1 metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [7.27, 8.47, 9.71]}
+stl10m style1 dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [5.93, 6.28, 7.17], "gpu": [5.37, 5.70, 6.42], "timed": 300, "bufferMB": 268.8, "targetMB": 154.5}

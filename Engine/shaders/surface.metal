@@ -26,6 +26,8 @@ constant bool kPeel [[function_constant(6)]];
 constant uint kShellLayer [[function_constant(7)]];
 // The opaque pass: each face is held back for the lines lying on it (decodeVertex).
 constant bool kHoldsForLines [[function_constant(9)]];
+// Each triangle's sides are inked, to show how the surface is tessellated (triangleInk).
+constant bool kTriangleLines [[function_constant(10)]];
 // How steep a face is reckoned at most, in depth across a pixel, when it is held back for lines.
 constant float kSteepest = 8.0;
 
@@ -509,10 +511,31 @@ static inline float capDepth(float4 position, constant FrameUniforms& frame) {
 }
 
 static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant FrameUniforms& frame,
-                           constant StyleUniforms& style, const device uint* palette);
+                           constant StyleUniforms& style, const device uint* palette, float lines);
+
+// How much ink a pixel takes from its triangle's sides, from where it lies in the triangle: its
+// distance in pixels to each side, and the triangle's width across that side, which says how
+// crowded the lines are. Each triangle draws its half of a side it shares with another, so the
+// line is whole where they meet. The coordinates are screen-linear, so distances are exact.
+static inline float triangleInk(float3 bary, constant StyleUniforms& style) {
+    const float3 perPixel = max(float3(length(float2(dfdx(bary.x), dfdy(bary.x))),
+                                       length(float2(dfdx(bary.y), dfdy(bary.y))),
+                                       length(float2(dfdx(bary.z), dfdy(bary.z)))),
+                                float3(1e-6));
+    const float3 away = bary / perPixel;  // to each side, the one opposite each corner
+    const float3 across = 1.0 / perPixel; // from each side to the corner opposite it
+    const float3 cover = saturate(0.5 * style.triangleLine + 0.5 - away);
+    const float3 room = mix(float3(kTriangleCrowdedShare), float3(1.0),
+                            smoothstep(kTriangleCrowding.x * style.pixelsPerPoint,
+                                       kTriangleCrowding.y * style.pixelsPerPoint, across));
+    const float3 ink = cover * room;
+    return kTriangleInk * style.inkAlpha * max(ink.x, max(ink.y, ink.z));
+}
 
 fragment SurfaceOutput surfaceFragment(SurfaceFragmentIn in [[stage_in]],
                                        bool frontFacing [[front_facing]],
+                                       float3 bary [[barycentric_coord, center_no_perspective,
+                                                     function_constant(kTriangleLines)]],
                                        constant FrameUniforms& frame [[buffer(kBufferFrame)]],
                                        constant StyleUniforms& style [[buffer(kBufferStyle)]],
                                        const device uint* palette [[buffer(kBufferPalette)]],
@@ -520,6 +543,8 @@ fragment SurfaceOutput surfaceFragment(SurfaceFragmentIn in [[stage_in]],
                                        [[texture(kTexturePickIds), function_constant(kPeel)]],
                                        texture2d<float> frontDepths
                                        [[texture(kTexturePickDepths), function_constant(kPeel)]]) {
+    // Taken first, where every pixel of a quad runs it, since it reads screen derivatives.
+    const float lines = kTriangleLines ? triangleInk(bary, style) : 0.0;
     if (kPeel) {
         // Only what lies behind the front surface, and belongs to another part, is kept.
         const uint2 p = uint2(in.position.xy);
@@ -528,7 +553,7 @@ fragment SurfaceOutput surfaceFragment(SurfaceFragmentIn in [[stage_in]],
             discard_fragment();
         }
     }
-    return shade(in, frontFacing, frame, style, palette);
+    return shade(in, frontFacing, frame, style, palette, lines);
 }
 
 // Counts the closed surfaces behind the cut at each sample, each part's apart: every surface
@@ -564,13 +589,13 @@ fragment CapOutput capFragment(SurfaceFragmentIn in [[stage_in]],
     if ((code & 0x80u) == 0 || (code & 0x7Fu) != ((in.flags >> 8) & 0x7Fu)) {
         discard_fragment();
     }
-    const SurfaceOutput s = shade(in, frontFacing, frame, style, palette);
+    const SurfaceOutput s = shade(in, frontFacing, frame, style, palette, 0.0);
     const float depth = capDepth(in.position, frame);
     return {s.color, s.id, depth, s.tags, depth};
 }
 
 static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant FrameUniforms& frame,
-                           constant StyleUniforms& style, const device uint* palette) {
+                           constant StyleUniforms& style, const device uint* palette, float lines) {
     const uint flags = in.flags & 0x07u; // state, without the shell, face ghost and open bits
     uint tag = (in.flags >> 8) & 0xFFu;
     // Computed before any branch, since hatch width comes from screen derivatives.
@@ -606,6 +631,9 @@ static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant Fram
                                       : mix(t2, style.ink, max(style.capInk, 0.3));
         color = mix(fill, line, hatch);
         tag |= kTagCap;
+    } else {
+        // A cap is the cut's, not a triangle of the mesh, so only faces take the triangles' ink.
+        color = mix(color, style.ink, lines);
     }
 
     const bool hovered = in.id >= frame.hoverFirst && in.id < frame.hoverEnd;

@@ -468,6 +468,10 @@ EMSCRIPTEN_KEEPALIVE void geo_web_set_look(u32 style, u32 colorMode, u32 ghostSt
                        castShadow != 0, grain, wobble});
 }
 
+EMSCRIPTEN_KEEPALIVE void geo_web_set_triangles(int shown) {
+    web.core->setTriangleLines(shown != 0);
+}
+
 /// Bits 0-2 enable cuts across x, y and z; bits 4-6 flip them.
 EMSCRIPTEN_KEEPALIVE void geo_web_set_section(u32 bits, float x, float y, float z) {
     GeoSection section{};

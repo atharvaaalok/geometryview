@@ -190,7 +190,8 @@ export const tools = [
     description: "Renders a picture of a 3D CAD model (STEP or STL) for you to look at: a " +
                  "standard view or any angle, a drawing style (illustration, metal, clay, " +
                  "blueprint, technical, or studio: polished metal on a dark backdrop), named parts " +
-                 "shown alone, and section cuts through it.",
+                 "shown alone, section cuts through it, and its triangles, to see how a mesh or a " +
+                 "STEP file's faces are tessellated.",
     inputSchema: {
       type: "object",
       properties: {
@@ -219,6 +220,10 @@ export const tools = [
         width: { type: "integer", minimum: 64, maximum: 4096, default: 1200 },
         height: { type: "integer", minimum: 64, maximum: 4096, default: 800 },
         perspective: { type: "boolean", default: false },
+        triangles: { type: "boolean", default: false,
+                     description: "Draw every triangle's edges, to see how the model is " +
+                                  "tessellated: a mesh file's own triangles, or those a STEP " +
+                                  "file's faces were drawn with." },
       },
       required: ["path"],
     },
@@ -238,11 +243,13 @@ export const tools = [
           .join(","),
         isolate: args.isolate ?? [],
         overlay: true,
+        triangles: args.triangles ?? false,
       };
       const png = nativeAvailable()
         ? await render((await importModel(args.path)).blob, view)
         : await pageRender(args.path, { ...view, section: args.section ?? [] });
-      const shown = view.isolate.length ? ` showing only ${view.isolate.join(", ")}` : "";
+      const shown = (view.isolate.length ? ` showing only ${view.isolate.join(", ")}` : "") +
+                    (view.triangles ? ", with its triangles" : "");
       return [
         { type: "image", data: png.toString("base64"), mimeType: "image/png" },
         { type: "text", text: `${basename(source)}${shown}, ${args.style ?? "illustration"} ` +
@@ -356,7 +363,7 @@ export const tools = [
                  "app), in their web browser (where: browser), or as a link for this chat app to " +
                  "open in its own browser (where: link; open the returned address there, and the " +
                  "model appears once the page loads). It can show only some parts, in a chosen " +
-                 "style and colours.",
+                 "style and colours, and with its triangles.",
     inputSchema: {
       type: "object",
       properties: {
@@ -368,23 +375,28 @@ export const tools = [
                    description: "Show only parts whose names contain one of these." },
         style: { type: "string", enum: STYLES },
         colour: { type: "string", enum: COLOURS },
+        triangles: { type: "boolean",
+                     description: "Show every triangle's edges, or hide them, to see how the " +
+                                  "model is tessellated." },
       },
       required: ["path"],
     },
-    async call({ path: file, where, isolate = [], style, colour }) {
+    async call({ path: file, where, isolate = [], style, colour, triangles }) {
       const application = process.platform === "darwin" ? viewerApplication() : null;
       where ??= application ? "app" : "browser";
       const name = basename(file);
       const shown = (isolate.length ? `, showing only ${isolate.join(", ")}` : "") +
-                    (style ? `, in ${style} style` : "") + (colour ? `, coloured by ${colour}` : "");
+                    (style ? `, in ${style} style` : "") + (colour ? `, coloured by ${colour}` : "") +
+                    (triangles === true ? ", with its triangles" : "");
       if (where === "app") {
         if (!application) throw new Error("The GeometryView app is not installed here: use where browser or link.");
-        await openInViewer(file, { isolate, style, colour });
+        await openInViewer(file, { isolate, style, colour, triangles });
         return [{ type: "text", text: `Opened ${name} in GeometryView${shown}.` }];
       }
       const show = { isolate };
       if (style) show.style = STYLES.indexOf(style);
       if (colour) show.colour = COLOURS.indexOf(colour);
+      if (triangles !== undefined) show.triangles = triangles;
       if (where === "link") {
         const { url, shown: now } = await linkToPage(file, show);
         return [{ type: "text", text: now

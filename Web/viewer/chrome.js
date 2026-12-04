@@ -235,9 +235,10 @@ export class Toolbar {
   #folded = new Set();
   #handlers;
   #more;
+  #triangles;
 
-  constructor({ onAction, onMode, onProjection, onShortcuts, onLook, onSection, onOpen, onConnect, canConnect,
-                onParts, onCopyPicture, onSavePicture }) {
+  constructor({ onAction, onMode, onProjection, onShortcuts, onLook, onSection, onTriangles, onOpen, onConnect,
+                canConnect, onParts, onCopyPicture, onSavePicture }) {
     this.pick = segmented(["Face", "Body", "Part"], {
       help: "What a click selects (1, 2, 3)",
       tips: ["Clicks select single faces (1)", "Clicks select whole bodies (2)", "Clicks select whole parts (3)"],
@@ -252,6 +253,9 @@ export class Toolbar {
     const undo = pill({ icon: icons.undo, help: "Undo (⌘Z)", onPress: act(Actions.Undo) });
     const redo = pill({ icon: icons.redo, help: "Redo (⇧⌘Z)", onPress: act(Actions.Redo) });
     const seeThrough = pill({ icon: icons.seeThrough, help: "See through the housing (T)", onPress: act(Actions.ToggleSeeThrough) });
+    // Each triangle's sides: lit while they are shown.
+    const triangles = pill({ icon: icons.triangles, help: "Show triangles (W)", onPress: onTriangles });
+    this.#triangles = triangles;
     const cut = pill({ icon: icons.scissors, help: "Section (S)", onPress: onSection });
     const look = pill({ icon: icons.palette, help: "Style and colour", onPress: onLook });
     const views = pill({ icon: icons.cube, help: "Standard views", onPress: () => this.#toggleViews(views) });
@@ -274,7 +278,7 @@ export class Toolbar {
     // A phone has the selection card's own buttons for these, and no keyboard.
     for (const button of [hide, ghost, isolate, shortcuts]) button.classList.add("desktop-only");
     this.#needSelection = [hide, ghost, isolate];
-    this.#needModel = [showAll, fit, views, undo, redo, seeThrough, picture];
+    this.#needModel = [showAll, fit, views, undo, redo, seeThrough, triangles, picture];
     this.viewsMenu = el("div.menu.views", { hidden: true, role: "menu" }, [
       ["Front", Actions.ViewFront], ["Back", Actions.ViewBack], ["Left", Actions.ViewLeft],
       ["Right", Actions.ViewRight], ["Top", Actions.ViewTop], ["Bottom", Actions.ViewBottom],
@@ -285,8 +289,8 @@ export class Toolbar {
       ["Copy picture (⌘C)", onCopyPicture], ["Save picture (⌘S)", onSavePicture],
     ].map(([title, press]) => el("button", { type: "button", role: "menuitem", text: title,
                                               onclick: () => { this.pictureMenu.hidden = true; press(); } })));
-    this.#handlers = { onAction, onProjection, onShortcuts, onLook, onSection, onOpen, onConnect, onCopyPicture,
-                       onSavePicture };
+    this.#handlers = { onAction, onProjection, onShortcuts, onLook, onSection, onTriangles, onOpen, onConnect,
+                       onCopyPicture, onSavePicture };
     this.#more = pill({ icon: icons.more, help: "More tools", onPress: () => this.#toggleMore() });
     this.#more.classList.add("folded");
     this.#more.dataset.tool = "more";
@@ -296,8 +300,9 @@ export class Toolbar {
       [["pick", this.pick.element]],
       [["hide", hide], ["ghost", ghost], ["isolate", isolate], ["showAll", showAll]],
       [["undo", undo], ["redo", redo]],
-      [["seeThrough", seeThrough], ["section", cut], ["look", look], ["projection", this.projection.element],
-       ["views", views], ["fit", fit], ["picture", picture], ["shortcuts", shortcuts]],
+      [["seeThrough", seeThrough], ["triangles", triangles], ["section", cut], ["look", look],
+       ["projection", this.projection.element], ["views", views], ["fit", fit], ["picture", picture],
+       ["shortcuts", shortcuts]],
     ];
     const children = [];
     groups.forEach((tools, group) => {
@@ -356,6 +361,8 @@ export class Toolbar {
       undo: () => [action("undo", "undo", "Undo", Actions.Undo)],
       redo: () => [action("redo", "redo", "Redo", Actions.Redo)],
       seeThrough: () => [action("seeThrough", "seeThrough", "See through", Actions.ToggleSeeThrough)],
+      triangles: () => [row("triangles", "Triangles", h.onTriangles,
+                            { disabled: tool("triangles").disabled, checked: this.trianglesShown })],
       section: () => [row("scissors", "Section", h.onSection)],
       look: () => [row("palette", "Look", h.onLook)],
       projection: () => ["Orthographic", "Perspective"].map((title, i) => row(null, title, () => {
@@ -404,6 +411,13 @@ export class Toolbar {
   update({ hasSelection, hasModel }) {
     for (const b of this.#needSelection) b.disabled = !hasSelection;
     for (const b of this.#needModel) b.disabled = !hasModel;
+  }
+
+  // Whether each triangle's sides are shown: the button is lit while they are.
+  get trianglesShown() { return this.#triangles.classList.contains("on"); }
+  set trianglesShown(shown) {
+    this.#triangles.classList.toggle("on", shown);
+    this.#triangles.setAttribute("aria-pressed", String(shown));
   }
 }
 
@@ -593,6 +607,7 @@ export class ShortcutsSheet {
       [["F"], "Fit to view"],
       [["P"], "Orthographic or perspective"],
       [["T"], "See through the housing"],
+      [["W"], "Show the triangles, or hide them"],
       [["S"], "Section across X"],
       [["Esc"], "Close a card, or clear the selection"],
       [["⌘O"], "Open a file"],

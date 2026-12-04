@@ -40,6 +40,7 @@ final class Toolbar: StickerCard {
         icon: .seeThrough,
         help: "See through the housing (T)"
     )
+    private let triangles = PillButton(icon: .triangles, help: "Show triangles (W)")
     private let shortcuts = PillButton(title: "?", style: .ghostly, help: "Shortcuts (?)")
     private let picture = PillButton(icon: .camera, help: "Copy or save a picture of the view")
     var onCopyPicture: (() -> Void)?
@@ -58,6 +59,13 @@ final class Toolbar: StickerCard {
     var onShowShortcuts: (() -> Void)?
     var onShowLook: (() -> Void)?
     var onShowSection: (() -> Void)?
+    /// Called to show or hide each triangle's sides.
+    var onTriangles: (() -> Void)?
+    /// Whether each triangle's sides are shown: the button is lit while they are.
+    var trianglesShown: Bool {
+        get { triangles.isOn }
+        set { triangles.isOn = newValue }
+    }
     /// Called with the projection chosen from the More menu: true for perspective.
     var onProjection: ((Bool) -> Void)?
 
@@ -89,6 +97,7 @@ final class Toolbar: StickerCard {
         shortcuts.onPress = { [weak self] in self?.onShowShortcuts?() }
         look.onPress = { [weak self] in self?.onShowLook?() }
         cut.onPress = { [weak self] in self?.onShowSection?() }
+        triangles.onPress = { [weak self] in self?.onTriangles?() }
         picture.onPress = { [weak self] in self?.showPictureMenu() }
 
         openFiles.onPress = { [weak self] in self?.onOpen?() }
@@ -101,8 +110,8 @@ final class Toolbar: StickerCard {
             [("pick", pick)],
             [("hide", hide), ("ghost", ghost), ("isolate", isolate), ("showAll", showAll)],
             [("undo", undo), ("redo", redo)],
-            [("seeThrough", seeThrough), ("section", cut), ("look", look), ("projection", projection),
-             ("views", views), ("fit", fit), ("picture", picture), ("shortcuts", shortcuts)],
+            [("seeThrough", seeThrough), ("triangles", triangles), ("section", cut), ("look", look),
+             ("projection", projection), ("views", views), ("fit", fit), ("picture", picture), ("shortcuts", shortcuts)],
         ]
         var views: [NSView] = []
         for (group, members) in groups.enumerated() {
@@ -211,8 +220,8 @@ final class Toolbar: StickerCard {
 
     /// The order tools fold in, as kFoldRanks in toolbar-fold.js: lower first, a rank at a time.
     static let foldRanks: [String: Int] = [
-        "shortcuts": 0, "projection": 1, "views": 2, "picture": 2, "fit": 3, "open": 4,
-        "connect": 4, "look": 5,
+        "shortcuts": 0, "projection": 1, "triangles": 1, "views": 2, "picture": 2, "fit": 3,
+        "open": 4, "connect": 4, "look": 5,
         "section": 6, "seeThrough": 7, "isolate": 8, "ghost": 9, "hide": 9, "undo": 10, "redo": 10,
         "showAll": 11,
     ]
@@ -281,6 +290,14 @@ final class Toolbar: StickerCard {
             case "redo": items.append(row("redo", .redo, "Redo", act(GeoActionRedo)))
             case "seeThrough":
                 items.append(row("seeThrough", .seeThrough, "See through", act(GeoActionToggleSeeThrough)))
+            case "triangles":
+                let shown = triangles.isOn
+                let enabled = triangles.isEnabled
+                items.append(
+                    .row(title: "Triangles", icon: .triangles, checked: shown, enabled: enabled) {
+                        [weak self] in self?.onTriangles?()
+                    }
+                )
             case "section": items.append(row("section", .scissors, "Section") { [weak self] in self?.onShowSection?() })
             case "look": items.append(row("look", .palette, "Look") { [weak self] in self?.onShowLook?() })
             case "projection":
@@ -330,7 +347,7 @@ final class Toolbar: StickerCard {
         for button in [hide, ghost, isolate] {
             button.isEnabled = hasSelection
         }
-        for button in [showAll, fit, views, undo, redo, seeThrough, picture] {
+        for button in [showAll, fit, views, undo, redo, seeThrough, triangles, picture] {
             button.isEnabled = hasModel
         }
     }

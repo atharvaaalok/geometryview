@@ -4,14 +4,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { foldPlan, ruleShows, widthOf } from "../../Web/viewer/toolbar-fold.js";
 
-// The desktop toolbar, as measured on a Mac: 904 points with nothing folded.
+// The desktop toolbar, as measured on a Mac: 981 points with nothing folded.
 const desktop = [
   { key: "parts", width: 0, group: 0 }, { key: "open", width: 30, group: 0 }, { key: "connect", width: 30, group: 0 },
   { key: "pick", width: 176, group: 1 },
   { key: "hide", width: 30, group: 2 }, { key: "ghost", width: 30, group: 2 }, { key: "isolate", width: 79, group: 2 },
   { key: "showAll", width: 30, group: 2 },
   { key: "undo", width: 30, group: 3 }, { key: "redo", width: 30, group: 3 },
-  { key: "seeThrough", width: 30, group: 4 }, { key: "section", width: 30, group: 4 }, { key: "look", width: 30, group: 4 },
+  { key: "seeThrough", width: 30, group: 4 }, { key: "triangles", width: 30, group: 4 },
+  { key: "section", width: 30, group: 4 }, { key: "look", width: 30, group: 4 },
   { key: "projection", width: 120, group: 4 }, { key: "views", width: 30, group: 4 }, { key: "fit", width: 30, group: 4 },
   { key: "shortcuts", width: 30, group: 4 },
 ];
@@ -24,7 +25,7 @@ test("a wide window folds nothing", () => {
 test("a narrower one folds the least used first, and only as many as it must", () => {
   // Folding one 30-point tool gains nothing, since More takes its place: the next rank goes too.
   const full = widthOf(desktop, new Set());
-  assert.deepEqual([...foldPlan(desktop, full - 1)].sort(), ["projection", "shortcuts"]);
+  assert.deepEqual([...foldPlan(desktop, full - 1)].sort(), ["projection", "shortcuts", "triangles"]);
   const more = foldPlan(desktop, 642); // a Mac window at its narrowest
   assert.ok(more.has("projection") && more.has("views"));
   assert.ok(!more.has("undo") && !more.has("showAll"));

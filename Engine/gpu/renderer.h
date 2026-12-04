@@ -49,6 +49,7 @@ public:
 
     /// While set, frames leave out feature edges and the cast shadow, for heavy scenes in motion.
     void setReducedDetail(bool reduced) override;
+    void setTriangleLines(bool shown) override;
 
     /// Triangles and edge segments drawn for the scene, counting every instance.
     u64 sceneTriangles() const override;

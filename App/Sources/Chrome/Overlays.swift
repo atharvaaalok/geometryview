@@ -183,6 +183,7 @@ final class ShortcutsSheet: NSView {
             ([cap(.fit)], "Fit to view"),
             ([cap(.toggleProjection)], "Orthographic or perspective"),
             ([cap(.seeThrough)], "See through the housing"),
+            ([cap(.triangles)], "Show the triangles, or hide them"),
             ([cap(.section)], "Section across X"),
             ([cap(.clearSelection)], "Close a card, or clear the selection"),
             (["⌘", "W"], "Close the file"),

@@ -118,6 +118,7 @@ const startupMs = Math.round(performance.now());
 
 let look = Look.saved(engine.defaultLook());
 let perspective = false;
+let trianglesShown = false; // each triangle's sides inked: kept for every file opened, not remembered
 let names = [];
 const progress = new Map();
 let hovered = null; // { document, node, face }
@@ -183,6 +184,7 @@ const toolbar = new Toolbar({
   onShortcuts: () => { shortcuts.element.hidden = false; },
   onLook: () => toggleCard(lookCard),
   onSection: () => toggleCard(sectionCard),
+  onTriangles: () => setTriangles(!trianglesShown),
   onOpen: () => chooseFile(false),
   onConnect: () => connectFolder(),
   canConnect: libraryStore.canConnect,
@@ -412,6 +414,13 @@ function showHover() {
 
 // ---- Commands ---------------------------------------------------------------------------------
 
+// Shows or hides each triangle's sides: the button and the engine agree.
+function setTriangles(shown) {
+  trianglesShown = shown;
+  toolbar.trianglesShown = shown;
+  engine.setTriangles(shown);
+}
+
 function run(name) {
   switch (name) {
     case "fit": return engine.perform(Actions.Fit);
@@ -434,6 +443,8 @@ function run(name) {
     }
     case "section": return toggleSection();
     case "seeThrough": return engine.perform(Actions.ToggleSeeThrough);
+    // As the button: only with something open.
+    case "triangles": return names.length > 0 ? setTriangles(!trianglesShown) : undefined;
     case "shortcuts":
       shortcuts.element.hidden = !shortcuts.element.hidden;
       return undefined;
@@ -1463,18 +1474,20 @@ function bridgeHandlers() {
 
     // A picture as the AI app asked: a direction, a style and colours, parts shown alone, and
     // cuts. The viewer shows it too, so the person sees what the AI looked at.
-    // Some parts shown alone, and a style and colours, as the AI app asked: the view stays the
-    // person's to turn.
-    async show({ style, colour, isolate = [] }) {
+    // Some parts shown alone, and a style and colours, and the triangles if asked, as the AI app
+    // asked: the view stays the person's to turn.
+    async show({ style, colour, isolate = [], triangles }) {
       if (names.length === 0) throw new Error("Nothing is open in the viewer.");
       restyle(style, colour);
+      if (triangles !== undefined) setTriangles(Boolean(triangles));
       return { ...describe(), isolated: showAlone(isolate) };
     },
 
     async render({ azimuth = 35, elevation = 25, perspective: persp = false, style, colour,
-                   isolate = [], section = [], width = 1200, height = 800 }) {
+                   isolate = [], section = [], triangles = false, width = 1200, height = 800 }) {
       if (names.length === 0) throw new Error("Nothing is open in the viewer.");
       restyle(style, colour);
+      setTriangles(Boolean(triangles));
 
       sectionCard.cuts.forEach((cut) => { cut.enabled = false; });
       for (const cut of section) {

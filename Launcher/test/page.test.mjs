@@ -71,6 +71,19 @@ test("the page opens a STEP file, lists it and pictures it", { skip: !enabled },
   assert.equal(png.readUInt32BE(16), 400);
   assert.equal(png.readUInt32BE(20), 300);
 
+  // The same picture with each triangle's sides drawn differs from it, where the same picture
+  // drawn again does not.
+  const again = await viewer.bridge.request("render", {
+    azimuth: 0, elevation: 0, style: 1, width: 400, height: 300,
+    section: [{ axis: "x", at: 0.5 }],
+  });
+  assert.equal(again.png, picture.png);
+  const lined = await viewer.bridge.request("render", {
+    azimuth: 0, elevation: 0, style: 1, width: 400, height: 300,
+    section: [{ axis: "x", at: 0.5 }], triangles: true,
+  });
+  assert.notEqual(lined.png, picture.png);
+
   await assert.rejects(viewer.bridge.request("render", { isolate: ["no such part"] }),
                        /No part's name contains/);
 });

@@ -9,7 +9,7 @@
 //       the same orbit drawn by the Metal renderer offscreen (its GPU time includes the readback)
 //
 // Options: --size W H, --style N, --perspective, --section x0.5[,z-0.3], --azimuth A,
-// --elevation E.
+// --elevation E, --triangles (each triangle's sides inked).
 #include "core/offscreen_view.h"
 #include "engine.h"
 #include "engine/png.h"
@@ -118,6 +118,8 @@ GeoRenderOptions parseOptions(int argc, const char** argv, int first, u32& frame
             options.look.cast_shadow = geo_style_casts_shadow(options.look.style);
         } else if (arg == "--perspective") {
             options.perspective = true;
+        } else if (arg == "--triangles") {
+            options.triangles = true;
         } else if (arg == "--azimuth" && i + 1 < argc) {
             options.azimuth_degrees = std::atof(argv[++i]);
         } else if (arg == "--elevation" && i + 1 < argc) {

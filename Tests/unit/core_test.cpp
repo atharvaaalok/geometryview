@@ -26,6 +26,7 @@ public:
     void syncLooks(std::span<const u16>, std::span<const u32>) override {}
     void setShellGroups(std::span<const u32>) override {}
     void setReducedDetail(bool reduced) override { reducedDetail = reduced; }
+    void setTriangleLines(bool shown) override { triangleLines = shown; }
     u64 sceneTriangles() const override { return 0; }
     u64 sceneEdgeSegments() const override { return 0; }
     void resize(u32 w, u32 h) override {
@@ -71,6 +72,7 @@ public:
 
     u32 sceneSyncs = 0, offscreenRenders = 0, width = 0, height = 0;
     bool reducedDetail = false;
+    bool triangleLines = false;
     bool offscreenOverlay = false; // whether the last offscreen render had a visible overlay
 };
 

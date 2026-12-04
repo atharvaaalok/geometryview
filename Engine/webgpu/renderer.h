@@ -36,6 +36,7 @@ public:
     void syncLooks(std::span<const u16> lookOfOccurrence, std::span<const u32> palette) override;
     void setShellGroups(std::span<const u32> groupOfOccurrence) override;
     void setReducedDetail(bool reduced) override;
+    void setTriangleLines(bool shown) override;
     u64 sceneTriangles() const override;
     u64 sceneEdgeSegments() const override;
     void resize(u32 width, u32 height) override;

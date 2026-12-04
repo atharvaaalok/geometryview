@@ -500,6 +500,11 @@ void Core::setLook(const GeoLook& look) {
     requestFrame();
 }
 
+void Core::setTriangleLines(bool shown) {
+    renderer_.setTriangleLines(shown);
+    requestFrame();
+}
+
 void Core::setSection(const GeoSection& section) {
     for (int axis = 0; axis < 3; ++axis) {
         section_.enabled[axis] = section.enabled[axis];

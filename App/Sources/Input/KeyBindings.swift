@@ -8,6 +8,7 @@ enum KeyCommand {
     case toggleProjection
     case showShortcuts
     case toggleSection
+    case toggleTriangles
 }
 
 /// Everything a key can be bound to, with a stable name for saving.
@@ -15,7 +16,7 @@ enum KeyAction: String, CaseIterable {
     case holdHide, holdGhost
     case fit, toggleProjection, clearSelection, isolate, showAll, unghostAll
     case faceMode, bodyMode, partMode
-    case section, seeThrough, shortcuts
+    case section, seeThrough, triangles, shortcuts
 
     var title: String {
         switch self {
@@ -32,6 +33,7 @@ enum KeyAction: String, CaseIterable {
         case .partMode: "Pick parts"
         case .section: "Section"
         case .seeThrough: "See through"
+        case .triangles: "Show triangles"
         case .shortcuts: "Show shortcuts"
         }
     }
@@ -59,6 +61,7 @@ enum KeyAction: String, CaseIterable {
         case .partMode: .selectionMode(GeoSelectParts)
         case .section: .toggleSection
         case .seeThrough: .perform(GeoActionToggleSeeThrough)
+        case .triangles: .toggleTriangles
         case .shortcuts: .showShortcuts
         }
     }
@@ -126,6 +129,7 @@ final class KeyMap {
         .partMode: KeyChord(key: "3"),
         .section: KeyChord(key: "s"),
         .seeThrough: KeyChord(key: "t"),
+        .triangles: KeyChord(key: "w"),
         .shortcuts: KeyChord(key: "?", modifiers: .shift),
     ]
 

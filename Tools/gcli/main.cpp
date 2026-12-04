@@ -393,7 +393,7 @@ int main(int argc, const char** argv) {
     std::println(stderr, "       gcli tree <blob>");
     std::println(stderr, "       gcli render <metallib> <blob> <png> [width height azimuth "
                          "elevation ortho|perspective style colour section plain|overlay "
-                         "isolate | --flags]");
+                         "isolate triangles | --flags]");
     std::println(stderr, "       gcli render <metallib> --batch [--same-scale] [--flags] < shots");
     std::println(stderr, "       gcli library <metallib> <helper> <cache> <folder> [--slots S] "
                          "[--workers W] [--style N] [--pixels P] [--limit N] [--prefetch]");

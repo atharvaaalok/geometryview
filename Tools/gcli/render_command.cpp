@@ -1,7 +1,7 @@
 // gcli render: one cache file drawn to a PNG, or many in one run with one renderer kept for all.
 //
 //   gcli render <metallib> <blob> <png> [width height azimuth elevation ortho|perspective style
-//                                        colour section plain|overlay isolate]
+//                                        colour section plain|overlay isolate triangles]
 //   gcli render <metallib> <blob> <png> --flag value ...
 //   gcli render <metallib> --batch [--same-scale] [--flags for every shot] < shots
 //
@@ -111,6 +111,10 @@ bool applyFlags(const std::vector<std::string>& args, usize from, Shot& shot, bo
         }
         if (flag == "--report") {
             report = true;
+            continue;
+        }
+        if (flag == "--triangles") {
+            o.triangles = true;
             continue;
         }
         if (flag == "--same-scale") {
@@ -290,7 +294,8 @@ int usage() {
                          "[--el E] [--perspective] [--style S] [--colour C] [--section x0.5,z-0.3] "
                          "[--isolate a,b] [--overlay] [--transparent] [--supersample N] "
                          "[--world-per-pixel X] [--line-scale X] [--pixels-per-point X] "
-                         "[--first-color N] [--shadow on|off] [--grain X] [--wobble X] [--report]");
+                         "[--first-color N] [--shadow on|off] [--grain X] [--wobble X] "
+                         "[--triangles] [--report]");
     std::println(stderr, "       gcli render <metallib> --batch [--same-scale] [--flags] < shots "
                          "(each line: <blob> <png> [--flags])");
     return 2;
@@ -327,6 +332,8 @@ int positional(int argc, const char** argv) {
     if (argc > 14) {
         options.isolate = argv[14];
     }
+    // Each triangle's sides, to show how the surfaces are tessellated.
+    options.triangles = argc > 15 && std::string_view(argv[15]) == "triangles";
     return geo_render_blob_to_png(argv[2], argv[3], argv[4], &options) && tagPictureFile(argv[4])
                ? 0
                : 1;

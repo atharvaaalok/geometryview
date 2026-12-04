@@ -75,6 +75,14 @@ static inline float lineReach(constant StyleUniforms& style) {
     return 0.5 * metal::max(metal::max(style.crease, style.highlight), style.ghostLine) + 1.0;
 }
 
+// Each triangle's sides, while they are shown (surface.metal): ink at this share of the style's,
+// fading to kTriangleCrowdedShare of that where the lines crowd, from kTriangleCrowding's second
+// width across a triangle down to its first, in points. A dense mesh seen whole then reads as a
+// tint, darker where it is denser, and coming closer brings each triangle out.
+constant float kTriangleInk = 0.45;
+constant float kTriangleCrowdedShare = 0.35;
+constant float2 kTriangleCrowding = float2(1.5, 4.0);
+
 // The flags a face shows: its occurrence's own, combined with any of its own.
 static inline uint faceFlags(OccurrenceState state, const device uchar* faceStates, uint face) {
     return (state.flags & (kStateHidden | kStateGhost | kStateSelected)) |
