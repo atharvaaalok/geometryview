@@ -49,7 +49,7 @@ final class MainWindow: NSWindow {
     private var progress: [UInt32: Double] = [:]
     private var perspective = false
     /// Each triangle's sides inked: kept for every file the window opens, not remembered.
-    private var trianglesShown = false
+    private(set) var trianglesShown = false
     private var tool = GeoToolSelect
     private var hovered: (document: UInt32, node: UInt32, face: UInt32)?
     private var pointer: NSPoint?

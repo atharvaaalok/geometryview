@@ -4,7 +4,9 @@ import GeometryViewEngine
 /// Clicks the interface's own controls with real events, and checks that none of them reaches the
 /// 3D view.
 ///
-/// Launching with `--chrome-check` and a file waits for the scene, then clicks every segment of
+/// Launching with `--chrome-check` and a file waits for the scene, then shows and hides the
+/// triangles each way there is: the toolbar's button, the W key, the View menu's item and an AI
+/// app's show request. Then it clicks every segment of
 /// every pill in the toolbar and the look card, on its label and beside it, and every plain label
 /// on a card. The clicks go through `NSWindow.sendEvent`, which hit-tests and dispatches them
 /// exactly as live input. After each click, once the view has settled, pointer moves over an empty
@@ -29,6 +31,74 @@ final class ChromeCheck {
     }
 
     func start(lookCard: NSView) {
+        checkTriangles { [self] in
+            clickEverything(lookCard: lookCard)
+        }
+    }
+
+    // Each way of showing the triangles turns them on or off, and the button, the menu's tick and
+    // the window agree after each.
+    private func checkTriangles(then: @escaping @MainActor () -> Void) {
+        let toggle = #selector(MainWindow.toggleTriangles(_:))
+        guard let root = window.contentView,
+            let button = Self.views(PillButton.self, in: root).first(where: {
+                $0.toolTip == "Show triangles (W)"
+            }),
+            let viewport = Self.views(ViewportView.self, in: root).first,
+            let item = Self.menuItems(NSApp.mainMenu).first(where: { $0.action == toggle })
+        else {
+            leaks.append("the triangles' button, the viewport or View › Show Triangles is missing")
+            then()
+            return
+        }
+        movePointerOutside()
+        root.layoutSubtreeIfNeeded()
+        let hide = URL(string: "geometryview://show?file=check&triangles=0")!
+        let ways: [(name: String, shows: Bool?, act: () -> Void)] = [
+            ("the toolbar's button", nil, { [self] in click(button) }),
+            (
+                "the W key", nil,
+                { [self] in
+                    window.makeFirstResponder(viewport)
+                    pressKey("w", keyCode: 13)
+                }
+            ),
+            (
+                "View › Show Triangles", nil,
+                { [self] in
+                    _ = NSApp.sendAction(toggle, to: window, from: item)
+                }
+            ),
+            (
+                "a show request with triangles=0", false,
+                { [self] in
+                    MainWindow.ShowRequest(url: hide).map { window.show($0) }
+                }
+            ),
+        ]
+        var shown = false
+        for way in ways {
+            way.act()
+            shown = way.shows ?? !shown
+            _ = window.validateMenuItem(item)
+            let ticked = item.state == .on
+            if window.trianglesShown != shown || button.isOn != shown || ticked != shown {
+                leaks.append(
+                    "\(way.name) left the triangles \(window.trianglesShown ? "shown" : "hidden"), "
+                        + "the button \(button.isOn ? "lit" : "unlit") "
+                        + "and the menu \(ticked ? "ticked" : "unticked")"
+                )
+            }
+        }
+        print("chrome-check: the triangles shown and hidden \(ways.count) ways")
+        then()
+    }
+
+    private static func menuItems(_ menu: NSMenu?) -> [NSMenuItem] {
+        (menu?.items ?? []).flatMap { [$0] + menuItems($0.submenu) }
+    }
+
+    private func clickEverything(lookCard: NSView) {
         lookCard.isHidden = false
         guard let root = window.contentView else {
             return
@@ -292,12 +362,16 @@ final class ChromeCheck {
     }
 
     private func pressEscape() {
+        pressKey("\u{1B}", keyCode: 53)
+    }
+
+    private func pressKey(_ characters: String, keyCode: UInt16) {
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             if let event = NSEvent.keyEvent(
                 with: type, location: .zero, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}",
-                isARepeat: false, keyCode: 53)
+                context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                isARepeat: false, keyCode: keyCode)
             {
                 window.sendEvent(event)
             }
