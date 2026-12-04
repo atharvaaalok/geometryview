@@ -1,0 +1,42 @@
+{
+  "schema": "geometryview.annotations/1",
+  "id": "findings",
+  "title": "Geometry check",
+  "producer": { "name": "a geometry linter", "version": "0.4.0" },
+  "model": { "name": "gearbox.step", "bytes": 25247103 },
+  "items": [
+    {
+      "id": "overlap-1",
+      "title": "Cover and shaft overlap",
+      "label": "Overlap 0.30 mm",
+      "body": "The cover and the input shaft share 1.2 mm³ of space.\nThe deepest point is 0.30 mm inside the cover.",
+      "tone": "critical",
+      "emphasis": [
+        { "target": { "occurrence": ["#16", "#412"] }, "tone": "critical" },
+        { "target": { "occurrence": ["#16", "#977"] }, "tone": "partner" }
+      ],
+      "shapes": [
+        {
+          "kind": "mesh",
+          "role": "result",
+          "positions": [10, 20, 5, 12, 20, 5, 12, 23, 5, 10, 23, 5, 10, 20, 6, 12, 20, 6, 12, 23, 6, 10, 23, 6],
+          "triangles": [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]
+        },
+        { "kind": "dimension", "role": "measure", "from": [11, 21.5, 5], "to": [11, 21.5, 5.3], "text": "0.30" }
+      ],
+      "view": {
+        "frame": { "min": [6, 16, 2], "max": [16, 27, 9] },
+        "from": [0.4, -1, 0.5],
+        "section": [{ "point": [11, 21.5, 5.5], "normal": [0, -1, 0] }]
+      }
+    },
+    {
+      "id": "wall-7",
+      "title": "Thin wall on the housing",
+      "label": "0.42 mm",
+      "tone": "caution",
+      "emphasis": [{ "target": { "part": "#55", "faces": ["#8812", "#8813"] }, "tone": "caution" }],
+      "shapes": [{ "kind": "dimension", "role": "measure", "from": [40, 0, 12], "to": [40, 0.42, 12], "text": "0.42" }]
+    }
+  ]
+}

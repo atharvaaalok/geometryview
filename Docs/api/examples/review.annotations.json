@@ -1,0 +1,30 @@
+{
+  "schema": "geometryview.annotations/1",
+  "id": "review",
+  "title": "Design review, 4 December",
+  "producer": { "name": "a review tool" },
+  "model": { "name": "gearbox.step", "bytes": 25247103, "hash": "8d0c1a6f3e2b4c5d9a7e6f1b2c3d4e5f" },
+  "items": [
+    {
+      "id": "pin-1",
+      "title": "Check clearance",
+      "label": "Clearance?",
+      "body": "The cover may touch the shaft's retaining ring when the shaft is at its far end.",
+      "tone": "caution",
+      "anchor": [12.0, 40.5, 8.0],
+      "emphasis": [{ "target": { "names": ["Gearbox", "Cover"] }, "tone": "caution" }],
+      "shapes": [{ "kind": "point", "at": [12.0, 40.5, 8.0] }],
+      "view": { "frame": { "min": [0, 30, 0], "max": [25, 50, 16] } }
+    },
+    {
+      "id": "pin-2",
+      "title": "Use the standard bolt",
+      "label": "M6 instead?",
+      "body": "Every other flange bolt is M6.",
+      "tone": "note",
+      "anchor": [-30, 12, 4],
+      "emphasis": [{ "target": { "names": ["Gearbox", ["Bolt M5", 2]] }, "tone": "note" }],
+      "shapes": [{ "kind": "point", "at": [-30, 12, 4] }]
+    }
+  ]
+}

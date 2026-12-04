@@ -1,0 +1,26 @@
+{
+  "schema": "geometryview.annotations/1",
+  "id": "measure",
+  "title": "Measurements",
+  "producer": { "name": "a measuring tool" },
+  "items": [
+    {
+      "id": "m1",
+      "title": "Bore to bore",
+      "label": "84.00",
+      "tone": "accent",
+      "shapes": [
+        { "kind": "dimension", "role": "measure", "from": [-42, 0, 20], "to": [42, 0, 20], "text": "84.00" },
+        { "kind": "axis", "from": [-42, 0, 30], "to": [-42, 0, 0] },
+        { "kind": "axis", "from": [42, 0, 30], "to": [42, 0, 0] }
+      ]
+    },
+    {
+      "id": "m2",
+      "title": "Bore diameter",
+      "label": "⌀ 12.00",
+      "tone": "accent",
+      "shapes": [{ "kind": "circle", "role": "measure", "center": [-42, 0, 30], "normal": [0, 0, 1], "radius": 6 }]
+    }
+  ]
+}

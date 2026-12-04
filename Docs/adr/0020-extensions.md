@@ -1,0 +1,368 @@
+# ADR 0020: Extensions: annotations, clients, and what stays out
+
+Status: proposed (2026-12-04). E0 of the extensions plan. The reference is in `Docs/api/`.
+
+## Context
+
+Others want to build on GeometryView without forking it:
+- a geometry linter first;
+- then simulation results, design review, manufacturing and measurement;
+- and AI agents that mark what they are talking about.
+
+They need four things:
+- things drawn on the model;
+- panels and commands;
+- programs that drive the viewer;
+- in time, new file formats.
+
+**GeometryView gains no domain features, only the general means to build them.** It keeps five
+properties:
+- **Speed:** nothing costs anything while no extension is loaded.
+- **Security:** local only, a token per run, the Mac app's sandbox.
+- **One look** in the browser, the iPhone shell, the Mac app, `gcli` and the MCP tools' pictures.
+- **Drawing quality** in every style.
+- **The same pixels for the same input,** so golden frames can test it.
+
+A brief from the linter's project proposed three ways in:
+- data overlays;
+- outside clients over a public bridge;
+- sandboxed code in the page.
+
+It came with a prototype: GeometryView 0.6.1 changed over about a hundred commits to show the
+linter's findings. Read as evidence of need, the prototype shows what a demanding extension wants.
+It also shows what goes wrong when the work lives in one front end:
+- **Most of it was page code.** About 7,100 lines; 61% page JavaScript drawing into SVG and a
+  canvas. The Mac app, `gcli` and Metal got none of it.
+- **Parts were matched by their world boxes,** which can't tell coincident copies apart.
+- **Its "everything else" state used the person's own** ghost, undo, look and section, and restored
+  them by bookkeeping.
+- **Hidden lines read depth back to JavaScript** after every move.
+- **Label layout took 10–14 ms a draw for 500 items,** rebuilt every frame. Its jitter was reduced,
+  not removed.
+- **The style colours were copied into JavaScript.**
+- **Linter ideas leaked into its format:** rules, fixes, evidence.
+
+## Decisions
+
+**1. Two ways in, one surface.**
+- **An annotation layer is data:** what to show on a model, never how to draw it.
+- **A client is a program on this computer** that drives a viewer over the GeometryView protocol,
+  `geometryview.api/1`.
+- **AI apps** reach a curated part of the same surface through the MCP tools.
+- **The surface is defined once,** in `Docs/api/`, with JSON Schemas that the tests validate the
+  examples against:
+  - the layer document (`geometryview.annotations/1`);
+  - the protocol's methods and events;
+  - the capability report a viewer gives a client.
+- **Code in the page is not in version 1** (decision 13). Clients already give behaviour, out of
+  process.
+- **Names:**
+  - *extension* is the umbrella word;
+  - an *annotation layer* is the document, and its things are *items*;
+  - a *client* is an outside program;
+  - there are no "plugins";
+  - "overlay" stays the name of the view aids (ADR 0008).
+
+**2. Layers are read, resolved and laid out in the core, so every surface shows them alike.**
+- **A new portable layer, `Engine/annotate/`,** sits after `render` and before `core` in
+  `Tools/check_layers.py`. It does three things:
+  - it reads a document within limits;
+  - it resolves the document's targets, with a report;
+  - for a camera, it turns the layer into emphasis, a list of marks and a layout of labels.
+- **It is built with `-ffp-contract=off`,** so the native and WebAssembly layouts agree to the bit.
+- **The core holds the layers, which of them show, and the focus.**
+- **The Mac app, `gcli` and the page hand documents to the engine,** through the C API and wasm.
+  None of them interprets one.
+- **The engine draws whatever is anchored to the model;** the front ends paint only chrome. Text
+  painted by AppKit or the DOM would lag the camera and be missing from `gcli`'s pictures and the
+  page's, which is why ADR 0008 put the view aids in Metal.
+
+**3. The document says what, never how.**
+- **Top level:**
+  - `schema`, `id` and `title`;
+  - `model`: `name`, and optionally `bytes` and `hash`, the XXH3-128 of the file that the cache
+    already keeps (`Header.sourceHash`);
+  - `items`.
+- **An item:**
+  - `id`, `title`, `label` (short) and `body` (plain text);
+  - `tone`;
+  - `emphasis`, pairs of a target and a tone;
+  - `shapes`;
+  - `view`: a box to frame, a direction to look from, section planes;
+  - `reveal`.
+- **Tones are general emphasis levels:** critical, caution, accent, note, partner, reference. A
+  layer never gives a colour: each style keeps a table of tones.
+- **Shapes:** point, polyline, circle, axis, box, mesh, dimension.
+  - Each has a role (feature, limit, measure or result), which picks its line pattern as a drawing
+    would.
+  - Coordinates are millimetres in the file's frame.
+  - A shape given in a part's frame is drawn at every placement of that part.
+- **What a version 1 viewer doesn't know, it skips and reports:**
+  - unknown fields are ignored;
+  - unknown shape and target kinds are skipped and reported.
+- **Limits:**
+
+  | What | At most |
+  |---|---|
+  | A document | 16 MB |
+  | Nesting | 32 levels |
+  | Items | 100,000 |
+  | Shape vertices, all shapes together | 1,000,000 |
+  | Labels | 10,000 |
+  | A label | 256 characters |
+  | A body | 4,096 characters |
+
+- **A layer made for another version of the file** (another name, size or hash) is shown, with a
+  warning. It is not refused.
+
+**4. Addressing names what the file names, and a miss is reported, never guessed.**
+- **An occurrence is the path of source ids from its root.** Each step is the id of the entity that
+  placed it:
+  - in STEP, an assembly usage or a mapped item;
+  - for a body, its solid;
+  - for a root, its product definition.
+- **Names, with an instance number among same-named siblings, are the fallback,** used only when a
+  target is given by name.
+- **A part** (a definition) names every placement of it at once.
+- **A face** is an occurrence or a part, together with the face's id in the file.
+- **How the ids are kept:**
+  - Occurrence ids go in the spare words of `NodeRecord` and `OccurrenceRecord`, in cache format 6.
+  - Face ids are kept for each placed body. Byte-identical bodies share one definition
+    (`Import/step/definitions.h`), and its face records carry the first body's ids. So a body merged
+    into another's definition gets a table of its own ids.
+  - Face records are read only when a layer names faces: mapped natively, and read again from the
+    stored cache file in the browser.
+- **Every target resolves, or the report says why:**
+  - `missing`, with the step where it failed;
+  - `ambiguous`, with the count;
+  - `stale`;
+  - `unsupported`: face ids from an STL file, or from a STEP file read whole by the fallback, which
+    keeps no ids.
+- **Nothing unresolved is toned.**
+- **Triangle ranges are reserved:** an STL file's triangles are welded, grouped and re-sorted on
+  import. An extension that knows its triangles can draw them as a mesh.
+
+**5. Emphasis is a presentation over the person's state, never written into it.**
+- **A layer's emphasis lives in arrays of its own:**
+  - a tone per occurrence;
+  - a page of face tones for an occurrence that has any, two-level as in ADR 0007;
+  - the focused item's named set.
+- **The GPU sees a composed view, built only while something is shown:**
+  - **Tones on parts, and the quiet context:** looks replaced in `LookState::apply`, from the
+    style's tone table. The shaders don't change.
+  - **Tones on faces:** three bits of a composed copy of the face pages. `faceFlags()` masks the
+    face byte to its state bits. A pipeline variant (Metal function constant 11, a WebGPU override)
+    takes the tone's look. Faces never share vertices, so the change is exact.
+  - **The glass and hidden contexts:** the ghost and hidden bits of composed occurrence words.
+  - **Named parts the person hid** show for the focus, unless the item says `reveal: false`.
+- **What wins, from first to last:**
+  - the person's hide, then reveal, then the context;
+  - selection over tone, and tone over look;
+  - hover and the hide tool's tint over everything, as today.
+- **The person's own state is never touched:**
+  - undo, Show All, isolate, the look and the section work on it exactly as now;
+  - leaving the focus drops the presentation, so there is nothing to restore.
+- **With nothing shown, none of it runs:**
+  - `Backend::syncState` gets the person's own arrays, uncopied;
+  - the tone variant is compiled out;
+  - nothing is allocated.
+- **Tone tables are checked,** light and dark, for contrast with the sheet, glass, selection, hover
+  and the hide tint.
+
+**6. Marks: the engine draws them, in the main pass.**
+- **Lines** (polyline, circle, axis, box, dimension):
+  - screen-space quads like the edges, with the style's widths and wobble;
+  - the role picks a drafting pattern: continuous, phantom, centre, or a measure with arrows;
+  - a dash's phase runs along the length;
+  - the constants sit side by side in `geometry.h` and `common.wgsl`, as ADR 0019's do.
+- **Hidden lines follow drafting.** Lines are drawn after the ghosts and before the view aids,
+  twice against the scene's depth:
+  - first where hidden, in the role's hidden pattern at reduced ink, so the model's creases print
+    over them;
+  - then where seen, whole, erasing the model's ink beneath as the view aids do.
+  - Nothing reads tile memory, and nothing goes back to the CPU.
+- **Meshes become a small scene document of their own,** packed as imports are (by the import
+  helper, the import worker or `gcli`).
+  - They are lit, edged, outlined, cut and capped like any part, in their tone.
+  - The tree, framing, the gallery's facts and see-through all leave them out.
+- **Picking:** marks write pick ids in a reserved range, so picking and hovering one take the
+  existing path.
+
+**7. Labels: GeometryView lays them out, and the engine draws them.**
+- **What is laid out:**
+  - pins, whose tone shows by shape as well as colour;
+  - labels on leaders;
+  - dimensions' values;
+  - counts where pins crowd.
+- **Where:** in the core, for the camera, within the part of the view the cards leave clear.
+- **How:**
+  - text is set by IBM Plex Mono's single advance, as the gallery's is (ADR 0018);
+  - places are taken greedily, by focus, hover, tone, then order;
+  - each anchor has candidate places around it, checked against a grid for collisions;
+  - leaders never cross;
+  - a margin keeps a label where it was until another place is clearly better.
+- **Drawing:**
+  - all glyphs come from one distance-field atlas of Plex Mono, made by a tool and checked in, so
+    every surface draws the same ones;
+  - it is loaded with the first label;
+  - it holds Latin-1, Latin Extended-A, Greek and the drafting signs (⌀ ± ° × ∠ µ); a glyph it lacks
+    is reported;
+  - labels draw after the composite on Metal, and after the samples are accumulated on WebGPU, so
+    outlines never print over them and they are not jittered.
+- **Hits:** pins and labels are hit-tested against the core's own layout.
+- **Pictures lay out from cold,** with no history, so the same model, view and layer always give the
+  same pixels.
+- **Several extensions' labels share one layout,** so none collide. The alternative, each extension
+  placing its own, was the prototype's: 1,700 lines, and still jittering.
+
+**8. Focus and the camera.**
+- **Focusing an item:**
+  - frames its box, or its targets' and shapes' box, in the clear area;
+  - flies to look from its direction, if it gives one;
+  - cuts its section;
+  - quietens the rest: quiet by default, or glass or hidden as set in Settings.
+- **Sections become planes in millimetres, at any angle,** up to six (enough for a box), in the C
+  API, in wasm and in pictures. Today's three axis cuts at a fraction of the bounds remain.
+- **Leaving the focus** returns the camera and section the person had.
+- **Keys step through the items,** and through the placements of a part.
+
+**9. Several layers at once.**
+- **Each layer is shown or hidden on its own.**
+- **Tones:** where two layers tone the same target, the stronger tone wins, in the order of
+  decision 3, whatever order the layers came in. The report lists such targets.
+- **Shapes** all draw.
+- **One focus, across all layers.** While an item is focused, other layers' tones become part of
+  the quietened rest, and their labels shrink to pins.
+- **A layer belongs to the session that made it,** and only that session can change it.
+
+**10. The protocol, `geometryview.api/1`.**
+- **Transport:** JSON-RPC 2.0 over a `/client` WebSocket on the launcher's server, on 127.0.0.1.
+- **Authentication:**
+  - A client presents a token of its own, read from `~/.geometryview/run.json` (the folder 0700, the
+    file 0600). Only the person's own programs can read it.
+  - A request carrying an `Origin` header is refused. Browsers always send one, so no website can
+    connect.
+  - The page keeps its own token and checks (ADR 0016).
+- **The handshake:** a client says `hello`, naming the protocol versions it speaks. The viewer
+  answers `welcome`, the capability report:
+  - its version and its surface;
+  - the schemas it reads;
+  - its shape and target kinds, tones and contexts;
+  - its limits.
+- **Methods:**
+  - open, describe and structure (with addresses);
+  - setting, patching, clearing and listing layers;
+  - focus;
+  - getting, setting and framing the camera;
+  - section;
+  - picture and pick;
+  - subscribe.
+- **Events go only to clients that subscribed:**
+  - model, selection, hover, pick, camera, style, focus and command;
+  - hover and camera at most once a frame, only when they change, the newest winning;
+  - nothing while the view is still.
+- **Versions:**
+  - an addition raises the minor version;
+  - a breaking change needs `api/2` and an ADR;
+  - version 1 stays a preview until the first outside extension has been rebuilt on it.
+- **The status card lists the clients connected,** each with Disconnect.
+
+**11. The Mac app: files first, then one network service.**
+- **From the start, layers reach it as files:**
+  - `<model>.annotations.json` beside the model, opened as a related item and followed as it
+    changes;
+  - a file opened or dropped;
+  - a file the launcher opens in the app for `open_in_viewer`.
+- **Pictures for clients come from `gcli`.**
+- **The app never holds a network entitlement.** The import helpers inherit its sandbox
+  (`com.apple.security.inherit`), so the processes that parse untrusted STEP and STL files would
+  gain it too.
+- **One network service inside the app bundle** is the only GeometryView process on the Mac that
+  holds `com.apple.security.network.client`. It is an XPC service, signed with entitlements of its
+  own.
+  - It carries live client sessions: it dials the launcher and relays the protocol to the app over
+    XPC.
+  - Later, it reads remote storage (ADR 0021), handing the importer an open descriptor, as the
+    importer is handed files now.
+  - It never parses a model.
+- **The rule, on every surface:** network access lives only where model files are never parsed. That
+  means the launcher, the iPhone shell's native side, this service, and the person's own clients.
+
+**12. Commands and panels are declared, not coded.**
+- **A client can declare panels.** A panel's rows are headings, text, keys and values, lists,
+  toggles, buttons and choices. There is no text input in version 1.
+  - The core lays panels out as display-list items (ADR 0018).
+  - The Mac's and the page's existing painters draw them, so the two agree within a point.
+- **A client can declare commands:** a title, a suggested key, one of GeometryView's icons, and a
+  place.
+- **Keys:**
+  - GeometryView's own keys win; between clients, the first to ask wins.
+  - A key refused is reported.
+  - Every key is listed in the shortcut sheet under its client's name.
+- **Using a panel or a command sends an event to the client that owns it.** Panels and commands
+  therefore reach every surface, the Mac app included, with no code of anyone else's running in
+  GeometryView.
+
+**13. Not in version 1.**
+- **Code in the page.**
+  - When it comes, a module runs in a Worker, with no DOM. It speaks the same JSON-RPC over
+    `postMessage`, declares its UI, and asks for permissions in a manifest.
+  - Network access is one of those permissions: off by default, and limited to the origins the
+    manifest lists.
+  - A Content-Security-Policy comes first.
+  - One program can then run as a Worker or as a client.
+  - The Mac app runs none: its users run the same program as a client.
+- **File formats.** A later ADR: an importer as a WebAssembly module in the import worker and the
+  import helper, writing the cache format through the packer.
+- **Remote storage (ADR 0021).** Folders on S3, viewed on every surface without copying them to the
+  device, following decision 11's rule.
+- **Also later:** scalar fields (with GeometryView's colour maps and a legend), detail insets,
+  choosing the best view, and triangle targets.
+
+**14. What stays out.**
+- **Domain concepts:** rules, lint levels, fixes, simulation units, review workflows. The tones are
+  general emphasis, and the item list is a list of items.
+- **An extension's own** HTML, styles, colours or fonts.
+- **Anything fetched because a layer names it.** GeometryView fetches no URL a layer gives.
+- **Code fetched over the network.**
+- **A marketplace.**
+- **A dependency on any one extension.** GeometryView builds, tests and ships alone.
+
+## Order of work
+
+Each milestone lands on Metal and WebGPU, the Mac app and the page (and with it the iPhone), `gcli`
+and MCP together. The prototype shows what a browser-first order leads to.
+
+| | Milestone | What it brings |
+|---|---|---|
+| E0 | This ADR, the schemas, the examples | |
+| E1 | Addressing | Cache format 6 |
+| E2 | Emphasis and focus on every surface | The first useful release |
+| E3 | Marks | |
+| E4 | Labels and the detail panel | |
+| E5 | The protocol | The Mac's network service |
+| E6 | Declared commands and panels | |
+| E7 | The kit for extension authors | A test harness, through `gcli` |
+
+Remote storage gets its own ADR 0021 and milestones once E2 has shipped. Its Mac side is the network
+service of E5, built once for both.
+
+**Every milestone must show no cost while nothing is loaded:**
+- the same frame time as before, in alternating runs (ADR 0019's method);
+- no idle frames and no wakeups;
+- no allocation;
+- no startup cost;
+- the wasm at most 3% larger.
+
+## Consequences
+
+- **Every surface shows a layer alike,** pictures included, because one core and two renderers do
+  all of it.
+- **Costs stay off until used.** A viewer with no layer pays nothing, and a client pays nothing
+  until it subscribes.
+- **Cache format 6 makes every cached file import once more.**
+- **Labels draw a fixed set of glyphs,** while panels, painted by the front ends, keep all of
+  Unicode.
+- **The Mac app gains one bundled service,** and only that service gains a network entitlement.
+- **The iPhone and the hosted site take layers as files only,** since neither runs a launcher for
+  clients. Code in the page would be their way to run extensions.
