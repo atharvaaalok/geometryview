@@ -94,6 +94,7 @@ Cache blob         Append-only, written by the helper, mapped read-only by the v
 | Edges | Polylines with class crease/smooth/seam/boundary | Paged in only for line views |
 | Faces, analytic | 32 B plus f64 parameters | Keeps later measurement possible |
 | Tree, strings | Records, UTF-8 blob | Cold after tree build |
+| The file's own ids | Usage runs 8 B, a solid per definition, merged bodies' face ids | What placed each node, so others can name it (ADR 0020). Format 6 |
 
 **Size target:** about 23–25 B/triangle, vs 36.6 in step_viewer. STL measured 12–14 B/triangle without edges or analytic records. The larger win is dedup plus coarser tessellation (pack about 31 MB → 1.3 MB, estimate).
 **Keying:** (path, inode, size, mtime) as a fast path, then XXH3-128 of content. Tessellation settings, format version and importer stamp all invalidate. Persist only when the pipeline exceeds about 100 ms. LRU cap min(5% free disk, 20 GB).

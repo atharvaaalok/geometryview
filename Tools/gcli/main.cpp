@@ -347,7 +347,12 @@ int treeCommand(const char* path) {
                        node.parent == format::kNoParent ? -1 : i64(node.parent),
                        kinds[std::min<u32>(node.kind, 2)]);
             printJsonString({view.strings.data() + node.nameOffset, node.nameLength});
-            std::print(", \"bodies\": [{}, {}]}}", node.firstOccurrence, node.occurrenceEnd);
+            std::print(", \"bodies\": [{}, {}]", node.firstOccurrence, node.occurrenceEnd);
+            // The file's id for what placed the node; the ids from a root make its address.
+            if ((view.modelFlags() & format::kModelSourceIds) != 0) {
+                std::print(", \"sourceId\": {}", node.sourceId);
+            }
+            std::print("}}");
         }
         std::println("]");
         return 0;

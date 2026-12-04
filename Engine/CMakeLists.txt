@@ -13,8 +13,13 @@ target_link_libraries(geo_format PUBLIC geo_base PRIVATE geo_warnings)
 # The engine's logic and the layers under it, the same on every platform: no Metal, no threads of
 # its own, no processes. The Mac engine and the universal viewer each add a platform around it.
 file(GLOB_RECURSE engine_core_sources CONFIGURE_DEPENDS
-    math/*.cpp nav/*.cpp scene/*.cpp model/*.cpp render/*.cpp core/*.cpp gallery/*.cpp)
+    math/*.cpp nav/*.cpp scene/*.cpp model/*.cpp render/*.cpp core/*.cpp gallery/*.cpp
+    annotate/*.cpp)
 add_library(engine_core STATIC ${engine_core_sources})
+# Annotation layouts must come out the same natively and in WebAssembly (ADR 0020), so no
+# floating-point operations are fused there.
+file(GLOB annotate_sources CONFIGURE_DEPENDS annotate/*.cpp)
+set_source_files_properties(${annotate_sources} PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
 target_include_directories(engine_core PUBLIC include PUBLIC .)
 target_include_directories(engine_core SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/ThirdParty/xxhash")
 target_link_libraries(engine_core PUBLIC geo_base geo_format PRIVATE geo_warnings)

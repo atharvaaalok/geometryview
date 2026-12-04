@@ -256,7 +256,7 @@ public:
             rootDefinitions.push_back(productDefinitions_.front()); // every product is in a cycle
         }
         for (const u32 definition : rootDefinitions) {
-            walkProduct(definition, Affine{}, kNoRecord, 0);
+            walkProduct(definition, definition, Affine{}, kNoRecord, 0);
         }
         if (out_.nodes.empty()) {
             walkLooseRepresentations();
@@ -264,6 +264,7 @@ public:
         trace.lap("walk");
         collapseSingleBodies();
         trace.lap("collapse");
+        collectUsages();
         return std::move(out_);
     }
 
@@ -359,11 +360,25 @@ private:
         return {};
     }
 
-    u32 addNode(NodeKind kind, std::string_view name, u32 parent) {
+    // Every usage that places a product definition, by the file's ids, for naming parts.
+    void collectUsages() {
+        for (const u64 pair : usagesOfParent_.all()) {
+            const u32 usage = valueOf(pair);
+            const u32 child = index_.refsOf(usage)[1];
+            if (isProductDefinition(index_.kinds[child])) {
+                out_.usages.emplace_back(index_.ids[usage], index_.ids[child]);
+            }
+        }
+        std::sort(out_.usages.begin(), out_.usages.end());
+    }
+
+    /// `placedBy` is the record that placed the node, or kNoRecord.
+    u32 addNode(NodeKind kind, std::string_view name, u32 parent, u32 placedBy) {
         const u32 node = u32(out_.nodes.size());
         TreeNode row;
         row.parent = parent;
         row.kind = kind;
+        row.sourceId = placedBy == kNoRecord ? 0 : index_.ids[placedBy];
         row.firstOccurrence = u32(out_.occurrences.size());
         row.nameOffset = u32(out_.names.size());
         row.nameLength = u32(name.size());
@@ -377,7 +392,8 @@ private:
         out_.nodes[node].occurrenceEnd = u32(out_.occurrences.size());
     }
 
-    void walkProduct(u32 definition, const Affine& world, u32 parent, int depth) {
+    // `placedBy` is the usage that placed the product, or for a root the definition itself.
+    void walkProduct(u32 definition, u32 placedBy, const Affine& world, u32 parent, int depth) {
         // The path is as deep as the tree, so a scan of it beats a hash set.
         if (depth > kMaxDepth ||
             std::find(onPath_.begin(), onPath_.end(), definition) != onPath_.end()) {
@@ -389,12 +405,12 @@ private:
         if (inserted) {
             name->second = productName(definition);
         }
-        const u32 node = addNode(NodeKind::Assembly, name->second, parent);
+        const u32 node = addNode(NodeKind::Assembly, name->second, parent, placedBy);
 
         for (const u64 shapePair : shapesOfDefinition_.find(definition)) {
             for (const u64 repPair : representationsOfShape_.find(valueOf(shapePair))) {
                 visitedRepresentations_.clear();
-                walkRepresentation(valueOf(repPair), world, node, depth);
+                walkRepresentation(valueOf(repPair), world, node, depth, kNoRecord);
             }
         }
         bool hasComponents = false;
@@ -406,7 +422,7 @@ private:
             }
             const Affine placed =
                 compose(world, usagePlacements_[usagesOfParent_.indexOf(usagePair)]);
-            walkProduct(child, placed, node, depth + 1);
+            walkProduct(child, usage, placed, node, depth + 1);
             hasComponents = true;
         }
         out_.nodes[node].kind = hasComponents ? NodeKind::Assembly : NodeKind::Part;
@@ -627,7 +643,9 @@ private:
         return mappingBetween(origin, mappedRep, target, representation);
     }
 
-    void walkRepresentation(u32 representation, const Affine& world, u32 node, int depth) {
+    // `mappedBy` is the outermost mapped item that reached this representation, or kNoRecord.
+    void walkRepresentation(u32 representation, const Affine& world, u32 node, int depth,
+                            u32 mappedBy) {
         if (representation == kNoRecord || depth > kMaxDepth ||
             std::find(visitedRepresentations_.begin(), visitedRepresentations_.end(),
                       representation) != visitedRepresentations_.end()) {
@@ -643,7 +661,7 @@ private:
             }
             const Kind kind = index_.kinds[item];
             if (isBody(kind)) {
-                addOccurrence(item, context, world, node);
+                addOccurrence(item, context, world, node, mappedBy != kNoRecord ? mappedBy : item);
             } else if (kind == Kind::MAPPED_ITEM) {
                 const std::span<const u32> mapped = index_.refsOf(item);
                 if (mapped.empty() || mapped[0] == kNoRecord) {
@@ -660,27 +678,28 @@ private:
                 // A mapped representation can be reached again with another placement.
                 std::vector<u32> outer;
                 std::swap(outer, visitedRepresentations_);
-                walkRepresentation(map[1], placed, node, depth + 1);
+                walkRepresentation(map[1], placed, node, depth + 1,
+                                   mappedBy != kNoRecord ? mappedBy : item);
                 std::swap(outer, visitedRepresentations_);
             } else if (isUnslicedGeometry(kind)) {
                 out_.needsWholeFile = true;
             }
         }
         for (const u64 pair : linkedRepresentations_.find(representation)) {
-            walkRepresentation(valueOf(pair), world, node, depth + 1);
+            walkRepresentation(valueOf(pair), world, node, depth + 1, mappedBy);
         }
     }
 
-    void addOccurrence(u32 bodyRecord, u32 context, const Affine& world, u32 parent) {
+    void addOccurrence(u32 bodyRecord, u32 context, const Affine& world, u32 parent, u32 placedBy) {
         BodyOccurrence occurrence;
         occurrence.body = internBody(bodyRecord, context);
         occurrence.world = world;
-        occurrence.node = addBodyNode(bodyRecord, parent);
+        occurrence.node = addBodyNode(bodyRecord, parent, placedBy);
         out_.occurrences.push_back(occurrence);
         closeNode(occurrence.node);
     }
 
-    u32 addBodyNode(u32 bodyRecord, u32 parent) {
+    u32 addBodyNode(u32 bodyRecord, u32 parent, u32 placedBy) {
         auto [name, inserted] = bodyNames_.try_emplace(bodyRecord);
         if (inserted) {
             ParamCursor cursor(index_.text(bodyRecord));
@@ -689,7 +708,7 @@ private:
                 name->second.clear();
             }
         }
-        return addNode(NodeKind::Body, name->second, parent);
+        return addNode(NodeKind::Body, name->second, parent, placedBy);
     }
 
     u32 internBody(u32 record, u32 context) {
@@ -856,9 +875,9 @@ private:
             if (nested.contains(representation)) {
                 continue;
             }
-            const u32 node = addNode(NodeKind::Part, {}, kNoRecord);
+            const u32 node = addNode(NodeKind::Part, {}, kNoRecord, representation);
             visitedRepresentations_.clear();
-            walkRepresentation(representation, Affine{}, node, 0);
+            walkRepresentation(representation, Affine{}, node, 0, kNoRecord);
             closeNode(node);
             if (out_.nodes[node].firstOccurrence == out_.nodes[node].occurrenceEnd) {
                 out_.nodes.pop_back();

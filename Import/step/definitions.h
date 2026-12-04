@@ -36,6 +36,10 @@ struct Definitions {
     std::vector<Definition> items;
     std::vector<u32> definitionOfBody;
     std::vector<FaceUse> faces; // by definition, in a stable spatial order
+    /// Parallel to `faces`: each face's index among its definition's first body's faces. Merged
+    /// bodies list their faces in the same order as the first (their closures are identical), so
+    /// this orders theirs too.
+    std::vector<u32> faceOrder;
     std::vector<Chunk> chunks;
 };
 

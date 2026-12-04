@@ -7,6 +7,7 @@
 
 #include "base/simd.h"
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace geo::import::step {
@@ -34,6 +35,7 @@ struct TreeNode {
     u32 nameOffset = 0;
     u32 nameLength = 0;
     NodeKind kind = NodeKind::Part;
+    u32 sourceId = 0; // the file's id for what placed it (format/blob.h, "Source ids")
 };
 
 /// A face of a body. `flipped` says the owning shell or face use reverses it.
@@ -69,6 +71,8 @@ struct Structure {
     std::vector<FaceUse> faces; // grouped by body
     std::vector<BodyOccurrence> occurrences;
     std::string names; // UTF-8, indexed by nodes
+    /// Each assembly usage's id and the id of the product definition it places, by usage.
+    std::vector<std::pair<u32, u32>> usages;
     std::vector<std::string> warnings;
     /// The file has geometry this reader does not slice, so it needs a full OCCT read.
     bool needsWholeFile = false;

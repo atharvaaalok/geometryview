@@ -66,9 +66,29 @@ public:
     /// An assembly's shape representation, for placing it in another as `childRepresentation`.
     int representationOf(int assembly) const { return assemblyRepresentations_.at(assembly); }
 
+    /// A shape holding `representation` mapped at each of `offsets`, as some writers place the
+    /// repeated bodies of one part. `items` receives each mapped item's id.
+    int mapped(int representation, const std::vector<std::array<double, 3>>& offsets,
+               std::vector<int>* items = nullptr) {
+        const int context = ensureContext();
+        const int origin = placement({0, 0, 0});
+        const int map = add(std::format("REPRESENTATION_MAP(#{},#{})", origin, representation));
+        std::string list;
+        for (const auto& offset : offsets) {
+            const int target = placement(offset);
+            const int item = add(std::format("MAPPED_ITEM('',#{},#{})", map, target));
+            if (items != nullptr) {
+                items->push_back(item);
+            }
+            list += std::format("#{},", item);
+        }
+        const int at = placement({0, 0, 0});
+        return add(std::format("SHAPE_REPRESENTATION('',({}#{}),#{})", list, at, context));
+    }
+
     /// Places `child` (with representation `childRepresentation`) in the assembly `parent` at
-    /// `offset`.
-    void place(int parent, int child, int childRepresentation, std::array<double, 3> offset) {
+    /// `offset`. Returns the assembly usage's id.
+    int place(int parent, int child, int childRepresentation, std::array<double, 3> offset) {
         const int usage =
             add(std::format("NEXT_ASSEMBLY_USAGE_OCCURRENCE('','','',#{},#{},$)", parent, child));
         const int from = placement({0, 0, 0});
@@ -82,6 +102,7 @@ public:
                             childRepresentation, representationOf(parent), transform));
         const int shape = add(std::format("PRODUCT_DEFINITION_SHAPE('','',#{})", usage));
         add(std::format("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#{},#{})", relation, shape));
+        return usage;
     }
 
     std::string text() const {

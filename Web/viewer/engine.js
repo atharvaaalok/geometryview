@@ -369,7 +369,8 @@ export class Engine {
 
   // ---- What the engine publishes -----------------------------------------------------------
 
-  // A document's tree: rows of { parent, end, firstOccurrence, occurrenceEnd, name, kind }.
+  // A document's tree: rows of { parent, end, firstOccurrence, occurrenceEnd, name, kind,
+  // sourceId }. sourceId is the file's id for what placed the row, or 0 (see GeoNode).
   model(document) {
     const m = this.#module;
     const count = m._geo_web_model_node_count(document);
@@ -388,9 +389,16 @@ export class Engine {
         occurrenceEnd: words[w + 3],
         name: decoder.decode(strings.subarray(words[w + 4], words[w + 4] + words[w + 5])),
         kind: words[w + 6],
+        sourceId: words[w + 7],
       };
     }
     return nodes;
+  }
+
+  // Whether the model keeps the file's own ids: for its nodes, and for its faces.
+  modelIds(document) {
+    const flags = this.#module._geo_web_model_flags(document);
+    return { nodes: (flags & 1) !== 0, faces: (flags & 2) !== 0 };
   }
 
   // One NodeVisibility per row: 0 shown, 1 hidden, 2 ghosted, 3 mixed.

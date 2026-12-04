@@ -8,8 +8,9 @@ seconds=${1:-300}
 llvm=$(brew --prefix llvm)
 out=$root/build/fuzz
 mkdir -p $out
+# base/about.cpp takes the version from CMake; nothing here prints it.
 flags=(-std=c++23 -O1 -g -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer
-       -I$root/Engine -I$root/Import -isysroot $(xcrun --show-sdk-path))
+       -DGEO_VERSION='"fuzz"' -I$root/Engine -I$root/Import -isysroot $(xcrun --show-sdk-path))
 base=($root/Engine/base/*.cpp)
 build() {
     local name=$1; shift
@@ -17,7 +18,7 @@ build() {
 }
 build fuzz_part21 $root/Import/step/part21.cpp
 build fuzz_stl $root/Import/stl/stl_reader.cpp
-build fuzz_blob $root/Import/format/blob.cpp
+build fuzz_blob $root/Import/format/blob.cpp $root/Engine/annotate/address.cpp
 build fuzz_stream $root/Engine/scene/segment.cpp $root/Import/format/blob.cpp
 for name in fuzz_part21 fuzz_stl fuzz_blob fuzz_stream; do
     mkdir -p $out/corpus/$name

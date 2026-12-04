@@ -45,6 +45,43 @@ bool readSection(const SegmentHeader& header, u64 segmentSize, const SectionByte
     return true; // a missing section is simply empty
 }
 
+// The tables of the file's own ids. Lookups search them, so they must be in order.
+bool validateSources(const SegmentView& view, std::string& error) {
+    const bool sourcesOutsideModel =
+        !view.hasModel() && (!view.usages.empty() || !view.definitionSources.empty() ||
+                             !view.bodyFaces.empty() || !view.faceIds.empty());
+    if (sourcesOutsideModel || (!view.definitionSources.empty() &&
+                                view.definitionSources.size() != view.definitionInfos.size())) {
+        error = "A model's ids do not match it.";
+        return false;
+    }
+    for (usize r = 0; r < view.usages.size(); ++r) {
+        if (r > 0 && view.usages[r - 1].last >= view.usages[r].last) {
+            error = "A model's usages are out of order.";
+            return false;
+        }
+    }
+    for (usize b = 0; b < view.bodyFaces.size(); ++b) {
+        const BodyFaces& body = view.bodyFaces[b];
+        if (body.definition >= view.definitionInfos.size() ||
+            body.faceCount != view.definitionInfos[body.definition].faceCount ||
+            body.firstFaceId > view.faceIds.size() ||
+            body.faceCount > view.faceIds.size() - body.firstFaceId) {
+            error = "A body's face ids are invalid.";
+            return false;
+        }
+        if (b > 0) {
+            const BodyFaces& previous = view.bodyFaces[b - 1];
+            if (previous.solid > body.solid ||
+                (previous.solid == body.solid && previous.definition >= body.definition)) {
+                error = "A model's body faces are out of order.";
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool validateModel(const SegmentView& view, std::string& error) {
     if (view.modelInfo.size() > 1) {
         error = "A segment has two models.";
@@ -68,7 +105,7 @@ bool validateModel(const SegmentView& view, std::string& error) {
             return false;
         }
     }
-    return true;
+    return validateSources(view, error);
 }
 
 // Sections held only on the GPU are checked by their counts.
@@ -207,7 +244,9 @@ bool parseSegmentParts(const SegmentHeader& header, u64 size, const SectionBytes
         read(SectionKind::HighBits, view.highBits) &&
         read(SectionKind::Triangles, view.triangles) && read(SectionKind::Faces, view.faces) &&
         read(SectionKind::EdgeSegments, view.edgeSegments) &&
-        read(SectionKind::EdgeChunks, view.edgeChunks);
+        read(SectionKind::EdgeChunks, view.edgeChunks) && read(SectionKind::Usages, view.usages) &&
+        read(SectionKind::DefinitionSources, view.definitionSources) &&
+        read(SectionKind::BodyFaces, view.bodyFaces) && read(SectionKind::FaceIds, view.faceIds);
     if (!sections || !validateModel(view, error)) {
         return false;
     }

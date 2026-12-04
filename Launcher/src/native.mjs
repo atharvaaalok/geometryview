@@ -125,7 +125,7 @@ export async function sweepCache(directory = cacheDirectory, budget = kCacheBudg
 
 /// Imports `path` unless an import of the same file, unchanged, is cached. Returns the cache file.
 // The cache file version gcli writes and reads, from Import/format/blob.h.
-export const kCacheVersion = 5;
+export const kCacheVersion = 6;
 
 // Whether a cache file is in the current format: 8 bytes of magic, then a little-endian u32.
 async function isCurrent(path) {

@@ -124,11 +124,15 @@ A target names exactly one of `occurrence`, `names` or `part`. It may add `faces
 **Source ids** are the ids the file itself gives, written `#` and the number.
 - In STEP, each step of an occurrence's path is the id of the entity that placed it: an assembly
   usage (`NEXT_ASSEMBLY_USAGE_OCCURRENCE`) or a mapped item, and for a body, its solid.
-- A root is its product definition.
+  - A root is its product definition.
+  - A body placed by a mapped item may also be named by its solid, where the part places that solid
+    only once.
+  - A part with one body lists no body of its own. Its path may still end with the body's solid.
 - A face is its `ADVANCED_FACE` (or other face entity).
-- A part's id is its product definition's.
-- GeometryView's structure (`get_structure`, the protocol's `structure`) lists every node with its
-  path, so an extension can name what a person sees.
+- A part's id is its product definition's. A solid's id also works as a `part`, and names every
+  placement of that body.
+- GeometryView's structure (`get_structure` with `addresses`, the protocol's `structure`) gives
+  every node's path, so an extension can name what a person sees.
 
 **Every target resolves, or the report says why:**
 
@@ -136,9 +140,9 @@ A target names exactly one of `occurrence`, `names` or `part`. It may add `faces
 |---|---|
 | `ok` | Resolved |
 | `missing` | No such id or name. The report gives the step where the path failed. |
-| `ambiguous` | A bare name matched several siblings. The report gives how many. |
+| `ambiguous` | A bare name matched several siblings, or a solid one that a part maps several times. The report gives how many. |
 | `stale` | The layer was made for another version of the file, and this target didn't resolve in this one |
-| `unsupported` | The file keeps no ids of that kind: face ids in an STL file, or in a STEP file read whole by the importer's fallback |
+| `unsupported` | The file keeps no ids of that kind. An STL file, or a STEP file read whole by the importer's fallback, keeps none, so only `names` work there. |
 
 **A target that doesn't resolve is never toned or guessed at.**
 

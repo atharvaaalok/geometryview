@@ -19,7 +19,9 @@ namespace geo::format {
 inline constexpr std::array<char, 8> kMagic = {'G', 'E', 'O', 'B', 'L', 'O', 'B', '\0'};
 inline constexpr std::array<char, 8> kSegmentMagic = {'G', 'E', 'O', 'S', 'E', 'G', 'M', '\0'};
 // 5: definitions say whether every face is planar (kDefinitionFlat).
-inline constexpr u32 kVersion = 5;
+// 6: the file's own ids: nodes and occurrences say what placed them, and models carry the tables
+//    that name parts and the faces of merged bodies (ADR 0020).
+inline constexpr u32 kVersion = 6;
 inline constexpr usize kAlignment = 16384;
 inline constexpr usize kMaxSegments = 512;
 inline constexpr usize kMaxSections = 14;
@@ -42,6 +44,11 @@ enum class SectionKind : u32 {
     ModelInfo = 11,
     EdgeSegments = 12,
     EdgeChunks = 13,
+    // The file's own ids, in the model's segment. See "Source ids" below.
+    Usages = 14,
+    DefinitionSources = 15,
+    BodyFaces = 16,
+    FaceIds = 17,
 };
 
 struct SegmentEntry {
@@ -77,12 +84,21 @@ struct SegmentHeader {
     std::array<SectionEntry, kMaxSections> sections;
 };
 
+/// ModelInfo flags.
+enum : u32 {
+    /// Nodes and occurrences carry the file's ids (`sourceId`), and the model has its usages.
+    kModelSourceIds = 1u << 0,
+    /// FaceRecord::sourceId is the file's id for each face, and merged bodies have theirs.
+    kModelFaceIds = 1u << 1,
+};
+
 /// Facts about the whole model. Zero tolerances mean the geometry cannot be refined, as for a mesh.
 struct ModelInfo {
     double linearDeflection; // of level 0, in model units
     double angularDeflection;
     u32 maxLevel;
-    u32 reserved[3];
+    u32 flags;
+    u32 reserved[2];
 };
 static_assert(sizeof(ModelInfo) == 32);
 
@@ -100,8 +116,8 @@ struct OccurrenceRecord {
     std::array<float, 12> transform; // three columns of a 3x4 matrix, then translation
     u32 definition;
     u32 node;
-    u32 color; // RGBA8, or 0 for none
-    u32 reserved;
+    u32 color;    // RGBA8, or 0 for none
+    u32 sourceId; // the file's id for the body placed: in STEP, its solid; 0 if none
 };
 static_assert(sizeof(OccurrenceRecord) == 64);
 
@@ -116,7 +132,7 @@ struct NodeRecord {
     u32 nameOffset; // into the strings
     u32 nameLength;
     u32 kind;
-    u32 reserved;
+    u32 sourceId; // the file's id for what placed this node (see "Source ids"); 0 if none
 };
 static_assert(sizeof(NodeRecord) == 32);
 
@@ -149,13 +165,48 @@ static_assert(sizeof(DefinitionRecord) == 112);
 
 /// Per face: where it came from and its own colour.
 struct FaceRecord {
-    u32 sourceId; // the STEP entity id, or the importer's region number
+    u32 sourceId; // the file's id for the face if the model has kModelFaceIds; else 0, or for a
+                  // mesh its region number
     u32 color;    // RGBA8, or 0 for none
 };
 static_assert(sizeof(FaceRecord) == 8);
 
-/// The section kinds, as indices: SectionKind's values run from 1 to 13.
-inline constexpr usize kSectionKinds = 14;
+// ---- Source ids ---------------------------------------------------------------------------------
+//
+// So that others can name what a file names (ADR 0020), a model keeps the file's own ids, the
+// numbers after # in STEP. A node's sourceId is the entity that placed it:
+// - a root: its product definition (or, in a file without products, its representation);
+// - a component: its assembly usage (NEXT_ASSEMBLY_USAGE_OCCURRENCE);
+// - a body: the mapped item that placed it, the outermost if mapped more than once; otherwise its
+//   solid. An occurrence's sourceId is always its solid.
+// The path of sourceIds from a root names one node. Faces are named by their ADVANCED_FACE ids,
+// which the definition's FaceRecords hold for one solid, its first (DefinitionSources). A body
+// merged into a definition first seen as another solid has its own face ids; usually the file
+// copied the first solid's records, so each of its face ids is the first solid's plus the
+// difference of the two solids' ids. Where that does not hold, BodyFaces lists them.
+
+/// Every assembly usage whose id is at most `last`, and above the run before's, places `product`, a
+/// product definition's id. `last` rises from run to run. Only the ids of usages are looked up, so
+/// a run spans the other records between them, and runs need no starts.
+struct UsageRun {
+    u32 last;
+    u32 product;
+};
+static_assert(sizeof(UsageRun) == 8);
+
+/// A merged solid's face ids, where they are not a shift of its definition's (see above):
+/// `faceCount` ids from `firstFaceId` in FaceIds, in the definition's face order. Sorted by solid,
+/// then definition.
+struct BodyFaces {
+    u32 solid;
+    u32 definition;
+    u32 firstFaceId;
+    u32 faceCount;
+};
+static_assert(sizeof(BodyFaces) == 16);
+
+/// The section kinds, as indices: SectionKind's values run from 1 to 17.
+inline constexpr usize kSectionKinds = 18;
 
 /// Where a section lies in its segment, whether or not its bytes are in memory.
 struct SectionPlace {
@@ -190,10 +241,17 @@ struct SegmentView {
     std::span<const EdgeSegment> edgeSegments;
     std::span<const EdgeChunk> edgeChunks;
 
+    // The file's own ids, in the model's segment.
+    std::span<const UsageRun> usages;
+    std::span<const u32> definitionSources; // one per definition, or none
+    std::span<const BodyFaces> bodyFaces;
+    std::span<const u32> faceIds;
+
     /// Every section's place, by SectionKind, including those held only on the GPU.
     std::array<SectionPlace, kSectionKinds> places{};
 
     bool hasModel() const { return !modelInfo.empty(); }
+    u32 modelFlags() const { return hasModel() ? modelInfo[0].flags : 0; }
     u64 count(SectionKind kind) const { return places[usize(kind)].count; }
     u64 offset(SectionKind kind) const { return places[usize(kind)].offset; }
 };

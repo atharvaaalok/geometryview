@@ -103,6 +103,14 @@ test("it opens a model, lists its parts and pictures one alone", { skip: !exists
   assert.match(structure.result.content[0].text, /magnets — part, 42 bodies/);
   assert.doesNotMatch(structure.result.content[0].text, /housing/);
 
+  // Each part's address: the file's ids from the root, as a layer's target.
+  const addressed = await call("tools/call", {
+    name: "get_structure",
+    arguments: { path: model, filter: "magnet", addresses: true },
+  });
+  assert.match(addressed.result.content[0].text,
+               /magnets — part, 42 bodies — \{"occurrence": \["#\d+", "#\d+"(, "#\d+")*\]\}/);
+
   const picture = await call("tools/call", {
     name: "render_view",
     arguments: { path: model, isolate: ["rotor"], view: "front", width: 400, height: 300,

@@ -362,10 +362,8 @@ bool importWholeFile(int outputFd, SegmentListener* listener, const StepOptions&
         node.kind = u32(format::NodeKind::Body);
         model.nodes.push_back(node);
 
+        // OCCT's reading of a whole file keeps no ids, so the faces carry none (no kModelFaceIds).
         std::vector<format::FaceRecord> records(groups[g].mesh.faceCount);
-        for (u32 f = 0; f < records.size(); ++f) {
-            records[f].sourceId = packed.originalFace.empty() ? f : packed.originalFace[f];
-        }
         if (!stream.addDefinition(g, 0, std::move(packed), std::move(records))) {
             error = stream.error();
             return false;

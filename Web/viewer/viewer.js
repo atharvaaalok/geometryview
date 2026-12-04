@@ -1468,8 +1468,11 @@ function bridgeHandlers() {
     async structure({ document = 0 }) {
       const model = engine.model(document);
       if (!model) throw new Error("Nothing is open in the viewer.");
+      // As gcli tree gives it: the file's id for what placed each node, where the file has ids.
+      const ids = engine.modelIds(document).nodes;
       return model.map((n) => ({ parent: n.parent, kind: kinds[n.kind] ?? "body", name: n.name,
-                                 bodies: [n.firstOccurrence, n.occurrenceEnd] }));
+                                 bodies: [n.firstOccurrence, n.occurrenceEnd],
+                                 ...(ids ? { sourceId: n.sourceId } : {}) }));
     },
 
     // A picture as the AI app asked: a direction, a style and colours, parts shown alone, and
