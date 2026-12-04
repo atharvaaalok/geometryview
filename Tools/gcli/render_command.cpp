@@ -21,7 +21,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <optional>
 #include <print>
 #include <ranges>
@@ -74,6 +76,7 @@ void parseSection(std::string_view text, GeoSection& section) {
 // them.
 struct Shot {
     std::string blob, png, isolate;
+    std::string annotations; // a layer's text
     GeoRenderOptions options = geo_default_render_options();
     bool fixedScale = false; // given its own --world-per-pixel
 };
@@ -158,6 +161,14 @@ bool applyFlags(const std::vector<std::string>& args, usize from, Shot& shot, bo
             parseSection(value, o.section);
         } else if (flag == "--isolate") {
             shot.isolate = value;
+        } else if (flag == "--annotations") {
+            // A layer to show, read whole now; the engine checks it.
+            std::ifstream in(value, std::ios::binary);
+            if (!in) {
+                error = "could not read " + value;
+                return false;
+            }
+            shot.annotations.assign(std::istreambuf_iterator<char>(in), {});
         } else if (flag == "--supersample") {
             o.supersample = u32(std::clamp(std::atoi(value.c_str()), 1, 4));
         } else if (flag == "--world-per-pixel") {
@@ -261,6 +272,8 @@ int drawShots(const char* shaders, std::vector<Shot>& shots, bool sameScale, boo
     for (usize i = 0; i < shots.size(); ++i) {
         Shot& shot = shots[i];
         shot.options.isolate = shot.isolate.empty() ? nullptr : shot.isolate.c_str();
+        shot.options.annotations = shot.annotations.empty() ? nullptr : shot.annotations.data();
+        shot.options.annotations_length = shot.annotations.size();
         const auto start = std::chrono::steady_clock::now();
         GeoThumbnail picture{};
         const bool drawn = geo_thumbnailer_render(thumbnailer, shot.blob.c_str(), &shot.options,
@@ -280,6 +293,9 @@ int drawShots(const char* shaders, std::vector<Shot>& shots, bool sameScale, boo
                 std::print(",\"world_per_pixel\":{}", picture.world_per_pixel);
                 printRect("part_rect", picture.part_rect);
                 printRect("ink_rect", picture.ink_rect);
+                if (picture.annotation_report != nullptr) {
+                    std::print(",\"annotations\":{}", picture.annotation_report);
+                }
             }
             std::println(",\"ms\":{:.1f}}}", ms);
         }
@@ -290,12 +306,14 @@ int drawShots(const char* shaders, std::vector<Shot>& shots, bool sameScale, boo
 }
 
 int usage() {
-    std::println(stderr, "usage: gcli render <metallib> <blob> <png> [--size WxH] [--az A] "
-                         "[--el E] [--perspective] [--style S] [--colour C] [--section x0.5,z-0.3] "
-                         "[--isolate a,b] [--overlay] [--transparent] [--supersample N] "
-                         "[--world-per-pixel X] [--line-scale X] [--pixels-per-point X] "
-                         "[--first-color N] [--shadow on|off] [--grain X] [--wobble X] "
-                         "[--triangles] [--report]");
+    std::println(
+        stderr,
+        "usage: gcli render <metallib> <blob> <png> [--size WxH] [--az A] "
+        "[--el E] [--perspective] [--style S] [--colour C] [--section x0.5,z-0.3] "
+        "[--isolate a,b] [--annotations layer.json] [--overlay] [--transparent] [--supersample N] "
+        "[--world-per-pixel X] [--line-scale X] [--pixels-per-point X] "
+        "[--first-color N] [--shadow on|off] [--grain X] [--wobble X] "
+        "[--triangles] [--report]");
     std::println(stderr, "       gcli render <metallib> --batch [--same-scale] [--flags] < shots "
                          "(each line: <blob> <png> [--flags])");
     return 2;

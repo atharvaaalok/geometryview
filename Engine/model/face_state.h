@@ -48,6 +48,10 @@ public:
     /// Puts back the flags recorded in `changes`, newest first.
     void restore(std::span<const Change> changes);
 
+    /// Gives a face an annotation tone's code (kFaceToneShift), 0 for none. Only a composed copy
+    /// for the renderer carries tones: they are neither undone nor summarised.
+    void setFaceTone(u32 occurrence, u32 face, u8 code);
+
     /// Flags of a target. A face's flags include its occurrence's.
     u8 flags(Target target) const;
 

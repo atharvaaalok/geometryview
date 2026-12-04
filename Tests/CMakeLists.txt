@@ -2,10 +2,10 @@ if(GEO_TARGET STREQUAL "wasm")
     # The portable unit tests, run by Node. Tests of Metal, the import processes and the engine
     # thread stay native.
     set(portable_tests
-        address blob camera core edges face_state facts flight gallery indexed_mesh interaction json
+        address blob camera core edges emphasis face_state facts flight gallery indexed_mesh interaction json
         layer name_index overlay packer parallel parallel_sort part21 pointer_controller refinement
         segment shell slice_ladder spsc_ring
-        step_structure stl_reader style)
+        step_structure stl_reader style tone)
     list(TRANSFORM portable_tests PREPEND unit/)
     list(TRANSFORM portable_tests APPEND _test.cpp)
     add_executable(geo_tests unit/main.cpp ${portable_tests})

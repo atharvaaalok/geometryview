@@ -1,5 +1,6 @@
 #include "core/core.h"
 
+#include "base/for_size.h"
 #include "base/trace.h"
 #include "model/visibility.h"
 #include "render/refinement.h"
@@ -73,7 +74,7 @@ std::string fileName(const std::string& path) {
 
 } // namespace
 
-Core::Core(render::Backend& renderer, Host& host)
+GEO_FOR_SIZE Core::Core(render::Backend& renderer, Host& host)
     : renderer_(renderer), host_(host),
       pointer_(camera_, viewport_, orbit_, [this](double x, double y) { return pickAt(x, y); }),
       traceLaunch_(traceEnabled()) {}
@@ -613,6 +614,10 @@ void Core::closeAll() {
     refining_ = false;
     classifying_.reset();
     layers_.closeAll(); // holds views of the documents' models
+    composed_ = {};
+    tonedState_ = {};
+    composedFrom_ = 0;
+    look_.setTones({});
     documents_.clear();
     scene_.clear();
     interaction_.reset();
@@ -653,18 +658,60 @@ void Core::emitReports(const std::vector<annotate::LayerSet::Reported>& reports)
     for (const annotate::LayerSet::Reported& report : reports) {
         emit(GeoEventAnnotations, report.json.c_str());
     }
+    emphasisChanged();
 }
 
-void Core::setAnnotations(std::string_view text) {
+void Core::emphasisChanged() {
+    emphasisDirty_ = true;
+    requestFrame();
+}
+
+// The person's state and looks for the renderer, with what the shown layers tone composed over
+// them: recomposed when the layers change, or the scene does while something is toned.
+void Core::syncStateAndLooks() {
+    const model::FaceState& own = interaction_.state();
+    bool facesChanged = false;
+    if (emphasisDirty_ ||
+        (!composed_.empty() && composed_.tones.size() != scene_.occurrenceCount())) {
+        emphasisDirty_ = false;
+        annotate::Composed next =
+            layers_.empty() ? annotate::Composed{} : annotate::compose(layers_, scene_);
+        facesChanged = next.faceTones != composed_.faceTones;
+        composed_ = std::move(next);
+        look_.setTones(composed_.tones);
+    }
+    if (composed_.faceTones.empty()) {
+        if (composedFrom_ != 0) {
+            tonedState_ = {}; // its memory back
+            composedFrom_ = 0;
+        }
+        renderer_.syncState(own);
+    } else {
+        // A copy of your state with the faces' tones in it, made again when either changes.
+        if (facesChanged || composedFrom_ != own.version()) {
+            tonedState_ = own;
+            annotate::toneFaces(tonedState_, composed_.faceTones);
+            composedFrom_ = own.version();
+        }
+        renderer_.syncState(tonedState_);
+    }
+    look_.apply(renderer_, scene_);
+}
+
+GEO_FOR_SIZE void Core::setAnnotations(std::string_view text) {
     const std::optional<annotate::LayerSet::Reported> report =
         layers_.set(text, openFiles(), scene_);
     if (report) {
         emitReports({*report});
+    } else {
+        emphasisChanged(); // a layer it replaced may have toned something
     }
 }
 
-void Core::clearAnnotations(std::string_view id) {
-    layers_.clear(id);
+GEO_FOR_SIZE void Core::clearAnnotations(std::string_view id) {
+    if (layers_.clear(id)) {
+        emphasisChanged();
+    }
 }
 
 void Core::openFile(const std::string& path, bool add) {
@@ -1025,8 +1072,7 @@ void Core::classifyShells() {
         sceneChanged_ = false;
         renderer_.syncScene(scene_);
     }
-    renderer_.syncState(interaction_.state());
-    look_.apply(renderer_, scene_);
+    syncStateAndLooks();
     classifyShellLevel(std::move(groupOf));
 }
 
@@ -1272,8 +1318,7 @@ std::optional<Frame> Core::frame() {
             host_.traceMemory("scene synced");
         }
     }
-    renderer_.syncState(interaction_.state());
-    look_.apply(renderer_, scene_);
+    syncStateAndLooks();
     publishSwatches();
     const bool heavy = renderer_.sceneTriangles() > detailTriangles_ ||
                        renderer_.sceneEdgeSegments() > detailEdgeSegments_;
@@ -1296,8 +1341,7 @@ std::optional<Frame> Core::frame() {
 }
 
 std::vector<u8> Core::snapshot(bool withOverlay) {
-    renderer_.syncState(interaction_.state());
-    look_.apply(renderer_, scene_);
+    syncStateAndLooks();
     const render::ViewState view = frameView();
     render::Overlay overlay;
     if (withOverlay && scene_.hasGeometry() && overlayShown_) {

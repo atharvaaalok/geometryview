@@ -461,6 +461,10 @@ typedef struct GeoRenderOptions {
     uint32_t supersample;
     // Inks each triangle's sides, to show how the surfaces are tessellated.
     bool triangles;
+    // An annotation layer to show over the look: `annotations_length` bytes of a
+    // geometryview.annotations/1 document (Docs/api/annotations-1.md), or null for none.
+    const char* annotations;
+    size_t annotations_length;
 } GeoRenderOptions;
 
 /// The options gcli render starts from: 1600 by 1000 pixels at 2 per point, from the front right
@@ -488,6 +492,9 @@ typedef struct GeoThumbnail {
     uint32_t part_rect[4];
     // Every pixel drawn, the shadow included; the whole frame on an opaque sheet.
     uint32_t ink_rect[4];
+    // The report on the annotation layer shown, as JSON (Docs/api/annotations-1.md), or null if
+    // none was asked for.
+    char* annotation_report;
 } GeoThumbnail;
 
 /// Returns null if the device cannot run the renderer, printing why.

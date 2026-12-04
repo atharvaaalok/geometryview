@@ -634,7 +634,8 @@ bool madeForAnother(const Layer& layer, const FileFacts& file) {
         return false;
     }
     const ModelRef& made = *layer.model;
-    return made.name != file.name || (made.bytes && file.bytes && *made.bytes != *file.bytes) ||
+    return (!file.name.empty() && made.name != file.name) ||
+           (made.bytes && file.bytes && *made.bytes != *file.bytes) ||
            (made.hash && file.hash && *made.hash != *file.hash);
 }
 

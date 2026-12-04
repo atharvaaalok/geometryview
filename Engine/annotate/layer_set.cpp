@@ -3,14 +3,102 @@
 #include "base/json.h"
 
 #include <algorithm>
+#include <span>
 #include <string>
+#include <unordered_set>
 
 namespace geo::annotate {
 namespace {
 
-// A report lists at most this many targets that did not resolve, and this many things skipped,
-// then how many more there were, so a report stays small whatever the layer.
+// A report lists at most this many targets that did not resolve, overlaps and things skipped, then
+// how many more there were, so a report stays small whatever the layer.
 constexpr usize kMaxListed = 1000;
+
+// Counts at positions, added to and summed in logarithmic time (a Fenwick tree).
+class Counts {
+public:
+    explicit Counts(usize size) : tree_(size + 1, 0) {}
+    void add(usize at, i32 by) {
+        for (++at; at < tree_.size(); at += at & (~at + 1)) {
+            tree_[at] += by;
+        }
+    }
+    // The sum over [0, end).
+    i64 before(usize end) const {
+        i64 sum = 0;
+        for (; end > 0; end &= end - 1) {
+            sum += tree_[end];
+        }
+        return sum;
+    }
+    i64 within(usize first, usize end) const { return before(end) - before(first); }
+
+private:
+    std::vector<i32> tree_;
+};
+
+// Which of `shown`'s targets tone what an earlier one already does, its own or a layer's shown
+// before it on the same file. Whole targets are ranges of occurrences: two meet where one covers
+// the other's first, or the other's first lies in the one, so ranges need not nest. Logarithmic
+// in the occurrences per range and per face.
+void findOverlaps(std::span<const LayerSet::Shown> before, LayerSet::Shown& shown,
+                  const format::SegmentView& model) {
+    const usize span = model.occurrences.size();
+    Counts covering(span + 1); // +1 at a range's first, -1 at its end
+    Counts firsts(span);       // +1 at a range's first
+    Counts faced(span);        // +1 at an occurrence for each face of it toned
+    std::unordered_set<u64> faces;
+    const auto visit = [&](const LayerSet::Shown& layer, bool record) {
+        const Report& report = *layer.report;
+        for (u32 i = 0; i < report.outcomes.size(); ++i) {
+            const Outcome& outcome = report.outcomes[i];
+            const Resolution& r = outcome.resolution;
+            if (r.status != Status::Ok) {
+                continue;
+            }
+            bool met = false;
+            if (!layer.layer.items[outcome.item].emphasis[outcome.emphasis].target.faces.empty()) {
+                for (const FaceRef& face : r.faces) {
+                    met = met || (face.occurrence < span &&
+                                  (covering.before(face.occurrence + 1) > 0 ||
+                                   faces.contains(u64(face.occurrence) << 32 | face.face)));
+                }
+                for (const FaceRef& face : r.faces) {
+                    if (face.occurrence < span &&
+                        faces.insert(u64(face.occurrence) << 32 | face.face).second) {
+                        faced.add(face.occurrence, 1);
+                    }
+                }
+            } else {
+                for (const u32 n : r.nodes) {
+                    const u32 first = std::min<u32>(model.nodes[n].firstOccurrence, u32(span));
+                    const u32 end = std::min<u32>(model.nodes[n].occurrenceEnd, u32(span));
+                    met = met || (first < end &&
+                                  (covering.before(first + 1) > 0 ||
+                                   firsts.within(first, end) > 0 || faced.within(first, end) > 0));
+                }
+                for (const u32 n : r.nodes) {
+                    const u32 first = std::min<u32>(model.nodes[n].firstOccurrence, u32(span));
+                    const u32 end = std::min<u32>(model.nodes[n].occurrenceEnd, u32(span));
+                    if (first < end) {
+                        covering.add(first, 1);
+                        covering.add(end, -1);
+                        firsts.add(first, 1);
+                    }
+                }
+            }
+            if (record && met) {
+                shown.report->overlaps.push_back(i);
+            }
+        }
+    };
+    for (const LayerSet::Shown& earlier : before) {
+        if (earlier.document == shown.document && earlier.report) {
+            visit(earlier, false);
+        }
+    }
+    visit(shown, true);
+}
 
 // Writes a report's JSON straight out: a tree of json::Values would cost the page's engine more
 // code than a report needs.
@@ -150,6 +238,18 @@ std::string reportJson(const Layer& layer, u32 document, const Report& report) {
         // Faces this viewer has not read yet, so neither found nor missing.
         out.key("unreadFaces").number(unread);
     }
+    out.key("overlaps").open('[');
+    for (usize k = 0; k < std::min(report.overlaps.size(), kMaxListed); ++k) {
+        const Outcome& outcome = report.outcomes[report.overlaps[k]];
+        out.item().open('{');
+        out.key("item").text(layer.items[outcome.item].id);
+        out.key("emphasis").number(layer.items[outcome.item].emphasis[outcome.emphasis].index);
+        out.close('}');
+    }
+    out.close(']');
+    if (report.overlaps.size() > kMaxListed) {
+        out.key("moreOverlaps").number(report.overlaps.size() - kMaxListed);
+    }
     out.key("skipped").open('[');
     for (usize k = 0; k < std::min(layer.skipped.size(), kMaxListed); ++k) {
         out.item().text(layer.skipped[k]);
@@ -232,6 +332,8 @@ LayerSet::Reported LayerSet::resolve(Shown& shown, std::span<const OpenFile> fil
     };
     const bool stale = madeForAnother(shown.layer, files[d].facts);
     shown.report = resolveLayer(shown.layer, *addresses_[d], stale, records);
+    const std::span<const Shown> before(layers_.data(), usize(&shown - layers_.data()));
+    findOverlaps(before, shown, document.model());
     return {shown.layer.id, reportJson(shown.layer, d, *shown.report)};
 }
 

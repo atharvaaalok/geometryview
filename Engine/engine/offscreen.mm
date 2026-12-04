@@ -156,6 +156,9 @@ bool geo_thumbnailer_render(GeoThumbnailer* thumbnailer, const char* blob_path,
         }
         out->bgra = static_cast<uint8_t*>(std::malloc(pixels.size()));
         std::memcpy(out->bgra, pixels.data(), pixels.size());
+        if (options->annotations != nullptr) {
+            out->annotation_report = strdup(frame.annotationReport.c_str());
+        }
     }
     return true;
 }
@@ -188,6 +191,7 @@ bool geo_thumbnail_write_png(const GeoThumbnail* thumbnail, const char* path) {
 
 void geo_thumbnail_free(GeoThumbnail* thumbnail) {
     std::free(thumbnail->bgra);
+    std::free(thumbnail->annotation_report);
     *thumbnail = {};
 }
 

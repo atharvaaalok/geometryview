@@ -9,6 +9,12 @@
 #include <doctest/doctest.h>
 #include <unistd.h>
 
+#if defined(GEO_TEST_WORKER_PATH)
+#include "drive_fixture.h"
+
+#include <fcntl.h>
+#endif
+
 #include <algorithm>
 #include <format>
 #include <functional>
@@ -23,9 +29,15 @@ namespace {
 class FakeRenderer final : public render::Backend {
 public:
     void syncScene(const scene::Scene&) override { ++sceneSyncs; }
-    void syncState(const model::FaceState&) override {}
-    void setStyle(const StyleUniforms&, bool) override {}
-    void syncLooks(std::span<const u16>, std::span<const u32>) override {}
+    void syncState(const model::FaceState& state) override {
+        words.assign(state.occurrenceWords().begin(), state.occurrenceWords().end());
+        faceBytes.assign(state.faceBytes().begin(), state.faceBytes().end());
+    }
+    void setStyle(const StyleUniforms& style, bool) override { toneLooks = style.toneLooks; }
+    void syncLooks(std::span<const u16> lookOf, std::span<const u32> palette) override {
+        looks.assign(lookOf.begin(), lookOf.end());
+        paletteTexels = palette.size();
+    }
     void setShellGroups(std::span<const u32>) override {}
     void setReducedDetail(bool reduced) override { reducedDetail = reduced; }
     void setTriangleLines(bool shown) override { triangleLines = shown; }
@@ -72,6 +84,12 @@ public:
         return std::vector<u8>(usize(width) * height * 4);
     }
 
+    // What the renderer was last given to draw.
+    std::vector<OccurrenceState> words;
+    std::vector<u8> faceBytes;
+    std::vector<u16> looks;
+    usize paletteTexels = 0;
+    u32 toneLooks = 0;
     u32 sceneSyncs = 0, offscreenRenders = 0, width = 0, height = 0;
     bool reducedDetail = false;
     bool triangleLines = false;
@@ -544,3 +562,67 @@ TEST_CASE("a layer resolves once its file has finished opening, and reports how"
     rig.core.close();
     CHECK(rig.core.annotations().empty()); // layers go with the files they are on
 }
+
+#if defined(GEO_TEST_WORKER_PATH)
+
+// The drive's tones (drive_fixture.h) are drawn over your state: looks and face bytes the renderer
+// is given, never written into your own. Taken away, nothing of them stays.
+TEST_CASE("a layer's tones reach the renderer over your state, and leave nothing behind") {
+    Rig rig;
+    rig.core.resize(64, 48, 1.0f);
+    const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+    rig.core.openFile("/models/drive.step", false);
+    const u64 token = rig.host.imports.back().first;
+    {
+        const int fd = open(blob.c_str(), O_RDONLY);
+        REQUIRE(fd >= 0);
+        std::vector<std::shared_ptr<scene::Segment>> segments;
+        std::string error;
+        REQUIRE_MESSAGE(scene::openCacheFile(fd, segments, error), error);
+        close(fd);
+        for (const auto& segment : segments) {
+            rig.core.addSegment(token, segment);
+        }
+    }
+    rig.core.importFinished(token, {true, false, "", blob});
+    REQUIRE(rig.core.frame().has_value());
+    const std::vector<u16> plainLooks = rig.renderer.looks;
+    const usize plainTexels = rig.renderer.paletteTexels;
+    REQUIRE(plainLooks.size() == 6);
+    const auto toneBits = [&] {
+        return std::count_if(rig.renderer.faceBytes.begin(), rig.renderer.faceBytes.end(),
+                             [](u8 byte) { return (byte >> kFaceToneShift) != 0; });
+    };
+    CHECK(toneBits() == 0);
+
+    rig.core.setAnnotations(test::driveTones());
+    const json::Value report = annotationReports(rig.host).back();
+    CHECK(report["targets"]["ok"].asNumber() == 7);
+    REQUIRE(rig.core.frame().has_value());
+    // The palette gains the tones' looks and the quiet one, after the scene's own.
+    CHECK(rig.renderer.paletteTexels == plainTexels + 7 * 3);
+    const u32 base = u32(plainTexels / 3);
+    CHECK(rig.renderer.toneLooks == base);
+    // Placed in order: the housing, quiet but for two faces, then a part in each tone.
+    REQUIRE(rig.renderer.looks.size() == 6);
+    CHECK(rig.renderer.looks[0] == base + 6);
+    for (u32 o = 1; o < 6; ++o) {
+        CHECK(rig.renderer.looks[o] == base + o - 1);
+    }
+    CHECK(toneBits() == 2);
+
+    // Hidden while toned: the renderer has both; then the tones go, and your hide stays.
+    rig.core.nodeAction(0, 6, GeoNodeHide); // gizmo, the last node
+    REQUIRE(rig.core.frame().has_value());
+    CHECK((rig.renderer.words[5].flags & kStateHidden) != 0);
+    CHECK(toneBits() == 2);
+    rig.core.clearAnnotations("tones");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.looks == plainLooks);
+    CHECK(rig.renderer.paletteTexels == plainTexels);
+    CHECK(toneBits() == 0);
+    CHECK((rig.renderer.words[5].flags & kStateHidden) != 0);
+    unlink(blob.c_str());
+}
+
+#endif

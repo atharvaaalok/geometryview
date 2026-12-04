@@ -1,5 +1,7 @@
 #include "render/style.h"
 
+#include "render/looks.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -528,6 +530,79 @@ u32 swatch(const Style& style, const Look& look) {
         return texel(studioFinish(look).base);
     }
     return texel(kCeramic.light);
+}
+
+// ---- Annotation tones ------------------------------------------------------------------------
+// A tone is a meaning, never a colour (ADR 0020): each style draws the six in colours of its own,
+// apart from one another and from the style's sheet, selection, hover, hide tint and quiet look,
+// as Tests/unit/tone_test.cpp checks. Selection keeps cobalt, so no tone on a light sheet is blue;
+// critical is a crimson, cooler than the tomato of the hide tint.
+
+namespace {
+
+// Critical, caution, accent, note, partner, reference.
+constexpr std::array<Rgb, kToneCount> kTonesOnLight = {hex(0xD12A55), hex(0xF2A31B), hex(0x8659D8),
+                                                       hex(0x1F9E8F), hex(0xF0A8C4), hex(0x707A84)};
+// The blueprint selects in amber, so its caution is orange, apart from the salmon of its hide tint.
+constexpr std::array<Rgb, kToneCount> kTonesOnBlueprint = {
+    hex(0xFF5D86), hex(0xFF8F1F), hex(0xC39BFF), hex(0x3EE0B0), hex(0xFFB8D8), hex(0xB9C4D3)};
+
+ToneTable makeToneTable(StyleName name) {
+    ToneTable table{};
+    for (usize t = 0; t < kToneCount; ++t) {
+        switch (name) {
+        case StyleName::Illustration:
+            table.tones[t] = bandTexels(bandsOf(kTonesOnLight[t]));
+            table.swatches[t] = texel(kTonesOnLight[t]);
+            break;
+        case StyleName::Technical: {
+            // Tinted, as a patent drawing's faces stay light and its lines draw the form.
+            const Rgb light = mix(kWhite, kTonesOnLight[t], 0.7f);
+            table.tones[t] = bandTexels({light, light, light});
+            table.swatches[t] = texel(kTonesOnLight[t]);
+            break;
+        }
+        case StyleName::Blueprint: {
+            const Rgb face = mix(kBlueprintSheet, kTonesOnBlueprint[t], 0.7f);
+            table.tones[t] = bandTexels(
+                {face, mix(face, kBlueprintSheet, 0.12f), mix(face, kBlueprintSheet, 0.25f)});
+            table.swatches[t] = texel(kTonesOnBlueprint[t]);
+            break;
+        }
+        case StyleName::Metal:
+            table.tones[t] = finishTexels({kTonesOnLight[t], 0.0f, 0.45f}, 0.18f); // painted
+            table.swatches[t] = texel(kTonesOnLight[t]);
+            break;
+        case StyleName::Clay:
+            table.tones[t] = finishTexels({mix(kClay, kTonesOnLight[t], 0.8f), 0.0f, 0.85f}, 0.22f);
+            table.swatches[t] = texel(kTonesOnLight[t]);
+            break;
+        case StyleName::Studio:
+            // Lit by the studio's bright boxes, the light sheet's colours, not paler ones, keep
+            // their hue on the dark sheet.
+            table.tones[t] = finishTexels({kTonesOnLight[t], 0.0f, 0.35f}, 0.25f);
+            table.swatches[t] = texel(kTonesOnLight[t]);
+            break;
+        }
+    }
+    // Quiet: what mono draws, a neutral the tones stand out from.
+    // Through paletteTexels, as the scene's own looks are, so the page's engine has one copy.
+    const std::vector<u32> quiet = paletteTexels(styleNamed(name), std::array{Look{}});
+    std::copy(quiet.begin(), quiet.end(), table.quiet.begin());
+    return table;
+}
+
+} // namespace
+
+const ToneTable& toneTable(StyleName name) {
+    static const std::array<ToneTable, kStyleCount> tables = [] {
+        std::array<ToneTable, kStyleCount> made{};
+        for (usize s = 0; s < kStyleCount; ++s) {
+            made[s] = makeToneTable(StyleName(s));
+        }
+        return made;
+    }();
+    return tables[std::min<usize>(usize(name), kStyleCount - 1)];
 }
 
 StyleUniforms makeStyleUniforms(const Style& style, const LookSettings& settings,

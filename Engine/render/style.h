@@ -120,6 +120,20 @@ std::array<u32, 3> bodyTexels(const Style& style, const Look& look);
 /// the low byte.
 u32 swatch(const Style& style, const Look& look);
 
+/// Annotation tones (ADR 0020), strongest first, as annotate::Tone numbers them.
+inline constexpr usize kToneCount = 6;
+
+/// How a style draws annotation tones: each tone's three palette texels, as a body's, and the quiet
+/// look the rest of the model takes while tones show, so that tones never compete with a colour
+/// mode's colours.
+struct ToneTable {
+    std::array<std::array<u32, 3>, kToneCount> tones;
+    std::array<u32, 3> quiet;
+    std::array<u32, kToneCount> swatches; // one colour a tone, for marks in the interface: RGBA8
+};
+
+const ToneTable& toneTable(StyleName name);
+
 /// The user's choices that, with a style, decide what a frame looks like.
 struct LookSettings {
     StyleName style = StyleName::Illustration;

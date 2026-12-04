@@ -1,6 +1,7 @@
 #include "webgpu/renderer.h"
 
 #include "base/assert.h"
+#include "base/for_size.h"
 #include "render/style.h"
 #include "render/view.h"
 #include "scene/scene.h"
@@ -107,7 +108,7 @@ struct Counters {
     u32 indices[8];
 };
 static_assert(sizeof(Counters) == 104);
-static_assert(sizeof(StyleUniforms) == 384); // as WGSL lays out its Style
+static_assert(sizeof(StyleUniforms) == 400); // as WGSL lays out its Style
 static_assert(sizeof(DrawIndexed) == 20);
 constexpr u32 kLists = 7;
 // A list is drawn in chunks of this many slots, so its indices fit 16 bits. See cull.wgsl.
@@ -444,7 +445,7 @@ struct Renderer::State {
         return device.CreateTexture(&descriptor);
     }
 
-    bool createModules() {
+    GEO_FOR_SIZE bool createModules() {
         const std::string common = wgsl::kCommon;
         cullModule = makeModule(device, common + wgsl::kCull, "cull");
         surfaceModule = makeModule(device, common + wgsl::kSurface, "surface");
@@ -456,7 +457,7 @@ struct Renderer::State {
                overlayModule;
     }
 
-    void createLayouts() {
+    GEO_FOR_SIZE void createLayouts() {
         using B = wgpu::BufferBindingType;
         using TS = wgpu::TextureSampleType;
         const Stage geometryStages = Stage::Vertex | Stage::Compute;
@@ -554,7 +555,7 @@ struct Renderer::State {
         return device.CreateComputePipeline(&descriptor);
     }
 
-    void createFixedPipelines() {
+    GEO_FOR_SIZE void createFixedPipelines() {
         countSurfaces = computePipeline(cullModule, "countSurfaces", cullPipelineLayout);
         scanSurfaces = computePipeline(cullModule, "scanSurfaces", cullPipelineLayout);
         writeSurfaces = computePipeline(cullModule, "writeSurfaces", cullPipelineLayout);
@@ -2047,7 +2048,7 @@ struct Renderer::State {
     // The timing queries, used only once the GPU has made them: Metal allows a few counter
     // buffers across the whole system, so making one can fail, as when many pages time their
     // frames at once. Until then, or if it failed, frames go untimed rather than failing too.
-    void createTimestamps() {
+    GEO_FOR_SIZE void createTimestamps() {
         static constexpr wgpu::ErrorFilter kFilters[] = {wgpu::ErrorFilter::Validation,
                                                          wgpu::ErrorFilter::OutOfMemory,
                                                          wgpu::ErrorFilter::Internal};
@@ -2087,11 +2088,13 @@ struct Renderer::State {
     }
 };
 
-Renderer::Renderer() : state_(std::make_unique<State>()) {}
-Renderer::~Renderer() = default;
+GEO_FOR_SIZE Renderer::Renderer() : state_(std::make_unique<State>()) {}
+GEO_FOR_SIZE Renderer::~Renderer() = default;
 
-std::unique_ptr<Renderer> Renderer::create(wgpu::Instance instance, wgpu::Device device,
-                                           wgpu::TextureFormat outputFormat, std::string& error) {
+GEO_FOR_SIZE std::unique_ptr<Renderer> Renderer::create(wgpu::Instance instance,
+                                                        wgpu::Device device,
+                                                        wgpu::TextureFormat outputFormat,
+                                                        std::string& error) {
     std::unique_ptr<Renderer> renderer(new Renderer);
     State& s = *renderer->state_;
     s.instance = instance;

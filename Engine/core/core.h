@@ -3,6 +3,7 @@
 // all its state, and reaches the platform only through its Host and render Backend.
 #pragma once
 
+#include "annotate/emphasis.h"
 #include "annotate/layer_set.h"
 #include "base/types.h"
 #include "core/host.h"
@@ -147,6 +148,8 @@ private:
     void publishModel(u32 index);
     std::vector<annotate::OpenFile> openFiles() const;
     void emitReports(const std::vector<annotate::LayerSet::Reported>& reports);
+    void emphasisChanged();
+    void syncStateAndLooks();
     void frameScene(bool reset);
     void evictCache();
     void applyInsets();
@@ -252,8 +255,13 @@ private:
         double started = 0.0;
     };
     std::optional<ShellClassification> classifying_;
-    // Annotation layers, attached to the open files.
+    // Annotation layers, attached to the open files, and what they tone, composed.
     annotate::LayerSet layers_;
+    annotate::Composed composed_;
+    bool emphasisDirty_ = false;
+    // While faces are toned, what the renderer draws: your state, with their tones in it.
+    model::FaceState tonedState_;
+    u64 composedFrom_ = 0; // the version of your state it was made from, 0 for none
     u64 classifyGeneration_ = 0;
     // Held weakly by callbacks the renderer makes later, so none reaches a core that is gone.
     std::shared_ptr<int> alive_ = std::make_shared<int>(0);

@@ -66,7 +66,7 @@ struct ModelRef {
 
 /// The file shown, to compare with a layer's ModelRef: what is known of it.
 struct FileFacts {
-    std::string name; // no folders
+    std::string name; // no folders; empty if not known
     std::optional<u64> bytes;
     std::optional<std::array<u8, 16>> hash;
 };
@@ -108,6 +108,9 @@ struct Outcome {
 struct Report {
     bool stale = false;            // made for another version of the file
     std::vector<Outcome> outcomes; // every emphasis of every item, in order
+    // Outcomes, by index, whose targets tone a part or face that an earlier target already tones,
+    // in this layer or one shown before it.
+    std::vector<u32> overlaps;
 
     u32 count(Status status) const;
 };

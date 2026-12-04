@@ -45,11 +45,33 @@ void LookState::apply(render::Backend& renderer, const scene::Scene& scene) {
         swatchesDirty_ = true;
     }
     if (paletteDirty_) {
-        const std::vector<u32> palette = render::paletteTexels(style, looks_.looks);
-        if (shells_.size() == looks_.ofOccurrence.size()) {
+        std::vector<u32> palette = render::paletteTexels(style, looks_.looks);
+        const usize count = looks_.ofOccurrence.size();
+        const bool shelled = shells_.size() == count;
+        const bool toned = tones_.size() == count && count != 0;
+        const u32 toneLooks = u32(looks_.looks.size());
+        if (toneLooks != toneLooks_) {
+            toneLooks_ = toneLooks;
+            styleDirty_ = true;
+        }
+        if (shelled || toned) {
             std::vector<u16> marked = looks_.ofOccurrence;
-            for (usize o = 0; o < marked.size(); ++o) {
-                marked[o] = u16(marked[o] | (shells_[o] != 0 ? kLookShell : 0));
+            if (toned) {
+                // The tones' looks and the quiet one, after the scene's own.
+                const render::ToneTable& table = render::toneTable(settings_.style);
+                for (const std::array<u32, 3>& texels : table.tones) {
+                    palette.insert(palette.end(), texels.begin(), texels.end());
+                }
+                palette.insert(palette.end(), table.quiet.begin(), table.quiet.end());
+                for (usize o = 0; o < count; ++o) {
+                    marked[o] = u16(toneLooks +
+                                    (tones_[o] != 0 ? tones_[o] - 1u : u32(render::kToneCount)));
+                }
+            }
+            if (shelled) {
+                for (usize o = 0; o < count; ++o) {
+                    marked[o] = u16(marked[o] | (shells_[o] != 0 ? kLookShell : 0));
+                }
             }
             renderer.syncLooks(marked, palette);
         } else {
@@ -58,7 +80,9 @@ void LookState::apply(render::Backend& renderer, const scene::Scene& scene) {
         paletteDirty_ = false;
     }
     if (styleDirty_) {
-        renderer.setStyle(render::makeStyleUniforms(style, settings_, raster_), style.physical);
+        StyleUniforms uniforms = render::makeStyleUniforms(style, settings_, raster_);
+        uniforms.toneLooks = toneLooks_;
+        renderer.setStyle(uniforms, style.physical);
         styleDirty_ = false;
     }
 }

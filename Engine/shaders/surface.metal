@@ -250,6 +250,12 @@ static inline SurfaceVertex decodeVertex(const device Meshlet& m,
     const uint tag = 1 + occurrenceIndex % kTagValues;
     const uint open = (definition.flags & kDefinitionOpen) != 0 || opened ? kFlagOpen : 0;
     const bool shell = (look & kLookShell) != 0;
+    // A face an annotation tones takes its tone's look. A cap keeps the part's: it is the solid
+    // cut, not the face behind it.
+    const uint tone = faceTone(state, faceStates, face);
+    if (tone != 0 && (kHoldsForLines || kGhostPass || kShellLayer != kShellNone)) {
+        look = style.toneLooks + tone - 1;
+    }
     const bool faceGhost = (flags & kStateGhost) != 0 && (state.flags & kStateGhost) == 0;
     out.flags = flags | open | (shell ? kFlagShell : 0) | (faceGhost ? kFlagFaceGhost : 0) |
                 tag << 8 | (look & kLookIndex) << 16;
