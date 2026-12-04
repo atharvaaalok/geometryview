@@ -1,6 +1,6 @@
 # ADR 0020: Extensions: annotations, clients, and what stays out
 
-Status: proposed (2026-12-04). E0 of the extensions plan. The reference is in `Docs/api/`.
+Status: accepted (2026-12-04). E0 of the extensions plan. The reference is in `Docs/api/`.
 
 ## Context
 
