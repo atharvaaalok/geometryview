@@ -214,6 +214,7 @@ A viewer checks these too, and skips and reports what breaks them:
   |---|---|
   | A document | 16 MB |
   | Nesting | 32 levels |
+  | Items | 100,000 |
   | Shape vertices, all shapes of the layer together | 1,000,000 |
   | Labels | 10,000 |
 
@@ -221,6 +222,44 @@ A viewer checks these too, and skips and reports what breaks them:
 - **Unknown fields** are ignored.
 - **Unknown shape kinds and target forms** are skipped and listed in the report.
 - **A document over a limit** is refused whole, with the reason.
+
+## The report
+
+A viewer answers each layer it is given with a report: how its targets resolved, or why the whole
+document was refused. The protocol's `layers.set` returns it; the C API sends it as
+`GeoEventAnnotations`, and the page as its `Annotations` event, once the file the layer is on has
+finished opening.
+
+```json
+{
+  "layer": "lint", "title": "Geometry checks", "file": 0, "stale": false, "items": 12,
+  "targets": {"ok": 14, "missing": 1, "ambiguous": 1, "stale": 0, "unsupported": 0},
+  "problems": [
+    {"item": "gap-3", "emphasis": 0, "status": "missing", "step": 2},
+    {"item": "bolt", "emphasis": 1, "status": "ambiguous", "step": 1, "count": 4},
+    {"item": "fillet", "emphasis": 0, "status": "missing", "faces": ["#8812"]}
+  ],
+  "skipped": ["Item probe, emphasis[2]: its target's form, triangles, is not one this viewer knows."]
+}
+```
+
+- **`file`** is the open file the layer is on: the first whose name its `model` gives, else the
+  first open.
+- **`stale`**: the layer was made for another version of the file. Its `model` and the file differ
+  in name, size or hash, of those the viewer knows.
+- **`targets`** counts every emphasis's target by status.
+- **`problems`** lists each target that didn't resolve:
+  - `emphasis` is its place in the item's list, from 0;
+  - `step` is where a path failed, from 0;
+  - `count` is how many matched, for `ambiguous`;
+  - `faces` are the face ids not found.
+  - After 1,000, `moreProblems` gives how many more.
+- **`unreadFaces`**, where present, counts face ids not checked yet, because the viewer doesn't
+  hold those faces in memory: neither found nor missing.
+- **`skipped`** lists what was skipped as the document was read, and why. After 1,000,
+  `moreSkipped` gives how many more.
+- **A document refused whole** gets `{"layer": id, "refused": why}` instead; `layer` is there only if
+  the document got as far as its id.
 
 ## What a layer can't do
 

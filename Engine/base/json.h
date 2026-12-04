@@ -80,9 +80,79 @@ private:
     std::vector<Member> members_;
 };
 
-/// Parses `text`. Returns false and sets `error` if it is not one JSON value; nesting deeper than
-/// 64 is refused, so untrusted text cannot exhaust the stack.
-bool parse(std::string_view text, Value& value, std::string& error);
+/// How much of `text` a parse takes on, so untrusted text can neither exhaust the stack nor build
+/// a tree many times its own size. Text over a limit is refused whole.
+struct Limits {
+    usize bytes = usize(-1);  // the text
+    int depth = 64;           // nesting
+    usize values = usize(-1); // values of every kind, the document's own included
+    usize string = usize(-1); // bytes of one string or member name, as decoded
+};
+
+/// Parses `text`. Returns false and sets `error` if it is not one JSON value, or breaks a limit.
+bool parse(std::string_view text, Value& value, std::string& error, const Limits& limits = {});
+
+/// Reads JSON a value at a time, keeping nothing but what its caller takes, so a large document of
+/// which a reader wants a few fields costs no tree. Each call reads one value; once anything is
+/// wrong, every call after fails, and `error` says what and where.
+///
+///     reader.beginObject();
+///     while (reader.nextMember(name)) {
+///         if (name == "title") reader.string(title); else reader.skip();
+///     }
+class Reader {
+public:
+    enum class Kind : u8 { Null, Bool, Number, String, Array, Object, Error };
+
+    explicit Reader(std::string_view text, const Limits& limits = {});
+
+    /// What the next value is, without reading it: Error at the end of a container or the text,
+    /// at anything that is not a value, or after a failure.
+    Kind peek();
+
+    bool null();
+    bool boolean(bool& out);
+    bool number(double& out);
+    bool string(std::string& out);
+    /// Skips the next value, whatever it is, and all it holds. A string skipped is not limited in
+    /// length, being kept nowhere; a member's name is.
+    bool skip();
+
+    /// Enters an object. `nextMember` then gives each member's name, after which its value must be
+    /// read or skipped, and returns false once the object has ended (or on a failure).
+    bool beginObject();
+    bool nextMember(std::string& name);
+    /// Enters an array. `nextItem` returns true before each item, which must be read or skipped,
+    /// and false once the array has ended (or on a failure).
+    bool beginArray();
+    bool nextItem();
+
+    /// Whether the document's value has been read whole, with nothing after it but whitespace.
+    bool atEnd();
+
+    bool failed() const { return failed_; }
+    const std::string& error() const { return error_; }
+    /// Fails with `message` and where, unless it has already failed. Returns false.
+    bool fail(std::string_view message);
+
+private:
+    void skipSpace();
+    bool counted();
+    bool literal(std::string_view word);
+    bool hex4(u32& code);
+    // Reads a string into `out`, within the limit if it is to be kept.
+    bool scanString(std::string& out, bool keep = true);
+    bool open();
+    bool next(char close);
+
+    std::string_view text_;
+    Limits limits_;
+    usize at_ = 0;
+    usize values_ = 0;
+    std::vector<u8> first_; // per container entered: whether no entry has been read yet
+    std::string error_;
+    bool failed_ = false;
+};
 
 /// Appends `text` as a JSON string literal.
 void writeString(std::string& out, std::string_view text);

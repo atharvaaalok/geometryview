@@ -62,6 +62,26 @@ test("the page opens a STEP file, lists it and pictures it", { skip: !enabled },
   // Each with the file's id for what placed it, as gcli tree gives it.
   assert.ok(nodes.every((node) => node.sourceId > 0));
 
+  // An annotation layer names the housing by its path of ids, and a part that is not there; the
+  // engine in the page resolves both and reports.
+  const housing = nodes.findIndex((node) => node.name === "housing");
+  const path = [];
+  for (let n = housing; n >= 0 && n < nodes.length; n = nodes[n].parent) path.unshift(`#${nodes[n].sourceId}`);
+  const report = await viewer.bridge.request("annotations", { text: JSON.stringify({
+    schema: "geometryview.annotations/1", id: "check", title: "Check",
+    model: { name: basename(model) },
+    items: [{ id: "a", title: "Housing", emphasis: [
+      { target: { occurrence: path }, tone: "caution" },
+      { target: { part: "#999999999" }, tone: "note" },
+    ] }],
+  }) });
+  assert.equal(report.layer, "check");
+  assert.equal(report.stale, false);
+  assert.deepEqual(report.targets, { ok: 1, missing: 1, ambiguous: 0, stale: 0, unsupported: 0 });
+  assert.equal(report.problems[0].emphasis, 1);
+  const refused = await viewer.bridge.request("annotations", { text: "{}" });
+  assert.match(refused.refused, /no schema|not a layer/);
+
   const picture = await viewer.bridge.request("render", {
     azimuth: 0, elevation: 0, style: 1, width: 400, height: 300,
     section: [{ axis: "x", at: 0.5 }],

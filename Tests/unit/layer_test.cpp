@@ -1,0 +1,326 @@
+// Annotation layers are read as untrusted documents: within limits, refused whole when over one,
+// and with anything malformed in an item skipped and listed rather than guessed at.
+#include "annotate/layer.h"
+#include "base/time.h"
+#include "cache/blob_writer.h"
+#include "format/blob.h"
+
+#include <algorithm>
+#include <doctest/doctest.h>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+using namespace geo;
+using namespace geo::annotate;
+
+namespace {
+
+// A layer document with `items` spliced into its list.
+std::string layerWith(std::string_view items, std::string_view extra = "") {
+    return std::format(R"({{"schema": "geometryview.annotations/1", "id": "test", "title": "Test",
+                         {} "items": [{}]}})",
+                       extra, items);
+}
+
+Layer read(const std::string& text) {
+    Layer layer;
+    std::string error;
+    REQUIRE_MESSAGE(readLayer(text, layer, error), error);
+    return layer;
+}
+
+std::string refusal(const std::string& text, const LayerLimits& limits = {}) {
+    Layer layer;
+    std::string error;
+    CHECK_FALSE(readLayer(text, layer, error, limits));
+    CHECK_FALSE(error.empty());
+    return error;
+}
+
+bool mentions(const std::vector<std::string>& lines, std::string_view text) {
+    return std::any_of(lines.begin(), lines.end(), [&](const std::string& line) {
+        return line.find(text) != std::string::npos;
+    });
+}
+
+// A rig: root "rig" (#1) holding two "arm" assemblies (usages #10, #11), each with a "pin" (#20,
+// #21 placing product #5), as an importer writes them.
+struct Rig {
+    std::vector<u8> bytes;
+    format::SegmentView view;
+
+    Rig() {
+        import::ModelData data;
+        data.info.flags = format::kModelSourceIds | format::kModelFaceIds;
+        data.definitions.push_back({{0, 0, 0}, {1, 1, 1}, 6, 0});
+        data.definitionSources = {30};
+        const auto node = [&](u32 parent, u32 end, u32 first, u32 last, std::string_view name,
+                              format::NodeKind kind, u32 id) {
+            format::NodeRecord row{};
+            row.parent = parent;
+            row.subtreeEnd = end;
+            row.firstOccurrence = first;
+            row.occurrenceEnd = last;
+            row.nameOffset = u32(data.strings.size());
+            row.nameLength = u32(name.size());
+            row.kind = u32(kind);
+            row.sourceId = id;
+            data.strings += name;
+            data.nodes.push_back(row);
+        };
+        node(format::kNoParent, 5, 0, 2, "rig", format::NodeKind::Assembly, 1);
+        node(0, 3, 0, 1, "arm", format::NodeKind::Assembly, 10);
+        node(1, 3, 0, 1, "pin", format::NodeKind::Part, 20);
+        node(0, 5, 1, 2, "arm", format::NodeKind::Assembly, 11);
+        node(3, 5, 1, 2, "pin", format::NodeKind::Part, 21);
+        for (const u32 n : {2u, 4u}) {
+            format::OccurrenceRecord occurrence{};
+            occurrence.transform = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+            occurrence.node = n;
+            occurrence.sourceId = 30;
+            data.occurrences.push_back(occurrence);
+        }
+        data.usages = {{11, 2}, {21, 5}};
+        char path[] = "/tmp/geolayerXXXXXX";
+        const int fd = mkstemp(path);
+        REQUIRE(fd >= 0);
+        import::BlobStream stream(fd, nullptr);
+        REQUIRE(stream.writeModel(data));
+        REQUIRE(stream.finish({}));
+        bytes.resize(usize(lseek(fd, 0, SEEK_END)));
+        REQUIRE(pread(fd, bytes.data(), bytes.size(), 0) == ssize_t(bytes.size()));
+        close(fd);
+        unlink(path);
+        std::span<const format::SegmentEntry> segments;
+        std::string error;
+        REQUIRE(format::parseHeader(bytes, segments, error));
+        const std::span<const u8> segment =
+            std::span<const u8>(bytes).subspan(usize(segments[0].offset), usize(segments[0].size));
+        REQUIRE_MESSAGE(format::parseSegment(segment, view, error), error);
+    }
+};
+
+} // namespace
+
+TEST_CASE("a layer reads its items, their emphasis and views") {
+    const Layer layer = read(layerWith(R"(
+        {"id": "a", "title": "Gap", "label": "0.4 mm", "body": "Line one\nline two",
+         "emphasis": [{"target": {"occurrence": ["#1", "#10", "#20"]}, "tone": "caution"},
+                      {"target": {"names": ["rig", ["arm", 1]], "faces": ["#7"]}, "tone": "critical"},
+                      {"target": {"part": "#5"}, "tone": "reference"}],
+         "view": {"frame": {"min": [0, 0, 0], "max": [1, 2, 3]}, "from": [1, -1, 1],
+                  "section": [{"point": [0, 0, 0.5], "normal": [0, 0, 1]}]},
+         "reveal": false, "shapes": [{"kind": "point", "at": [0, 0, 0]}], "future": {"x": 1}},
+        {"id": "b", "title": "Plain"})",
+                                       R"("model": {"name": "rig.step", "bytes": 1234,
+                                         "hash": "000102030405060708090a0b0c0d0eff"},)"));
+    REQUIRE(layer.items.size() == 2);
+    CHECK(layer.skipped.empty());
+    const Item& a = layer.items[0];
+    CHECK(a.body == "Line one\nline two");
+    REQUIRE(a.emphasis.size() == 3);
+    CHECK(a.emphasis[0].target.path == std::vector<u32>{1, 10, 20});
+    CHECK(a.emphasis[1].target.form == Target::Form::Names);
+    CHECK(a.emphasis[1].target.names[1].name == "arm");
+    CHECK(a.emphasis[1].target.names[1].instance == 1);
+    CHECK(a.emphasis[1].target.names[0].instance == NameStep::kOnly);
+    CHECK(a.emphasis[1].target.faces == std::vector<u32>{7});
+    CHECK(a.emphasis[2].target.part == 5);
+    CHECK(a.markTone() == Tone::Critical); // its strongest
+    CHECK(layer.items[1].markTone() == Tone::Note);
+    CHECK_FALSE(a.reveal);
+    CHECK(a.shapes == 1);
+    REQUIRE(a.view.frame);
+    CHECK(a.view.frame->max[2] == 3);
+    REQUIRE(a.view.section.size() == 1);
+    REQUIRE(layer.model);
+    CHECK(layer.model->bytes == 1234u);
+    CHECK((*layer.model->hash)[15] == 0xFF);
+}
+
+#ifdef GEO_TEST_SOURCE_DIR
+TEST_CASE("every published example layer reads whole") {
+    const std::filesystem::path folder =
+        std::filesystem::path(GEO_TEST_SOURCE_DIR) / "Docs/api/examples";
+    u32 layers = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(folder)) {
+        if (!entry.path().string().ends_with(".annotations.json")) {
+            continue;
+        }
+        std::ifstream in(entry.path());
+        std::stringstream text;
+        text << in.rdbuf();
+        const Layer layer = read(text.str());
+        CHECK_MESSAGE(layer.skipped.empty(), entry.path().filename().string());
+        CHECK(!layer.items.empty());
+        ++layers;
+    }
+    CHECK(layers == 6);
+}
+#endif
+
+TEST_CASE("a document that is not a layer, or breaks a limit, is refused whole") {
+    CHECK(refusal("[]").find("object") != std::string::npos);
+    CHECK(
+        refusal(R"({"schema": "other/1", "id": "x", "title": "X", "items": []})").find("schema") !=
+        std::string::npos);
+    CHECK(refusal(R"({"schema": "geometryview.annotations/1", "title": "X", "items": []})")
+              .find("id") != std::string::npos);
+    CHECK(refusal(layerWith("") + " x").find("after") != std::string::npos);
+    CHECK_FALSE(refusal(layerWith(R"({"id": "a", "title": "A",})")).empty()); // not JSON
+
+    LayerLimits small;
+    small.bytes = 64;
+    CHECK(refusal(layerWith(""), small).find("bytes") != std::string::npos);
+    small = {};
+    small.items = 2;
+    CHECK(refusal(layerWith(R"({"id": "a", "title": "A"}, {"id": "b", "title": "B"},
+                               {"id": "c", "title": "C"})"),
+                  small)
+              .find("items") != std::string::npos);
+    small = {};
+    small.labels = 1;
+    CHECK(refusal(layerWith(R"({"id": "a", "title": "A", "label": "x"},
+                               {"id": "b", "title": "B", "label": "y"})"),
+                  small)
+              .find("labels") != std::string::npos);
+    // A string longer than any field may be is refused where it is read, but not where it is
+    // skipped: an unknown field's may be as long as the document allows.
+    const std::string longText(5 * 4096 * 4, 'x');
+    CHECK(refusal(layerWith(std::format(R"({{"id": "a", "title": "A", "body": "{}"}})", longText)))
+              .find("longer than") != std::string::npos);
+    {
+        Layer layer;
+        std::string error;
+        CHECK(readLayer(layerWith(std::format(R"({{"id": "a", "title": "A", "future": "{}"}})",
+                                              longText)),
+                        layer, error));
+        CHECK(layer.items.size() == 1);
+    }
+    // Nesting is limited before anything is built from it.
+    const std::string deep = layerWith(std::format(R"({{"id": "a", "title": "A", "x": {}{}}})",
+                                                   std::string(40, '['), std::string(40, ']')));
+    CHECK(refusal(deep).find("deeply") != std::string::npos);
+}
+
+TEST_CASE("what breaks the rules in an item is skipped and listed, and the rest is kept") {
+    const Layer layer = read(layerWith(R"(
+        {"title": "No id"},
+        {"id": "bad tone", "title": "Spaces in an id"},
+        {"id": "t", "title": "T", "tone": "red"},
+        {"id": "e", "title": "E", "emphasis": [
+            {"target": {"triangles": [1, 2]}, "tone": "note"},
+            {"target": {"occurrence": ["#1"], "part": "#2"}, "tone": "note"},
+            {"target": {"occurrence": ["#01"]}, "tone": "note"},
+            {"target": {"occurrence": ["#99999999999"]}, "tone": "note"},
+            {"target": {"part": "#3", "faces": []}, "tone": "note"},
+            {"target": {"names": [["a", -1]]}, "tone": "note"},
+            {"target": {"part": "#4"}},
+            {"target": {"part": "#5"}, "tone": "accent"}]},
+        {"id": "v", "title": "V", "view": {"frame": {"min": [1, 0, 0], "max": [0, 1, 1]}}},
+        {"id": "n", "title": "N", "view": {"section": [{"point": [0, 0, 0], "normal": [0, 0, 0]}]}},
+        {"id": "e", "title": "Again"},
+        {"id": "long", "title": ")" + std::string(121, 'x') +
+                                       R"("})"));
+    REQUIRE(layer.items.size() == 1);
+    const Item& kept = layer.items[0];
+    CHECK(kept.id == "e");
+    REQUIRE(kept.emphasis.size() == 1);
+    CHECK(kept.emphasis[0].target.part == 5);
+    CHECK(kept.emphasis[0].index == 7); // where it was in the document
+    const std::vector<std::string>& skipped = layer.skipped;
+    CHECK(mentions(skipped, "items[0]: it has no id"));
+    CHECK(mentions(skipped, "items[1]: its id"));
+    CHECK(mentions(skipped, "Item t: its tone"));
+    CHECK(mentions(skipped, "Item e, emphasis[0]: its target's form, triangles, is not one"));
+    CHECK(mentions(skipped, "Item e, emphasis[1]: its target names more than one"));
+    CHECK(mentions(skipped, "Item e, emphasis[2]: its occurrence"));
+    CHECK(mentions(skipped, "Item e, emphasis[3]: its occurrence"));
+    CHECK(mentions(skipped, "Item e, emphasis[4]: its faces"));
+    CHECK(mentions(skipped, "Item e, emphasis[5]: its names"));
+    CHECK(mentions(skipped, "Item e, emphasis[6]: it has no tone"));
+    CHECK(mentions(skipped, "Item v: its view's frame"));
+    CHECK(mentions(skipped, "Item n: its view's section"));
+    CHECK(mentions(skipped, "Item e: an item before it has the same id"));
+    CHECK(mentions(skipped, "Item long: its title"));
+    CHECK(skipped.size() == 14);
+}
+
+TEST_CASE("a layer made for another version of the file says so") {
+    FileFacts file{"rig.step", 1234, std::array<u8, 16>{}};
+    Layer layer = read(layerWith("", R"("model": {"name": "rig.step", "bytes": 1234},)"));
+    CHECK_FALSE(madeForAnother(layer, file));
+    file.bytes = 1235;
+    CHECK(madeForAnother(layer, file));
+    file.bytes.reset(); // a size not known is not judged by
+    CHECK_FALSE(madeForAnother(layer, file));
+    file.bytes = 1234;
+    layer = read(layerWith("", R"("model": {"name": "rig.step",
+                                   "hash": "00000000000000000000000000000001"},)"));
+    CHECK(madeForAnother(layer, file));
+    file.hash.reset(); // a file whose hash is not known yet is not judged by it
+    CHECK_FALSE(madeForAnother(layer, file));
+    file.name = "other.step";
+    CHECK(madeForAnother(layer, file));
+    CHECK_FALSE(madeForAnother(read(layerWith("")), file)); // no model: the file shown
+}
+
+TEST_CASE("a layer's targets resolve against the file, or the report says why") {
+    const Rig rig;
+    const Addresses addresses(rig.view);
+    const Layer layer = read(layerWith(R"(
+        {"id": "a", "title": "A", "emphasis": [
+            {"target": {"occurrence": ["#1", "#11", "#21"]}, "tone": "caution"},
+            {"target": {"names": ["rig", "arm"]}, "tone": "note"},
+            {"target": {"names": ["rig", ["arm", 0], "pin"]}, "tone": "note"},
+            {"target": {"part": "#5"}, "tone": "partner"},
+            {"target": {"occurrence": ["#1", "#12"]}, "tone": "note"}]})"));
+    const Report report = resolveLayer(layer, addresses, false);
+    REQUIRE(report.outcomes.size() == 5);
+    CHECK(report.outcomes[0].resolution.nodes == std::vector<u32>{4});
+    CHECK(report.outcomes[1].resolution.status == Status::Ambiguous);
+    CHECK(report.outcomes[1].resolution.count == 2);
+    CHECK(report.outcomes[2].resolution.nodes == std::vector<u32>{2});
+    CHECK(report.outcomes[3].resolution.nodes == std::vector<u32>{2, 4});
+    CHECK(report.outcomes[4].resolution.status == Status::Missing);
+    CHECK(report.outcomes[4].resolution.step == 1);
+    CHECK(report.count(Status::Ok) == 3);
+    CHECK(report.count(Status::Missing) == 1);
+    // Made for another version, what does not resolve is stale.
+    const Report stale = resolveLayer(layer, addresses, true);
+    CHECK(stale.stale);
+    CHECK(stale.count(Status::Stale) == 1);
+    CHECK(stale.count(Status::Ok) == 3);
+}
+
+TEST_CASE("a layer of a hundred thousand items reads within the budget") {
+    std::string items;
+    for (int i = 0; i < 100000; ++i) {
+        items += std::format(R"({}{{"id": "i{}", "title": "Item {}", "emphasis": [{{"target":
+                             {{"occurrence": ["#1", "#{}"]}}, "tone": "caution"}}]}})",
+                             i == 0 ? "" : ",", i, i, 10 + i);
+    }
+    const std::string text = layerWith(items);
+    // The best of three, so a moment when the machine is busy does not count.
+    double elapsed = 1e9;
+    for (int run = 0; run < 3; ++run) {
+        Layer layer;
+        std::string error;
+        const double start = nowSeconds();
+        REQUIRE(readLayer(text, layer, error));
+        elapsed = std::min(elapsed, nowSeconds() - start);
+        CHECK(layer.items.size() == 100000);
+    }
+    const double perMegabyte = elapsed / (double(text.size()) / 1e6);
+    MESSAGE(std::format("read {:.1f} MB of layer in {:.1f} ms, {:.2f} ms a MB",
+                        double(text.size()) / 1e6, elapsed * 1e3, perMegabyte * 1e3));
+#if defined(NDEBUG) && !GEO_SANITIZED
+    // ADR 0020's budget: a megabyte in 8 ms natively, 20 in WebAssembly.
+    CHECK(perMegabyte < (sizeof(void*) == 4 ? 0.020 : 0.008));
+#endif
+}

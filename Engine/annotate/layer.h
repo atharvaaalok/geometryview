@@ -1,0 +1,119 @@
+// An annotation layer: what a document of geometryview.annotations/1 asks to show on a model
+// (Docs/api/annotations-1.md), read within the limits there. A document is untrusted: it is read
+// once, without building a tree of it, and anything wrong in an item is skipped and listed rather
+// than guessed at. A document over a limit is refused whole.
+#pragma once
+
+#include "annotate/address.h"
+#include "base/types.h"
+
+#include <array>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace geo::annotate {
+
+/// Emphasis levels, strongest first: where two tone one target, the smaller value wins.
+enum class Tone : u8 { Critical, Caution, Accent, Note, Partner, Reference };
+inline constexpr u32 kToneCount = 6;
+const char* toneName(Tone tone);
+
+using Point = std::array<double, 3>;
+
+struct Box {
+    Point min{}, max{};
+};
+
+/// A cut: removes the side `normal` points to.
+struct Plane {
+    Point point{}, normal{};
+};
+
+struct Emphasis {
+    Target target;
+    Tone tone = Tone::Note;
+    u32 index = 0; // its place in the item's list in the document, from 0
+};
+
+/// How to see an item when it is focused.
+struct ItemView {
+    std::optional<Box> frame;
+    std::optional<Point> from; // from the item toward the eye, not zero
+    std::vector<Plane> section;
+};
+
+struct Item {
+    std::string id, title, label, body;
+    std::optional<Tone> tone;
+    std::optional<Point> anchor;
+    std::vector<Emphasis> emphasis;
+    ItemView view;
+    bool reveal = true;
+    u32 shapes = 0; // drawn from E3 on; counted until then
+
+    /// The tone of its pin and its mark: its own, else its emphasis's strongest, else note.
+    Tone markTone() const;
+};
+
+/// The file a layer was made for.
+struct ModelRef {
+    std::string name;
+    std::optional<u64> bytes;
+    std::optional<std::array<u8, 16>> hash; // XXH3-128, as the cache keeps it
+};
+
+/// The file shown, to compare with a layer's ModelRef: what is known of it.
+struct FileFacts {
+    std::string name; // no folders
+    std::optional<u64> bytes;
+    std::optional<std::array<u8, 16>> hash;
+};
+
+struct Layer {
+    std::string id, title;
+    std::optional<ModelRef> model;
+    std::vector<Item> items;
+    /// What was skipped, and why, one line each: items and targets that break the rules, and forms
+    /// this viewer does not know.
+    std::vector<std::string> skipped;
+};
+
+struct LayerLimits {
+    usize bytes = 16u << 20;
+    int depth = 32;
+    u32 items = 100'000;
+    u32 labels = 10'000;
+    u32 shapeVertices = 1'000'000;
+};
+
+/// Reads a document into `layer`. Returns false, with the reason, for a document that is not a
+/// layer or breaks a limit; anything less is skipped and listed in `layer.skipped`.
+bool readLayer(std::string_view text, Layer& layer, std::string& error,
+               const LayerLimits& limits = {});
+
+/// Whether a layer was made for another version of the file: its name, size or hash differs, of
+/// those both know.
+bool madeForAnother(const Layer& layer, const FileFacts& file);
+
+/// One emphasis's target, resolved.
+struct Outcome {
+    u32 item = 0;     // in the layer's items
+    u32 emphasis = 0; // in that item's emphasis
+    Resolution resolution;
+};
+
+/// A layer resolved against the file shown.
+struct Report {
+    bool stale = false;            // made for another version of the file
+    std::vector<Outcome> outcomes; // every emphasis of every item, in order
+
+    u32 count(Status status) const;
+};
+
+/// Resolves every target of `layer`. `faceRecords` gives the face records targets with faces need.
+Report resolveLayer(const Layer& layer, const Addresses& addresses, bool stale,
+                    const FaceRecords& faceRecords = {});
+
+} // namespace geo::annotate
