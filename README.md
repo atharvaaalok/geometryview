@@ -83,7 +83,8 @@ Poster** prints any view on one sheet, as PNG or PDF, and a Catalogue's PDF is t
 **Section** (S) slides cuts along X, Y and Z, with hatched caps where they cut. **See-through** (T)
 turns housings to glass and leaves the mechanism solid. **Isolate** (I) shows the selection alone,
 as if nothing else were open. Hold H and click to hide what you click, peeling layers; hold G to
-ghost it.
+ghost it. **Triangles** (W) draws the triangles a mesh is made of, or those a STEP file's faces were
+drawn with, to check how a part is tessellated.
 
 ## Six looks, one click apart
 
@@ -228,6 +229,7 @@ shell, which works offline and opens files from the share sheet too, builds from
 | F | Fit to view |
 | P | Switch between orthographic and perspective |
 | T | See through the housing |
+| W | Show the triangles each surface is drawn with, or hide them |
 | S | Cut a section across X; the scissors button opens all three axes |
 | ⇧⌘L | The look: style, colours, ghosts, shadow, grain and wobble |
 | ⌘1 to ⌘5 (⌥ in a browser) | In a folder: Plates, Sheet, Ladders, Atlas, Catalogue |

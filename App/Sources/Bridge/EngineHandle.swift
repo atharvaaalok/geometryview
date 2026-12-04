@@ -145,6 +145,11 @@ final class EngineHandle {
         geo_engine_set_look(engine, &engineLook)
     }
 
+    /// Inks each triangle's sides, or stops.
+    func setTriangles(_ shown: Bool) {
+        geo_engine_set_triangles(engine, shown)
+    }
+
     func selectNode(document: UInt32, node: UInt32, extend: Bool) {
         geo_engine_select_node(engine, document, node, extend)
     }

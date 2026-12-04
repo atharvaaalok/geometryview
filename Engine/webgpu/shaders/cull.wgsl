@@ -6,7 +6,9 @@
 // chunks of 512 slots, each with its first slot << 7 as the base vertex, so the vertex stage sees
 // slot << 7 | vertex, as if indices were 32 bits, at half the memory. Each meshlet has an even
 // number of indices, padded with one empty triangle where it has an odd number of triangles, so
-// no 32-bit word of indices is shared by two meshlets and each is written whole.
+// no 32-bit word of indices is shared by two meshlets and each is written whole. While triangle
+// lines are shown, every list is wide and each index also carries its corner of its triangle
+// (kCornerShift), so the vertex stage can tell a pixel where in its triangle it lies.
 //
 // The lists keep the instances' order, which also keeps a chunk's indices together, and surfaces
 // at equal depth, which a section exposes where parts touch, draw the same way every frame. One
@@ -40,7 +42,7 @@ struct Lists {
     groupsBase: u32, // where the workgroups' counts start in Counters.words
     chunkDraws: u32, // chunk draws over all lists
     wide: u32,       // 32-bit indices naming their slots whole, one draw per list
-    pad1: u32,
+    corners: u32,    // wide indices also carry their corner of their triangle (kCornerShift)
 }
 
 struct Draw {
@@ -366,7 +368,8 @@ fn writeSurfaces(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_i
                     let packed = geometry[triangleBase + j / 3u];
                     vertex = min(extractBits(packed, (j % 3u) * 8u, 8u), last);
                 }
-                indicesOut[wantIndex[v] + j] = slotBits | vertex;
+                let corner = select(0u, (j % 3u) << kCornerShift, lists.corners != 0u);
+                indicesOut[wantIndex[v] + j] = corner | slotBits | vertex;
             }
             continue;
         }
@@ -409,7 +412,8 @@ fn chunkDraws(@builtin(global_invocation_id) id: vec3u) {
     if (chunk * kChunkSlots < total) {
         let first = counters.words[draw * 5u + 2u];
         var end = lists.regions[list].indexBase + counters.indices[list];
-        if ((chunk + 1u) * kChunkSlots < total) {
+        // A wide list is one chunk, to the list's end, however many slots it has.
+        if (lists.wide == 0u && (chunk + 1u) * kChunkSlots < total) {
             end = counters.words[(draw + 1u) * 5u + 2u];
         }
         count = end - first;

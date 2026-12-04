@@ -210,6 +210,13 @@ enum MainMenu {
         menu.addItem(actionItem("See Through", GeoActionToggleSeeThrough))
         menu.addItem(
             NSMenuItem(
+                title: "Show Triangles",
+                action: #selector(MainWindow.toggleTriangles(_:)),
+                keyEquivalent: ""
+            )
+        )
+        menu.addItem(
+            NSMenuItem(
                 title: "Section",
                 action: #selector(MainWindow.toggleSection(_:)),
                 keyEquivalent: ""

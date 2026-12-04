@@ -296,6 +296,10 @@ void geo_engine_set_tool(GeoEngine* engine, GeoTool tool);
 /// Changes how the model is drawn.
 void geo_engine_set_look(GeoEngine* engine, const GeoLook* look);
 
+/// Inks each triangle's sides, or stops, to show how the surfaces are tessellated: a mesh file's
+/// own triangles, or those a STEP file's faces were drawn with. Off in a new engine.
+void geo_engine_set_triangles(GeoEngine* engine, bool shown);
+
 /// The mouse mapping a new engine starts with: left rotates, middle pans, right dollies, and Shift
 /// or Space with left pans; the wheel zooms toward the pointer.
 GeoMouseSettings geo_default_mouse_settings(void);
@@ -440,6 +444,8 @@ typedef struct GeoRenderOptions {
     // the same picture, its outlines and shadow edges smooth (the thumbnailer only; 1 or 0 for
     // none, at most 4).
     uint32_t supersample;
+    // Inks each triangle's sides, to show how the surfaces are tessellated.
+    bool triangles;
 } GeoRenderOptions;
 
 /// The options gcli render starts from: 1600 by 1000 pixels at 2 per point, from the front right

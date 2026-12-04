@@ -10,7 +10,8 @@ const kKeys = {
   f: { command: "fit" }, p: { command: "projection" }, Escape: { command: "clear" },
   i: { command: "isolate" }, H: { command: "showAll" }, G: { command: "unghostAll" },
   1: { command: "faces" }, 2: { command: "bodies" }, 3: { command: "parts" },
-  s: { command: "section" }, t: { command: "seeThrough" }, "?": { command: "shortcuts" },
+  s: { command: "section" }, t: { command: "seeThrough" }, w: { command: "triangles" },
+  "?": { command: "shortcuts" },
 };
 
 export class ViewportInput {

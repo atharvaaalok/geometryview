@@ -108,12 +108,14 @@ export async function openInPage(path, { launch = true, waitMs = 30_000 } = {}) 
   return description;
 }
 
-/// Opens `path` in the page and shows it as asked: `isolate`, names of parts to show alone, and a
-/// `style` and `colour`, as the look card numbers them. Returns the scene's description, with
-/// `isolated`, how many parts and assemblies are shown alone, when some were asked for.
+/// Opens `path` in the page and shows it as asked: `isolate`, names of parts to show alone, a
+/// `style` and `colour`, as the look card numbers them, and `triangles`, each triangle's sides.
+/// Returns the scene's description, with `isolated`, how many parts and assemblies are shown
+/// alone, when some were asked for.
 export async function showInPage(path, show = {}, options = {}) {
   const description = await openInPage(path, options);
-  if (show.isolate?.length > 0 || show.style !== undefined || show.colour !== undefined) {
+  if (show.isolate?.length > 0 || show.style !== undefined || show.colour !== undefined ||
+      show.triangles !== undefined) {
     return (await viewerServer()).bridge.request("show", show, { waitMs: options.waitMs });
   }
   return description;

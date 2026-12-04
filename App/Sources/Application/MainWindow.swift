@@ -48,6 +48,8 @@ final class MainWindow: NSWindow {
     private var names: [String] = []
     private var progress: [UInt32: Double] = [:]
     private var perspective = false
+    /// Each triangle's sides inked: kept for every file the window opens, not remembered.
+    private var trianglesShown = false
     private var tool = GeoToolSelect
     private var hovered: (document: UInt32, node: UInt32, face: UInt32)?
     private var pointer: NSPoint?
@@ -320,6 +322,7 @@ final class MainWindow: NSWindow {
         masthead.onForward = { [weak self] in self?.goForward(nil) }
         toolBar.onShowShortcuts = { [weak self] in self?.shortcuts.isHidden = false }
         toolBar.onShowLook = { [weak self] in self?.toggleLookCard(nil) }
+        toolBar.onTriangles = { [weak self] in self?.toggleTriangles(nil) }
         structure.switcher.onChange = { [weak self] index in self?.showLibrary(index == 0) }
         libraryCard.switcher.onChange = { [weak self] index in self?.showLibrary(index == 0) }
         libraryCard.onOpen = { [weak self] url, adding in
@@ -603,17 +606,30 @@ final class MainWindow: NSWindow {
         run(.toggleProjection)
     }
 
+    @objc func toggleTriangles(_ sender: Any?) {
+        setTriangles(!trianglesShown)
+    }
+
+    /// Shows or hides each triangle's sides: the button, the menu's tick and the engine agree.
+    private func setTriangles(_ shown: Bool) {
+        trianglesShown = shown
+        toolBar.trianglesShown = shown
+        engine.setTriangles(shown)
+    }
+
     // MARK: Requests from AI apps
 
     /// What an AI app's tool asked to see, through geometryview://show?file=…&isolate=…&style=…
-    /// &colour=…, sent just after the file itself: some parts shown alone, a style and colours.
-    /// The request names the file, which the app opens through the usual route, with its sandbox
-    /// grant; the request itself reads nothing.
+    /// &colour=…&triangles=1, sent just after the file itself: some parts shown alone, a style and
+    /// colours, and the triangles. The request names the file, which the app opens through the
+    /// usual route, with its sandbox grant; the request itself reads nothing.
     struct ShowRequest {
         var path: String
         var isolate: [String]
         var style: Look.Style?
         var colour: Look.Colour?
+        /// Each triangle's sides shown, if asked: `triangles=1`.
+        var triangles: Bool?
 
         init?(url: URL) {
             guard url.scheme == "geometryview", url.host == "show",
@@ -627,6 +643,7 @@ final class MainWindow: NSWindow {
             isolate = items.filter { $0.name == "isolate" }.compactMap(\.value).filter { !$0.isEmpty }
             style = value("style").flatMap { name in Look.Style.allCases.first { $0.title.lowercased() == name } }
             colour = value("colour").flatMap { name in Look.Colour.allCases.first { $0.title.lowercased() == name } }
+            triangles = value("triangles").map { $0 == "1" || $0 == "true" }
         }
     }
 
@@ -642,6 +659,9 @@ final class MainWindow: NSWindow {
                 next.colour = colour
             }
             apply(next, remember: false)
+        }
+        if let triangles = request.triangles {
+            setTriangles(triangles)
         }
         requestedShow = request.isolate.isEmpty ? nil : request
         showAsRequested()
@@ -885,6 +905,9 @@ final class MainWindow: NSWindow {
             item.state = item.tag == look.ghosts.rawValue ? .on : .off
         case #selector(toggleShadow(_:)):
             item.state = look.shadow ? .on : .off
+        case #selector(toggleTriangles(_:)):
+            item.state = trianglesShown ? .on : .off
+            return !names.isEmpty
         default:
             return super.validateMenuItem(item)
         }
@@ -919,6 +942,11 @@ final class MainWindow: NSWindow {
             shortcuts.isHidden.toggle()
         case .toggleSection:
             toggleSection(nil)
+        case .toggleTriangles:
+            // As the button and the menu item: only with something open.
+            if !names.isEmpty {
+                toggleTriangles(nil)
+            }
         }
     }
 

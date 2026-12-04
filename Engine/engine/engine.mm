@@ -92,6 +92,7 @@ struct Command {
         SetOverlay,
         SetLook,
         SetSection,
+        SetTriangles,
         SetMouse,
         Snapshot,
         Picture,
@@ -383,6 +384,9 @@ struct GeoEngine final : engine::Host {
                 break;
             case Command::Kind::SetLook:
                 core->setLook(command->look);
+                break;
+            case Command::Kind::SetTriangles:
+                core->setTriangleLines(command->shown);
                 break;
             case Command::Kind::SetInsets:
                 core->setInsets(command->insets);
@@ -681,6 +685,13 @@ void geo_engine_set_look(GeoEngine* engine, const GeoLook* look) {
     Command command{};
     command.kind = Command::Kind::SetLook;
     command.look = *look;
+    engine->post(command);
+}
+
+void geo_engine_set_triangles(GeoEngine* engine, bool shown) {
+    Command command{};
+    command.kind = Command::Kind::SetTriangles;
+    command.shown = shown;
     engine->post(command);
 }
 

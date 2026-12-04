@@ -54,6 +54,10 @@ public:
     /// While set, frames leave out feature edges and the cast shadow, for heavy scenes in motion.
     virtual void setReducedDetail(bool reduced) = 0;
 
+    /// While set, frames ink each triangle's sides on the faces they draw, to show how surfaces
+    /// are tessellated; reduced detail leaves them out too. Off at first.
+    virtual void setTriangleLines(bool shown) = 0;
+
     /// Triangles and edge segments drawn for the scene, counting every instance.
     virtual u64 sceneTriangles() const = 0;
     virtual u64 sceneEdgeSegments() const = 0;

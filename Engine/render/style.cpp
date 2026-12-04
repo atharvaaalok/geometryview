@@ -585,6 +585,9 @@ StyleUniforms makeStyleUniforms(const Style& style, const LookSettings& settings
     u.fold = style.ink.fold;
     u.ghostLine = style.ink.ghost * line;
     u.sheetAlpha = std::clamp(raster.sheetAlpha, 0.0f, 1.0f);
+    // Thinner than any style's crease, and never under a pixel, so a mesh's triangles read as
+    // finer than its features.
+    u.triangleLine = std::max(kTriangleLinePoints * line, 1.0f);
     return u;
 }
 

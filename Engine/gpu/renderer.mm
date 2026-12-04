@@ -97,6 +97,9 @@ struct Renderer::State {
     // GEOMETRYVIEW_NO_EDGES leaves feature edges out, to measure what they cost.
     bool drawsEdges = std::getenv("GEOMETRYVIEW_NO_EDGES") == nullptr;
     bool reducedDetail = false; // a heavy scene in motion: no edges or shadow
+    bool triangleLines = false; // each triangle's sides inked, unless detail is reduced
+
+    bool drawsTriangleLines() const { return triangleLines && !reducedDetail; }
 
     bool createTables() {
         NSError* error = nil;
@@ -296,7 +299,8 @@ struct Renderer::State {
 
         const bool hasScene = !tables.empty();
         if (hasScene) {
-            [encoder setRenderPipelineState:pipelines.surface[physical][section]];
+            [encoder
+                setRenderPipelineState:pipelines.surface[drawsTriangleLines()][physical][section]];
             [encoder setDepthStencilState:pipelines.depthWrite];
             drawSurfaces(encoder);
             if (section) {
@@ -339,7 +343,8 @@ struct Renderer::State {
             drawBatches(encoder, tables.closedBatches());
             [encoder setCullMode:MTLCullModeNone];
             drawTwoSided(encoder);
-            [encoder setRenderPipelineState:pipelines.shellFront[physical][section]];
+            const bool lines = drawsTriangleLines();
+            [encoder setRenderPipelineState:pipelines.shellFront[lines][physical][section]];
             [encoder setDepthStencilState:pipelines.blendOnce];
             [encoder setStencilReferenceValue:0];
             [encoder setCullMode:MTLCullModeBack];
@@ -638,6 +643,7 @@ OccurrenceIds Renderer::renderOccurrenceIds(const render::ViewState& view, u32 s
 float Renderer::glyphAdvance() const { return state_->atlas.glyphAdvance; }
 
 void Renderer::setReducedDetail(bool reduced) { state_->reducedDetail = reduced; }
+void Renderer::setTriangleLines(bool shown) { state_->triangleLines = shown; }
 u64 Renderer::sceneTriangles() const { return state_->tables.triangles(); }
 u64 Renderer::sceneEdgeSegments() const { return state_->tables.edgeSegments(); }
 

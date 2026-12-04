@@ -57,6 +57,8 @@ public:
     void nodeAction(u32 document, u32 node, GeoNodeAction action);
     void setLook(const GeoLook& look);
     void setSection(const GeoSection& section);
+    /// Whether each triangle's sides are inked, to show how the surfaces are tessellated.
+    void setTriangleLines(bool shown);
     void setMouse(const GeoMouseSettings& settings);
     /// Scenes larger than this draw without edges and the cast shadow while the view moves.
     void setDetailBudget(u64 triangles, u64 edgeSegments);

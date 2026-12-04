@@ -18,13 +18,15 @@ enum FunctionConstant : NSUInteger {
     kConstantShellLayer = 7,
     kConstantOutlines = 8,
     kConstantHoldsForLines = 9,
+    kConstantTriangleLines = 10,
 };
 
 struct Pipelines {
     // The last index of each of these is whether section planes are on.
     //
-    // Opaque surfaces, by lighting: flat bands or the studio.
-    id<MTLRenderPipelineState> surface[2][2];
+    // Opaque surfaces, by whether each triangle's sides are inked, then by lighting: flat bands or
+    // the studio.
+    id<MTLRenderPipelineState> surface[2][2][2];
     // Ghosts by lighting, then by whether they write pick ids, which they do while the ghost tool
     // is held so a click can bring one back.
     id<MTLRenderPipelineState> ghost[2][2][2];
@@ -33,7 +35,7 @@ struct Pipelines {
     // into depth, and those faces blended.
     id<MTLRenderPipelineState> shellBack[2][2];
     id<MTLRenderPipelineState> shellDepth[2];
-    id<MTLRenderPipelineState> shellFront[2][2];
+    id<MTLRenderPipelineState> shellFront[2][2][2]; // by triangle lines first, as surface
     // With a section open: each part's count of the surfaces behind the cut, into the parity
     // attachment, then the caps, by lighting, drawn on the plane by the part the cut lies in.
     id<MTLRenderPipelineState> parity;

@@ -30,6 +30,8 @@ override kPeel: bool = false;
 override kShellLayer: u32 = 0u;
 // The opaque pass: each face is held back for the lines lying on it (surfaceVertex).
 override kHoldsForLines: bool = false;
+// The lists' indices carry their corners, while triangle lines are shown (cull.wgsl).
+override kCorners: bool = false;
 // How steep a face is reckoned at most, in depth across a pixel, when it is held back for lines.
 const kSteepest = 8.0;
 
@@ -53,8 +55,33 @@ struct SurfaceVertex {
     @location(4) @interpolate(linear) depth: f32,
 }
 
+// A surface, its vertices shared by the triangles that meet at them.
 @vertex
 fn surfaceVertex(@builtin(vertex_index) index: u32) -> SurfaceVertex {
+    return pullVertex(select(index, index & kCornerMask, kCorners));
+}
+
+// A surface whose triangles ink their sides: each corner its own vertex, knowing which it is.
+struct LinedVertex {
+    @builtin(position) position: vec4f,
+    @location(0) normal: vec3f,
+    @location(1) @interpolate(flat) id: u32,
+    @location(2) @interpolate(flat) flags: u32,
+    @location(3) world: vec3f,
+    @location(4) @interpolate(linear) depth: f32,
+    // Where in its triangle a pixel lies, linear on screen, so distances to the sides are exact.
+    @location(5) @interpolate(linear) corner: vec3f,
+}
+
+@vertex
+fn linedVertex(@builtin(vertex_index) index: u32) -> LinedVertex {
+    let v = pullVertex(index & kCornerMask);
+    let corner = select(vec3f(0.0), vec3f(1.0), vec3u(index >> kCornerShift) == vec3u(0u, 1u, 2u));
+    return LinedVertex(v.position, v.normal, v.id, v.flags, v.world, v.depth, corner);
+}
+
+// The vertex at index slot << kSlotShift | vertex within the meshlet.
+fn pullVertex(index: u32) -> SurfaceVertex {
     let slot = slots[index >> kSlotShift];
     let o = occurrences[slot.x];
     let d = definitions[o.definition];
@@ -352,7 +379,36 @@ fn surfaceFragment(in: SurfaceVertex, @builtin(front_facing) frontFacing: bool) 
     if (kSection && sectionCuts(in.world)) {
         discard;
     }
-    return shade(in, frontFacing, centreOf(in.depth));
+    return shade(in, frontFacing, centreOf(in.depth), 0.0);
+}
+
+// How much ink a pixel takes from its triangle's sides, from where it lies in the triangle: its
+// distance in pixels to each side, and the triangle's width across that side, which says how
+// crowded the lines are. Each triangle draws its half of a side it shares with another, so the
+// line is whole where they meet. As surface.metal's triangleInk.
+fn triangleInk(corner: vec3f) -> f32 {
+    let perPixel = max(vec3f(length(vec2f(dpdx(corner.x), dpdy(corner.x))),
+                             length(vec2f(dpdx(corner.y), dpdy(corner.y))),
+                             length(vec2f(dpdx(corner.z), dpdy(corner.z)))), vec3f(1e-6));
+    let away = corner / perPixel; // to each side, the one opposite each corner
+    let across = 1.0 / perPixel;  // from each side to the corner opposite it
+    let cover = saturate(vec3f(0.5 * style.triangleLine + 0.5) - away);
+    let room = mix(vec3f(kTriangleCrowdedShare), vec3f(1.0),
+                   smoothstep(vec3f(kTriangleCrowding.x * style.pixelsPerPoint),
+                              vec3f(kTriangleCrowding.y * style.pixelsPerPoint), across));
+    let ink = cover * room;
+    return kTriangleInk * style.inkAlpha * max(ink.x, max(ink.y, ink.z));
+}
+
+@fragment
+fn linedFragment(in: LinedVertex, @builtin(front_facing) frontFacing: bool) -> SurfaceOutput {
+    // Taken first, where every pixel of a quad runs it, since it reads screen derivatives.
+    let lines = triangleInk(in.corner);
+    if (kSection && sectionCuts(in.world)) {
+        discard;
+    }
+    let v = SurfaceVertex(in.position, in.normal, in.id, in.flags, in.world, in.depth);
+    return shade(v, frontFacing, centreOf(in.depth), lines);
 }
 
 // Counts the closed surfaces behind the cut, each part's apart: every surface adds one to the
@@ -402,11 +458,11 @@ fn capFragment(in: SurfaceVertex, @builtin(front_facing) frontFacing: bool) -> C
     // Its depth copy at the pixel's centre, as every other surface's: the plane is flat on screen.
     let toCentre = -frame.sampleOffset;
     let centred = stored + dpdx(stored) * toCentre.x + dpdy(stored) * toCentre.y;
-    let s = shade(in, frontFacing, centred);
+    let s = shade(in, frontFacing, centred, 0.0);
     return CapOutput(s.color, s.id, s.depth, s.tags, stored);
 }
 
-fn shade(in: SurfaceVertex, frontFacing: bool, depth: f32) -> SurfaceOutput {
+fn shade(in: SurfaceVertex, frontFacing: bool, depth: f32, lines: f32) -> SurfaceOutput {
     let flags = in.flags & 0x07u; // state, without the shell, face ghost and open bits
     var tag = (in.flags >> 8u) & 0xFFu;
     // Computed before any branch, since hatch width comes from screen derivatives.
@@ -450,6 +506,9 @@ fn shade(in: SurfaceVertex, frontFacing: bool, depth: f32) -> SurfaceOutput {
         }
         color = mix(fill, line, hatch);
         tag |= kTagCap;
+    } else {
+        // A cap is the cut's, not a triangle of the mesh, so only faces take the triangles' ink.
+        color = mix(color, style.ink, lines);
     }
 
     let hovered = in.id >= frame.hoverFirst && in.id < frame.hoverEnd;

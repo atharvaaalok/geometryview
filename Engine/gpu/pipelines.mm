@@ -122,6 +122,7 @@ public:
         bool peel = false;
         uint32_t shellLayer = kShellNone;
         bool holdsForLines = false; // the opaque pass: faces held back for the lines on them
+        bool triangleLines = false; // each triangle's sides inked
     };
 
     MTLFunctionConstantValues* surfaceConstants(SurfaceKind kind) {
@@ -140,6 +141,9 @@ public:
         [constants setConstantValue:&kind.holdsForLines
                                type:MTLDataTypeBool
                             atIndex:kConstantHoldsForLines];
+        [constants setConstantValue:&kind.triangleLines
+                               type:MTLDataTypeBool
+                            atIndex:kConstantTriangleLines];
         return constants;
     }
 
@@ -173,10 +177,14 @@ public:
         return build(mesh, "Could not create the shadow pipeline");
     }
 
-    id<MTLRenderPipelineState> surface(bool ghost, bool physical, bool section, Writes writes) {
-        return surfaceKind(
-            {.ghost = ghost, .physical = physical, .section = section, .holdsForLines = !ghost},
-            writes);
+    id<MTLRenderPipelineState> surface(bool ghost, bool physical, bool section, Writes writes,
+                                       bool triangleLines = false) {
+        return surfaceKind({.ghost = ghost,
+                            .physical = physical,
+                            .section = section,
+                            .holdsForLines = !ghost,
+                            .triangleLines = triangleLines},
+                           writes);
     }
 
     // Feature edges, as screen-space quads. The ghost-lines pass draws the dashed edges of ghosts;
@@ -274,8 +282,13 @@ bool Pipelines::create(id<MTLDevice> device, id<MTLLibrary> library) {
     }
     for (const bool section : {false, true}) {
         for (const bool physical : {false, true}) {
-            surface[physical][section] =
-                builder.surface(false, physical, section, {.tags = MTLColorWriteMaskRed});
+            for (const bool lines : {false, true}) {
+                surface[lines][physical][section] = builder.surface(
+                    false, physical, section, {.tags = MTLColorWriteMaskRed}, lines);
+                if (!surface[lines][physical][section]) {
+                    return false;
+                }
+            }
             for (const bool pickable : {false, true}) {
                 ghost[physical][pickable][section] = builder.surface(
                     true, physical, section,
@@ -283,9 +296,6 @@ bool Pipelines::create(id<MTLDevice> device, id<MTLLibrary> library) {
                 if (!ghost[physical][pickable][section]) {
                     return false;
                 }
-            }
-            if (!surface[physical][section]) {
-                return false;
             }
         }
         shadow[section] = builder.shadow(section);
@@ -296,11 +306,19 @@ bool Pipelines::create(id<MTLDevice> device, id<MTLLibrary> library) {
         for (const bool physical : {false, true}) {
             shellBack[physical][section] = builder.surfaceKind(
                 {.physical = physical, .section = section, .shellLayer = kShellBack}, {});
-            shellFront[physical][section] = builder.surfaceKind(
-                {.physical = physical, .section = section, .shellLayer = kShellFront},
-                {.blended = true, .ids = false, .tags = MTLColorWriteMaskGreen});
-            if (!shellBack[physical][section] || !shellFront[physical][section]) {
+            if (!shellBack[physical][section]) {
                 return false;
+            }
+            for (const bool lines : {false, true}) {
+                shellFront[lines][physical][section] = builder.surfaceKind(
+                    {.physical = physical,
+                     .section = section,
+                     .shellLayer = kShellFront,
+                     .triangleLines = lines},
+                    {.blended = true, .ids = false, .tags = MTLColorWriteMaskGreen});
+                if (!shellFront[lines][physical][section]) {
+                    return false;
+                }
             }
         }
         if (!shellDepth[section]) {

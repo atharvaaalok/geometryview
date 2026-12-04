@@ -1,0 +1,16 @@
+pack run1 head metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 331520, "gpu": [5.48, 7.09, 7.86]}
+pack run1 head dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 331520, "wall": [1.57, 1.90, 2.71], "gpu": [1.21, 1.53, 2.29], "timed": 300, "bufferMB": 5.6, "targetMB": 154.5}
+pack run1 new metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 331520, "gpu": [6.44, 6.89, 8.22]}
+pack run1 new dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 331520, "wall": [1.65, 2.03, 2.45], "gpu": [1.22, 1.58, 1.89], "timed": 300, "bufferMB": 5.6, "targetMB": 154.5}
+stl10m run1 head metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [7.59, 8.80, 10.25]}
+stl10m run1 head dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [5.73, 5.96, 6.46], "gpu": [5.25, 5.46, 5.96], "timed": 300, "bufferMB": 268.8, "targetMB": 154.5}
+stl10m run1 new metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [7.66, 8.91, 10.44]}
+stl10m run1 new dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [5.78, 6.09, 6.49], "gpu": [5.27, 5.53, 5.97], "timed": 300, "bufferMB": 268.8, "targetMB": 154.5}
+pack run2 head metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 331520, "gpu": [6.47, 6.96, 8.12]}
+pack run2 head dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 331520, "wall": [1.59, 1.94, 2.72], "gpu": [1.21, 1.54, 2.29], "timed": 300, "bufferMB": 5.6, "targetMB": 154.5}
+pack run2 new metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 331520, "gpu": [6.42, 6.91, 8.17]}
+pack run2 new dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 331520, "wall": [1.82, 2.14, 2.51], "gpu": [1.40, 1.69, 1.84], "timed": 300, "bufferMB": 5.6, "targetMB": 154.5}
+stl10m run2 head metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [7.69, 8.87, 10.32]}
+stl10m run2 head dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [5.78, 6.02, 6.70], "gpu": [5.25, 5.48, 6.06], "timed": 300, "bufferMB": 268.8, "targetMB": 154.5}
+stl10m run2 new metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [7.64, 8.90, 10.45]}
+stl10m run2 new dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [5.75, 5.96, 6.47], "gpu": [5.24, 5.45, 5.97], "timed": 300, "bufferMB": 268.8, "targetMB": 154.5}

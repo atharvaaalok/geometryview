@@ -91,6 +91,7 @@ bool prepareOffscreen(render::Backend& backend,
         looks.setFirstColors({u32(options.first_color)});
     }
     looks.apply(backend, out.scene);
+    backend.setTriangleLines(options.triangles);
 
     const nav::Viewport viewport{double(width), double(height)};
     const double azimuth = options.azimuth_degrees * std::numbers::pi / 180.0;
@@ -129,6 +130,6 @@ bool prepareOffscreen(render::Backend& backend,
 } // namespace geo::engine
 
 GeoRenderOptions geo_default_render_options(void) {
-    return {1600, 1000, 35.0, 25.0,  false, true, geo_default_look(), {}, nullptr,
-            2.0f, 1.0f, -1,   false, 0.0,   1};
+    return {1600, 1000, 35.0,  25.0, false, true, geo_default_look(), {}, nullptr, 2.0f,
+            1.0f, -1,   false, 0.0,  1,     false};
 }

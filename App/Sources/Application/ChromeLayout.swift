@@ -3,8 +3,8 @@ import AppKit
 /// Writes where the chrome is, for comparing with the web viewer's chrome, which
 /// Tools/web_chrome.mjs measures under the same names.
 ///
-/// Launching with `--chrome-layout` writes `chrome-layout.json` to the app's temporary directory
-/// once the view has settled, after the file's scene is ready or, with no file, the empty window,
+/// Launching with `--chrome-layout` writes `chrome-layout.json` to the app's temporary directory,
+/// and to standard output, once the view has settled, after the file's scene is ready or, with no file, the empty window,
 /// and quits. Each name maps to a box, or a list of boxes from the top, in points from the window's
 /// top left: {x, y, w, h}. Tools/compare_chrome.py compares the two.
 @MainActor
@@ -39,7 +39,10 @@ enum ChromeLayout {
                 options: [.prettyPrinted, .sortedKeys]
             ) {
                 try? data.write(to: output)
-                print("Wrote \(output.path)")
+                // Also on standard output, for `open --stdout`: the container is the app's own,
+                // and macOS keeps other apps out of it.
+                FileHandle.standardOutput.write(data)
+                FileHandle.standardError.write(Data("Wrote \(output.path)\n".utf8))
             }
             NSApp.terminate(nil)
         }

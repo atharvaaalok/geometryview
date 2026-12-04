@@ -84,7 +84,7 @@ struct Lists {
     u32 instanceCount, edgeInstanceCount, groupCount, shadowOn;
     u32 groupsBase, chunkDraws;
     u32 wide; // 32-bit indices, one draw per list, rather than 16-bit ones drawn in chunks
-    u32 pad1;
+    u32 corners; // wide indices also carry their corner of their triangle, for triangle lines
 };
 static_assert(sizeof(Lists) == 320);
 
@@ -117,6 +117,9 @@ constexpr u32 kNoStep = ~0u; // a frame drawn whole, not one step of a still vie
 // indices instead, in one draw: each indirect draw costs the GPU about 0.7 µs, and thousands of
 // them cost more than the index memory saved.
 constexpr u32 kMaxChunks = 256;
+// Wide indices carry a triangle corner in their top two bits while triangle lines are shown, which
+// leaves room for this many slots (cull.wgsl's kCornerShift).
+constexpr u64 kCornerSlots = u64(1) << (30 - 7);
 constexpr u64 kEdgeDrawOffset = offsetof(Counters, edges);
 
 // What each surface list draws with: which kind of pass, and closed or open.
@@ -137,10 +140,13 @@ struct PipelineKey {
     Kind kind = Kind::Solid;
     bool physical = false, section = false, closed = false, pickable = false;
     bool ghostLines = false, peel = false;
+    // The lists' indices carry their corners, and whether this pass inks each triangle's sides.
+    bool corners = false, lines = false;
 
     u32 bits() const {
         return u32(kind) | u32(physical) << 4 | u32(section) << 5 | u32(closed) << 6 |
-               u32(pickable) << 7 | u32(ghostLines) << 8 | u32(peel) << 9;
+               u32(pickable) << 7 | u32(ghostLines) << 8 | u32(peel) << 9 | u32(corners) << 10 |
+               u32(lines) << 11;
     }
 };
 
@@ -404,6 +410,10 @@ struct Renderer::State {
     bool physical = false;
     bool reducedDetail = false;
     bool drawsEdges = std::getenv("GEOMETRYVIEW_NO_EDGES") == nullptr;
+    // Triangle lines asked for, and whether the lists carry the corners they need: not past
+    // kCornerSlots slots, a billion triangles and more, beyond what a browser holds.
+    bool triangleLines = false;
+    bool cornered = false;
     u32 samples = 1;
 
     // Targets for one size.
@@ -673,8 +683,11 @@ struct Renderer::State {
         return targets;
     }
 
-    // A surface or edge pipeline, made the first time it is drawn with.
-    const wgpu::RenderPipeline& pipeline(const PipelineKey& key) {
+    // A surface or edge pipeline, made the first time it is drawn with. A surface's reads the
+    // lists' indices as they are written now.
+    const wgpu::RenderPipeline& pipeline(PipelineKey key) {
+        key.corners = key.kind != Kind::Edges && cornered;
+        key.lines = key.lines && key.corners;
         const auto found = pipelines.find(key.bits());
         if (found != pipelines.end()) {
             return found->second;
@@ -706,6 +719,9 @@ struct Renderer::State {
                                constant("kOccurrenceIds", key.kind == Kind::Classify),
                                constant("kShellLayer", layer),
                                constant("kHoldsForLines", key.kind == Kind::Solid)};
+            if (!key.lines) {
+                vertexConstants.push_back(constant("kCorners", key.corners));
+            }
             if (key.kind == Kind::Shadow || key.kind == Kind::ShellDepth ||
                 key.kind == Kind::Parity) {
                 fragmentConstants = {constant("kSection", key.section)};
@@ -737,7 +753,9 @@ struct Renderer::State {
         std::array<wgpu::ColorTargetState, 2> parityTargets{};
         wgpu::ColorTargetState shadowTarget{};
         shadowTarget.format = kShadowFormat;
-        const char* fragmentEntry = edges ? "edgeFragment" : "surfaceFragment";
+        const char* fragmentEntry = edges       ? "edgeFragment"
+                                    : key.lines ? "linedFragment"
+                                                : "surfaceFragment";
         u32 targetCount = 5;
         const wgpu::ColorTargetState* targetList = targets.data();
 
@@ -840,7 +858,9 @@ struct Renderer::State {
                             : key.kind == Kind::Cap      ? capPipelineLayout
                                                          : surfacePipelineLayout;
         descriptor.vertex.module = fragment.module;
-        descriptor.vertex.entryPoint = edges ? "edgeVertex" : "surfaceVertex";
+        descriptor.vertex.entryPoint = edges       ? "edgeVertex"
+                                       : key.lines ? "linedVertex"
+                                                   : "surfaceVertex";
         descriptor.vertex.constantCount = vertexConstants.size();
         descriptor.vertex.constants = vertexConstants.data();
         descriptor.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
@@ -1166,6 +1186,16 @@ struct Renderer::State {
             longest = std::max(longest, slotNeed[list]);
         }
         table.wide = longest > u64(kMaxChunks) * kChunkSlots ? 1 : 0;
+        // Triangle lines need each index to carry its corner, above its slot: wide indices.
+        u64 slotSum = 0;
+        for (u32 list = 0; list < kLists; ++list) {
+            slotSum += slotNeed[list];
+        }
+        cornered = triangleLines && slotSum < kCornerSlots;
+        if (cornered) {
+            table.wide = 1;
+            table.corners = 1;
+        }
         for (u32 list = 0; list < 8; ++list) {
             indexNeed[list] = (indexNeed[list] + 1) & ~u64(1); // regions start on whole words
             table.regions[list] = {u32(slotTotal), u32(slotNeed[list]), u32(indexTotal),
@@ -1525,7 +1555,12 @@ struct Renderer::State {
         if (hasScene) {
             pass.SetBindGroup(1, surfaceGroup);
             pass.SetIndexBuffer(indices, indexFormat());
-            drawPair(pass, {.kind = Kind::Solid, .physical = physical, .section = section}, 0);
+            drawPair(pass,
+                     {.kind = Kind::Solid,
+                      .physical = physical,
+                      .section = section,
+                      .lines = !reducedDetail},
+                     0);
             if (section) {
                 // The caps again, on the plane, where the count finds the plane inside a part.
                 pass.SetBindGroup(1, capGroup);
@@ -1560,7 +1595,12 @@ struct Renderer::State {
             // The shell's nearest front faces, over everything opaque: into depth, then blended
             // once.
             drawPair(pass, {.kind = Kind::ShellDepth, .section = section}, 4);
-            drawPair(pass, {.kind = Kind::ShellFront, .physical = physical, .section = section}, 4);
+            drawPair(pass,
+                     {.kind = Kind::ShellFront,
+                      .physical = physical,
+                      .section = section,
+                      .lines = !reducedDetail},
+                     4);
         }
         // Ghosts last, blended over everything opaque and writing no depth.
         if (hasScene && hasGhosts) {
@@ -2146,6 +2186,13 @@ void Renderer::syncLooks(std::span<const u16> lookOfOccurrence, std::span<const 
 
 void Renderer::setReducedDetail(bool reduced) {
     state_->reducedDetail = reduced;
+}
+void Renderer::setTriangleLines(bool shown) {
+    State& s = *state_;
+    if (s.triangleLines != shown) {
+        s.triangleLines = shown;
+        s.planLists(); // the lists' indices carry corners while lines are shown
+    }
 }
 u64 Renderer::sceneTriangles() const {
     return state_->triangles;

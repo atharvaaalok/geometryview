@@ -17,6 +17,7 @@
 #include "render/shell.h"
 #include "render/style.h"
 #include "scene/segment.h"
+#include "triangles_fixture.h"
 #include "webgpu/renderer.h"
 #include "webgpu/wgsl.h"
 
@@ -170,7 +171,7 @@ TEST_CASE("every WGSL module compiles") {
 TEST_CASE("the WGSL uniforms are laid out as the C++ ones") {
     Dawn dawn = makeDawn();
     const std::string code = std::string(webgpu::wgsl::kCommon) + R"wgsl(
-@group(1) @binding(0) var<storage, read_write> fields: array<f32, 21>;
+@group(1) @binding(0) var<storage, read_write> fields: array<f32, 22>;
 @compute @workgroup_size(1)
 fn readFields() {
     fields[0] = frame.halfWidth;
@@ -194,6 +195,7 @@ fn readFields() {
     fields[18] = style.fold;
     fields[19] = style.ghostLine;
     fields[20] = style.sheetAlpha;
+    fields[21] = style.triangleLine;
 }
 )wgsl";
     FrameUniforms frame{};
@@ -219,9 +221,10 @@ fn readFields() {
     style.fold = 0.625f;
     style.ghostLine = 2.5f;
     style.sheetAlpha = 0.875f;
-    const float expected[21] = {1.5f,   7, 20,     12,     -0.9f,  -3.25f, 0.75f,
-                                4.5f,   1, 0.6f,   0.5f,   9,      0.4f,   0.25f,
-                                0.125f, 1, 0.375f, 0.375f, 0.625f, 2.5f,   0.875f};
+    style.triangleLine = 1.25f;
+    const float expected[22] = {1.5f,   7,      20,     12,   -0.9f,  -3.25f, 0.75f,  4.5f,
+                                1,      0.6f,   0.5f,   9,    0.4f,   0.25f,  0.125f, 1,
+                                0.375f, 0.375f, 0.625f, 2.5f, 0.875f, 1.25f};
 
     const wgpu::Device& device = dawn.device;
     const auto makeBuffer = [&](u64 size, wgpu::BufferUsage usage) {
@@ -463,6 +466,28 @@ TEST_CASE("the WebGPU renderer inks every crease of a grooved block wherever it 
         CAPTURE(sweep.worstView);
         CHECK(sweep.views > 300);
         CHECK(sweep.short_ == 0);
+    }
+}
+
+TEST_CASE("the WebGPU renderer inks each triangle's sides while shown, only where they show") {
+    @autoreleasepool {
+        Dawn dawn = makeDawn();
+        std::string error;
+        std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
+            dawn.instance, dawn.device, wgpu::TextureFormat::BGRA8Unorm, error);
+        REQUIRE_MESSAGE(web != nullptr, error);
+        const test::LineCheck check = test::checkTriangleLines(*web);
+        CAPTURE(check.worst);
+        CAPTURE(check.sides);
+        CAPTURE(check.away);
+        MESSAGE("a dense mesh's tint: ", check.tint);
+        CHECK(check.sides == 40);
+        CHECK(check.faint == 0);
+        CHECK(check.drawnWhenOff == 0);
+        CHECK(check.away > 10000);
+        CHECK(check.changed == 0);
+        CHECK(check.tint > 0.03);
+        CHECK(check.tint < 0.3);
     }
 }
 

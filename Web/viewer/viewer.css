@@ -126,7 +126,7 @@ button:disabled { cursor: default; }
 .pill.icon { padding: 0; width: var(--pill); }
 .pill:hover:not(:disabled) { background: var(--cream); }
 .pill:active:not(:disabled) { transform: translate(1px, 1px); }
-.pill.on { background: var(--ink); color: var(--paper); }
+.pill.on, .pill.on:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
 .pill:disabled { opacity: 0.4; }
 .pill.ghostly { border-color: transparent; background: transparent; }
 .pill.ghostly:hover { border-color: var(--ink); }

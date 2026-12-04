@@ -147,6 +147,8 @@ export class Engine {
   setLook({ style, colorMode, ghostStyle, castShadow, grain, wobble }) {
     this.#module._geo_web_set_look(style, colorMode, ghostStyle, castShadow ? 1 : 0, grain, wobble);
   }
+  /** Inks each triangle's sides, or stops: how the surfaces are tessellated. */
+  setTriangles(shown) { this.#module._geo_web_set_triangles(shown ? 1 : 0); }
   // The cache file version this engine reads.
   get cacheVersion() { return this.#module._geo_web_cache_version(); }
   /** How the gallery's pictures are drawn: part of a kept picture's key. */
