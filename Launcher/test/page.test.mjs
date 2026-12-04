@@ -84,6 +84,10 @@ test("the page opens a STEP file, lists it and pictures it", { skip: !enabled },
   });
   assert.notEqual(lined.png, picture.png);
 
+  // open_in_viewer's way: the triangles shown in the page, as asked.
+  const shown = await viewer.bridge.request("show", { triangles: true });
+  assert.equal(shown.parts, 37);
+
   await assert.rejects(viewer.bridge.request("render", { isolate: ["no such part"] }),
                        /No part's name contains/);
 });
