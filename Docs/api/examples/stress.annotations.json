@@ -1,0 +1,25 @@
+{
+  "schema": "geometryview.annotations/1",
+  "id": "stress",
+  "title": "Load case 3: peaks",
+  "producer": { "name": "a simulation post-processor" },
+  "model": { "name": "bracket.step", "bytes": 418230 },
+  "items": [
+    {
+      "id": "peak",
+      "title": "Highest stress",
+      "label": "212 MPa",
+      "body": "Von Mises stress, load case 3. The fillet is the most loaded place on the part.",
+      "tone": "critical",
+      "emphasis": [{ "target": { "part": "#120", "faces": ["#2204"] }, "tone": "critical" }],
+      "shapes": [{ "kind": "point", "role": "result", "at": [18.2, 4.0, 31.7] }],
+      "view": { "from": [1, -0.3, 0.4] }
+    },
+    {
+      "id": "support",
+      "title": "Fixed support",
+      "tone": "reference",
+      "emphasis": [{ "target": { "part": "#120", "faces": ["#1960", "#1961"] }, "tone": "reference" }]
+    }
+  ]
+}

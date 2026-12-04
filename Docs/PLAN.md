@@ -195,6 +195,7 @@ geometryview/
   Tests/          unit/ golden/ perf/ fuzz/
   ThirdParty/     pinned sources and manifest
   Docs/adr/       architecture decision records
+  Docs/api/       the extension API: layer schema, protocol, examples (ADR 0020)
   CMakePresets.json
 ```
 

@@ -1,0 +1,226 @@
+# Annotation layers, version 1
+
+`geometryview.annotations/1`: a document that says what to show on a model, never how to draw it.
+The schema is `annotations-1.schema.json`. The decisions behind it are in ADR 0020.
+
+**Status: preview.** The format is fixed here first, and viewers learn it a milestone at a time:
+
+| Milestone | What viewers learn |
+|---|---|
+| E1 | Addresses |
+| E2 | Emphasis, focus and views |
+| E3 | Shapes |
+| E4 | Labels |
+
+It stays a preview, open to change, until the first outside extension has been built on it.
+
+## A first layer
+
+A design-review note on a gearbox: two parts toned, a point marked, and a view to look from.
+
+```json
+{
+  "schema": "geometryview.annotations/1",
+  "id": "review",
+  "title": "Review notes",
+  "model": { "name": "gearbox.step", "bytes": 25247103 },
+  "items": [
+    {
+      "id": "n1",
+      "title": "Check clearance",
+      "label": "Clearance?",
+      "body": "The cover may touch the shaft's retaining ring.",
+      "tone": "caution",
+      "emphasis": [
+        { "target": { "occurrence": ["#16", "#412"] }, "tone": "caution" },
+        { "target": { "occurrence": ["#16", "#977"] }, "tone": "partner" }
+      ],
+      "shapes": [{ "kind": "point", "at": [12.0, 40.5, 8.0] }],
+      "view": { "frame": { "min": [0, 30, 0], "max": [25, 50, 16] }, "from": [1, -1, 0.6] }
+    }
+  ]
+}
+```
+
+`examples/` holds a layer for each kind of extension ADR 0020 was tested against:
+
+| Example | Extension |
+|---|---|
+| `findings` | a linter |
+| `review` | design review |
+| `stress` | simulation results |
+| `toolpath` | manufacturing |
+| `measure` | measurement |
+| `agent` | an AI agent |
+
+## The document
+
+| Field | | |
+|---|---|---|
+| `schema` | required | `"geometryview.annotations/1"` |
+| `id` | required | The layer's id. Letters, digits and `. _ : -`, 64 at most. A layer with the same id from the same session replaces it. |
+| `title` | required | Shown in the Annotations list, 120 characters at most |
+| `producer` | | `{name, version}`: the program that wrote it |
+| `model` | | The file the layer was made for: `name`, and optionally `bytes` and `hash` (below) |
+| `items` | required | The things the layer shows, in order |
+
+**The model.**
+- **`name`** is the file's name, with no folders.
+- **`bytes`** is its size.
+- **`hash`** is its XXH3-128 as 32 lowercase hex digits, the hash GeometryView's cache keeps.
+  - A client gets it from `describe` (`protocol-1.md`).
+  - A program reading the file itself can compute it with any XXH3 library.
+- **When any of the three differs from the file shown,** the layer still shows. Its items are
+  resolved as usual, and the layer is marked as made for another version.
+
+## Items
+
+An item is one thing to a person: listed, hovered, focused and stepped through.
+
+| Field | | |
+|---|---|---|
+| `id` | required | Unique in the layer |
+| `title` | required | Its line in the list, 120 characters at most |
+| `label` | | Shown beside its pin on the model. 256 characters at most; a few words read best. |
+| `body` | | Plain text for the detail panel, 4,096 characters at most. Line breaks are kept; nothing else is interpreted. |
+| `tone` | | The tone of its pin and of its mark in the list. If absent, the strongest tone of its emphasis, else `note`. |
+| `anchor` | | Where its pin stands, a point. If absent, the centre of its shapes, else of its targets. |
+| `emphasis` | | `[{target, tone}]`: parts and faces to tone |
+| `shapes` | | Shapes to draw |
+| `view` | | How to see it when it is focused |
+| `reveal` | | Whether parts the person hid but the item names show while it is focused. `true` if absent. |
+
+## Tones
+
+Six emphasis levels, from strongest to weakest:
+
+| Tone | Means |
+|---|---|
+| `critical` | Needs attention first |
+| `caution` | Worth a look |
+| `accent` | Picked out, for no reason of concern |
+| `note` | Remarked on |
+| `partner` | The other party to something toned more strongly |
+| `reference` | Context: a datum, a neighbour |
+
+**A tone is a meaning, never a colour.** Each drawing style keeps its own table of tone colours for
+light and dark. The tables are checked for contrast with the style's sheet, glass, selection and
+hover. A pin shows its tone by its shape as well as its colour.
+
+**Where two items or two layers tone the same part or face, the stronger tone wins,** whatever order
+they came in. The resolution report lists every target toned more than once.
+
+## Targets: naming a part or a face
+
+A target names exactly one of `occurrence`, `names` or `part`. It may add `faces`.
+
+| Form | Names |
+|---|---|
+| `{"occurrence": ["#16", "#412"]}` | One placed part or body, by the source ids along its path from the root |
+| `{"names": ["Gearbox", ["Cover", 1]]}` | The same, by names. `["Cover", 1]` is the second sibling called Cover, counting from 0. A bare name must be unique among its siblings. |
+| `{"part": "#55"}` | Every placement of a part (a definition) |
+| `… "faces": ["#8812", "#8813"]` | Those faces of what the rest names |
+
+**Source ids** are the ids the file itself gives, written `#` and the number.
+- In STEP, each step of an occurrence's path is the id of the entity that placed it: an assembly
+  usage (`NEXT_ASSEMBLY_USAGE_OCCURRENCE`) or a mapped item, and for a body, its solid.
+- A root is its product definition.
+- A face is its `ADVANCED_FACE` (or other face entity).
+- A part's id is its product definition's.
+- GeometryView's structure (`get_structure`, the protocol's `structure`) lists every node with its
+  path, so an extension can name what a person sees.
+
+**Every target resolves, or the report says why:**
+
+| Status | Meaning |
+|---|---|
+| `ok` | Resolved |
+| `missing` | No such id or name. The report gives the step where the path failed. |
+| `ambiguous` | A bare name matched several siblings. The report gives how many. |
+| `stale` | The layer was made for another version of the file, and this target didn't resolve in this one |
+| `unsupported` | The file keeps no ids of that kind: face ids in an STL file, or in a STEP file read whole by the importer's fallback |
+
+**A target that doesn't resolve is never toned or guessed at.**
+
+**Triangle ranges are reserved** for a later version: an STL file's triangles are welded, grouped
+and reordered on import. To show particular triangles, draw them as a `mesh` shape.
+
+## Shapes
+
+**Every shape has:**
+- **`kind`**;
+- **a `role`** (below; `feature` if absent);
+- **an optional `tone`** (the item's if absent);
+- **an optional `in`:** a target whose frame the coordinates are in. A shape in a part's frame is
+  drawn at every placement of that part.
+
+**Coordinates** are millimetres, in the file's frame unless `in` says otherwise. Every number must
+be finite.
+
+| Kind | Fields | Drawn as |
+|---|---|---|
+| `point` | `at` | A small cross in the role's ink |
+| `polyline` | `points` (2 to 100,000), `closed` | Lines through the points |
+| `circle` | `center`, `normal`, `radius` | A circle in the plane through `center`, square to `normal` |
+| `axis` | `from`, `to` | A centre line, carried a little past both ends. Seen end-on, a centre cross. |
+| `box` | `min`, `max` | The twelve edges of a box, aligned with its frame |
+| `mesh` | `positions` (x, y, z, …), `triangles` (indices, three a triangle) | A solid: lit, edged, outlined, cut and capped like a part, in its tone |
+| `dimension` | `from`, `to`, `text` | A dimension line with arrows between the two points, and `text` as its value (64 characters at most). GeometryView places the line and its value clear of other marks. |
+
+**Roles** pick the line pattern a drawing would use:
+
+| Role | Line where seen | Line where hidden |
+|---|---|---|
+| `feature` | Continuous | Dashed (hidden line) |
+| `limit` | Phantom (long, short, short) | Faint phantom |
+| `measure` | Thin continuous, with arrows | Faint |
+| `result` | Heavy continuous | Dashed |
+
+- **Width, wobble and ink come from the style in use,** as the model's own lines do.
+- **Hidden parts are dashed or faint where the model covers them,** as on a drawing.
+
+## Views
+
+The `view` of an item says how to see it when it is focused:
+
+| Field | |
+|---|---|
+| `frame` | `{min, max}`: the box to fit in the clear part of the view. If absent, the box of its shapes and targets. |
+| `from` | A direction from the item towards the eye. Need not be of unit length. |
+| `section` | Up to six planes `{point, normal}` that cut the model. Each removes the side its normal points to. Six make a box. |
+
+**While an item is focused:**
+- everything it doesn't name is quietened: by default quiet, or glass or hidden as set in Settings;
+- leaving the focus brings back the camera and section the person had;
+- the person's own hide, ghost, undo, look and section are never changed by a layer.
+
+## Rules beyond the schema
+
+A viewer checks these too, and skips and reports what breaks them:
+
+- **Ids:** item ids are unique in a layer.
+- **Meshes:**
+  - `positions` holds a multiple of three numbers, and `triangles` a multiple of three indices;
+  - every index is less than the number of points.
+- **Boxes:** a `box`'s or a frame's `min` is no greater than its `max` on any axis.
+- **Directions:** `normal`s and `from` are not zero; an `axis`'s ends differ.
+- **Limits:**
+
+  | What | At most |
+  |---|---|
+  | A document | 16 MB |
+  | Nesting | 32 levels |
+  | Shape vertices, all shapes of the layer together | 1,000,000 |
+  | Labels | 10,000 |
+
+**What a version 1 viewer doesn't know:**
+- **Unknown fields** are ignored.
+- **Unknown shape kinds and target forms** are skipped and listed in the report.
+- **A document over a limit** is refused whole, with the reason.
+
+## What a layer can't do
+
+- **Give colours, fonts, line widths, HTML or styles.** GeometryView decides how a layer looks, in
+  every style.
+- **Make GeometryView fetch anything.** No URL in a layer is ever opened.
+- **Change the person's own state.**

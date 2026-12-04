@@ -1,0 +1,32 @@
+{
+  "schema": "geometryview.annotations/1",
+  "id": "cam",
+  "title": "Operations, setup 1",
+  "producer": { "name": "a CAM program" },
+  "model": { "name": "housing.step" },
+  "items": [
+    {
+      "id": "op-10",
+      "title": "10: face top",
+      "tone": "accent",
+      "shapes": [
+        { "kind": "box", "role": "limit", "min": [-60, -40, 0], "max": [60, 40, 35] },
+        {
+          "kind": "polyline",
+          "role": "result",
+          "points": [[-58, -38, 34], [58, -38, 34], [58, -30, 34], [-58, -30, 34], [-58, -22, 34], [58, -22, 34]]
+        }
+      ]
+    },
+    {
+      "id": "op-20",
+      "title": "20: drill 4 × Ø6.8",
+      "tone": "accent",
+      "shapes": [
+        { "kind": "axis", "in": { "part": "#300" }, "from": [0, 0, 0], "to": [0, 0, -18] },
+        { "kind": "circle", "role": "feature", "in": { "part": "#300" }, "center": [0, 0, 0], "normal": [0, 0, 1], "radius": 3.4 }
+      ],
+      "view": { "from": [0, 0, 1] }
+    }
+  ]
+}

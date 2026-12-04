@@ -1,0 +1,18 @@
+{
+  "schema": "geometryview.annotations/1",
+  "id": "agent",
+  "title": "What I'm describing",
+  "producer": { "name": "an AI agent" },
+  "model": { "name": "drive.step" },
+  "items": [
+    {
+      "id": "bracket",
+      "title": "The motor bracket",
+      "label": "This bracket",
+      "tone": "accent",
+      "emphasis": [{ "target": { "names": ["Drive", "Motor mount", "Bracket"] }, "tone": "accent" }],
+      "view": { "from": [-1, -1, 0.8] },
+      "reveal": true
+    }
+  ]
+}

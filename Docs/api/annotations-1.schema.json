@@ -1,0 +1,219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/atharvaaalok/geometryview/blob/main/Docs/api/annotations-1.schema.json",
+  "title": "A GeometryView annotation layer, version 1",
+  "description": "What to show on a model, never how to draw it. See annotations-1.md. A viewer skips and reports what it does not know; this schema describes what version 1 reads.",
+  "type": "object",
+  "required": ["schema", "id", "title", "items"],
+  "properties": {
+    "schema": { "const": "geometryview.annotations/1" },
+    "id": { "$ref": "#/$defs/id" },
+    "title": { "$ref": "#/$defs/title" },
+    "producer": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "version": { "type": "string", "maxLength": 40 }
+      }
+    },
+    "model": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "hash": { "type": "string", "pattern": "^[0-9a-f]{32}$" }
+      }
+    },
+    "items": { "type": "array", "maxItems": 100000, "items": { "$ref": "#/$defs/item" } }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "point": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "tone": { "enum": ["critical", "caution", "accent", "note", "partner", "reference"] },
+    "role": { "enum": ["feature", "limit", "measure", "result"] },
+    "sourceId": { "type": "string", "pattern": "^#[1-9][0-9]{0,9}$" },
+    "nameStep": {
+      "oneOf": [
+        { "type": "string", "minLength": 1, "maxLength": 1024 },
+        {
+          "type": "array",
+          "prefixItems": [
+            { "type": "string", "minLength": 1, "maxLength": 1024 },
+            { "type": "integer", "minimum": 0 }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        }
+      ]
+    },
+    "target": {
+      "type": "object",
+      "properties": {
+        "occurrence": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "items": { "$ref": "#/$defs/sourceId" }
+        },
+        "names": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "items": { "$ref": "#/$defs/nameStep" }
+        },
+        "part": { "$ref": "#/$defs/sourceId" },
+        "faces": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4096,
+          "items": { "$ref": "#/$defs/sourceId" }
+        }
+      },
+      "oneOf": [
+        { "required": ["occurrence"] },
+        { "required": ["names"] },
+        { "required": ["part"] }
+      ]
+    },
+    "emphasis": {
+      "type": "object",
+      "required": ["target", "tone"],
+      "properties": {
+        "target": { "$ref": "#/$defs/target" },
+        "tone": { "$ref": "#/$defs/tone" }
+      }
+    },
+    "box": {
+      "type": "object",
+      "required": ["min", "max"],
+      "properties": {
+        "min": { "$ref": "#/$defs/point" },
+        "max": { "$ref": "#/$defs/point" }
+      }
+    },
+    "plane": {
+      "type": "object",
+      "required": ["point", "normal"],
+      "properties": {
+        "point": { "$ref": "#/$defs/point" },
+        "normal": { "$ref": "#/$defs/point" }
+      }
+    },
+    "shapeCommon": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "type": "string" },
+        "role": { "$ref": "#/$defs/role" },
+        "tone": { "$ref": "#/$defs/tone" },
+        "in": { "$ref": "#/$defs/target" }
+      }
+    },
+    "shape": {
+      "allOf": [{ "$ref": "#/$defs/shapeCommon" }],
+      "oneOf": [
+        {
+          "required": ["at"],
+          "properties": { "kind": { "const": "point" }, "at": { "$ref": "#/$defs/point" } }
+        },
+        {
+          "required": ["points"],
+          "properties": {
+            "kind": { "const": "polyline" },
+            "points": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 100000,
+              "items": { "$ref": "#/$defs/point" }
+            },
+            "closed": { "type": "boolean" }
+          }
+        },
+        {
+          "required": ["center", "normal", "radius"],
+          "properties": {
+            "kind": { "const": "circle" },
+            "center": { "$ref": "#/$defs/point" },
+            "normal": { "$ref": "#/$defs/point" },
+            "radius": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        },
+        {
+          "required": ["from", "to"],
+          "properties": {
+            "kind": { "const": "axis" },
+            "from": { "$ref": "#/$defs/point" },
+            "to": { "$ref": "#/$defs/point" }
+          }
+        },
+        {
+          "required": ["min", "max"],
+          "properties": {
+            "kind": { "const": "box" },
+            "min": { "$ref": "#/$defs/point" },
+            "max": { "$ref": "#/$defs/point" }
+          }
+        },
+        {
+          "required": ["positions", "triangles"],
+          "properties": {
+            "kind": { "const": "mesh" },
+            "positions": {
+              "type": "array",
+              "minItems": 9,
+              "maxItems": 3000000,
+              "items": { "type": "number" }
+            },
+            "triangles": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 6000000,
+              "items": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        {
+          "required": ["from", "to"],
+          "properties": {
+            "kind": { "const": "dimension" },
+            "from": { "$ref": "#/$defs/point" },
+            "to": { "$ref": "#/$defs/point" },
+            "text": { "type": "string", "maxLength": 64 }
+          }
+        }
+      ]
+    },
+    "view": {
+      "type": "object",
+      "properties": {
+        "frame": { "$ref": "#/$defs/box" },
+        "from": { "$ref": "#/$defs/point" },
+        "section": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/plane" } }
+      }
+    },
+    "item": {
+      "type": "object",
+      "required": ["id", "title"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/title" },
+        "label": { "type": "string", "maxLength": 256 },
+        "body": { "type": "string", "maxLength": 4096 },
+        "tone": { "$ref": "#/$defs/tone" },
+        "anchor": { "$ref": "#/$defs/point" },
+        "emphasis": { "type": "array", "maxItems": 4096, "items": { "$ref": "#/$defs/emphasis" } },
+        "shapes": { "type": "array", "maxItems": 4096, "items": { "$ref": "#/$defs/shape" } },
+        "view": { "$ref": "#/$defs/view" },
+        "reveal": { "type": "boolean" }
+      }
+    }
+  }
+}
