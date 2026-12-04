@@ -44,6 +44,16 @@ public:
         paletteDirty_ = true;
     }
     bool hasShells() const { return !shells_.empty(); }
+
+    /// Annotation tones, a code per occurrence in global order (annotate::toneCode), or none.
+    /// While any are set, each toned occurrence takes its tone's look and the rest the quiet one;
+    /// the palette gains the tones' looks only then.
+    void setTones(std::vector<u8> tones) {
+        if (tones != tones_) {
+            tones_ = std::move(tones);
+            paletteDirty_ = true;
+        }
+    }
     /// Which occurrences are the shell, one flag each in global order; empty until classified.
     const std::vector<u8>& shells() const { return shells_; }
 
@@ -61,6 +71,8 @@ private:
     render::LookSettings settings_;
     render::LookAssignment looks_;
     std::vector<u8> shells_;
+    std::vector<u8> tones_;
+    u32 toneLooks_ = 0; // where the tones' looks start in the palette
     std::vector<std::optional<u32>> firstColors_;
     render::Raster raster_;
     bool looksDirty_ = true;

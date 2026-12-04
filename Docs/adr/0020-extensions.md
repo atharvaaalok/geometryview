@@ -173,6 +173,19 @@ It also shows what goes wrong when the work lives in one front end:
 - **Tone tables are checked,** light and dark, for contrast with the sheet, glass, selection, hover
   and the hide tint.
 
+**Amended (2026-12-04, E2.2): face tones need no pipeline variant.**
+- **Every surface pipeline reads a face's tone,** in the byte it already reads for the face's state.
+  The solid, ghost and shell passes take the tone's look; a cap keeps its part's.
+- **Measured** on PLE120, the 100k rack and the 10M-triangle STL, in Metal and Dawn: with nothing
+  shown, frames are the same as before; with toned faces shown, the same as without
+  (`Docs/measurements/extensions/e2.md`).
+- **A variant would double the surface pipelines built at start,** for no gain.
+- **Each style has one tone table,** for its own sheet. The tables are checked against the sheet,
+  the quiet look, selection, the hide tint and one another. Hover draws over a tone, as over any
+  look.
+- **While a layer tones anything, the parts it doesn't tone are quiet,** focused or not. The focus's
+  context (decision 8) then picks between quiet, glass and hidden.
+
 **6. Marks: the engine draws them, in the main pass.**
 - **Lines** (polyline, circle, axis, box, dimension):
   - screen-space quads like the edges, with the style's widths and wobble;

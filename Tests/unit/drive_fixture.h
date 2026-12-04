@@ -4,10 +4,12 @@
 #include "step/step_import.h"
 #include "step_fixture.h"
 
-#include <doctest/doctest.h>
 #include <cstdlib>
+#include <doctest/doctest.h>
+#include <format>
 #include <string>
 #include <unistd.h>
+#include <vector>
 
 namespace geo::test {
 
@@ -27,6 +29,44 @@ inline std::string driveStep() {
     add("widget", {12, 6, 10}, {4, 20, 6});
     add("gizmo", {6, 12, 4}, {30, 2, 6});
     return writer.text();
+}
+
+// The source ids of the housing's faces, as "#n": it is the first box written, and a box's faces go
+// bottom, top, front, back, left, right.
+inline std::vector<std::string> housingFaces() {
+    const std::string text = driveStep();
+    std::vector<std::string> faces;
+    for (usize at = text.find("=ADVANCED_FACE("); at != std::string::npos && faces.size() < 6;
+         at = text.find("=ADVANCED_FACE(", at + 1)) {
+        const usize hash = text.rfind('#', at);
+        faces.push_back(text.substr(hash, at - hash));
+    }
+    REQUIRE(faces.size() == 6);
+    return faces;
+}
+
+// An annotation layer over the drive, with every tone: one on each part but the housing, and two on
+// faces of the housing, its top and its front, so the rest of it is quiet.
+inline std::string driveTones() {
+    const std::vector<std::string> faces = housingFaces();
+    const auto part = [](const char* id, const char* name, const char* tone) {
+        return std::format(
+            R"({{"id": "{}", "title": "{}", "emphasis": [{{"target": {{"names": ["drive", "{}"]}},
+             "tone": "{}"}}]}})",
+            id, name, name, tone);
+    };
+    const auto face = [](const char* id, const std::string& face, const char* tone) {
+        return std::format(
+            R"({{"id": "{}", "title": "Housing {}", "emphasis": [{{"target": {{"names": ["drive",
+             "housing"], "faces": ["{}"]}}, "tone": "{}"}}]}})",
+            id, id, face, tone);
+    };
+    return std::format(R"({{"schema": "geometryview.annotations/1", "id": "tones",
+        "title": "Every tone", "items": [{}, {}, {}, {}, {}, {}, {}]}})",
+                       part("stator", "Stator_Core", "critical"),
+                       part("winding", "winding", "caution"), part("magnet", "Magnet 1", "accent"),
+                       part("widget", "widget", "note"), part("gizmo", "gizmo", "partner"),
+                       face("top", faces[1], "reference"), face("front", faces[2], "critical"));
 }
 
 inline std::string importDrive(const char* workerPath) {

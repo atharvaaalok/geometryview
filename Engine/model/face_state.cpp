@@ -65,7 +65,17 @@ u8 FaceState::flags(Target target) const {
     if (target.face == Target::kWholeOccurrence) {
         return own;
     }
-    return u8(own | faceBytes_[word.facePage + target.face]);
+    return u8((own | faceBytes_[word.facePage + target.face]) & kFaceFlags);
+}
+
+void FaceState::setFaceTone(u32 occurrence, u32 face, u8 code) {
+    if (occurrence >= words_.size() || face >= faceCounts_[occurrence] ||
+        (code == 0 && words_[occurrence].facePage == zeroPage_)) {
+        return;
+    }
+    u8& byte = faceBytes_[pageFor(occurrence) + face];
+    byte = u8((byte & kFaceFlags) | ((code & kFaceToneCodes) << kFaceToneShift));
+    version_ = nextVersion();
 }
 
 bool FaceState::anyFace(u32 occurrence, u8 mask) const {

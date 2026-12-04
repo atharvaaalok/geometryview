@@ -28,6 +28,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <fstream>
+#include <iterator>
 #include <numbers>
 #include <print>
 #include <string>
@@ -124,6 +126,13 @@ GeoRenderOptions parseOptions(int argc, const char** argv, int first, u32& frame
             options.azimuth_degrees = std::atof(argv[++i]);
         } else if (arg == "--elevation" && i + 1 < argc) {
             options.elevation_degrees = std::atof(argv[++i]);
+        } else if (arg == "--annotations" && i + 1 < argc) {
+            // A layer to show: its tones are drawn over the orbit.
+            static std::string layer;
+            std::ifstream in(argv[++i], std::ios::binary);
+            layer.assign(std::istreambuf_iterator<char>(in), {});
+            options.annotations = layer.data();
+            options.annotations_length = layer.size();
         } else if (arg == "--frames" && i + 1 < argc) {
             frames = u32(std::atoi(argv[++i]));
         } else if (arg == "--samples" && i + 1 < argc) {

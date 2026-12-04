@@ -93,6 +93,7 @@ struct Style {
     ghostLine: f32,
     sheetAlpha: f32,
     triangleLine: f32,
+    toneLooks: u32,
 }
 
 // One per definition. Geometry lives in one buffer of words, so a definition records where each
@@ -173,6 +174,8 @@ const kGhostTagValues = 63u;
 
 const kLookShell = 0x8000u;
 const kLookIndex = 0x7FFFu;
+const kFaceToneShift = 3u;
+const kFaceToneCodes = 7u;
 
 const kGhostShell = 1u;
 const kGhostLines = 2u;
@@ -293,10 +296,15 @@ fn faceByte(page: u32, face: u32) -> u32 {
     return (faceStates[at >> 2u] >> ((at & 3u) * 8u)) & 0xFFu;
 }
 
-// The flags a face shows: its occurrence's own, combined with any of its own.
+// The flags a face shows: its occurrence's own, combined with any of its own, without its tone.
 fn faceFlags(state: State, face: u32) -> u32 {
-    return (state.flags & (kStateHidden | kStateGhost | kStateSelected)) |
-           faceByte(state.facePage, face);
+    return (state.flags | faceByte(state.facePage, face)) &
+           (kStateHidden | kStateGhost | kStateSelected);
+}
+
+// The tone code an annotation gives a face, 0 for none.
+fn faceTone(state: State, face: u32) -> u32 {
+    return (faceByte(state.facePage, face) >> kFaceToneShift) & kFaceToneCodes;
 }
 
 // Where a point's shadow lands on the ground.

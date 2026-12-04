@@ -168,10 +168,59 @@ TEST_CASE("every WGSL module compiles") {
 }
 
 // Reads fields of the uniforms back through WGSL, so a layout that drifts from C++ shows.
+TEST_CASE("the WebGPU renderer draws annotation tones as Metal does") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::string layer = test::driveTones();
+        Dawn dawn = makeDawn();
+        std::string error;
+        std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
+            dawn.instance, dawn.device, wgpu::TextureFormat::BGRA8Unorm, error);
+        REQUIRE_MESSAGE(web != nullptr, error);
+        std::unique_ptr<gpu::Renderer> metal =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(metal != nullptr);
+        const char* keep = std::getenv("GEOMETRYVIEW_WEBGPU_IMAGES");
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = kWidth;
+        options.height = kHeight;
+        options.overlay = false;
+        options.look.color_mode = GeoColorParts;
+        options.annotations = layer.data();
+        options.annotations_length = layer.size();
+        // Every style, then cut, where caps keep their part's look.
+        for (u32 shot = 0; shot <= render::kStyleCount; ++shot) {
+            const bool cut = shot == render::kStyleCount;
+            options.look.style = cut ? GeoStyleIllustration : GeoStyle(shot);
+            options.look.cast_shadow = geo_style_casts_shadow(options.look.style);
+            options.section.enabled[0] = cut;
+            options.section.position[0] = 0.45f;
+            options.azimuth_degrees = cut ? 62.0 : 35.0;
+            const std::string name = std::format("tones-{}", cut ? 99 : shot);
+            CAPTURE(name);
+            const std::vector<u8> expected = renderWith(*metal, blob, options);
+            const std::vector<u8> image = renderWith(*web, blob, options);
+            REQUIRE(image.size() == expected.size());
+            if (keep != nullptr) {
+                engine::writePng(std::format("{}/{}-metal.png", keep, name).c_str(), expected,
+                                 kWidth, kHeight);
+                engine::writePng(std::format("{}/{}-webgpu.png", keep, name).c_str(), image, kWidth,
+                                 kHeight);
+            }
+            const Difference d = compare(image, expected);
+            CAPTURE(d.mean);
+            CAPTURE(d.changed);
+            CHECK(d.mean < 1.0);
+            CHECK(d.changed < 0.005);
+        }
+        unlink(blob.c_str());
+    }
+}
+
 TEST_CASE("the WGSL uniforms are laid out as the C++ ones") {
     Dawn dawn = makeDawn();
     const std::string code = std::string(webgpu::wgsl::kCommon) + R"wgsl(
-@group(1) @binding(0) var<storage, read_write> fields: array<f32, 22>;
+@group(1) @binding(0) var<storage, read_write> fields: array<f32, 23>;
 @compute @workgroup_size(1)
 fn readFields() {
     fields[0] = frame.halfWidth;
@@ -196,6 +245,7 @@ fn readFields() {
     fields[19] = style.ghostLine;
     fields[20] = style.sheetAlpha;
     fields[21] = style.triangleLine;
+    fields[22] = f32(style.toneLooks);
 }
 )wgsl";
     FrameUniforms frame{};
@@ -222,9 +272,10 @@ fn readFields() {
     style.ghostLine = 2.5f;
     style.sheetAlpha = 0.875f;
     style.triangleLine = 1.25f;
-    const float expected[22] = {1.5f,   7,      20,     12,   -0.9f,  -3.25f, 0.75f,  4.5f,
+    style.toneLooks = 42;
+    const float expected[23] = {1.5f,   7,      20,     12,   -0.9f,  -3.25f, 0.75f,  4.5f,
                                 1,      0.6f,   0.5f,   9,    0.4f,   0.25f,  0.125f, 1,
-                                0.375f, 0.375f, 0.625f, 2.5f, 0.875f, 1.25f};
+                                0.375f, 0.375f, 0.625f, 2.5f, 0.875f, 1.25f,  42};
 
     const wgpu::Device& device = dawn.device;
     const auto makeBuffer = [&](u64 size, wgpu::BufferUsage usage) {

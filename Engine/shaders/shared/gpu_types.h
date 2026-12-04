@@ -45,6 +45,14 @@ enum LookBits : uint32_t {
     kLookIndex = 0x7FFF,
 };
 
+// Above a face's own flags, bits 3 to 5 of its byte carry the tone an annotation layer gives it,
+// 0 for none, and the face takes that tone's look (ADR 0020). Only a composed copy of the state
+// the renderer is given has them.
+enum FaceToneBits : uint32_t {
+    kFaceToneShift = 3,
+    kFaceToneCodes = 0x7,
+};
+
 // The see-through layers, drawn in turn by the surface functions.
 enum ShellLayer : uint32_t {
     kShellNone = 0,  // opaque surfaces, leaving out the shell while it is faded
@@ -263,6 +271,7 @@ struct StyleUniforms {
     float ghostLine;    // the width of a ghost's dashed lines, pixels
     float sheetAlpha;   // 1 for an opaque sheet; 0 leaves the background clear, premultiplied
     float triangleLine; // the width of each triangle's sides, while they are shown, pixels
+    uint32_t toneLooks; // where annotation tones' looks start in the palette, then the quiet look
 };
 
 struct FrameUniforms {

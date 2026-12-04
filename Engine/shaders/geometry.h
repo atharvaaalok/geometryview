@@ -83,8 +83,13 @@ constant float kTriangleInk = 0.45;
 constant float kTriangleCrowdedShare = 0.35;
 constant float2 kTriangleCrowding = float2(1.5, 4.0);
 
-// The flags a face shows: its occurrence's own, combined with any of its own.
+// The flags a face shows: its occurrence's own, combined with any of its own, without its tone.
 static inline uint faceFlags(OccurrenceState state, const device uchar* faceStates, uint face) {
-    return (state.flags & (kStateHidden | kStateGhost | kStateSelected)) |
-           uint(faceStates[state.facePage + face]);
+    return (state.flags | uint(faceStates[state.facePage + face])) &
+           (kStateHidden | kStateGhost | kStateSelected);
+}
+
+// The tone code an annotation gives a face, 0 for none.
+static inline uint faceTone(OccurrenceState state, const device uchar* faceStates, uint face) {
+    return (uint(faceStates[state.facePage + face]) >> kFaceToneShift) & kFaceToneCodes;
 }

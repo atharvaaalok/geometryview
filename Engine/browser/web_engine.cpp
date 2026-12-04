@@ -12,6 +12,7 @@
 // A file arrives as a cache file's bytes, streamed through geo_web_stream_*: its segments go
 // straight to GPU buffers as they arrive, and memory keeps only what the CPU reads.
 #include "base/about.h"
+#include "base/for_size.h"
 #include "core/core.h"
 #include "core/offscreen_view.h"
 #include "scene/segment.h"
@@ -273,7 +274,7 @@ void startLoop() {
     }
 }
 
-void deviceReady() {
+GEO_FOR_SIZE void deviceReady() {
     wgpu::EmscriptenSurfaceSourceCanvasHTMLSelector canvas{};
     canvas.selector = web.canvas.c_str();
     wgpu::SurfaceDescriptor surfaceDescriptor{};
@@ -426,7 +427,7 @@ EMSCRIPTEN_KEEPALIVE const char* geo_web_version() {
 }
 
 /// How to cite GeometryView (GeoCitationFormat): a line of text, or a BibTeX entry.
-EMSCRIPTEN_KEEPALIVE const char* geo_web_citation(u32 format) {
+GEO_FOR_SIZE EMSCRIPTEN_KEEPALIVE const char* geo_web_citation(u32 format) {
     static const std::string text = about::citationText();
     static const std::string bibtex = about::citationBibtex();
     return format == GeoCitationBibTeX ? bibtex.c_str() : text.c_str();

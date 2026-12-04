@@ -103,12 +103,18 @@ Six emphasis levels, from strongest to weakest:
 | `partner` | The other party to something toned more strongly |
 | `reference` | Context: a datum, a neighbour |
 
-**A tone is a meaning, never a colour.** Each drawing style keeps its own table of tone colours for
-light and dark. The tables are checked for contrast with the style's sheet, glass, selection and
-hover. A pin shows its tone by its shape as well as its colour.
+**A tone is a meaning, never a colour.** Each drawing style keeps its own table of tone colours,
+for its own sheet. The tables are checked for contrast against the sheet, the quiet look, selection,
+the hide tint, and one another. A pin shows its tone by its shape as well as its colour.
+
+**While a layer tones anything, what it doesn't tone is quiet:** the style's plain look, the same
+for every part, so the tones stand out. The person's own colour mode comes back when the layer is
+cleared. Selection shows over a tone; hover and the hide tint draw over both. A section's cut face
+takes its part's tone, never a toned face's.
 
 **Where two items or two layers tone the same part or face, the stronger tone wins,** whatever order
-they came in. The resolution report lists every target toned more than once.
+they came in. A face toned on a part that is toned too shows the stronger of the two. Each layer's
+report lists its targets that tone what an earlier target already does (`overlaps`).
 
 ## Targets: naming a part or a face
 
@@ -239,6 +245,7 @@ finished opening.
     {"item": "bolt", "emphasis": 1, "status": "ambiguous", "step": 1, "count": 4},
     {"item": "fillet", "emphasis": 0, "status": "missing", "faces": ["#8812"]}
   ],
+  "overlaps": [{"item": "bolt", "emphasis": 0}],
   "skipped": ["Item probe, emphasis[2]: its target's form, triangles, is not one this viewer knows."]
 }
 ```
@@ -254,6 +261,9 @@ finished opening.
   - `count` is how many matched, for `ambiguous`;
   - `faces` are the face ids not found.
   - After 1,000, `moreProblems` gives how many more.
+- **`overlaps`** lists each target that tones a part or face an earlier target already tones: one
+  before it in this layer, or in a layer shown before it on the same file. The stronger tone shows.
+  After 1,000, `moreOverlaps` gives how many more.
 - **`unreadFaces`**, where present, counts face ids not checked yet, because the viewer doesn't
   hold those faces in memory: neither found nor missing.
 - **`skipped`** lists what was skipped as the document was read, and why. After 1,000,

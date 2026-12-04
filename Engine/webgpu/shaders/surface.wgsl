@@ -137,9 +137,16 @@ fn pullVertex(index: u32) -> SurfaceVertex {
     // inside, and a cut through it has no cap.
     let open = select(0u, kFlagOpen, (d.flags & kDefinitionOpen) != 0u || opened);
     let shell = (state.look & kLookShell) != 0u;
+    // A face an annotation tones takes its tone's look. A cap keeps the part's: it is the solid
+    // cut, not the face behind it.
+    var look = state.look & kLookIndex;
+    let tone = faceTone(state, face);
+    if (tone != 0u && (kHoldsForLines || kGhostPass || kShellLayer != 0u)) {
+        look = style.toneLooks + tone - 1u;
+    }
     let faceGhost = (flags & kStateGhost) != 0u && (state.flags & kStateGhost) == 0u;
     out.flags = flags | open | select(0u, kFlagShell, shell) | select(0u, kFlagFaceGhost, faceGhost) |
-                (tag << 8u) | ((state.look & kLookIndex) << 16u);
+                (tag << 8u) | (look << 16u);
     if (kOccurrenceIds) {
         out.id = slot.x + 1u;
     }

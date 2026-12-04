@@ -1,0 +1,164 @@
+# E2.2 frame benchmark, 2026-12-04, Pacific Time. geometryview-webgpu bench at 2880x1800, Illustration.
+# head = main (595a231), new = the tones branch. gpu = [median, p90, p99] ms.
+
+## 1. First pass: Metal and Dawn, two rounds, then layers on and off once
+ple120 run1 head metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [5.00, 5.05, 5.37]}
+ple120 run1 head dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.39, 2.21, 2.99], "gpu": [0.98, 1.62, 2.39], "timed": 300, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 run1 new metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [5.00, 5.09, 5.30]}
+ple120 run1 new dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.61, 1.82, 2.00], "gpu": [1.26, 1.41, 1.59], "timed": 300, "bufferMB": 3.0, "targetMB": 154.5}
+rack100k run1 head metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [6.58, 9.11, 11.08]}
+rack100k run1 head dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.37, 4.75, 7.17], "gpu": [3.80, 3.87, 4.52], "timed": 300, "bufferMB": 36.4, "targetMB": 154.5}
+rack100k run1 new metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [6.73, 8.80, 10.67]}
+rack100k run1 new dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.84, 5.48, 6.22], "gpu": [4.15, 4.85, 5.34], "timed": 300, "bufferMB": 36.4, "targetMB": 154.5}
+stl10m run1 head metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [9.14, 11.25, 12.96]}
+stl10m run1 head dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [6.27, 7.09, 7.56], "gpu": [5.77, 6.55, 7.01], "timed": 300, "bufferMB": 268.8, "targetMB": 154.5}
+stl10m run1 new metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [8.41, 10.24, 12.11]}
+stl10m run1 new dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [8.43, 11.10, 12.69], "gpu": [7.94, 10.50, 11.96], "timed": 300, "bufferMB": 268.8, "targetMB": 154.5}
+ple120 run2 head metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [3.31, 5.26, 6.09]}
+ple120 run2 head dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.42, 1.79, 3.38], "gpu": [0.99, 1.39, 2.24], "timed": 300, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 run2 new metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [3.37, 5.98, 6.76]}
+ple120 run2 new dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.72, 2.40, 2.91], "gpu": [1.28, 1.92, 2.36], "timed": 300, "bufferMB": 3.0, "targetMB": 154.5}
+rack100k run2 head metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [5.46, 8.06, 10.61]}
+rack100k run2 head dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.87, 5.48, 7.06], "gpu": [4.16, 4.87, 5.78], "timed": 300, "bufferMB": 36.4, "targetMB": 154.5}
+rack100k run2 new metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [5.23, 7.43, 11.39]}
+rack100k run2 new dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.27, 4.41, 4.92], "gpu": [3.82, 3.94, 4.49], "timed": 300, "bufferMB": 36.4, "targetMB": 154.5}
+stl10m run2 head metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [7.74, 8.98, 10.62]}
+stl10m run2 head dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [6.33, 6.91, 7.20], "gpu": [5.86, 6.44, 6.74], "timed": 300, "bufferMB": 268.8, "targetMB": 154.5}
+stl10m run2 new metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [8.03, 11.03, 12.88]}
+stl10m run2 new dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [6.09, 6.83, 7.50], "gpu": [5.61, 6.32, 7.02], "timed": 300, "bufferMB": 268.8, "targetMB": 154.5}
+ple120 tones new metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.89, 4.88, 5.41]}
+ple120 tones new dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.36, 1.72, 2.02], "gpu": [0.98, 1.20, 1.41], "timed": 300, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 tones-off new metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.75, 4.99, 5.38]}
+ple120 tones-off new dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.35, 1.67, 2.04], "gpu": [0.97, 1.27, 1.67], "timed": 300, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 faces2 new metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.66, 2.67, 5.14]}
+ple120 faces2 new dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.40, 1.84, 2.17], "gpu": [0.98, 1.41, 1.64], "timed": 300, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 faces2-off new metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.64, 3.32, 5.12]}
+ple120 faces2-off new dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.48, 1.97, 2.08], "gpu": [1.05, 1.45, 1.63], "timed": 300, "bufferMB": 3.0, "targetMB": 154.5}
+rack100k tones new metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [4.56, 6.27, 9.50]}
+rack100k tones new dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.22, 4.34, 4.77], "gpu": [3.80, 3.86, 4.33], "timed": 300, "bufferMB": 36.4, "targetMB": 154.5}
+rack100k tones-off new metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [5.37, 8.13, 10.40]}
+rack100k tones-off new dawn {"frames": 300, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.35, 5.00, 8.01], "gpu": [3.80, 3.87, 4.52], "timed": 300, "bufferMB": 36.4, "targetMB": 154.5}
+
+## 2. Dawn, 600 frames, six rounds, the first build swapped each round
+ple120 r1 head {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.54, 1.70, 1.95], "gpu": [1.11, 1.27, 1.42], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 r1 new {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.61, 1.88, 2.03], "gpu": [1.25, 1.43, 1.58], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+rack100k r1 head {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.24, 4.42, 4.98], "gpu": [3.80, 3.90, 4.53], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}
+rack100k r1 new {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.40, 4.74, 5.24], "gpu": [3.84, 4.17, 4.58], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}
+stl10m r1 head {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [5.83, 6.23, 6.75], "gpu": [5.34, 5.70, 6.14], "timed": 600, "bufferMB": 268.8, "targetMB": 154.5}
+stl10m r1 new {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [5.85, 6.28, 6.84], "gpu": [5.33, 5.75, 6.31], "timed": 600, "bufferMB": 268.8, "targetMB": 154.5}
+ple120 r2 new {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.42, 1.72, 2.15], "gpu": [0.98, 0.99, 1.23], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 r2 head {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.55, 1.75, 1.95], "gpu": [1.12, 1.30, 1.47], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+rack100k r2 new {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.36, 4.70, 5.15], "gpu": [3.82, 4.05, 4.50], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}
+rack100k r2 head {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.26, 4.47, 4.87], "gpu": [3.82, 4.00, 4.39], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}
+stl10m r2 new {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [5.73, 6.00, 6.38], "gpu": [5.30, 5.53, 5.92], "timed": 600, "bufferMB": 268.8, "targetMB": 154.5}
+stl10m r2 head {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [5.74, 6.16, 6.83], "gpu": [5.30, 5.69, 6.31], "timed": 600, "bufferMB": 268.8, "targetMB": 154.5}
+ple120 r3 head {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.33, 1.63, 1.79], "gpu": [0.97, 1.26, 1.41], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 r3 new {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.82, 2.49, 8.39], "gpu": [1.30, 1.70, 2.27], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+rack100k r3 head {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.31, 4.54, 5.22], "gpu": [3.83, 4.01, 4.56], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}
+rack100k r3 new {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.27, 4.45, 4.87], "gpu": [3.83, 3.96, 4.40], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}
+stl10m r3 head {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [5.74, 5.96, 6.44], "gpu": [5.29, 5.51, 5.96], "timed": 600, "bufferMB": 268.8, "targetMB": 154.5}
+stl10m r3 new {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [5.74, 5.97, 6.37], "gpu": [5.30, 5.52, 5.88], "timed": 600, "bufferMB": 268.8, "targetMB": 154.5}
+ple120 r4 new {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.32, 1.38, 1.52], "gpu": [0.98, 0.98, 1.00], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 r4 head {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.44, 1.79, 1.92], "gpu": [1.05, 1.41, 1.42], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+rack100k r4 new {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.31, 4.66, 6.11], "gpu": [3.83, 3.98, 4.43], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}
+rack100k r4 head {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.26, 4.44, 5.11], "gpu": [3.82, 3.96, 4.44], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}
+stl10m r4 new {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [5.75, 6.04, 6.41], "gpu": [5.31, 5.56, 5.94], "timed": 600, "bufferMB": 268.8, "targetMB": 154.5}
+stl10m r4 head {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [5.81, 6.15, 6.61], "gpu": [5.34, 5.65, 6.07], "timed": 600, "bufferMB": 268.8, "targetMB": 154.5}
+ple120 r5 head {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.40, 1.84, 2.04], "gpu": [0.98, 1.42, 1.49], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 r5 new {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.38, 1.66, 1.87], "gpu": [0.98, 1.27, 1.45], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+rack100k r5 head {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.23, 4.37, 4.92], "gpu": [3.81, 3.88, 4.35], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}
+rack100k r5 new {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.27, 4.42, 4.94], "gpu": [3.81, 3.89, 4.45], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}
+stl10m r5 head {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [5.73, 6.08, 6.74], "gpu": [5.29, 5.60, 6.16], "timed": 600, "bufferMB": 268.8, "targetMB": 154.5}
+stl10m r5 new {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [5.82, 6.14, 6.63], "gpu": [5.35, 5.68, 6.13], "timed": 600, "bufferMB": 268.8, "targetMB": 154.5}
+ple120 r6 new {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.35, 1.42, 1.55], "gpu": [0.98, 0.98, 1.04], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 r6 head {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.38, 1.56, 1.74], "gpu": [0.98, 1.16, 1.27], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+rack100k r6 new {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.24, 4.38, 4.94], "gpu": [3.81, 3.90, 4.54], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}
+rack100k r6 head {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.24, 4.35, 4.79], "gpu": [3.81, 3.89, 4.36], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}
+stl10m r6 new {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [5.75, 5.96, 6.46], "gpu": [5.28, 5.46, 5.88], "timed": 600, "bufferMB": 268.8, "targetMB": 154.5}
+stl10m r6 head {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 10000006, "wall": [5.76, 6.29, 7.20], "gpu": [5.30, 5.82, 6.58], "timed": 600, "bufferMB": 268.8, "targetMB": 154.5}
+
+## 3. Metal, 2048 frames, six rounds, swapped each round; then layers on and off, four rounds
+ple120 r1 head {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [2.27, 5.04, 5.83]}
+ple120 r1 new {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [2.19, 5.09, 5.89]}
+rack100k r1 head {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [4.77, 7.85, 10.29]}
+rack100k r1 new {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [4.60, 6.69, 9.79]}
+stl10m r1 head {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [7.66, 9.07, 10.33]}
+stl10m r1 new {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [7.65, 8.73, 9.77]}
+ple120 r2 new {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.83, 5.02, 5.20]}
+ple120 r2 head {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [4.97, 5.02, 5.14]}
+rack100k r2 new {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [6.55, 8.97, 11.06]}
+rack100k r2 head {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [4.92, 8.05, 10.37]}
+stl10m r2 new {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [7.76, 8.96, 10.47]}
+stl10m r2 head {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [7.52, 8.63, 9.25]}
+ple120 r3 head {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.82, 3.00, 5.39]}
+ple120 r3 new {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [2.01, 5.06, 5.96]}
+rack100k r3 head {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [4.53, 6.31, 9.68]}
+rack100k r3 new {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [4.56, 6.66, 9.40]}
+stl10m r3 head {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [7.63, 8.69, 9.63]}
+stl10m r3 new {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [7.79, 8.86, 10.19]}
+ple120 r4 new {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.90, 5.00, 5.64]}
+ple120 r4 head {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [4.98, 5.19, 6.20]}
+rack100k r4 new {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [6.65, 9.10, 11.17]}
+rack100k r4 head {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [6.68, 9.15, 11.37]}
+stl10m r4 new {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [7.63, 8.83, 10.55]}
+stl10m r4 head {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [8.27, 10.67, 12.84]}
+ple120 r5 head {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [4.97, 6.13, 7.01]}
+ple120 r5 new {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [5.01, 5.20, 6.36]}
+rack100k r5 head {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [6.69, 9.15, 11.31]}
+rack100k r5 new {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [6.60, 9.18, 11.48]}
+stl10m r5 head {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [8.09, 9.94, 11.46]}
+stl10m r5 new {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [7.92, 8.94, 10.37]}
+ple120 r6 new {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [5.01, 5.58, 6.53]}
+ple120 r6 head {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [5.00, 5.72, 6.25]}
+rack100k r6 new {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [6.58, 9.22, 11.25]}
+rack100k r6 head {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [6.16, 8.67, 11.64]}
+stl10m r6 new {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [8.32, 9.53, 11.12]}
+stl10m r6 head {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 10000006, "gpu": [7.70, 9.31, 10.74]}
+ple120:tones r1 metal on {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.90, 5.00, 6.17]}
+ple120:tones r1 metal off {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.94, 5.01, 5.76]}
+ple120:tones r1 dawn on {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.33, 1.62, 1.94], "gpu": [0.98, 1.16, 1.45], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120:tones r1 dawn off {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.53, 1.71, 1.92], "gpu": [1.16, 1.30, 1.51], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120:faces2 r1 metal on {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.68, 2.75, 5.16]}
+ple120:faces2 r1 metal off {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.75, 4.66, 5.21]}
+ple120:faces2 r1 dawn on {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.35, 1.59, 2.41], "gpu": [0.98, 1.17, 1.89], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120:faces2 r1 dawn off {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.38, 1.84, 2.37], "gpu": [0.98, 1.40, 1.91], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+rack100k:rack r1 metal on {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [4.59, 6.28, 9.71]}
+rack100k:rack r1 metal off {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [4.60, 6.46, 10.05]}
+rack100k:rack r1 dawn on {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.25, 4.65, 5.00], "gpu": [3.82, 4.22, 4.54], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}
+rack100k:rack r1 dawn off {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.33, 4.64, 5.18], "gpu": [3.85, 4.14, 4.63], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}
+ple120:tones r2 metal off {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.78, 4.31, 5.41]}
+ple120:tones r2 metal on {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.68, 2.65, 5.25]}
+ple120:tones r2 dawn off {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.37, 2.06, 2.25], "gpu": [0.98, 1.60, 1.64], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120:tones r2 dawn on {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.36, 1.85, 1.99], "gpu": [0.98, 1.42, 1.46], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120:faces2 r2 metal off {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.74, 4.34, 5.52]}
+ple120:faces2 r2 metal on {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.78, 5.02, 5.39]}
+ple120:faces2 r2 dawn off {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.42, 1.61, 1.77], "gpu": [1.01, 1.12, 1.27], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120:faces2 r2 dawn on {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.36, 1.62, 1.90], "gpu": [0.98, 1.20, 1.43], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+rack100k:rack r2 metal off {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [4.64, 6.80, 10.73]}
+rack100k:rack r2 metal on {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [4.62, 6.82, 9.90]}
+rack100k:rack r2 dawn off {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.25, 4.70, 5.15], "gpu": [3.82, 4.18, 4.68], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}
+rack100k:rack r2 dawn on {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.22, 4.34, 4.81], "gpu": [3.81, 3.87, 4.41], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}
+ple120:tones r3 metal on {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.74, 2.42, 5.16]}
+ple120:tones r3 metal off {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.74, 2.87, 5.72]}
+ple120:tones r3 dawn on {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.38, 1.70, 2.03], "gpu": [0.98, 1.27, 1.54], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120:tones r3 dawn off {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.37, 1.76, 1.99], "gpu": [0.98, 1.32, 1.44], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120:faces2 r3 metal on {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [5.01, 5.66, 6.24]}
+ple120:faces2 r3 metal off {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [5.00, 5.22, 6.37]}
+ple120:faces2 r3 dawn on {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.32, 1.52, 2.39], "gpu": [0.98, 1.11, 1.86], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120:faces2 r3 dawn off {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.50, 1.75, 1.88], "gpu": [1.11, 1.41, 1.45], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+rack100k:rack r3 metal on {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [4.85, 7.89, 10.33]}
+rack100k:rack r3 metal off {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [4.91, 7.76, 9.98]}
+rack100k:rack r3 dawn on {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.23, 4.44, 4.99], "gpu": [3.80, 4.01, 4.57], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}
+rack100k:rack r3 dawn off {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.26, 4.62, 6.22], "gpu": [3.81, 4.01, 4.55], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}
+ple120:tones r4 metal off {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.87, 4.99, 5.68]}
+ple120:tones r4 metal on {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.74, 2.39, 5.15]}
+ple120:tones r4 dawn off {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.38, 1.70, 2.14], "gpu": [0.98, 1.28, 1.68], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120:tones r4 dawn on {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.37, 1.68, 2.02], "gpu": [0.98, 1.28, 1.60], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120:faces2 r4 metal off {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.76, 2.92, 6.04]}
+ple120:faces2 r4 metal on {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [1.73, 2.43, 5.14]}
+ple120:faces2 r4 dawn off {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.41, 1.67, 2.10], "gpu": [1.03, 1.27, 1.77], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120:faces2 r4 dawn on {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.60, 1.72, 1.96], "gpu": [1.23, 1.28, 1.60], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+rack100k:rack r4 metal off {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [4.58, 5.65, 9.39]}
+rack100k:rack r4 metal on {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 1200000, "gpu": [4.61, 6.44, 9.42]}
+rack100k:rack r4 dawn off {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.23, 4.45, 4.96], "gpu": [3.81, 4.02, 4.51], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}
+rack100k:rack r4 dawn on {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 1200000, "wall": [4.22, 4.41, 4.92], "gpu": [3.80, 3.96, 4.53], "timed": 600, "bufferMB": 36.4, "targetMB": 154.5}

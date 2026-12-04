@@ -11,7 +11,8 @@
 
 namespace geo::render {
 
-inline constexpr u32 kMaxLooks = kLookIndex; // the top bit marks the shell
+// The top bit marks the shell, and the last indices are kept for annotation tones and quiet.
+inline constexpr u32 kMaxLooks = kLookIndex - u32(kToneCount);
 
 /// The distinct looks of a scene, and which one each occurrence has.
 struct LookAssignment {

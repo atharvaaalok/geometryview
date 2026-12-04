@@ -1,5 +1,6 @@
 #include "core/offscreen_view.h"
 
+#include "annotate/emphasis.h"
 #include "core/look_state.h"
 #include "model/face_state.h"
 #include "model/visibility.h"
@@ -78,6 +79,18 @@ bool prepareOffscreen(render::Backend& backend,
         }
         bounds = model::visibleBounds(out.scene, state).value_or(bounds);
     }
+    // An annotation layer, resolved here: the file's name isn't known, so the layer is taken to be
+    // for it.
+    annotate::Composed toned;
+    if (options.annotations != nullptr) {
+        annotate::LayerSet layers;
+        const std::vector<annotate::OpenFile> files{{{}, true}};
+        const std::optional<annotate::LayerSet::Reported> report =
+            layers.set({options.annotations, options.annotations_length}, files, out.scene);
+        out.annotationReport = report ? report->json : "null";
+        toned = annotate::compose(layers, out.scene);
+        annotate::toneFaces(state, toned.faceTones);
+    }
     backend.syncState(state);
     const float pixelsPerPoint =
         options.pixels_per_point > 0.0f ? std::clamp(options.pixels_per_point, 0.25f, 8.0f) : 2.0f;
@@ -90,6 +103,7 @@ bool prepareOffscreen(render::Backend& backend,
     if (options.first_color >= 0) {
         looks.setFirstColors({u32(options.first_color)});
     }
+    looks.setTones(std::move(toned.tones));
     looks.apply(backend, out.scene);
     backend.setTriangleLines(options.triangles);
 
@@ -130,6 +144,22 @@ bool prepareOffscreen(render::Backend& backend,
 } // namespace geo::engine
 
 GeoRenderOptions geo_default_render_options(void) {
-    return {1600, 1000, 35.0,  25.0, false, true, geo_default_look(), {}, nullptr, 2.0f,
-            1.0f, -1,   false, 0.0,  1,     false};
+    return {.width = 1600,
+            .height = 1000,
+            .azimuth_degrees = 35.0,
+            .elevation_degrees = 25.0,
+            .perspective = false,
+            .overlay = true,
+            .look = geo_default_look(),
+            .section = {},
+            .isolate = nullptr,
+            .pixels_per_point = 2.0f,
+            .line_scale = 1.0f,
+            .first_color = -1,
+            .transparent = false,
+            .world_per_pixel = 0.0,
+            .supersample = 1,
+            .triangles = false,
+            .annotations = nullptr,
+            .annotations_length = 0};
 }

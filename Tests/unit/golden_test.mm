@@ -165,6 +165,55 @@ TEST_CASE("a section through the assembly matches its golden image") {
     }
 }
 
+// An annotation layer's tones over the drive in every style: each tone on a part or on faces of the
+// housing, the rest of it quiet. Then cut, where a part's cap keeps the part's own look, not a
+// toned face's (ADR 0020).
+TEST_CASE("annotation tones match their golden images in every style") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::string layer = test::driveTones();
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = kWidth;
+        options.height = kHeight;
+        options.overlay = false;
+        options.look.color_mode = GeoColorParts;
+        options.annotations = layer.data();
+        options.annotations_length = layer.size();
+
+        // Every target resolves.
+        GeoThumbnailer* thumbnailer = geo_thumbnailer_create(GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(thumbnailer != nullptr);
+        GeoThumbnail picture{};
+        char error[256] = {};
+        REQUIRE(geo_thumbnailer_render(thumbnailer, blob.c_str(), &options, &picture, error,
+                                       sizeof(error)));
+        REQUIRE(picture.annotation_report != nullptr);
+        const std::string report = picture.annotation_report;
+        CAPTURE(report);
+        CHECK(report.find(R"("targets":{"ok":7,"missing":0,"ambiguous":0,"stale":0,)") !=
+              std::string::npos);
+        geo_thumbnail_free(&picture);
+        geo_thumbnailer_destroy(thumbnailer);
+
+        const char* styles[] = {"illustration", "metal",     "clay",
+                                "blueprint",    "technical", "studio"};
+        static_assert(std::size(styles) == render::kStyleCount);
+        for (u32 style = 0; style < render::kStyleCount; ++style) {
+            options.look.style = GeoStyle(style);
+            options.look.cast_shadow = geo_style_casts_shadow(options.look.style);
+            checkGolden(blob, std::format("tones-{}.png", styles[style]), options);
+        }
+        options.look.style = GeoStyleIllustration;
+        options.look.cast_shadow = true;
+        options.azimuth_degrees = 62.0;
+        options.elevation_degrees = 30.0;
+        options.section.enabled[0] = true;
+        options.section.position[0] = 0.45f;
+        checkGolden(blob, "tones-section.png", options);
+        unlink(blob.c_str());
+    }
+}
+
 // A picture on a clear sheet is the same picture: laid over the sheet's colour, it matches the
 // frame drawn on the sheet. Styles with a flat sheet, so the colour is known; Illustration without
 // paper grain, which is the sheet's.
