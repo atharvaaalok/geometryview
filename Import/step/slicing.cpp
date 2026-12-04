@@ -134,8 +134,61 @@ double worldDiagonal(const Structure& structure, const Definitions& definitions)
     return std::isfinite(diagonal) && diagonal > 0.0 ? diagonal : 1.0;
 }
 
-ModelData modelFrom(const Structure& structure, const Definitions& definitions) {
+// Every usage's product, as runs of usages in id order that place the same product: assemblies
+// list their usages together, so a million placements of one part take a few runs.
+std::vector<format::UsageRun> usageRuns(const Structure& structure) {
+    std::vector<format::UsageRun> runs;
+    for (const auto& [usage, product] : structure.usages) {
+        if (!runs.empty() && runs.back().product == product) {
+            runs.back().last = usage;
+        } else {
+            runs.push_back({usage, product});
+        }
+    }
+    return runs;
+}
+
+// The face ids of bodies merged into a definition first seen as another solid, where they are not
+// that solid's shifted by the difference of the solids' ids (format/blob.h, "Source ids"). A body
+// whose faces cannot be matched gets ids that name nothing: a face it cannot name is missed, never
+// mistaken.
+void addMergedFaces(const Part21& index, const Structure& structure, const Definitions& definitions,
+                    ModelData& model) {
+    std::vector<u32> own;
+    for (u32 b = 0; b < structure.bodies.size(); ++b) {
+        const u32 d = definitions.definitionOfBody[b];
+        const Definition& definition = definitions.items[d];
+        if (b == definition.body) {
+            continue;
+        }
+        const Body& body = structure.bodies[b];
+        const u32 solid = index.ids[body.record];
+        const u32 shift = solid - model.definitionSources[d]; // wraps, as the reader's does
+        own.assign(definition.faceCount, 0);
+        bool shifted = body.faceCount == definition.faceCount;
+        if (shifted) {
+            for (u32 k = 0; k < definition.faceCount; ++k) {
+                const u32 slot = definitions.faceOrder[definition.firstFace + k];
+                own[k] = index.ids[structure.faces[body.firstFace + slot].record];
+                shifted &=
+                    own[k] == index.ids[definitions.faces[definition.firstFace + k].record] + shift;
+            }
+        }
+        if (!shifted) {
+            model.bodyFaces.push_back({solid, d, u32(model.faceIds.size()), definition.faceCount});
+            model.faceIds.insert(model.faceIds.end(), own.begin(), own.end());
+        }
+    }
+    std::sort(model.bodyFaces.begin(), model.bodyFaces.end(),
+              [](const format::BodyFaces& a, const format::BodyFaces& b) {
+                  return std::tie(a.solid, a.definition) < std::tie(b.solid, b.definition);
+              });
+}
+
+ModelData modelFrom(const Part21& index, const Structure& structure,
+                    const Definitions& definitions) {
     ModelData model;
+    model.info.flags = format::kModelSourceIds | format::kModelFaceIds;
     model.definitions.reserve(definitions.items.size());
     for (const Definition& d : definitions.items) {
         format::DefinitionInfo info{};
@@ -152,6 +205,7 @@ ModelData modelFrom(const Structure& structure, const Definitions& definitions) 
         record.definition = definitions.definitionOfBody[occurrence.body];
         record.node = occurrence.node;
         record.color = structure.bodies[occurrence.body].color;
+        record.sourceId = index.ids[structure.bodies[occurrence.body].record];
         model.occurrences.push_back(record);
     }
     model.nodes.reserve(structure.nodes.size());
@@ -164,9 +218,16 @@ ModelData modelFrom(const Structure& structure, const Definitions& definitions) 
         record.nameOffset = node.nameOffset;
         record.nameLength = node.nameLength;
         record.kind = u32(node.kind);
+        record.sourceId = node.sourceId;
         model.nodes.push_back(record);
     }
     model.strings = structure.names;
+    model.usages = usageRuns(structure);
+    model.definitionSources.reserve(definitions.items.size());
+    for (const Definition& d : definitions.items) {
+        model.definitionSources.push_back(index.ids[structure.bodies[d.body].record]);
+    }
+    addMergedFaces(index, structure, definitions, model);
     return model;
 }
 
@@ -613,7 +674,7 @@ bool StepImport::begin(std::span<const u8> file, int outputFd, SegmentListener* 
 
     stream_.emplace(outputFd, listener);
     if (options.definitions.empty()) {
-        ModelData model = modelFrom(structure_, definitions_);
+        ModelData model = modelFrom(index_, structure_, definitions_);
         const Tolerances base = tolerancesFor(worldDiagonal(structure_, definitions_), 0);
         model.info.linearDeflection = base.linear;
         model.info.angularDeflection = base.angular;

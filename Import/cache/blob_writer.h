@@ -19,6 +19,11 @@ struct ModelData {
     std::vector<format::OccurrenceRecord> occurrences;
     std::vector<format::NodeRecord> nodes;
     std::string strings;
+    // The file's own ids (format/blob.h, "Source ids"), empty for a file that has none.
+    std::vector<format::UsageRun> usages;
+    std::vector<u32> definitionSources;
+    std::vector<format::BodyFaces> bodyFaces;
+    std::vector<u32> faceIds;
 };
 
 /// Told about each segment once it is safely in the file.

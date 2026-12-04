@@ -85,9 +85,20 @@ function describe(node, index, parts) {
   return bodies > 1 ? `${name} — part, ${bodies} bodies` : `${name} — part`;
 }
 
+/// A node's address, as an annotation layer's target gives it: the file's ids from its root.
+function address(nodes, index) {
+  const path = [];
+  for (let at = index; at >= 0; at = nodes[at].parent) {
+    path.push(`"#${nodes[at].sourceId}"`);
+  }
+  return `{"occurrence": [${path.reverse().join(", ")}]}`;
+}
+
 /// An indented outline of the tree. Bodies are counted on their parts rather than listed. With a
-/// filter, only nodes whose names contain it, and their ancestors, are shown.
-function outline(nodes, { maxDepth = Infinity, maxLines = 400, filter = "" } = {}) {
+/// filter, only nodes whose names contain it, and their ancestors, are shown. With addresses, each
+/// line ends with the node's target for an annotation layer, where the file keeps ids.
+function outline(nodes,
+                 { maxDepth = Infinity, maxLines = 400, filter = "", addresses = false } = {}) {
   const { children, parts } = annotate(nodes);
   const wanted = new Uint8Array(nodes.length);
   const needle = filter.toLowerCase();
@@ -99,6 +110,10 @@ function outline(nodes, { maxDepth = Infinity, maxLines = 400, filter = "" } = {
     }
   }
   const lines = [];
+  const withIds = nodes.length > 0 && nodes[0].sourceId !== undefined;
+  if (addresses && !withIds) {
+    lines.push("This file keeps no ids for its parts, so a layer names them by names instead.");
+  }
   let omitted = 0;
   const walk = (index, depth) => {
     if (!wanted[index] || nodes[index].kind === "body") {
@@ -108,7 +123,8 @@ function outline(nodes, { maxDepth = Infinity, maxLines = 400, filter = "" } = {
       omitted += 1;
       return;
     }
-    lines.push(`${"  ".repeat(depth)}${describe(nodes[index], index, parts)}`);
+    const at = addresses && withIds ? ` — ${address(nodes, index)}` : "";
+    lines.push(`${"  ".repeat(depth)}${describe(nodes[index], index, parts)}${at}`);
     children[index].forEach((child) => walk(child, depth + 1));
   };
   nodes.forEach((node, index) => node.parent < 0 && walk(index, 0));
@@ -175,13 +191,16 @@ export const tools = [
         path,
         filter: { type: "string", description: "Only parts whose names contain this." },
         max_lines: { type: "integer", minimum: 1, maximum: 5000, default: 400 },
+        addresses: { type: "boolean", default: false,
+                     description: "End each line with the part's target for an annotation layer: " +
+                                  "the file's ids along its path." },
       },
       required: ["path"],
     },
-    async call({ path: file, filter = "", max_lines: maxLines = 400 }) {
+    async call({ path: file, filter = "", max_lines: maxLines = 400, addresses = false }) {
       const nodes = nativeAvailable() ? await readTree((await importModel(file)).blob)
                                       : await pageTree(file);
-      const text = outline(nodes, { filter, maxLines });
+      const text = outline(nodes, { filter, maxLines, addresses });
       return [{ type: "text", text: text || `No part's name contains "${filter}".` }];
     },
   },

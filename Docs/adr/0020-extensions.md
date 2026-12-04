@@ -128,8 +128,12 @@ It also shows what goes wrong when the work lives in one front end:
 - **How the ids are kept:**
   - Occurrence ids go in the spare words of `NodeRecord` and `OccurrenceRecord`, in cache format 6.
   - Face ids are kept for each placed body. Byte-identical bodies share one definition
-    (`Import/step/definitions.h`), and its face records carry the first body's ids. So a body merged
-    into another's definition gets a table of its own ids.
+    (`Import/step/definitions.h`), and its face records carry the first body's ids.
+    - A body merged into another's definition usually has the first body's face ids, shifted by the
+      difference of the two solids' ids, because the file copied its records. The importer checks
+      this for every merged body.
+    - A body for which the shift does not hold gets a table of its own ids (measured in E1: no file
+      needed one, `Docs/measurements/extensions/e1.md`).
   - Face records are read only when a layer names faces: mapped natively, and read again from the
     stored cache file in the browser.
 - **Every target resolves, or the report says why:**

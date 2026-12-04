@@ -364,7 +364,10 @@ typedef struct GeoNode {
     uint32_t name_offset;
     uint32_t name_length;
     uint32_t kind; // a GeoNodeKind
-    uint32_t reserved;
+    /// The file's id for what placed this node, or 0 if the file has none: in STEP, a root's
+    /// product definition, a component's assembly usage, or a body's solid or mapped item. The
+    /// ids from a root to a node are its address (Docs/api/annotations-1.md).
+    uint32_t source_id;
 } GeoNode;
 
 /// Returns null if the document has no model yet.

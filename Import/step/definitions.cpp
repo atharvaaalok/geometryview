@@ -382,6 +382,7 @@ Definitions buildDefinitions(const Part21& index, const Structure& structure, us
         faceTotal += definition.faceCount;
     }
     out.faces.resize(faceTotal);
+    out.faceOrder.resize(faceTotal);
 
     // Faces are ordered by where they are, from the file alone. So their ids do not depend on the
     // tessellation, and refining a definition later keeps every id. It also keeps neighbours in one
@@ -424,6 +425,7 @@ Definitions buildDefinitions(const Part21& index, const Structure& structure, us
             std::sort(keyed.begin(), keyed.end());
             for (usize f = 0; f < source.size(); ++f) {
                 out.faces[definition.firstFace + f] = source[u32(keyed[f])];
+                out.faceOrder[definition.firstFace + f] = u32(keyed[f]);
             }
 
             // Greedy chunks, measured by the text they will actually contain. A body that fits in

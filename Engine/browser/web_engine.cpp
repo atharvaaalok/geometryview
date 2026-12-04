@@ -722,6 +722,10 @@ EMSCRIPTEN_KEEPALIVE const char* geo_web_model_strings(u32 document) {
     return geo_web_model_node_count(document) != 0 ? web.models[document]->view().strings.data()
                                                    : nullptr;
 }
+/// What the model keeps of the file's own ids: format::kModelSourceIds and kModelFaceIds.
+EMSCRIPTEN_KEEPALIVE u32 geo_web_model_flags(u32 document) {
+    return geo_web_model_node_count(document) != 0 ? web.models[document]->view().modelFlags() : 0;
+}
 EMSCRIPTEN_KEEPALIVE u32 geo_web_model_strings_size(u32 document) {
     return geo_web_model_node_count(document) != 0
                ? u32(web.models[document]->view().strings.size())

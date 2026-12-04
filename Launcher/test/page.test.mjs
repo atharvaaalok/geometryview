@@ -59,6 +59,8 @@ test("the page opens a STEP file, lists it and pictures it", { skip: !enabled },
 
   const nodes = await viewer.bridge.request("structure", {});
   assert.ok(nodes.some((node) => node.name === "housing" && node.kind === "assembly"));
+  // Each with the file's id for what placed it, as gcli tree gives it.
+  assert.ok(nodes.every((node) => node.sourceId > 0));
 
   const picture = await viewer.bridge.request("render", {
     azimuth: 0, elevation: 0, style: 1, width: 400, height: 300,

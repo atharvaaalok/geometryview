@@ -75,7 +75,86 @@ Sample writeSample() {
     return sample;
 }
 
+// A model with every table of the file's own ids (ADR 0020): two usage runs, its definition's
+// solid, and a merged solid's face ids.
+Sample writeIdsSample() {
+    import::ModelData model;
+    model.info.flags = kModelSourceIds | kModelFaceIds;
+    model.definitions.push_back({{0, 0, 0}, {1, 1, 1}, 2, 0});
+    OccurrenceRecord occurrence{};
+    occurrence.sourceId = 40;
+    model.occurrences.push_back(occurrence);
+    NodeRecord root{};
+    root.parent = kNoParent;
+    root.subtreeEnd = 1;
+    root.occurrenceEnd = 1;
+    root.sourceId = 9;
+    model.nodes.push_back(root);
+    model.usages = {{20, 5}, {21, 6}};
+    model.definitionSources = {30};
+    model.bodyFaces = {{40, 0, 0, 2}};
+    model.faceIds = {41, 42};
+
+    char path[] = "/tmp/geoblobXXXXXX";
+    const int fd = mkstemp(path);
+    REQUIRE(fd >= 0);
+    import::BlobStream stream(fd, nullptr);
+    REQUIRE(stream.writeModel(model));
+    REQUIRE(stream.finish({}));
+    Sample sample;
+    sample.file.resize(usize(lseek(fd, 0, SEEK_END)));
+    REQUIRE(pread(fd, sample.file.data(), sample.file.size(), 0) == ssize_t(sample.file.size()));
+    close(fd);
+    unlink(path);
+    return sample;
+}
+
 } // namespace
+
+TEST_CASE("a model keeps the file's own ids") {
+    const Sample sample = writeIdsSample();
+    SegmentView view;
+    std::string error;
+    REQUIRE_MESSAGE(parseSegment(sample.segment(0), view, error), error);
+    CHECK(view.modelFlags() == (kModelSourceIds | kModelFaceIds));
+    CHECK(view.nodes[0].sourceId == 9);
+    CHECK(view.occurrences[0].sourceId == 40);
+    REQUIRE(view.usages.size() == 2);
+    CHECK(view.usages[1].product == 6);
+    CHECK(view.definitionSources.size() == 1);
+    REQUIRE(view.bodyFaces.size() == 1);
+    CHECK(view.faceIds.size() == 2);
+}
+
+TEST_CASE("tables of ids out of order or out of bounds are rejected") {
+    Sample sample = writeIdsSample();
+    sample.first<UsageRun>(0, SectionKind::Usages).last = 25; // past the next run's
+    CHECK_FALSE(sample.parses(0));
+
+    sample = writeIdsSample();
+    sample.first<UsageRun>(0, SectionKind::Usages).last = 21; // the same as the next run's
+    CHECK_FALSE(sample.parses(0));
+
+    sample = writeIdsSample();
+    sample.first<BodyFaces>(0, SectionKind::BodyFaces).faceCount = 3; // not its definition's
+    CHECK_FALSE(sample.parses(0));
+
+    sample = writeIdsSample();
+    sample.first<BodyFaces>(0, SectionKind::BodyFaces).firstFaceId = 1; // past the ids
+    CHECK_FALSE(sample.parses(0));
+
+    sample = writeIdsSample();
+    sample.first<BodyFaces>(0, SectionKind::BodyFaces).definition = 1;
+    CHECK_FALSE(sample.parses(0));
+
+    sample = writeIdsSample();
+    sample.section(0, SectionKind::DefinitionSources).size = 0; // not one per definition
+    sample.section(0, SectionKind::DefinitionSources).kind = u32(SectionKind::DefinitionSources);
+    CHECK(sample.parses(0)); // none at all is allowed
+    sample = writeIdsSample();
+    sample.section(0, SectionKind::DefinitionSources).size = 8;
+    CHECK_FALSE(sample.parses(0));
+}
 
 TEST_CASE("a written file reads back as a model and geometry") {
     const Sample sample = writeSample();

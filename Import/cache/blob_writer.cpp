@@ -116,12 +116,20 @@ bool BlobStream::writeModel(const ModelData& model) {
     segment.reserve<OccurrenceRecord>(SectionKind::Occurrences, model.occurrences.size());
     segment.reserve<NodeRecord>(SectionKind::Nodes, model.nodes.size());
     segment.reserve<char>(SectionKind::Strings, model.strings.size());
+    segment.reserve<UsageRun>(SectionKind::Usages, model.usages.size());
+    segment.reserve<u32>(SectionKind::DefinitionSources, model.definitionSources.size());
+    segment.reserve<BodyFaces>(SectionKind::BodyFaces, model.bodyFaces.size());
+    segment.reserve<u32>(SectionKind::FaceIds, model.faceIds.size());
     segment.allocate();
     segment.copy<ModelInfo>(SectionKind::ModelInfo, {&model.info, 1});
     segment.copy<DefinitionInfo>(SectionKind::DefinitionInfos, model.definitions);
     segment.copy<OccurrenceRecord>(SectionKind::Occurrences, model.occurrences);
     segment.copy<NodeRecord>(SectionKind::Nodes, model.nodes);
     segment.copy<char>(SectionKind::Strings, model.strings);
+    segment.copy<UsageRun>(SectionKind::Usages, model.usages);
+    segment.copy<u32>(SectionKind::DefinitionSources, model.definitionSources);
+    segment.copy<BodyFaces>(SectionKind::BodyFaces, model.bodyFaces);
+    segment.copy<u32>(SectionKind::FaceIds, model.faceIds);
 
     const std::vector<u8>& bytes = segment.bytes();
     if (!writeAll(bytes.data(), bytes.size(), offset_)) {
