@@ -92,6 +92,12 @@ public:
     void focus(std::string_view layer, std::string_view item);
     /// Focuses the next item, or the one before, through the shown layers in order.
     void focusStep(i32 step);
+    /// Frames the next node the focused item names, or the one before: each placement of a part it
+    /// names, in tree order. Announced by GeoEventFocusChanged with the placement and their count.
+    void focusPlacement(i32 step);
+    /// Shows or hides the annotation layer `id`; hidden, it tones nothing, and a focus on one of
+    /// its items ends.
+    void showAnnotations(std::string_view id, bool shown);
     void setFocusContext(GeoFocusContext context);
     /// Lands a flight at once, so a picture taken now shows where the view was going.
     void settleCamera();
@@ -164,6 +170,8 @@ private:
     void publishModel(u32 index);
     std::vector<annotate::OpenFile> openFiles() const;
     void emitReports(const std::vector<annotate::LayerSet::Reported>& reports);
+    void emitLayers();
+    void emitFocus();
     void emphasisChanged();
     void recompose();
     std::optional<annotate::Focus> findFocus() const;
@@ -288,6 +296,8 @@ private:
         std::string layer, item;
     };
     std::optional<Focused> focused_;
+    i32 placement_ = -1; // of the nodes the focused item names, the one framed; -1 for all
+    u32 placements_ = 0; // how many there are, once stepped through
     GeoFocusContext focusContext_ = GeoFocusQuiet;
     bool focusReveals_ = true; // the focused item's `reveal`
     std::optional<nav::Camera> cameraBeforeFocus_;

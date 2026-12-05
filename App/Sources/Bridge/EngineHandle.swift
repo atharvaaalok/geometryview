@@ -21,8 +21,20 @@ enum EngineEvent: Sendable {
     /// An annotation layer's report, as JSON (Docs/api/annotations-1.md, "The report"): how its
     /// targets resolved, or why it was refused.
     case annotations(report: String)
-    /// The annotation item focused, by its layer's id and its own, or nil once the focus is left.
-    case focusChanged(layer: String?, item: String?)
+    /// The annotation item focused, or nil once the focus is left.
+    case focusChanged(AnnotationFocus?)
+    /// The annotation layers shown and their items, as JSON (GeoEventAnnotationLayers), for the
+    /// Annotations list.
+    case annotationLayers(list: String)
+}
+
+/// The annotation item focused: its layer's id and its own, and while the view frames one place it
+/// names, which of how many.
+struct AnnotationFocus: Equatable, Sendable {
+    var layer: String
+    var item: String
+    var placement: Int?
+    var placements: Int?
 }
 
 /// Owns the engine's lifetime on the Swift side. All calls are non-blocking.
@@ -173,6 +185,22 @@ final class EngineHandle {
         geo_engine_set_focus_context(engine, context)
     }
 
+    /// Shows or hides the annotation layer `id`; the list of layers follows as an event.
+    func showAnnotations(_ id: String, shown: Bool) {
+        geo_engine_show_annotations(engine, id, shown)
+    }
+
+    /// The colour `style` marks annotation tone `tone` with (0 critical, through 5 reference).
+    static func toneSwatch(style: GeoStyle, tone: Int) -> NSColor {
+        let rgba = geo_tone_swatch(style, UInt32(tone))
+        return NSColor(
+            srgbRed: CGFloat(rgba & 0xFF) / 255,
+            green: CGFloat((rgba >> 8) & 0xFF) / 255,
+            blue: CGFloat((rgba >> 16) & 0xFF) / 255,
+            alpha: 1
+        )
+    }
+
     /// Inks each triangle's sides, or stops.
     func setTriangles(_ shown: Bool) {
         geo_engine_set_triangles(engine, shown)
@@ -312,8 +340,20 @@ private func receiveEngineEvent(context: UnsafeMutableRawPointer?, event: Unsafe
     case GeoEventAnnotations: translated = .annotations(report: message)
     case GeoEventFocusChanged:
         let object = try? JSONSerialization.jsonObject(with: Data(message.utf8))
-        let focused = object as? [String: String]
-        translated = .focusChanged(layer: focused?["layer"], item: focused?["item"])
+        let fields = object as? [String: Any]
+        if let layer = fields?["layer"] as? String, let item = fields?["item"] as? String {
+            translated = .focusChanged(
+                AnnotationFocus(
+                    layer: layer,
+                    item: item,
+                    placement: fields?["placement"] as? Int,
+                    placements: fields?["placements"] as? Int
+                )
+            )
+        } else {
+            translated = .focusChanged(nil)
+        }
+    case GeoEventAnnotationLayers: translated = .annotationLayers(list: message)
     default: translated = nil
     }
     if let translated {

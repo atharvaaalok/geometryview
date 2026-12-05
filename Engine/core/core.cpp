@@ -1,6 +1,7 @@
 #include "core/core.h"
 
 #include "annotate/focus.h"
+#include "base/fmt.h"
 #include "base/for_size.h"
 #include "base/json.h"
 #include "base/trace.h"
@@ -468,6 +469,14 @@ void Core::perform(GeoAction action) {
     case GeoActionLeaveFocus:
         leaveFocus();
         return;
+    case GeoActionNextItem:
+    case GeoActionPreviousItem:
+        focusStep(action == GeoActionNextItem ? 1 : -1);
+        return;
+    case GeoActionNextPlacement:
+    case GeoActionPreviousPlacement:
+        focusPlacement(action == GeoActionNextPlacement ? 1 : -1);
+        return;
     case GeoActionToggleSeeThrough:
         if (seeThroughTarget_ == 0.0f && !look_.hasShells()) {
             classifyShells();
@@ -641,8 +650,12 @@ void Core::closeAll() {
     host_.cancelRefinement();
     refining_ = false;
     classifying_.reset();
+    const bool hadLayers = !layers_.empty();
     layers_.closeAll(); // holds views of the documents' models
     faceReads_.clear();
+    if (hadLayers) {
+        emitLayers();
+    }
     if (focused_) {
         focused_.reset();
         emit(GeoEventFocusChanged);
@@ -710,6 +723,7 @@ GEO_FOR_SIZE void Core::emitReports(const std::vector<annotate::LayerSet::Report
         }
     }
     emphasisChanged();
+    emitLayers();
 }
 
 GEO_FOR_SIZE void Core::facesRead(u64 read, const std::optional<std::array<u8, 16>>& sourceHash,
@@ -741,7 +755,7 @@ std::optional<annotate::Focus> Core::findFocus() const {
     }
     const std::vector<annotate::LayerSet::Shown>& shown = layers_.layers();
     for (usize l = 0; l < shown.size(); ++l) {
-        if (shown[l].layer.id != focused_->layer || !shown[l].report) {
+        if (shown[l].layer.id != focused_->layer || !shown[l].report || shown[l].hidden) {
             continue;
         }
         const std::vector<annotate::Item>& items = shown[l].layer.items;
@@ -839,12 +853,76 @@ void Core::focus(std::string_view layer, std::string_view item) {
         orbit_.setVisibleBounds(*box);
     }
     requestFrame();
+    placement_ = -1;
+    placements_ = 0;
+    emitFocus();
+}
+
+// Says what is focused: the layer and item, and the placement framed once stepped through.
+void Core::emitFocus() {
+    if (!focused_) {
+        emit(GeoEventFocusChanged);
+        return;
+    }
     std::string message = "{\"layer\": ";
     json::writeString(message, focused_->layer);
     message += ", \"item\": ";
     json::writeString(message, focused_->item);
+    if (placement_ >= 0) {
+        message += fmt(", \"placement\": {}, \"placements\": {}", placement_ + 1, placements_);
+    }
     message += "}";
     emit(GeoEventFocusChanged, message.c_str());
+}
+
+void Core::focusPlacement(i32 step) {
+    const std::optional<annotate::Focus> at = findFocus();
+    if (!at || step == 0) {
+        return;
+    }
+    // The nodes the item names, in tree order: a part's placements, or the one node a path names.
+    const annotate::LayerSet::Shown& shown = layers_.layers()[at->layer];
+    std::vector<u32> nodes;
+    for (const annotate::Outcome& outcome : shown.report->outcomes) {
+        if (outcome.item == at->item && outcome.resolution.status == annotate::Status::Ok) {
+            const std::vector<u32>& named = outcome.resolution.nodes;
+            nodes.insert(nodes.end(), named.begin(), named.end());
+        }
+    }
+    std::sort(nodes.begin(), nodes.end());
+    nodes.erase(std::unique(nodes.begin(), nodes.end()), nodes.end());
+    const scene::Document& document = scene_.document(shown.document);
+    if (nodes.size() < 2 || !document.hasModel() || !scene_.hasGeometry()) {
+        return;
+    }
+    const i64 count = i64(nodes.size());
+    placement_ = placement_ < 0 ? (step > 0 ? 0 : i32(count - 1))
+                                : i32(((i64(placement_) + step) % count + count) % count);
+    placements_ = u32(count);
+    const format::NodeRecord& node = document.model().nodes[nodes[usize(placement_)]];
+    const u32 base = scene_.occurrenceBase(shown.document);
+    const std::optional<Aabb> box = model::boundsWhere(scene_, [&](u32 o) {
+        return o >= base + node.firstOccurrence && o < base + node.occurrenceEnd;
+    });
+    if (box) {
+        // From where the view looks now, so the placements are seen alike.
+        nav::Camera target = flight_.active() ? flight_.destination() : camera_;
+        nav::fit(target, *box, viewport_, kFitMargin, insets_);
+        flyTo(target);
+    }
+    emitFocus();
+}
+
+GEO_FOR_SIZE void Core::showAnnotations(std::string_view id, bool shown) {
+    if (layers_.setShown(id, shown)) {
+        emphasisChanged(); // a focus on the layer's items ends as it is composed again
+        emitLayers();
+    }
+}
+
+// The card's list of layers and items, after any change to it.
+void Core::emitLayers() {
+    emit(GeoEventAnnotationLayers, layers_.listJson().c_str());
 }
 
 // Ends the focus: the view and section there were before it come back.
@@ -860,6 +938,8 @@ void Core::endFocus() {
     }
     orbit_.setVisibleBounds(visible_);
     requestFrame();
+    placement_ = -1;
+    placements_ = 0;
     emit(GeoEventFocusChanged);
 }
 
@@ -876,7 +956,7 @@ void Core::focusStep(i32 step) {
     const std::optional<annotate::Focus> at = findFocus();
     usize total = 0, current = 0;
     for (usize l = 0; l < shown.size(); ++l) {
-        if (!shown[l].report) {
+        if (!shown[l].report || shown[l].hidden) {
             continue;
         }
         if (at && at->layer == l) {
@@ -892,7 +972,7 @@ void Core::focusStep(i32 step) {
                  : step > 0 ? (current + by) % total
                             : (current + total - by) % total;
     for (usize l = 0; l < shown.size(); ++l) {
-        if (!shown[l].report) {
+        if (!shown[l].report || shown[l].hidden) {
             continue;
         }
         if (next < shown[l].layer.items.size()) {
@@ -921,12 +1001,14 @@ GEO_FOR_SIZE void Core::setAnnotations(std::string_view text) {
         emitReports({*report});
     } else {
         emphasisChanged(); // a layer it replaced may have toned something
+        emitLayers();
     }
 }
 
 GEO_FOR_SIZE void Core::clearAnnotations(std::string_view id) {
     if (layers_.clear(id)) {
         emphasisChanged();
+        emitLayers();
     }
 }
 

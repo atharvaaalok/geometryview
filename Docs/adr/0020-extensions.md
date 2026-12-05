@@ -245,7 +245,8 @@ It also shows what goes wrong when the work lives in one front end:
   - frames its box, or its targets' and shapes' box, in the clear area;
   - flies to look from its direction, if it gives one;
   - cuts its section;
-  - quietens the rest: quiet by default, or glass or hidden as set in Settings.
+  - quietens the rest: quiet by default, or glass or hidden as the person sets it (at the foot of
+    the Annotations list; see below).
 - **Sections become planes in millimetres, at any angle,** up to six (enough for a box), in the C
   API, in wasm and in pictures. Today's three axis cuts at a fraction of the bounds remain.
 - **Leaving the focus** returns the camera and section the person had.
@@ -256,6 +257,24 @@ It also shows what goes wrong when the work lives in one front end:
 - **A focus is held by its layer's and its item's ids,** so a layer set again keeps the focus while
   the item is still in it, and ends it otherwise.
 - **An item with no frame and nothing resolved** cuts its section and leaves the camera where it is.
+
+**Settled in building it (2026-12-04, E2.5):**
+- **The context is set at the foot of the Annotations list, not in Settings:** it is chosen where
+  focusing is done, and seen while it matters. Each viewer remembers it (the page in its storage,
+  the Mac app in its defaults). A request from an AI app's tool that names a context shows it there
+  without changing what is remembered.
+- **The list is the Structure card's, behind a Parts | Annotations switch** that shows only while a
+  layer does. A third segment beside Library and Structure didn't fit the card's header beside its
+  buttons. The first layer to arrive shows the list.
+- **A layer's eye hides it** (`geo_engine_show_annotations`): its tones and its focus go, and its
+  items are passed over by stepping and can't be focused until it shows again. It stays loaded, so
+  showing it again costs no resolving.
+- **The places of an item are the tree nodes its resolved targets name,** in tree order: a part's
+  placements, or the parts and bodies several targets name. Each is framed from the current
+  direction. The focus message says which place of how many.
+- **Keys:** `]` and `[` step through the items, `}` and `{` through the places. In the Mac app they
+  can be changed in Settings like the others.
+- **Not yet:** searching the list.
 
 **9. Several layers at once.**
 - **Each layer is shown or hidden on its own.**

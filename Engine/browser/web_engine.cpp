@@ -17,6 +17,7 @@
 #include "base/for_size.h"
 #include "core/core.h"
 #include "core/offscreen_view.h"
+#include "render/style.h"
 #include "scene/segment.h"
 #include "webgpu/renderer.h"
 
@@ -598,6 +599,17 @@ EMSCRIPTEN_KEEPALIVE void geo_web_focus(const char* layer, const char* item) {
 /// Focuses the next annotation item (1) or the one before (-1).
 EMSCRIPTEN_KEEPALIVE void geo_web_focus_step(int step) {
     web.core->focusStep(step);
+}
+
+/// Shows or hides the annotation layer `id`, as geo_engine_show_annotations does.
+EMSCRIPTEN_KEEPALIVE void geo_web_show_annotations(const char* id, int shown) {
+    web.core->showAnnotations(id, shown != 0);
+}
+
+/// The colour `style` marks annotation tone `tone` with, as geo_tone_swatch gives it.
+EMSCRIPTEN_KEEPALIVE u32 geo_web_tone_swatch(u32 style, u32 tone) {
+    return tone < render::kToneCount ? render::toneTable(render::StyleName(style)).swatches[tone]
+                                     : 0;
 }
 
 /// Lands the camera's flight at once, for a picture of where it was going.

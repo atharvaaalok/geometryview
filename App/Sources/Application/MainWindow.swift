@@ -343,6 +343,17 @@ final class MainWindow: NSWindow {
         libraryCard.onConnect = { [weak self] in self?.connectFolder(nil) }
         libraryCard.onHide = { [weak self] in self?.setSidebarHidden(true) }
         structure.onHide = { [weak self] in self?.setSidebarHidden(true) }
+        structure.annotations.toneColor = { [weak self] tone in
+            self.map {
+                let style = GeoStyle(rawValue: UInt32($0.look.style.rawValue))
+                return EngineHandle.toneSwatch(style: style, tone: tone)
+            }
+        }
+        // How the rest shows around a focused item, as the Annotations list's foot last chose it.
+        structure.contextFooter.onChange = { [weak self] context in
+            self?.engine.setFocusContext(context)
+        }
+        engine.setFocusContext(ContextFooter.saved)
         toolBar.onShowSidebar = { [weak self] in self?.setSidebarHidden(false) }
         galleryToolbar.onShowSidebar = { [weak self] in self?.setSidebarHidden(false) }
         toolBar.setSidebarShown(!sidebarHidden)
@@ -701,6 +712,7 @@ final class MainWindow: NSWindow {
         }
         if let context = request.context {
             engine.setFocusContext(context)
+            structure.contextFooter.show(context)  // shown, not remembered
         }
         requestedShow = request.isolate.isEmpty ? nil : request
         showAsRequested()
@@ -1608,9 +1620,19 @@ final class MainWindow: NSWindow {
             structure.visibilityChanged(hidden: hidden, ghosted: ghosted)
         case .annotations(let report):
             layerReported(report)
-        case .focusChanged(let layer, let item):
-            focused = layer.flatMap { layer in item.map { (layer: layer, item: $0) } }
-            Automation.report("focus \(layer ?? "") \(item ?? "")")
+        case .focusChanged(let focus):
+            focused = focus.map { (layer: $0.layer, item: $0.item) }
+            structure.focusChanged(focus)
+            var said = "focus \(focus?.layer ?? "") \(focus?.item ?? "")"
+            if let placement = focus?.placement, let placements = focus?.placements {
+                said += " \(placement) of \(placements)"
+            }
+            Automation.report(said)
+        case .annotationLayers(let list):
+            // A layer's arrival shows its items, in place of the Library.
+            if structure.layersChanged(list), showingLibrary {
+                showLibrary(false)
+            }
         }
     }
 

@@ -91,6 +91,11 @@ struct FocusCommand {
     char* item;
 };
 
+struct ShowLayerCommand {
+    char* id; // owned, released by the engine thread
+    bool shown;
+};
+
 struct Command {
     enum class Kind : u8 {
         AttachLayer,
@@ -121,6 +126,7 @@ struct Command {
         Focus,
         FocusStep,
         SetFocusContext,
+        ShowAnnotations,
         Stop
     };
     Kind kind;
@@ -132,6 +138,7 @@ struct Command {
         TextCommand text;
         PlanesCommand planes;
         FocusCommand focus;
+        ShowLayerCommand showLayer;
         i32 step;
         GeoFocusContext context;
         GeoAction action;
@@ -226,6 +233,9 @@ struct GeoEngine final : engine::Host {
         case Command::Kind::Focus:
             std::free(command.focus.layer);
             std::free(command.focus.item);
+            break;
+        case Command::Kind::ShowAnnotations:
+            std::free(command.showLayer.id);
             break;
         default:
             break;
@@ -446,6 +456,10 @@ struct GeoEngine final : engine::Host {
                 core->focus(command->focus.layer, command->focus.item);
                 std::free(command->focus.layer);
                 std::free(command->focus.item);
+                break;
+            case Command::Kind::ShowAnnotations:
+                core->showAnnotations(command->showLayer.id, command->showLayer.shown);
+                std::free(command->showLayer.id);
                 break;
             case Command::Kind::FocusStep:
                 core->focusStep(command->step);
@@ -761,6 +775,19 @@ void geo_engine_set_focus_context(GeoEngine* engine, GeoFocusContext context) {
     command.kind = Command::Kind::SetFocusContext;
     command.context = context;
     engine->post(command);
+}
+
+void geo_engine_show_annotations(GeoEngine* engine, const char* id, bool shown) {
+    Command command{};
+    command.kind = Command::Kind::ShowAnnotations;
+    command.showLayer.id = strdup(id != nullptr ? id : "");
+    command.showLayer.shown = shown;
+    engine->post(command);
+}
+
+uint32_t geo_tone_swatch(GeoStyle style, uint32_t tone) {
+    return tone < render::kToneCount ? render::toneTable(render::StyleName(style)).swatches[tone]
+                                     : 0;
 }
 
 void geo_engine_perform(GeoEngine* engine, GeoAction action) {

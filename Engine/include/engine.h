@@ -164,6 +164,10 @@ typedef enum GeoAction {
     GeoActionFitSelection = 17,
     GeoActionToggleSeeThrough = 18, // fade the outer shell to see the mechanism inside
     GeoActionLeaveFocus = 19,       // leave a focused annotation item, as geo_engine_focus does
+    GeoActionNextItem = 20,         // focus the next annotation item, as geo_engine_focus_step
+    GeoActionPreviousItem = 21,
+    GeoActionNextPlacement = 22, // frame the next node the focused item names: a part's placement
+    GeoActionPreviousPlacement = 23,
 } GeoAction;
 
 /// What a click picks: one face, a whole body, or everything in its part.
@@ -195,8 +199,13 @@ typedef enum GeoEventKind {
     // message: an annotation layer's report, as JSON (Docs/api/annotations-1.md, "The report")
     GeoEventAnnotations = 9,
     // message: the annotation item focused, as JSON {"layer": id, "item": id}, or empty once the
-    // focus is left
+    // focus is left; once its placements are stepped through, with "placement" (from 1) and
+    // "placements", their count
     GeoEventFocusChanged = 10,
+    // message: the annotation layers shown and their items, as JSON {"layers": [{"id", "title",
+    // "shown", "resolved", "items": [{"id", "title", "tone", "problem"}]}]}, for a list of them;
+    // after any layer is set, cleared, shown or hidden, or resolves
+    GeoEventAnnotationLayers = 11,
 } GeoEventKind;
 
 #define GEO_NO_NODE UINT32_MAX
@@ -322,6 +331,15 @@ void geo_engine_focus_step(GeoEngine* engine, int32_t step);
 
 /// How a focused item shows what it doesn't name. Quiet unless set.
 void geo_engine_set_focus_context(GeoEngine* engine, GeoFocusContext context);
+
+/// Shows or hides the annotation layer `id`. Hidden, it tones nothing and its items can't be
+/// focused; it keeps its place and its report. Announced by GeoEventAnnotationLayers.
+void geo_engine_show_annotations(GeoEngine* engine, const char* id, bool shown);
+
+/// The colour a style marks an annotation tone with in the interface, as its parts are toned:
+/// RGBA8 with red in the low byte. Tones are numbered strongest first: critical, caution, accent,
+/// note, partner, reference.
+uint32_t geo_tone_swatch(GeoStyle style, uint32_t tone);
 
 void geo_engine_perform(GeoEngine* engine, GeoAction action);
 

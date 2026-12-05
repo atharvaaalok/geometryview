@@ -72,6 +72,10 @@ final class TreeCell: NSTableCellView {
         case swatch(NSColor?, small: Bool)
         case folder
         case file
+        /// An annotation layer's glyph.
+        case layer
+        /// An annotation item's tone, as a round mark in that colour.
+        case tone(NSColor?)
         case blank
         case none
     }
@@ -80,9 +84,10 @@ final class TreeCell: NSTableCellView {
         case ghost, hide, isolate, remove
     }
 
-    /// How the name reads: as a name, a line of text in place of rows, or something dimmed.
+    /// How the name reads: as a name, a line of text in place of rows, something dimmed, or struck
+    /// through as a hidden part's is, without its mark: an item of a hidden annotation layer.
     enum Tone {
-        case normal, message, dimmed
+        case normal, message, dimmed, struck
     }
 
     /// Called with a row button's action.
@@ -99,6 +104,7 @@ final class TreeCell: NSTableCellView {
     private let chevron = NSImageView()
     private let glyph = NSImageView()
     private let swatch = SwatchView()
+    private let toneMark = ToneMark()
     private let label = NSTextField(labelWithString: "")
     private let count = NSTextField(labelWithString: "")
     private let stateMark = NSImageView()
@@ -108,7 +114,9 @@ final class TreeCell: NSTableCellView {
     private let removeButton = RowButton(icon: .close)
     private let actions = NSStackView()
     private var shownActions: Set<Action> = []
+    private var hideHelp = (hide: "Hide", show: "Show")
     private var tone = Tone.normal
+    private var problem = false
     private var labelAfterGlyph: NSLayoutConstraint?
     private var labelAfterChevron: NSLayoutConstraint?
     private var labelBeforeCount: NSLayoutConstraint?
@@ -148,10 +156,15 @@ final class TreeCell: NSTableCellView {
         removeButton.onPress = { [weak self] in self?.onAction?(.remove) }
         isolateButton.toolTip = "Show only this, framed"
 
-        for (view, name) in [(chevron, "chevron"), (glyph, "glyph"), (swatch, "swatch"), (label, "name"), (count, "count")] as [(NSView, String)] {
+        let named: [(NSView, String)] = [
+            (chevron, "chevron"), (glyph, "glyph"), (swatch, "swatch"), (toneMark, "tone"),
+            (label, "name"), (count, "count"),
+        ]
+        for (view, name) in named {
             ChromeLayout.name(view, "tree.\(name)")
         }
-        for view in [chevron, glyph, swatch, label, count, stateMark, actions] as [NSView] {
+        let views: [NSView] = [chevron, glyph, swatch, toneMark, label, count, stateMark, actions]
+        for view in views {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -182,6 +195,8 @@ final class TreeCell: NSTableCellView {
             glyph.widthAnchor.constraint(equalToConstant: 16),
             swatch.centerXAnchor.constraint(equalTo: glyph.centerXAnchor),
             swatch.centerYAnchor.constraint(equalTo: centerYAnchor),
+            toneMark.centerXAnchor.constraint(equalTo: glyph.centerXAnchor),
+            toneMark.centerYAnchor.constraint(equalTo: centerYAnchor),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
             beforeCount,
             count.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
@@ -200,7 +215,7 @@ final class TreeCell: NSTableCellView {
 
     /// `state` is nil for a row with no part, such as a file's or the Library's. A part's row has the
     /// ghost, hide and isolate buttons unless `actions` says otherwise; `removeHelp` names what the
-    /// remove button does.
+    /// remove button does. `problem` marks an annotation item one of whose targets did not resolve.
     func configure(
         name: String,
         depth: Int,
@@ -211,12 +226,16 @@ final class TreeCell: NSTableCellView {
         state: GeoNodeState?,
         actions shown: Set<Action>? = nil,
         tone: Tone = .normal,
-        removeHelp: String = "Remove"
+        removeHelp: String = "Remove",
+        hideHelp: (hide: String, show: String) = ("Hide", "Show"),
+        problem: Bool = false
     ) {
         indent?.constant = 8 + CGFloat(depth) * Self.indentStep
         self.name = name
         self.state = state
         self.tone = tone
+        self.problem = problem
+        self.hideHelp = hideHelp
         shownActions = shown ?? (state == nil ? [] : [.ghost, .hide, .isolate])
         removeButton.toolTip = removeHelp
         let size = tone == .message ? Typography.textSmall : Typography.textMedium
@@ -226,18 +245,24 @@ final class TreeCell: NSTableCellView {
         chevron.image = disclosure == .open ? TreeGlyph.open : TreeGlyph.closed
         glyph.isHidden = true
         swatch.isHidden = true
+        toneMark.isHidden = true
         switch mark {
         case .document: glyph.image = TreeGlyph.document
         case .assembly: glyph.image = TreeGlyph.assembly
         case .folder: glyph.image = TreeGlyph.folder
         case .file: glyph.image = TreeGlyph.file
+        case .layer: glyph.image = TreeGlyph.layer
         case .swatch(let color, let small):
             swatch.isHidden = false
             swatch.show(color, small: small)
+        case .tone(let color):
+            toneMark.isHidden = false
+            toneMark.show(color)
+            toneMark.alphaValue = tone == .struck ? 0.4 : 1
         case .blank, .none: break
         }
         switch mark {
-        case .document, .assembly, .folder, .file: glyph.isHidden = false
+        case .document, .assembly, .folder, .file, .layer: glyph.isHidden = false
         default: break
         }
         if case .none = mark {
@@ -257,6 +282,10 @@ final class TreeCell: NSTableCellView {
         var attributes: [NSAttributedString.Key: Any] = [:]
         switch state {
         case GeoNodeHidden:
+            color = Palette.faint
+            attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+            attributes[.strikethroughColor] = Palette.faint
+        case _ where tone == .struck:
             color = Palette.faint
             attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
             attributes[.strikethroughColor] = Palette.faint
@@ -286,16 +315,18 @@ final class TreeCell: NSTableCellView {
         ghostButton.toolTip = ghosted ? "Unghost" : "Ghost"
         hideButton.isOn = hidden
         hideButton.icon = hidden ? .eyeSlash : .eye
-        hideButton.toolTip = hidden ? "Show" : "Hide"
+        hideButton.toolTip = hidden ? hideHelp.show : hideHelp.hide
 
         let mark: NSImage? =
             switch state {
             case GeoNodeHidden: TreeGlyph.hidden
             case GeoNodeGhosted: TreeGlyph.ghosted
             case GeoNodeMixed: TreeGlyph.mixed
-            default: nil
+            default: problem ? TreeGlyph.problem : nil
             }
         stateMark.image = mark
+        stateMark.contentTintColor = mark == TreeGlyph.problem ? Palette.ink : Palette.muted
+        stateMark.toolTip = mark == TreeGlyph.problem ? "A target did not resolve" : nil
         stateMark.isHidden = buttons || mark == nil
         count.isHidden = buttons || mark != nil || count.stringValue.isEmpty
         // With nothing at its end, the name may run to the row's edge.
@@ -448,4 +479,42 @@ enum TreeGlyph {
     static let document = Icons.image(.file, size: 14)
     static let folder = Icons.image(.folder, size: 14)
     static let file = Icons.image(.cube, size: 14)
+    static let layer = Icons.image(.layer, size: 16)
+    /// An annotation item one of whose targets did not resolve.
+    static let problem = Icons.image(.alert, size: 12)
+}
+
+/// An annotation item's tone: a round mark in the tone's colour, ink-bordered as a swatch is.
+@MainActor
+final class ToneMark: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.borderColor = Palette.ink.cgColor
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 10),
+            heightAnchor.constraint(equalToConstant: 10),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("ToneMark is not used from Interface Builder")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func show(_ color: NSColor?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.backgroundColor = (color ?? Palette.sheetSunk).cgColor
+        CATransaction.commit()
+    }
+
+    override func layout() {
+        super.layout()
+        let scale = window?.backingScaleFactor ?? 2
+        layer?.borderWidth = (1.25 * scale).rounded(.up) / scale
+        layer?.cornerRadius = bounds.width / 2
+    }
 }

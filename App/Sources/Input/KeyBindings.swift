@@ -17,6 +17,7 @@ enum KeyAction: String, CaseIterable {
     case fit, toggleProjection, clearSelection, isolate, showAll, unghostAll
     case faceMode, bodyMode, partMode
     case section, seeThrough, triangles, shortcuts
+    case nextItem, previousItem, nextPlacement, previousPlacement
 
     var title: String {
         switch self {
@@ -35,6 +36,10 @@ enum KeyAction: String, CaseIterable {
         case .seeThrough: "See through"
         case .triangles: "Show triangles"
         case .shortcuts: "Show shortcuts"
+        case .nextItem: "Focus the next annotation item"
+        case .previousItem: "Focus the annotation item before"
+        case .nextPlacement: "Frame the next place an item names"
+        case .previousPlacement: "Frame the place an item names before"
         }
     }
 
@@ -63,6 +68,10 @@ enum KeyAction: String, CaseIterable {
         case .seeThrough: .perform(GeoActionToggleSeeThrough)
         case .triangles: .toggleTriangles
         case .shortcuts: .showShortcuts
+        case .nextItem: .perform(GeoActionNextItem)
+        case .previousItem: .perform(GeoActionPreviousItem)
+        case .nextPlacement: .perform(GeoActionNextPlacement)
+        case .previousPlacement: .perform(GeoActionPreviousPlacement)
         }
     }
 }
@@ -131,6 +140,10 @@ final class KeyMap {
         .seeThrough: KeyChord(key: "t"),
         .triangles: KeyChord(key: "w"),
         .shortcuts: KeyChord(key: "?", modifiers: .shift),
+        .nextItem: KeyChord(key: "]"),
+        .previousItem: KeyChord(key: "["),
+        .nextPlacement: KeyChord(key: "}", modifiers: .shift),
+        .previousPlacement: KeyChord(key: "{", modifiers: .shift),
     ]
 
     private(set) var chords: [KeyAction: KeyChord]

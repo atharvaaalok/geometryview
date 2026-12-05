@@ -350,6 +350,57 @@ std::vector<LayerSet::Reported> LayerSet::facesRead(u64 read, const ReadFaces& f
     return reports;
 }
 
+bool LayerSet::setShown(std::string_view id, bool shown) {
+    bool changed = false;
+    for (Shown& s : layers_) {
+        if (s.layer.id == id && s.hidden == shown) {
+            s.hidden = !shown;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+std::string LayerSet::listJson() const {
+    std::string text;
+    Writer out(text);
+    out.open('{');
+    out.key("layers").open('[');
+    std::vector<u8> problem;
+    for (const Shown& shown : layers_) {
+        const Layer& layer = shown.layer;
+        out.item().open('{');
+        out.key("id").text(layer.id);
+        out.key("title").text(layer.title.empty() ? layer.id : layer.title);
+        out.key("shown").flag(!shown.hidden);
+        // Resolved once its report is out: not while its file opens, or its faces are read.
+        out.key("resolved").flag(shown.report.has_value() && shown.readingFaces == 0);
+        problem.assign(layer.items.size(), 0);
+        if (shown.report) {
+            for (const Outcome& outcome : shown.report->outcomes) {
+                if (outcome.resolution.status != Status::Ok && outcome.item < problem.size()) {
+                    problem[outcome.item] = 1;
+                }
+            }
+        }
+        out.key("items").open('[');
+        for (usize i = 0; i < layer.items.size(); ++i) {
+            const Item& item = layer.items[i];
+            out.item().open('{');
+            out.key("id").text(item.id);
+            out.key("title").text(item.title);
+            out.key("tone").text(toneName(item.markTone()));
+            out.key("problem").flag(problem[i] != 0);
+            out.close('}');
+        }
+        out.close(']');
+        out.close('}');
+    }
+    out.close(']');
+    out.close('}');
+    return text;
+}
+
 bool LayerSet::clear(std::string_view id) {
     const usize before = layers_.size();
     std::erase_if(layers_, [&](const Shown& s) { return id.empty() || s.layer.id == id; });

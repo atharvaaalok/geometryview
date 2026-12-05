@@ -581,6 +581,24 @@ TEST_CASE("a layer resolves once its file has finished opening, and reports how"
 // The drive's tones (drive_fixture.h) are drawn over your state: looks and face bytes the renderer
 // is given, never written into your own. Taken away, nothing of them stays.
 // Opens the drive in the rig, as a platform would; returns its cache file, for the test to remove.
+// Opens the cache file `blob` as a platform would, as `path`.
+void openBlob(Rig& rig, const std::string& blob, const char* path) {
+    rig.core.resize(64, 48, 1.0f);
+    rig.core.openFile(path, false);
+    const u64 token = rig.host.imports.back().first;
+    const int fd = open(blob.c_str(), O_RDONLY);
+    REQUIRE(fd >= 0);
+    std::vector<std::shared_ptr<scene::Segment>> segments;
+    std::string error;
+    REQUIRE_MESSAGE(scene::openCacheFile(fd, segments, error), error);
+    close(fd);
+    for (const auto& segment : segments) {
+        rig.core.addSegment(token, segment);
+    }
+    rig.core.importFinished(token, {true, false, "", blob});
+    REQUIRE(rig.core.frame().has_value());
+}
+
 std::string openDrive(Rig& rig) {
     rig.core.resize(64, 48, 1.0f);
     const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
@@ -1247,6 +1265,169 @@ TEST_CASE("a picture's section is placed across the whole file, whatever it isol
     const simd_float4 whole = planeOf(nullptr);
     const simd_float4 isolated = planeOf("gizmo");
     CHECK(isolated.w == doctest::Approx(whole.w));
+    unlink(blob.c_str());
+}
+
+namespace {
+
+// The card's list, as the last GeoEventAnnotationLayers said it.
+json::Value lastLayers(const FakeHost& host) {
+    for (usize e = host.events.size(); e-- > 0;) {
+        if (host.events[e] == GeoEventAnnotationLayers) {
+            json::Value list;
+            std::string error;
+            REQUIRE_MESSAGE(json::parse(host.messages[e], list, error), error);
+            return list;
+        }
+    }
+    FAIL("no list of layers");
+    return {};
+}
+
+} // namespace
+
+TEST_CASE("the Annotations card's list: layers, their items, marks and problems") {
+    Rig rig;
+    const std::string blob = openDrive(rig);
+    rig.core.setAnnotations(test::driveTones());
+    json::Value list = lastLayers(rig.host);
+    REQUIRE(list["layers"].size() == 1);
+    const json::Value& tones = list["layers"][0];
+    CHECK(tones["id"].asString() == "tones");
+    CHECK(tones["title"].asString() == "Every tone");
+    CHECK(tones["shown"].asBool());
+    CHECK(tones["resolved"].asBool());
+    REQUIRE(tones["items"].size() == 7);
+    CHECK(tones["items"][0]["id"].asString() == "stator");
+    CHECK(tones["items"][0]["title"].asString() == "Stator_Core");
+    CHECK(tones["items"][0]["tone"].asString() == "critical");
+    CHECK(tones["items"][5]["tone"].asString() == "reference");
+    for (usize i = 0; i < 7; ++i) {
+        CHECK_FALSE(tones["items"][i]["problem"].asBool());
+    }
+
+    // An item whose target is not there is marked; another layer follows the first.
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "more",
+        "title": "More", "items": [
+          {"id": "a", "title": "A",
+           "emphasis": [{"target": {"names": ["drive", "gizmo"]}, "tone": "note"}]},
+          {"id": "b", "title": "B", "tone": "accent",
+           "emphasis": [{"target": {"names": ["drive", "nothing"]}, "tone": "critical"}]}]})");
+    list = lastLayers(rig.host);
+    REQUIRE(list["layers"].size() == 2);
+    const json::Value& more = list["layers"][1];
+    CHECK(more["title"].asString() == "More");
+    CHECK(more["items"][0]["tone"].asString() == "note");
+    CHECK_FALSE(more["items"][0]["problem"].asBool());
+    CHECK(more["items"][1]["tone"].asString() == "accent");
+    CHECK(more["items"][1]["problem"].asBool());
+
+    rig.core.showAnnotations("tones", false);
+    CHECK_FALSE(lastLayers(rig.host)["layers"][0]["shown"].asBool());
+    rig.core.clearAnnotations("tones");
+    list = lastLayers(rig.host);
+    REQUIRE(list["layers"].size() == 1);
+    CHECK(list["layers"][0]["id"].asString() == "more");
+    rig.core.close();
+    CHECK(lastLayers(rig.host)["layers"].size() == 0);
+    unlink(blob.c_str());
+}
+
+TEST_CASE("a hidden layer tones nothing, can't be focused, and comes back as it was") {
+    Rig rig;
+    const std::string blob = openDrive(rig);
+    const std::vector<u16> plainLooks = rig.renderer.looks;
+    rig.core.setAnnotations(test::driveTones());
+    REQUIRE(rig.core.frame().has_value());
+    const std::vector<u16> tonedLooks = rig.renderer.looks;
+    CHECK(tonedLooks != plainLooks);
+
+    rig.core.showAnnotations("tones", false);
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.looks == plainLooks);
+    rig.core.focus("tones", "winding");
+    CHECK(focusEvents(rig.host).empty());
+    rig.core.perform(GeoActionNextItem); // nothing shown to step through
+    CHECK(focusEvents(rig.host).empty());
+    rig.core.showAnnotations("tones", false); // already hidden: nothing new
+    rig.core.showAnnotations("tones", true);
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.looks == tonedLooks);
+
+    // Hiding the layer of the item focused ends the focus; stepping passes over a hidden layer.
+    rig.core.setAnnotations(driveFocusLayer());
+    rig.core.focus("focus", "gizmo");
+    CHECK(focusEvents(rig.host).back() == focusOn("gizmo"));
+    rig.core.showAnnotations("focus", false);
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(focusEvents(rig.host).back().empty());
+    rig.core.showAnnotations("tones", false);
+    rig.core.showAnnotations("focus", true);
+    rig.core.perform(GeoActionNextItem);
+    CHECK(focusEvents(rig.host).back() == focusOn("winding"));
+    rig.core.perform(GeoActionPreviousItem);
+    CHECK(focusEvents(rig.host).back() == focusOn("front"));
+    unlink(blob.c_str());
+}
+
+TEST_CASE("keys step through the items, and through the placements of a part") {
+    Rig rig;
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    rig.core.setAnnotations(std::format(R"({{"schema": "geometryview.annotations/1", "id": "row",
+        "title": "Row", "items": [
+          {{"id": "bolts", "title": "Bolts",
+            "emphasis": [{{"target": {{"part": "#{}"}}, "tone": "caution"}}]}},
+          {{"id": "plate", "title": "Plate",
+            "emphasis": [{{"target": {{"names": ["row", "plate"]}}, "tone": "note"}}]}}]}})",
+                                        bolt));
+    REQUIRE(annotationReports(rig.host).back()["targets"]["ok"].asNumber() == 2);
+
+    // Not focused: placements step nothing.
+    rig.core.perform(GeoActionNextPlacement);
+    CHECK(focusEvents(rig.host).empty());
+    rig.core.perform(GeoActionNextItem);
+    CHECK(focusEvents(rig.host).back() == R"({"layer": "row", "item": "bolts"})");
+
+    // Each bolt in turn, on the view's axis, from where the view looks; and round again.
+    const auto view = [&] {
+        rig.core.requestFrame();
+        const std::optional<engine::Frame> frame = rig.core.frame();
+        REQUIRE(frame.has_value());
+        return frame->view.uniforms;
+    };
+    const auto centred = [&](double x) {
+        const FrameUniforms u = view();
+        const simd_float3 center = simd_make_float3(float(x), 2.0f, 6.0f) - u.eye;
+        return simd_length(simd_cross(center, u.forward)) < 0.5f;
+    };
+    const simd_float3 looking = view().forward;
+    for (const auto& [x, said] : std::vector<std::pair<double, const char*>>{
+             {2.0, R"({"layer": "row", "item": "bolts", "placement": 1, "placements": 3})"},
+             {22.0, R"({"layer": "row", "item": "bolts", "placement": 2, "placements": 3})"},
+             {42.0, R"({"layer": "row", "item": "bolts", "placement": 3, "placements": 3})"},
+             {2.0, R"({"layer": "row", "item": "bolts", "placement": 1, "placements": 3})"}}) {
+        rig.core.perform(GeoActionNextPlacement);
+        CHECK(focusEvents(rig.host).back() == said);
+        CHECK(centred(x));
+        CHECK(simd_distance(view().forward, looking) < 1e-4f);
+    }
+    rig.core.perform(GeoActionPreviousPlacement);
+    CHECK(focusEvents(rig.host).back() ==
+          R"({"layer": "row", "item": "bolts", "placement": 3, "placements": 3})");
+    CHECK(centred(42.0));
+
+    // The plate is one placement: nothing to step through. The next item starts again.
+    const usize said = focusEvents(rig.host).size();
+    rig.core.perform(GeoActionNextItem);
+    CHECK(focusEvents(rig.host).back() == R"({"layer": "row", "item": "plate"})");
+    rig.core.perform(GeoActionNextPlacement);
+    CHECK(focusEvents(rig.host).size() == said + 1);
+    rig.core.perform(GeoActionPreviousItem);
+    rig.core.perform(GeoActionPreviousPlacement);
+    CHECK(focusEvents(rig.host).back() ==
+          R"({"layer": "row", "item": "bolts", "placement": 3, "placements": 3})");
     unlink(blob.c_str());
 }
 

@@ -41,7 +41,8 @@ u8 stronger(u8 a, u8 b) {
         toned.clear();
         for (usize l = 0; l < layers.layers().size(); ++l) {
             const LayerSet::Shown& shown = layers.layers()[l];
-            if (shown.document != d || !shown.report || (focus != nullptr && focus->layer != l)) {
+            if (shown.document != d || !shown.report || shown.hidden ||
+                (focus != nullptr && focus->layer != l)) {
                 continue;
             }
             for (const Outcome& outcome : shown.report->outcomes) {
