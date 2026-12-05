@@ -1282,6 +1282,90 @@ TEST_CASE("the WebGPU renderer picks as Metal does") {
     }
 }
 
+// A pointer that moves over a still view: no frame is drawn to take a probe where it went, so one
+// is copied out of the frame already drawn, and picks there as a drawn frame's would.
+TEST_CASE("the WebGPU renderer probes the frame already drawn where the pointer went") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        Dawn dawn = makeDawn();
+        std::string error;
+        std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
+            dawn.instance, dawn.device, wgpu::TextureFormat::BGRA8Unorm, error);
+        REQUIRE_MESSAGE(web != nullptr, error);
+        std::unique_ptr<gpu::Renderer> metal =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(metal != nullptr);
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = kWidth;
+        options.height = kHeight;
+        options.overlay = false;
+        engine::OffscreenView metalFrame, webFrame;
+        REQUIRE(engine::prepareOffscreen(*metal, openBlob(blob), options, metalFrame, error));
+        REQUIRE(engine::prepareOffscreen(*web, openBlob(blob), options, webFrame, error));
+        metal->renderOffscreen(metalFrame.view, nullptr);
+
+        wgpu::TextureDescriptor descriptor{};
+        descriptor.size = {kWidth, kHeight, 1};
+        descriptor.format = wgpu::TextureFormat::BGRA8Unorm;
+        descriptor.usage = wgpu::TextureUsage::RenderAttachment;
+        const wgpu::Texture target = dawn.device.CreateTexture(&descriptor);
+        const render::DepthDecoder& decoder = webFrame.view.depth;
+        const auto settle = [&] {
+            dawn.instance.WaitAny(dawn.device.GetQueue().OnSubmittedWorkDone(
+                                      wgpu::CallbackMode::WaitAnyOnly,
+                                      [](wgpu::QueueWorkDoneStatus, wgpu::StringView) {}),
+                                  UINT64_MAX);
+            dawn.instance.ProcessEvents();
+        };
+        web->setSamples(4);
+        // The view drawn and still, its probe in the middle.
+        web->readPixel(int(kWidth / 2), int(kHeight / 2), decoder);
+        for (int frame = 0; frame < 4; ++frame) {
+            web->render(target, webFrame.view);
+            settle();
+        }
+        CHECK(web->probeCovers(int(kWidth / 2), int(kHeight / 2)));
+        CHECK_FALSE(web->refreshProbe(int(kWidth / 2), int(kHeight / 2)));
+
+        // A point on the model well outside that window, off the grid of samples.
+        int x = -1, y = -1;
+        for (int py = 7; py < int(kHeight) && x < 0; py += 11) {
+            for (int px = 7; px < int(kWidth); px += 11) {
+                if ((std::abs(px - int(kWidth / 2)) > 48 || std::abs(py - int(kHeight / 2)) > 48) &&
+                    metal->readPixel(px, py, metalFrame.view.depth)) {
+                    x = px;
+                    y = py;
+                    break;
+                }
+            }
+        }
+        REQUIRE(x >= 0);
+        CAPTURE(x);
+        CAPTURE(y);
+        CHECK_FALSE(web->readPixel(x, y, decoder).has_value()); // nothing there yet
+        CHECK_FALSE(web->probeCovers(x, y));
+        const std::array<u64, 2> before = web->probeCounts();
+        CHECK(web->refreshProbe(x, y));
+        CHECK(web->refreshProbe(x, y)); // still on its way: none copied twice
+        settle();
+        CHECK(web->probeCounts()[0] == before[0] + 1);
+        CHECK(web->probeCovers(x, y));
+        CHECK_FALSE(web->refreshProbe(x, y));
+        const std::optional<render::PixelHit> expected =
+            metal->readPixel(x, y, metalFrame.view.depth);
+        const std::optional<render::PixelHit> got = web->readPixel(x, y, decoder);
+        REQUIRE(expected.has_value());
+        REQUIRE(got.has_value());
+        CHECK(got->id == expected->id);
+        CHECK(got->viewDepth == doctest::Approx(expected->viewDepth).epsilon(1e-3));
+        // Off the view there is nothing to read.
+        CHECK(web->probeCovers(-5, 3));
+        CHECK(web->probeCovers(int(kWidth), 3));
+        CHECK_FALSE(web->refreshProbe(-5, 3));
+        unlink(blob.c_str());
+    }
+}
+
 // The view cube, hovered on one face, and the scale bar with its text, drawn by both renderers;
 // WebGPU is given the atlas Metal draws for itself.
 TEST_CASE("the WebGPU renderer draws the overlay as Metal does") {

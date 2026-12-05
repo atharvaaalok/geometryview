@@ -55,6 +55,8 @@ public:
     void pointer(const GeoPointerEvent& event);
     /// After a batch of pointer events: what is under the pointer is checked once, not per event.
     void pointerSettled();
+    /// Whether the pointer is pressed and, released now, would click: what is under it is picked.
+    bool pointerClicking() const { return pointer_.clicking(); }
     void perform(GeoAction action);
     void setSelectionMode(GeoSelectionMode mode);
     void setTool(GeoTool tool);

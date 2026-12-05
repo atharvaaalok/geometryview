@@ -95,6 +95,13 @@ public:
     u64 timedFrames() const;
     /// GPU memory the renderer holds, in bytes: buffers, then render targets.
     std::array<u64, 2> memoryBytes() const;
+    /// Whether the newest probe answers `readPixel` at a point. Each frame drawn takes one where
+    /// `readPixel` last asked; while nothing is drawn, `refreshProbe` copies one out of the frame
+    /// already drawn, so hover and clicks follow a pointer over a still view.
+    bool probeCovers(int x, int y) const;
+    /// Moves the probe to a point and, unless the newest answers there, copies one around it out
+    /// of the frame already drawn; true while one is on its way.
+    bool refreshProbe(int x, int y);
     /// Hover probes that have come back, and those whose readback failed.
     std::array<u64, 2> probeCounts() const;
     /// Pixels of the newest probe window with an id, and with a depth, for diagnosing readbacks.
