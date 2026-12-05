@@ -622,6 +622,35 @@ It also shows what goes wrong when the work lives in one front end:
   measured on the page as 0 GPU submits after a toggle. The page's engine grows by 2.3%
   (`Docs/measurements/extensions/e6.md`).
 
+**Settled in building it (2026-12-05, E7: the kit for extension authors):**
+- **One check, in the core** (`Engine/annotate/check.*`): what the label tests held the layout to
+  (nothing over anything else, or over the view cube or scale bar; nothing off the view; no leader
+  crossing; every pin drawn or counted), a turn round the view measured as the live view lays it
+  out, and whether a focus is seen. The tests use it, and pictures measure it on request
+  (`GeoRenderOptions.check_layout`, `GeoThumbnail.layout_report`).
+- **`gcli annotate-check`** draws a layer in a matrix of directions, styles, projections, sizes and
+  pixel ratios, with each of its items focused, and holds every picture to the check, the layer's
+  report to every target resolved, and, given approved pictures, each picture to its approved one.
+  `geometryview annotate-check` runs it with the launcher's engine.
+- **Approving keeps the labels' layout exactly, the picture within a tolerance.** The picture's
+  tolerance allows for one GPU against another, and so lets a label changed by a few letters
+  through; the layout's hash does not. `--layouts-only` keeps the layouts alone, as GeometryView's
+  own checks do (the pictures, with the paper's grain, are about 250 KB each).
+- **GeometryView's own visual tests run on it:** every golden picture of a layer is held to the
+  check too, and `ctest` checks two layers like the examples write, in the whole default matrix,
+  against their approved layouts.
+- **Found by it, and changed (reversible):**
+  - **Pins that would crowd with a focused pin are left out while it is focused.** They were a
+    count under it, whose disc, wider than a pin, took the places its label turns between: turning
+    the view, the focused label went back and forth within 3 frames.
+  - **A focus frames at least a tenth of the file's largest side.** An item of a point alone flew
+    in until the view was nanometres across.
+  - **The focused label's moves are counted apart.** It never hides, so it moves where it must; it
+    is held to never going back and forth, and the others to at most four moves a turn.
+- **Two examples,** each one file: review pins kept beside the model, and a measuring tool built on
+  picks. **Types** for the client, the protocol and layers (`client/index.d.mts`), tested against
+  the schema and the launcher. **The guide:** `Docs/api/authoring.md`.
+
 **13. Not in version 1.**
 - **Code in the page.**
   - When it comes, a module runs in a Worker, with no DOM. It speaks the same JSON-RPC over

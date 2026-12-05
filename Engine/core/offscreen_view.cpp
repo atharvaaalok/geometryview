@@ -1,5 +1,6 @@
 #include "core/offscreen_view.h"
 
+#include "annotate/check.h"
 #include "annotate/emphasis.h"
 #include "annotate/focus.h"
 #include "annotate/layout.h"
@@ -279,18 +280,32 @@ bool prepareOffscreen(render::Backend& backend,
     }
     // Laid out cold, with no history: the same model, view and layer give the same picture. A
     // picture has no cards; its labels keep out of the cube and scale bar where it shows them.
-    const annotate::LabelLayout labels = annotate::layoutLabels(
-        marks,
-        {.camera = camera,
-         .viewport = viewport,
-         .pixelsPerPoint = pixelsPerPoint,
-         .sectionPlanes = {out.view.uniforms.sectionPlanes, out.view.uniforms.sectionPlaneCount},
-         .markFocus = markFocus,
-         .markHover = 0,
-         .style = looks.settings().style,
-         .insets = {},
-         .keepOut = options.overlay ? render::overlayAreas(viewport, pixelsPerPoint, layout)
-                                    : std::array<simd_float4, 2>{}});
+    const annotate::LabelView labelView{
+        .camera = camera,
+        .viewport = viewport,
+        .pixelsPerPoint = pixelsPerPoint,
+        .sectionPlanes = {out.view.uniforms.sectionPlanes, out.view.uniforms.sectionPlaneCount},
+        .markFocus = markFocus,
+        .markHover = 0,
+        .style = looks.settings().style,
+        .insets = {},
+        .keepOut = options.overlay ? render::overlayAreas(viewport, pixelsPerPoint, layout)
+                                   : std::array<simd_float4, 2>{}};
+    const annotate::LabelLayout labels = annotate::layoutLabels(marks, labelView);
+    if (options.check_layout != GeoLayoutCheckNone && options.annotations != nullptr) {
+        const annotate::LayoutProblems problems = annotate::checkLayout(marks, labelView, labels);
+        std::optional<annotate::Steadiness> steadiness;
+        if (options.check_layout == GeoLayoutCheckSteadiness) {
+            steadiness = annotate::checkSteadiness(marks, labelView);
+        }
+        std::optional<annotate::FocusSeen> seen;
+        if (focused != nullptr) {
+            seen = annotate::checkFocus(marks, labelView, labels,
+                                        markFocus != 0 ? markFocus - 1 : ~0u, focusBox);
+        }
+        out.layoutReport = annotate::layoutProblemsJson(
+            problems, steadiness ? &*steadiness : nullptr, seen ? &*seen : nullptr);
+    }
     backend.syncLabels(labels.glyphs); // none takes away a picture before's
     out.overlay = render::makeOverlay(camera, viewport, out.view.uniforms.viewRotation,
                                       pixelsPerPoint, backend.glyphAdvance(), 0, layout);
@@ -323,5 +338,6 @@ GeoRenderOptions geo_default_render_options(void) {
             .section_planes = nullptr,
             .section_plane_count = 0,
             .pack_meshes = nullptr,
-            .pack_meshes_context = nullptr};
+            .pack_meshes_context = nullptr,
+            .check_layout = GeoLayoutCheckNone};
 }

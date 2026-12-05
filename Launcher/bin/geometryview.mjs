@@ -5,12 +5,16 @@
 //                          serves it and prints its address, to open in any browser, such as an
 //                          AI app's own; the file opens in the first page to load it
 // geometryview --mcp       runs the tool server that AI apps start (Claude, Codex, ChatGPT)
+// geometryview annotate-check <layer.json> <model> [--golden DIR [--approve]] [flags]
+//                          holds an annotation layer to what GeometryView holds its own to, in
+//                          every picture its users might see it in (Docs/api/authoring.md)
 //
 // The viewer is at http://127.0.0.1:47700, so the browser keeps its library from one run to the
 // next. If GeometryView is already running there, the browser is opened at it. --port N, or
 // GEOMETRYVIEW_PORT, chooses another port.
 
 import { serve } from "../src/mcp.mjs";
+import { annotateCheck } from "../src/native.mjs";
 import { linkToPage, openBrowser, openInPage, preferredPort, viewerServer } from "../src/page.mjs";
 import { instructions, tools } from "../src/tools.mjs";
 import { viewerAt } from "../src/web.mjs";
@@ -28,10 +32,18 @@ if (at >= 0) {
   args.splice(at, 2);
 }
 
-if (args.includes("--mcp")) {
+if (args[0] === "annotate-check") {
+  try {
+    process.exitCode = await annotateCheck(args.slice(1));
+  } catch (error) {
+    process.stderr.write(`${error.message}\n`);
+    process.exitCode = 1;
+  }
+} else if (args.includes("--mcp")) {
   serve(tools, instructions);
 } else if (args.includes("--help") || args.includes("-h")) {
-  process.stdout.write("usage: geometryview [--port N] [--no-open] [file] | --mcp\n");
+  process.stdout.write("usage: geometryview [--port N] [--no-open] [file] | --mcp | " +
+                       "annotate-check <layer.json> <model> [--golden DIR [--approve]]\n");
 } else {
   const file = args.find((arg) => !arg.startsWith("-"));
   const launch = !args.includes("--no-open") && !args.includes("--serve");

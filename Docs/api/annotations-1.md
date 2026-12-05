@@ -65,6 +65,11 @@ A design-review note on a gearbox: two parts toned, a point marked, and a view t
 | AI apps (MCP) | `render_view` and `open_in_viewer` take the document whole as `annotations`, or its path as `annotations_file`, with `focus` and `context`. Their answer gives the report. |
 | C API | `geo_engine_set_annotations` and `geo_engine_focus`; pictures take `annotations`, `focus` and `focus_context` in `GeoRenderOptions`. |
 
+**To check a layer** in every picture its users might see it in, `gcli annotate-check` (or
+`geometryview annotate-check`) holds it to the rules here: every target resolved, no label over
+another, steady while the view turns, each focus seen, each picture as approved. See
+[authoring.md](authoring.md).
+
 A layer goes on the open file its `model` names, else the first, and shows once that file's model is
 in. A layer with the same `id` as one shown replaces it. A file closed takes its layers with it.
 
@@ -302,7 +307,8 @@ and `]` steps through the rest.
 
 **Choosing a pin or its label** focuses its item, as choosing it in the list does; choosing it again
 leaves it. While an item is focused its pin stands alone, out of any count, and is drawn over the
-rest; the others step back to a third of their ink.
+rest; pins that would crowd with it are left out while it is focused, under it, so its label holds
+still; the others step back to a third of their ink.
 
 **While the view moves,** a label stays where it is as long as it fits there. When its place is
 taken it moves, but one that has just moved hides for a moment instead of moving again (90 frames,
@@ -327,7 +333,7 @@ The `view` of an item says how to see it when it is focused:
 
 | Field | |
 |---|---|
-| `frame` | `{min, max}`: the box to fit in the clear part of the view. If absent, the box of its shapes and targets. |
+| `frame` | `{min, max}`: the box to fit in the clear part of the view. If absent, the box of its shapes and targets, at least a tenth of the file's largest side across, so a point is seen with what is round it. |
 | `from` | A direction from the item towards the eye. Need not be of unit length. |
 | `section` | Up to six planes `{point, normal}` that cut the model. Each removes the side its normal points to. Six make a box. |
 

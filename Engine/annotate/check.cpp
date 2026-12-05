@@ -1,0 +1,285 @@
+#include "annotate/check.h"
+
+#include "base/fmt.h"
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include <utility>
+#include <vector>
+
+namespace geo::annotate {
+namespace {
+
+bool overlap(simd_float4 a, simd_float4 b) {
+    return a.x < b.z && b.x < a.z && a.y < b.w && b.y < a.w;
+}
+
+bool contains(simd_float4 r, simd_float2 p, float slack) {
+    return p.x >= r.x - slack && p.x <= r.z + slack && p.y >= r.y - slack && p.y <= r.w + slack;
+}
+
+// Whether the segment from a to b passes through the rectangle, by sampling it finely.
+bool crosses(simd_float2 a, simd_float2 b, simd_float4 r) {
+    for (int k = 1; k < 64; ++k) {
+        const simd_float2 p = a + (b - a) * (float(k) / 64.0f);
+        if (p.x > r.x && p.x < r.z && p.y > r.y && p.y < r.w) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool crosses(simd_float2 a, simd_float2 b, simd_float2 c, simd_float2 d) {
+    const auto side = [](simd_float2 p, simd_float2 q, simd_float2 r) {
+        return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    };
+    const float d1 = side(c, d, a), d2 = side(c, d, b), d3 = side(a, b, c), d4 = side(a, b, d);
+    return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+}
+
+} // namespace
+
+LayoutProblems checkLayout(const Marks& marks, const LabelView& view, const LabelLayout& layout) {
+    LayoutProblems problems;
+    static_assert(sizeof(LabelGlyph) == 40, "a glyph has no padding to hash");
+    u64 hash = 14695981039346656037ull;
+    for (const LabelGlyph& g : layout.glyphs) {
+        const auto* bytes = reinterpret_cast<const u8*>(&g);
+        for (usize b = 0; b < sizeof(LabelGlyph); ++b) {
+            hash = (hash ^ bytes[b]) * 1099511628211ull;
+        }
+    }
+    problems.hash = hash;
+    const float x0 = float(view.insets.left), y0 = float(view.insets.top),
+                x1 = float(view.viewport.width - view.insets.right),
+                y1 = float(view.viewport.height - view.insets.bottom);
+    const simd_float4 clear = simd_make_float4(x0, y0, x1, y1);
+    const float reach = kPinPoints * view.pixelsPerPoint; // a pin's radius
+    const std::vector<LabelHit>& hits = layout.hits;
+    // The overlay's cube and scale bar, where nothing goes.
+    std::vector<simd_float4> kept;
+    for (const simd_float4& r : view.keepOut) {
+        if (r.z > r.x && r.w > r.y) {
+            kept.push_back(r);
+        }
+    }
+    u32 counted = 0;
+    for (usize i = 0; i < hits.size(); ++i) {
+        const LabelHit& hit = hits[i];
+        const simd_float2 centre = {(hit.rect.x + hit.rect.z) / 2, (hit.rect.y + hit.rect.w) / 2};
+        if (hit.label) {
+            ++problems.labels;
+            if (hit.rect.x < x0 || hit.rect.y < y0 || hit.rect.z > x1 || hit.rect.w > y1) {
+                ++problems.outside;
+            }
+        } else {
+            hit.count > 1 ? ++problems.counts : ++problems.pins;
+            counted += hit.count;
+            if (!contains(clear, centre, 0.0f)) {
+                ++problems.outside;
+            }
+        }
+        // Over the cube or the scale bar: a label anywhere; a pin's ink, its halo aside.
+        if (std::any_of(kept.begin(), kept.end(), [&](const simd_float4& r) {
+                return hit.label ? overlap(hit.rect, r) : contains(r, centre, reach - 1);
+            })) {
+            ++problems.outside;
+        }
+        // The focused pin is drawn over the rest, as the layout means it to be.
+        const auto focusedPin = [&](const LabelHit& h) {
+            return !h.label && h.count == 1 && view.markFocus == h.mark + 1;
+        };
+        for (usize j = 0; j < i; ++j) {
+            if (overlap(hit.rect, hits[j].rect) && !focusedPin(hit) && !focusedPin(hits[j])) {
+                ++problems.overlaps;
+            }
+        }
+    }
+    // Every pin whose anchor is well inside the clear area is drawn, alone or in a count; none
+    // outside it is. A pin's own reach either side of the edge is left to the layout.
+    u32 inside = 0, near = 0;
+    const auto onScreen = [&](Vec3 anchor) -> std::optional<simd_float2> {
+        const nav::NdcPoint ndc = view.camera.project(anchor, view.viewport);
+        if (ndc.viewDepth <= 0.0) {
+            return std::nullopt;
+        }
+        return simd_make_float2(float((ndc.x * 0.5 + 0.5) * view.viewport.width),
+                                float((0.5 - ndc.y * 0.5) * view.viewport.height));
+    };
+    // The focused pin, which those that would crowd with it are left out under.
+    std::optional<simd_float2> focus;
+    for (const MarkPin& p : marks.pins) {
+        if (view.markFocus == p.mark + 1) {
+            focus = onScreen(p.anchor);
+        }
+    }
+    const float join = 2.0f * reach + kCrowdPoints * view.pixelsPerPoint;
+    for (const MarkPin& p : marks.pins) {
+        const std::optional<simd_float2> at = onScreen(p.anchor);
+        if (!at) {
+            continue;
+        }
+        const float px = at->x, py = at->y;
+        bool underFocus = false;
+        if (focus && view.markFocus != p.mark + 1) {
+            const simd_float2 d = *at - *focus;
+            underFocus = d.x * d.x + d.y * d.y < (join + 1) * (join + 1);
+        }
+        // As the layout leaves out what a section cuts away.
+        const bool cut = std::any_of(view.sectionPlanes.begin(), view.sectionPlanes.end(),
+                                     [&](const simd_float4& plane) {
+                                         return p.anchor.x * plane.x + p.anchor.y * plane.y +
+                                                    p.anchor.z * plane.z + plane.w >
+                                                0.0;
+                                     });
+        if (cut) {
+            continue;
+        }
+        // A pin by the cube or the scale bar is left out.
+        const bool byKept = std::any_of(kept.begin(), kept.end(), [&](const simd_float4& r) {
+            return contains(r, simd_make_float2(px, py), reach + 1);
+        });
+        inside += !byKept && !underFocus && px >= x0 + reach + 1 && px <= x1 - reach - 1 &&
+                  py >= y0 + reach + 1 && py <= y1 - reach - 1;
+        near += px >= x0 + reach - 1 && px <= x1 - reach + 1 && py >= y0 + reach - 1 &&
+                py <= y1 - reach + 1;
+    }
+    problems.missing = inside > counted ? inside - counted : 0;
+    problems.stray = counted > near ? counted - near : 0;
+    // Leaders: from their pin's edge to their label's, crossing nothing but their own two.
+    std::vector<std::pair<simd_float2, simd_float2>> leaders;
+    for (const LabelGlyph& g : layout.glyphs) {
+        if (g.cell == kLabelLine) {
+            leaders.push_back({g.origin, g.end});
+        }
+    }
+    for (usize i = 0; i < leaders.size(); ++i) {
+        const auto [a, b] = leaders[i];
+        for (usize j = 0; j < i; ++j) {
+            problems.crossings += crosses(a, b, leaders[j].first, leaders[j].second) ? 1 : 0;
+        }
+        for (const LabelHit& hit : hits) {
+            if (crosses(a, b, hit.rect) && !contains(hit.rect, a, 0.5f) &&
+                !contains(hit.rect, b, 0.5f)) {
+                ++problems.crossings;
+            }
+        }
+    }
+    return problems;
+}
+
+Steadiness checkSteadiness(const Marks& marks, LabelView view) {
+    Steadiness steadiness;
+    LabelHistory history;
+    const nav::Camera start = view.camera;
+    const Vec3 target = start.target();
+    const Vec3 offset = start.position - target;
+    std::vector<std::vector<std::pair<u32, u8>>> sides(marks.items.size()); // (frame, side)
+    for (u32 degree = 0; degree < 360; ++degree) {
+        const double a = double(degree) * 3.141592653589793 / 180.0;
+        const Vec3 turned =
+            simd_make_double3(offset.x * std::cos(a) - offset.y * std::sin(a),
+                              offset.x * std::sin(a) + offset.y * std::cos(a), offset.z);
+        view.camera = start;
+        view.camera.lookAt(target + turned, target, simd_make_double3(0.0, 0.0, 1.0));
+        const LabelLayout layout = layoutLabels(marks, view, &history);
+        steadiness.unclean += checkLayout(marks, view, layout).clean() ? 0 : 1;
+        ++steadiness.frames;
+        for (u32 m = 0; m < history.places.size() && m < sides.size(); ++m) {
+            const u8 side = history.places[m].side;
+            if (side != 0xFF && (sides[m].empty() || sides[m].back().second != side)) {
+                sides[m].push_back({history.frame, side});
+            }
+        }
+    }
+    for (u32 m = 0; m < sides.size(); ++m) {
+        const auto& s = sides[m];
+        // The focused label never hides, so it moves where it must: counted apart.
+        u32& most = view.markFocus == m + 1 ? steadiness.focusMoves : steadiness.mostMoves;
+        most = std::max(most, u32(s.empty() ? 0 : s.size() - 1));
+        bool back = false;
+        for (usize k = 2; k < s.size(); ++k) {
+            back = back ||
+                   (s[k].second == s[k - 2].second && s[k].first - s[k - 1].first < kSteadyFrames);
+        }
+        steadiness.backAndForth += back ? 1 : 0;
+    }
+    return steadiness;
+}
+
+FocusSeen checkFocus(const Marks& marks, const LabelView& view, const LabelLayout& layout, u32 mark,
+                     std::optional<Aabb> framed) {
+    FocusSeen seen;
+    bool labelled = false;
+    for (const MarkPin& pin : marks.pins) {
+        if (pin.mark == mark) {
+            seen.pinned = true;
+            labelled = labelled || !pin.label.empty();
+            framed = framed.value_or(Aabb{pin.anchor, pin.anchor});
+        }
+    }
+    if (!framed) {
+        seen.onView = 1.0f; // nothing of its own to frame: the view keeps the whole file
+        return seen;
+    }
+    const Aabb& box = *framed;
+    bool pinShown = false, labelShown = false;
+    for (const LabelHit& hit : layout.hits) {
+        if (hit.mark == mark && hit.count == 1) {
+            (hit.label ? labelShown : pinShown) = true;
+        }
+    }
+    seen.shown = seen.pinned && pinShown && (!labelled || labelShown);
+    // Its box's corners as they appear, and how much of what they span the clear area holds.
+    float x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY, y1 = -INFINITY;
+    for (u32 corner = 0; corner < 8; ++corner) {
+        const Vec3 p = simd_make_double3(corner & 1 ? box.max.x : box.min.x,
+                                         corner & 2 ? box.max.y : box.min.y,
+                                         corner & 4 ? box.max.z : box.min.z);
+        const nav::NdcPoint ndc = view.camera.project(p, view.viewport);
+        if (ndc.viewDepth <= 0.0) {
+            return seen; // behind the eye: not on the view as a whole
+        }
+        const float px = float((ndc.x * 0.5 + 0.5) * view.viewport.width),
+                    py = float((0.5 - ndc.y * 0.5) * view.viewport.height);
+        x0 = std::min(x0, px), y0 = std::min(y0, py), x1 = std::max(x1, px), y1 = std::max(y1, py);
+    }
+    const float cx0 = float(view.insets.left), cy0 = float(view.insets.top),
+                cx1 = float(view.viewport.width - view.insets.right),
+                cy1 = float(view.viewport.height - view.insets.bottom);
+    const float w = std::max(x1 - x0, 1.0f), h = std::max(y1 - y0, 1.0f);
+    const float iw = std::clamp(std::min(x1, cx1) - std::max(x0, cx0), 0.0f, w),
+                ih = std::clamp(std::min(y1, cy1) - std::max(y0, cy0), 0.0f, h);
+    // A box seen edge on, or a point, is a pixel across: on the view if that pixel is.
+    seen.onView = (x1 - x0 < 1.0f || y1 - y0 < 1.0f)
+                      ? float(x0 >= cx0 - 1 && x1 <= cx1 + 1 && y0 >= cy0 - 1 && y1 <= cy1 + 1)
+                      : (iw * ih) / (w * h);
+    return seen;
+}
+
+std::string layoutProblemsJson(const LayoutProblems& p, const Steadiness* s, const FocusSeen* f) {
+    char hash[17];
+    for (int d = 0; d < 16; ++d) {
+        hash[d] = "0123456789abcdef"[(p.hash >> (60 - 4 * d)) & 0xF];
+    }
+    hash[16] = '\0';
+    std::string json = fmt("{{\"labels\": {}, \"pins\": {}, \"counts\": {}, \"hash\": \"{}\", "
+                           "\"overlaps\": {}, \"outside\": {}, \"crossings\": {}, \"missing\": {}, "
+                           "\"stray\": {}",
+                           p.labels, p.pins, p.counts, hash, p.overlaps, p.outside, p.crossings,
+                           p.missing, p.stray);
+    if (s != nullptr) {
+        json += fmt(", \"steadiness\": {{\"frames\": {}, \"mostMoves\": {}, \"focusMoves\": {}, "
+                    "\"backAndForth\": {}, \"unclean\": {}}}",
+                    s->frames, s->mostMoves, s->focusMoves, s->backAndForth, s->unclean);
+    }
+    if (f != nullptr) {
+        json += fmt(", \"focus\": {{\"pinned\": {}, \"shown\": {}, \"onView\": {:.3f}, "
+                    "\"seen\": {}}}",
+                    f->pinned, f->shown, f->onView, f->seen());
+    }
+    return json + "}";
+}
+
+} // namespace geo::annotate

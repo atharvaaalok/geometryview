@@ -615,6 +615,15 @@ void geo_engine_report_latency(GeoEngine* engine);
 /// Prints current and peak memory footprint to stderr when GEOMETRYVIEW_TRACE is set.
 void geo_trace_memory(const char* label);
 
+/// What a picture measures of its labels (`gcli annotate-check`, Docs/api/authoring.md).
+typedef enum GeoLayoutCheck {
+    GeoLayoutCheckNone = 0,
+    GeoLayoutCheckLayout = 1, // the picture's own layout
+    // And the labels laid out as the live view lays them out while it turns round its target, a
+    // degree a frame: how often each moves, and whether any goes back and forth.
+    GeoLayoutCheckSteadiness = 2,
+} GeoLayoutCheck;
+
 /// How to render a cache file headlessly. Start from geo_default_render_options, since fields are
 /// added over time.
 typedef struct GeoRenderOptions {
@@ -664,6 +673,10 @@ typedef struct GeoRenderOptions {
     // `unsupported`.
     int (*pack_meshes)(const uint8_t* request, size_t size, void* context);
     void* pack_meshes_context;
+    // Measures the annotation layer's labels in the picture (GeoThumbnail.layout_report): what
+    // overlaps, leaves the clear area or crosses, the focus's place, and, asked for, how steadily
+    // the labels hold while the view turns round once.
+    GeoLayoutCheck check_layout;
 } GeoRenderOptions;
 
 /// The options gcli render starts from: 1600 by 1000 pixels at 2 per point, from the front right
@@ -694,6 +707,8 @@ typedef struct GeoThumbnail {
     // The report on the annotation layer shown, as JSON (Docs/api/annotations-1.md), or null if
     // none was asked for.
     char* annotation_report;
+    // What GeoRenderOptions.check_layout measured, as JSON (Docs/api/authoring.md), or null.
+    char* layout_report;
 } GeoThumbnail;
 
 /// Returns null if the device cannot run the renderer, printing why.

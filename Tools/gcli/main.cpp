@@ -1,4 +1,5 @@
 // gcli: the headless command-line front end used for rendering, benchmarks and tests.
+#include "annotate_check.h"
 #include "base/time.h"
 #include "engine.h"
 #include "format/blob.h"
@@ -387,6 +388,9 @@ int main(int argc, const char** argv) {
     if (command == "sheet") {
         return gcli::sheetCommand(argc, argv);
     }
+    if (command == "annotate-check") {
+        return gcli::annotateCheckCommand(argc, argv);
+    }
     if (command == "library") {
         return gcli::libraryCommand(argc, argv);
     }
@@ -405,5 +409,7 @@ int main(int argc, const char** argv) {
     std::println(stderr,
                  "       gcli sheet <metallib> <png> [--cell 192] [--columns N] [--style S] "
                  "[--colour C] [--same-scale] [--title text] < tiles.jsonl");
+    std::println(stderr, "       gcli annotate-check <layer.json> <model> [--golden DIR "
+                         "[--approve]] [--flags]");
     return 2;
 }

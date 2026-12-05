@@ -2,6 +2,7 @@
 // read as drawings write it, every character the atlas holds found in it, text set by Plex Mono's
 // single advance, and dimensions' values laid out beside their lines, the same natively and in
 // WebAssembly.
+#include "annotate/check.h"
 #include "annotate/layer_set.h"
 #include "annotate/layout.h"
 #include "render/labels.h"
@@ -270,98 +271,17 @@ LabelView looking(double azimuth, double elevation, double size, u32 width, u32 
     return view;
 }
 
-bool overlap(simd_float4 a, simd_float4 b) {
-    return a.x < b.z && b.x < a.z && a.y < b.w && b.y < a.w;
-}
-
-bool contains(simd_float4 r, simd_float2 p, float slack) {
-    return p.x >= r.x - slack && p.x <= r.z + slack && p.y >= r.y - slack && p.y <= r.w + slack;
-}
-
-// Whether the segment from a to b passes through the rectangle, by sampling it finely.
-bool crosses(simd_float2 a, simd_float2 b, simd_float4 r) {
-    for (int k = 1; k < 64; ++k) {
-        const simd_float2 p = a + (b - a) * (float(k) / 64.0f);
-        if (p.x > r.x && p.x < r.z && p.y > r.y && p.y < r.w) {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool crosses(simd_float2 a, simd_float2 b, simd_float2 c, simd_float2 d) {
-    const auto side = [](simd_float2 p, simd_float2 q, simd_float2 r) {
-        return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
-    };
-    const float d1 = side(c, d, a), d2 = side(c, d, b), d3 = side(a, b, c), d4 = side(a, b, d);
-    return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
-}
-
-// Checks a layout of pinned items: nothing over anything else, every label in the clear area, no
-// leader crossing another or anything but its own pin and label, and every pin on the view drawn
-// or counted.
+// Checks a layout of pinned items (annotate/check.h): nothing over anything else, every label in
+// the clear area, no leader crossing another or anything but its own pin and label, and every pin
+// on the view drawn or counted.
 void checkClean(const Marks& marks, const LabelView& view, const LabelLayout& layout) {
-    const float x0 = float(view.insets.left), y0 = float(view.insets.top),
-                x1 = float(view.viewport.width - view.insets.right),
-                y1 = float(view.viewport.height - view.insets.bottom);
-    const std::vector<LabelHit>& hits = layout.hits;
-    u32 counted = 0;
-    for (usize i = 0; i < hits.size(); ++i) {
-        CAPTURE(i);
-        if (hits[i].label) {
-            CHECK(hits[i].rect.x >= x0);
-            CHECK(hits[i].rect.y >= y0);
-            CHECK(hits[i].rect.z <= x1);
-            CHECK(hits[i].rect.w <= y1);
-        } else {
-            counted += hits[i].count;
-            const simd_float2 centre = {(hits[i].rect.x + hits[i].rect.z) / 2,
-                                        (hits[i].rect.y + hits[i].rect.w) / 2};
-            CHECK(contains(simd_make_float4(x0, y0, x1, y1), centre, 0.0f));
-        }
-        for (usize j = 0; j < i; ++j) {
-            if (overlap(hits[i].rect, hits[j].rect)) {
-                CAPTURE(j);
-                FAIL_CHECK("two things laid out overlap");
-            }
-        }
-    }
-    // Every pin whose anchor is well inside the clear area is drawn, alone or in a count; none
-    // outside it is.
-    const float reach = kPinPoints * view.pixelsPerPoint;
-    u32 inside = 0, near = 0;
-    for (const MarkPin& p : marks.pins) {
-        const nav::NdcPoint ndc = view.camera.project(p.anchor, view.viewport);
-        const float px = float((ndc.x * 0.5 + 0.5) * view.viewport.width),
-                    py = float((0.5 - ndc.y * 0.5) * view.viewport.height);
-        const bool in = px >= x0 + reach + 1 && px <= x1 - reach - 1 && py >= y0 + reach + 1 &&
-                        py <= y1 - reach - 1;
-        const bool almost = px >= x0 + reach - 1 && px <= x1 - reach + 1 && py >= y0 + reach - 1 &&
-                            py <= y1 - reach + 1;
-        inside += in ? 1 : 0;
-        near += almost ? 1 : 0;
-    }
-    CHECK(counted >= inside);
-    CHECK(counted <= near);
-    // Leaders: from their pin's edge to their label's.
-    std::vector<std::pair<simd_float2, simd_float2>> leaders;
-    for (const LabelGlyph& g : layout.glyphs) {
-        if (g.cell == kLabelLine) {
-            leaders.push_back({g.origin, g.end});
-        }
-    }
-    for (usize i = 0; i < leaders.size(); ++i) {
-        const auto [a, b] = leaders[i];
-        for (usize j = 0; j < i; ++j) {
-            CHECK_FALSE(crosses(a, b, leaders[j].first, leaders[j].second));
-        }
-        for (const LabelHit& hit : hits) {
-            if (crosses(a, b, hit.rect)) {
-                // Only its own pin, which it leaves, and its own label, which it reaches.
-                CHECK((contains(hit.rect, a, 0.5f) || contains(hit.rect, b, 0.5f)));
-            }
-        }
-    }
+    const LayoutProblems problems = checkLayout(marks, view, layout);
+    CAPTURE(layoutProblemsJson(problems, nullptr));
+    CHECK(problems.overlaps == 0);
+    CHECK(problems.outside == 0);
+    CHECK(problems.crossings == 0);
+    CHECK(problems.missing == 0);
+    CHECK(problems.stray == 0);
 }
 
 } // namespace
@@ -416,6 +336,14 @@ TEST_CASE("labels and pins keep out of the overlay's cube and scale bar") {
     CHECK(layout.hits[0].mark == 0);
     CHECK(layout.hits[1].label);
     CHECK(layout.hits[1].rect.z <= 100.0f);
+    // B, left out by the cube, isn't missing; nothing is over either area.
+    checkClean(marks, view, layout);
+    LabelLayout over = layout;
+    LabelHit inside;
+    inside.rect = simd_make_float4(120, 10, 130, 20);
+    inside.mark = 1;
+    over.hits.push_back(inside);
+    CHECK(checkLayout(marks, view, over).outside == 1);
 }
 
 TEST_CASE("pins that crowd become a count of them, in the strongest tone among them") {
@@ -448,11 +376,15 @@ TEST_CASE("pins that crowd become a count of them, in the strongest tone among t
                         [](const LabelHit& h) { return h.label; }) == 1);
     checkClean(marks, view, layout);
 
-    // Focused, one stands alone with its label; the other two still crowd, stepped back.
+    // Focused, one stands alone with its label; the two that crowded with it are left out while
+    // it is focused, under it. The one far off stays.
     view.markFocus = 1 + 1; // "Critical"
     const LabelLayout focused = layoutLabels(marks, view);
     CHECK(std::count_if(focused.hits.begin(), focused.hits.end(),
-                        [](const LabelHit& h) { return h.count == 2; }) == 1);
+                        [](const LabelHit& h) { return h.count > 1; }) == 0);
+    CHECK(std::count_if(focused.hits.begin(), focused.hits.end(),
+                        [](const LabelHit& h) { return !h.label; }) == 2);
+    checkClean(marks, view, focused);
     const auto labelled = std::find_if(focused.hits.begin(), focused.hits.end(),
                                        [](const LabelHit& h) { return h.label && h.mark == 1; });
     CHECK(labelled != focused.hits.end());
@@ -632,4 +564,37 @@ TEST_CASE("a layout comes out the same, byte for byte, natively and in WebAssemb
     }
     CAPTURE(layout.glyphs.size());
     CHECK(hash == 0x693DF764A4AC5918ull);
+}
+
+TEST_CASE("the layout check finds what is wrong, and the turn measures steadiness") {
+    const Marks marks = scatter(40, 100.0, 5);
+    const LabelView view = looking(30, 30, 100.0, 1280, 720);
+    const LabelLayout layout = layoutLabels(marks, view);
+    const LayoutProblems clean = checkLayout(marks, view, layout);
+    CHECK(clean.clean());
+    CHECK(clean.labels > 0);
+    CHECK(clean.pins + clean.counts > 0);
+    // The same layout hashes the same; a label changed, differently.
+    CHECK(checkLayout(marks, view, layoutLabels(marks, view)).hash == clean.hash);
+    Marks renamed = marks;
+    renamed.pins[3].label.push_back(U'!');
+    CHECK(checkLayout(renamed, view, layoutLabels(renamed, view)).hash != clean.hash);
+
+    // Two things laid over each other, and every pin left out.
+    LabelLayout wrong = layout;
+    wrong.hits.push_back(wrong.hits.front());
+    CHECK(checkLayout(marks, view, wrong).overlaps >= 1);
+    const LayoutProblems empty = checkLayout(marks, view, LabelLayout{});
+    CHECK(empty.missing > 0);
+    CHECK_FALSE(empty.clean());
+    // A label beyond the clear area.
+    LabelView covered = view;
+    covered.insets.left = 1000.0;
+    CHECK(checkLayout(marks, covered, layout).outside > 0);
+
+    const Steadiness steadiness = checkSteadiness(marks, view);
+    CHECK(steadiness.frames == 360);
+    CHECK(steadiness.steady());
+    CHECK(steadiness.unclean == 0);
+    CHECK(layoutProblemsJson(clean, &steadiness).starts_with("{\"labels\": "));
 }

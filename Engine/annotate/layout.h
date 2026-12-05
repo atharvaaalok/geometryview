@@ -21,6 +21,9 @@ namespace geo::annotate {
 inline constexpr float kLabelPoints = 11.0f;
 /// A pin's radius, in points.
 inline constexpr float kPinPoints = 4.5f;
+/// Pins closer than this, edge to edge, in points, crowd into a count; while one is focused, those
+/// this close to it are left out.
+inline constexpr float kCrowdPoints = 2.0f;
 
 /// Where each pin's label went the frames before, so a label stays where it is while it fits and
 /// doesn't swing back and forth as the view turns. The live view keeps one; a picture lays out

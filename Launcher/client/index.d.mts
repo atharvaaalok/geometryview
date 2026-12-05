@@ -1,0 +1,277 @@
+// Types for the GeometryView protocol's client (index.mjs) and the documents it sends: the
+// annotation layer (Docs/api/annotations-1.md), the protocol's methods and events
+// (Docs/api/protocol-1.md), and commands and panels. They describe what version 1 reads; a viewer
+// skips and reports what it doesn't know. Docs/api/authoring.md is the guide.
+
+// ---------------------------------------------------------------------------------------------
+// Annotation layers: geometryview.annotations/1
+
+/** Millimetres in the file's frame. */
+export type Point = [number, number, number];
+
+/** General levels of emphasis, never colours: GeometryView picks each style's. */
+export type Tone = "critical" | "caution" | "accent" | "note" | "partner" | "reference";
+
+/** What a shape is, which picks its line pattern: continuous, phantom, centre or measured. */
+export type Role = "feature" | "limit" | "measure" | "result";
+
+/** A STEP entity's id, as the file names it: `"#412"`. */
+export type SourceId = `#${number}`;
+
+/** A step of a path by names: a name, or a name and which of its siblings of that name. */
+export type NameStep = string | [string, number];
+
+/** What a target names: one occurrence by its path of source ids, by names, or every placement of
+ * a part; with `faces`, those faces of it by their ids in the file. */
+export type Target =
+  | { occurrence: SourceId[]; faces?: SourceId[] }
+  | { names: NameStep[]; faces?: SourceId[] }
+  | { part: SourceId; faces?: SourceId[] };
+
+export interface Emphasis {
+  target: Target;
+  tone: Tone;
+}
+
+export interface Box {
+  min: Point;
+  max: Point;
+}
+
+/** A cut: it removes the side its normal points to. */
+export interface Plane {
+  point: Point;
+  normal: Point;
+}
+
+interface ShapeCommon {
+  role?: Role;
+  tone?: Tone;
+  /** Drawn in this part's frame, at every placement of it, in place of the file's. */
+  in?: Target;
+}
+
+export type Shape = ShapeCommon &
+  (
+    | { kind: "point"; at: Point }
+    | { kind: "polyline"; points: Point[]; closed?: boolean }
+    | { kind: "circle"; center: Point; normal: Point; radius: number }
+    | { kind: "axis"; from: Point; to: Point }
+    | { kind: "box"; min: Point; max: Point }
+    | { kind: "mesh"; positions: number[]; triangles: number[] }
+    | { kind: "dimension"; from: Point; to: Point; text?: string }
+  );
+
+export interface Item {
+  /** Letters, digits and `. _ : -`, up to 64. */
+  id: string;
+  title: string;
+  /** Shown by its pin, in the view: short. */
+  label?: string;
+  /** Plain text, shown in the detail card. */
+  body?: string;
+  tone?: Tone;
+  /** Where its pin stands, if not at the middle of its shapes or what it tones. */
+  anchor?: Point;
+  emphasis?: Emphasis[];
+  shapes?: Shape[];
+  /** How a focus on it frames the view: this box, from this direction, cut by these planes. */
+  view?: { frame?: Box; from?: Point; section?: Plane[] };
+  /** Whether a focus shows what it names that the person hid. True unless false. */
+  reveal?: boolean;
+}
+
+export interface AnnotationLayer {
+  schema: "geometryview.annotations/1";
+  id: string;
+  title: string;
+  producer?: { name: string; version?: string };
+  /** The model it was made for: a different name, size or hash shows it with a warning. */
+  model?: { name: string; bytes?: number; hash?: string };
+  items: Item[];
+}
+
+/** How a layer's targets resolved, or why it was refused (annotations-1.md, "The report"). */
+export interface LayerReport {
+  layer?: string;
+  title?: string;
+  file?: number;
+  stale?: boolean;
+  items?: number;
+  targets?: { ok: number; missing: number; ambiguous: number; stale: number; unsupported: number };
+  problems?: Array<{
+    item: string;
+    emphasis?: number;
+    shape?: number;
+    status: "missing" | "ambiguous" | "stale" | "unsupported";
+    step?: number;
+    count?: number;
+    faces?: SourceId[];
+  }>;
+  overlaps?: Array<{ item: string; emphasis: number }>;
+  missingGlyphs?: Array<{ item: string; label?: true; shape?: number; count: number }>;
+  skipped?: string[];
+  refused?: string;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Commands and panels
+
+/** A key asked for: a letter or a digit, or `shift+` and a letter. */
+export type Key = string;
+
+export interface Command {
+  id: string;
+  title: string;
+  key?: Key;
+}
+
+export type Row =
+  | { kind: "heading"; text: string }
+  | { kind: "text"; text: string }
+  | { kind: "value"; key: string; value: string | number }
+  | { kind: "list"; items: string[] }
+  | { kind: "toggle"; id: string; label: string; on: boolean }
+  | { kind: "choice"; id: string; label: string; options: string[]; value: string }
+  | { kind: "button"; id: string; label: string };
+
+export interface Panel {
+  id: string;
+  title: string;
+  rows: Row[];
+}
+
+export interface Declared {
+  /** False past the first 16 programs, whose are shown. */
+  shown: boolean;
+  commands: Array<{ id: string; key: Key } | { id: string; key?: undefined; refused: string }>;
+  problems: string[];
+}
+
+// ---------------------------------------------------------------------------------------------
+// The protocol: geometryview.api/1
+
+export interface Description {
+  names: string[];
+  assemblies: number;
+  parts: number;
+  bodies: number;
+  faces: number;
+  triangles: number;
+  min: Point;
+  max: Point;
+  files: Array<{ name: string; bytes: number; hash: string }>;
+}
+
+/** Where a click landed: on a part, on one of a layer's marks, or on nothing (`{}`). */
+export type PickResult =
+  | {
+      document: number;
+      node: number;
+      name: string;
+      path: SourceId[];
+      part: number;
+      partPath: SourceId[];
+      face: number;
+      point: Point;
+      layer?: undefined;
+    }
+  | { layer: string; item: string; point?: undefined; path?: undefined }
+  | { layer?: undefined; point?: undefined; path?: undefined };
+
+export interface Camera {
+  eye: Point;
+  target: Point;
+  up: Point;
+  projection: "orthographic" | "perspective";
+  height: number;
+  fov: number;
+  viewport: { width: number; height: number };
+  clear: { left: number; top: number; right: number; bottom: number };
+}
+
+export interface Focus {
+  layer?: string;
+  item?: string;
+  placement?: number;
+  placements?: number;
+}
+
+/** Each method's params and result. */
+export interface Methods {
+  open: [{ path: string; add?: boolean; where?: "app" | "browser" }, Description];
+  describe: [Record<string, never>, Description];
+  structure: [
+    { filter?: string; max?: number; document?: number },
+    { count: number; rows: Array<{ document: number; node: number; parent: number; kind: string; name: string; path: SourceId[] }> },
+  ];
+  "layers.set": [AnnotationLayer, LayerReport];
+  "layers.patch": [{ id: string; items: { set?: Item[]; remove?: string[] } }, LayerReport];
+  "layers.clear": [{ id?: string }, Record<string, never>];
+  "layers.list": [
+    Record<string, never>,
+    { layers: Array<{ id: string; title?: string; shown: boolean; resolved?: number; items?: number; closed?: true }> },
+  ];
+  focus: [{ layer?: string; item?: string }, Focus];
+  "camera.get": [Record<string, never>, Camera];
+  "camera.set": [Partial<Pick<Camera, "eye" | "target" | "up" | "height" | "fov" | "projection">> & { fly?: boolean }, Record<string, never>];
+  "camera.frame": [{ box: Box; from?: Point; fly?: boolean }, Record<string, never>];
+  section: [{ planes: Plane[] }, Record<string, never>];
+  picture: [Record<string, unknown>, { png: string; width: number; height: number }];
+  pick: [{ x: number; y: number }, PickResult];
+  subscribe: [{ events: EventName[] }, { events: EventName[] }];
+  "commands.set": [{ commands: Command[] }, Declared];
+  "commands.list": [
+    Record<string, never>,
+    { commands: Array<{ client: { id: string; name: string; version?: string }; id: string; title: string; key: Key | null }> },
+  ];
+  "commands.run": [{ client: string; command: string }, Record<string, never>];
+  "panels.set": [Panel, Declared];
+  "panels.clear": [{ id?: string }, Record<string, never>];
+}
+
+/** Each event's params. */
+export interface Events {
+  model: { files: Array<{ name: string }> } | [];
+  selection: { count: number; selected: Array<{ document: number; node: number; name: string; path: SourceId[]; face?: number }> };
+  hover: PickResult;
+  pick: PickResult;
+  camera: Camera;
+  style: { style: string; colour: string; dark: boolean };
+  focus: Focus;
+  /** One of this program's commands or controls used: sent whether subscribed to or not. */
+  command: { command: string; panel?: string; value?: boolean | string };
+}
+
+export type EventName = keyof Events;
+
+/** An error the viewer answered with: its JSON-RPC code, and data where it gives some. */
+export class ViewerError extends Error {
+  code: number;
+  data?: unknown;
+}
+
+export class Viewer {
+  /** The capability report the viewer answered hello with (welcome-1.schema.json). */
+  welcome: Record<string, unknown>;
+  /** Called once the connection closes: the viewer stopped, or the person disconnected this. */
+  onclose?: () => void;
+  request<M extends keyof Methods>(method: M, params?: Methods[M][0]): Promise<Methods[M][1]>;
+  on<E extends EventName>(event: E, listener: (params: Events[E]) => void): this;
+  off<E extends EventName>(event: E, listener: (params: Events[E]) => void): this;
+  /** Asks for these events, in place of any asked for before. */
+  subscribe(events: EventName[]): Promise<{ events: EventName[] }>;
+  close(): void;
+}
+
+/** Where the launcher is, and its token: from run.json in `home` (~/.geometryview). */
+export function findLauncher(home?: string): { port: number; token: string; version: string };
+
+/** Connects to the launcher and says hello. `port` and `token` default to run.json's in `home`. */
+export function connect(options?: {
+  home?: string;
+  port?: number;
+  token?: string;
+  client?: { name: string; version?: string };
+  protocols?: number[];
+}): Promise<Viewer>;

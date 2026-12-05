@@ -35,11 +35,8 @@
 #include <vector>
 
 namespace geo::gcli {
-namespace {
 
-// Packs an annotation layer's meshes as an import packs a mesh file, here in the process, as gcli
-// imports: into a file with no name, which goes when the engine closes it.
-int packMeshes(const uint8_t* request, size_t size, void*) {
+int packMeshesInProcess(const uint8_t* request, size_t size, void*) {
     std::FILE* file = std::tmpfile();
     const int fd = file != nullptr ? dup(fileno(file)) : -1;
     if (file != nullptr) {
@@ -54,6 +51,8 @@ int packMeshes(const uint8_t* request, size_t size, void*) {
     }
     return fd;
 }
+
+namespace {
 
 std::optional<GeoStyle> styleNamed(std::string_view name) {
     const char* names[] = {"illustration", "metal", "clay", "blueprint", "technical", "studio"};
@@ -133,6 +132,11 @@ bool applyFlags(const std::vector<std::string>& args, usize from, Shot& shot, bo
         }
         if (flag == "--opaque") {
             o.transparent = false;
+            continue;
+        }
+        if (flag == "--check-layout") {
+            shot.options.check_layout = GeoLayoutCheckSteadiness;
+            report = true;
             continue;
         }
         if (flag == "--report") {
@@ -333,7 +337,7 @@ int drawShots(const char* shaders, std::vector<Shot>& shots, bool sameScale, boo
         shot.options.focus = shot.focus.empty() ? nullptr : shot.focus.c_str();
         shot.options.section_planes = shot.planes.empty() ? nullptr : shot.planes.data();
         shot.options.section_plane_count = u32(shot.planes.size());
-        shot.options.pack_meshes = packMeshes;
+        shot.options.pack_meshes = packMeshesInProcess;
         const auto start = std::chrono::steady_clock::now();
         GeoThumbnail picture{};
         const bool drawn = geo_thumbnailer_render(thumbnailer, shot.blob.c_str(), &shot.options,
@@ -356,6 +360,9 @@ int drawShots(const char* shaders, std::vector<Shot>& shots, bool sameScale, boo
                 if (picture.annotation_report != nullptr) {
                     std::print(",\"annotations\":{}", picture.annotation_report);
                 }
+                if (picture.layout_report != nullptr) {
+                    std::print(",\"layout\":{}", picture.layout_report);
+                }
             }
             std::println(",\"ms\":{:.1f}}}", ms);
         }
@@ -374,7 +381,7 @@ int usage() {
         "[--plane px,py,pz,nx,ny,nz]... [--overlay] [--transparent] [--supersample N] "
         "[--world-per-pixel X] [--line-scale X] [--pixels-per-point X] "
         "[--first-color N] [--shadow on|off] [--grain X] [--wobble X] "
-        "[--triangles] [--report]");
+        "[--triangles] [--report] [--check-layout]");
     std::println(stderr, "       gcli render <metallib> --batch [--same-scale] [--flags] < shots "
                          "(each line: <blob> <png> [--flags])");
     return 2;

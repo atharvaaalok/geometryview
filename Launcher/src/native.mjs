@@ -259,6 +259,22 @@ export async function readStats(blob) {
   return JSON.parse(stdout);
 }
 
+/// Runs `gcli annotate-check` (Docs/api/authoring.md) with the shaders and the STEP worker beside
+/// it, its output the caller's. Resolves with its exit status.
+export function annotateCheck(args) {
+  if (!canRunNative()) {
+    throw new Error("annotate-check draws with the native engine, which needs a Mac with Apple " +
+                    "silicon and macOS 26 or later.");
+  }
+  const { gcli, shaders, worker } = binaries();
+  return new Promise((done, fail) => {
+    const child = spawn(gcli, ["annotate-check", ...args, "--shaders", shaders, "--worker", worker],
+                        { stdio: "inherit" });
+    child.once("error", fail);
+    child.once("exit", (code, signal) => done(code ?? (signal ? 1 : 0)));
+  });
+}
+
 /// Renders the cache file and returns the PNG's bytes.
 /// A picture of a cache file as `view` asks, with an annotation layer's text, an item of it
 /// focused and its context, and section planes, if given. Returns the PNG, and the layer's report
