@@ -35,6 +35,7 @@ public:
     void setStyle(const StyleUniforms& style, bool physical) override;
     void syncLooks(std::span<const u16> lookOfOccurrence, std::span<const u32> palette) override;
     void syncMarks(std::span<const MarkSegment> segments) override;
+    void syncLabels(std::span<const LabelGlyph> glyphs) override;
     void setShellGroups(std::span<const u32> groupOfOccurrence) override;
     void setReducedDetail(bool reduced) override;
     void setTriangleLines(bool shown) override;
@@ -81,6 +82,12 @@ public:
     /// The overlay's text: coverage, one byte per pixel, kAtlasWidth by kAtlasHeight, as the
     /// host draws it, and a glyph's advance in atlas pixels. Until it is given, no overlay draws.
     void setOverlayAtlas(std::span<const u8> pixels, float glyphAdvance);
+
+    /// The labels' atlas (render/label_glyphs.h): kLabelAtlasWidth by kLabelAtlasHeight bytes of
+    /// its field, decoded from label_atlas.png by the host. `ask` is called once, the first time
+    /// there are labels to draw, to have the host read it; until it is given, no labels draw.
+    void onLabelAtlasNeeded(std::function<void()> ask);
+    void setLabelAtlas(std::span<const u8> pixels);
 
     /// The GPU time of the latest frame timed, from timestamps, where the device has them, and
     /// how many frames have been timed so far.

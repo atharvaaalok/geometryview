@@ -1,6 +1,8 @@
 // Fuzzes annotation layers, which come from programs GeometryView does not control: any bytes must
-// read as a layer or be refused, and whatever reads must resolve against a model safely.
+// read as a layer or be refused, and whatever reads must resolve against a model safely, and its
+// dimensions' text be set as glyphs.
 #include "annotate/layer.h"
+#include "render/labels.h"
 
 #include <array>
 #include <cstdint>
@@ -62,8 +64,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         layer, addresses, annotate::madeForAnother(layer, {"rig.step", 100, std::nullopt}),
         records);
     usize sum = report.count(annotate::Status::Ok);
+    std::vector<LabelGlyph> glyphs;
     for (const annotate::Item& item : layer.items) {
         sum += usize(item.markTone());
+        for (const annotate::Shape& shape : item.shapes) {
+            if (shape.kind == annotate::Shape::Kind::Dimension) {
+                const std::vector<u32> text = render::codePoints(shape.text);
+                sum += render::setLabelText(text, {10, 20}, 22, 0xFF0000FFu, 0xFFFFFFFFu, glyphs);
+            }
+        }
     }
+    sum += glyphs.size();
     return sum == usize(-1) ? 1 : 0;
 }

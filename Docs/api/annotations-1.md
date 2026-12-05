@@ -11,6 +11,7 @@ The schema is `annotations-1.schema.json`. The decisions behind it are in ADR 00
 | E2 | Emphasis, focus and views |
 | E3 | Shapes drawn as lines |
 | E3.2 | Meshes drawn as solids |
+| E4.1 | Dimensions' values |
 | E4 | Labels |
 
 It stays a preview, open to change, until the first outside extension has been built on it.
@@ -208,7 +209,7 @@ hundred times the model's size from its middle may fall outside what the view dr
 | `axis` | `from`, `to` | A centre line, carried a little past both ends. Seen end-on, a centre cross. |
 | `box` | `min`, `max` | The twelve edges of a box, aligned with its frame |
 | `mesh` | `positions` (x, y, z, …), `triangles` (indices, three a triangle) | A solid: lit, edged, outlined, cut and capped like a part, in its tone (below) |
-| `dimension` | `from`, `to`, `text` | A dimension line between the two points, with an arrow at each end. `text` is its value (64 characters at most), drawn with the labels (E4). |
+| `dimension` | `from`, `to`, `text` | A dimension line between the two points, with an arrow at each end. `text` is its value (64 characters at most), set beside the line's middle (below). |
 
 **Roles** pick the line pattern a drawing would use:
 
@@ -249,6 +250,29 @@ no pattern for them. They are the layer's, not the model's:
 - **A mesh in a part's frame** is drawn at every placement of the part.
 - **At most** 200,000 meshes, 2,000,000 points, 4,000,000 triangles and 2,000,000 placements are
   drawn across the layers shown together; meshes past those are left out.
+
+**A dimension's value** is set level, whatever the line's angle, as drawings set them:
+- **Beside its line's middle,** on the side facing up the screen (a line standing upright has it
+  on its left), 3 points clear of the line. Where it wouldn't be whole on the view there, it takes
+  the other side; where neither is, it slides along the edge until it is.
+- **In its shape's tone,** in the labels' type (below), with a halo in the sheet's colour so it
+  reads over the model and its lines. It is drawn over everything: the model never covers it.
+- **Left out** while its line's middle is cut away by a section, off the view, or, in perspective,
+  behind the eye. **While another item is focused,** it steps back to a third of its ink, as the
+  line does.
+- **At every placement** of a dimension in a part's frame.
+
+## Text
+
+Labels are set in IBM Plex Mono Medium, 11 points, every character the same width, from one set
+of glyphs every viewer draws alike, in pictures too:
+- **Latin:** printable ASCII, Latin-1 and Latin Extended-A (U+0020–007E, U+00A0–017F).
+- **Greek:** capitals and small letters (U+0391–03A9, U+03B1–03C9).
+- **Signs:** – — ‘ ’ “ ” • … ′ ″ € ← ↑ → ↓ − √ ∞ ∠ ≈ ≠ ≤ ≥ ⌀.
+
+Plex Mono has no Greek or ⌀ and ∠ of its own: Greek capitals shaped as Latin ones, and Δ, Ω, µ,
+ο and π, are Plex's own glyphs; the other Greek letters, ⌀ and ∠ are DejaVu Sans Mono's, brought to
+Plex's height. Any other character is drawn as `?`, and the report lists the text that has one.
 
 ## Views
 
@@ -354,6 +378,9 @@ finished opening.
   those faces' records: neither found nor missing. The page, which keeps them only on the GPU,
   reads them again from the model's cache file before it reports, so this shows only where that
   file is gone or has changed.
+- **`missingGlyphs`**, where present, lists each dimension whose `text` has characters the labels
+  can't draw (see [Text](#text)), with how many (`count`); they are drawn as `?`. After 1,000,
+  `moreMissingGlyphs` gives how many more.
 - **`skipped`** lists what was skipped as the document was read, and why. After 1,000,
   `moreSkipped` gives how many more.
 - **A document refused whole** gets `{"layer": id, "refused": why}` instead; `layer` is there only if

@@ -266,6 +266,37 @@ struct OverlayUniforms {
     uint32_t quadCount;
 };
 
+// Labels, drawn after the composite from the labels' glyph atlas (render/label_glyphs.h): each
+// glyph a quad of its atlas cell, in pixels from the view's top left. Halos draw first, every
+// glyph's, then ink, so no glyph's halo covers its neighbour's ink.
+enum LabelBufferIndex : unsigned {
+    kLabelUniforms = 0,
+    kLabelGlyphs = 1,
+    kMaxLabelGlyphs = 65536, // drawn in a frame; a layout leaves the rest out
+};
+
+struct LabelGlyph {
+    simd_float2 origin; // the cell's top left, pixels
+    float scale;        // pixels to an atlas pixel
+    uint32_t cell;      // its place in the atlas, in code point order
+    uint32_t ink;       // RGBA8, red in the low byte, not premultiplied
+    uint32_t halo;      // the ring round it, the same, or 0 for none
+    uint32_t bounds;    // its ink's bounds in the cell: kLabelInkBounds (render/label_glyphs.h)
+    uint32_t pad;
+};
+
+struct LabelUniforms {
+    simd_float2 viewport;  // pixels
+    simd_float2 atlasSize; // atlas pixels
+    simd_float2 cellSize;  // atlas pixels
+    float range;           // atlas pixels the field holds either side of an edge, where it is 0, 1
+    float haloWidth;       // atlas pixels, so it scales with the text
+    uint32_t columns;      // cells to an atlas row
+    uint32_t glyphCount;
+    uint32_t pad0;
+    uint32_t pad1;
+};
+
 // How ghosts draw: bit 0 a faint skin, bit 1 dashed edges.
 enum GhostStyle : uint32_t {
     kGhostShell = 1,

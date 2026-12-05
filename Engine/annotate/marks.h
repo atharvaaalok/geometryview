@@ -30,6 +30,14 @@ struct MarkItem {
     Aabb bounds;
 };
 
+/// A dimension's value, set by the labels at its line's middle: one a placement of its dimension.
+struct MarkText {
+    Vec3 from, to;         // the dimension line, in world units
+    std::vector<u32> text; // its code points
+    u32 mark = 0;          // its item's place among the items
+    Tone tone = Tone::Note;
+};
+
 /// A mesh shape, packed as a part of its own: the importer places it at each of `placements`
 /// placements, in the order of `meshes`, so the packed document's occurrences are theirs in turn.
 struct MarkMesh {
@@ -42,6 +50,7 @@ struct Marks {
     std::vector<MarkSegment> segments;
     std::vector<MarkItem> items; // in the order of the layers and their items
     std::vector<MarkMesh> meshes;
+    std::vector<MarkText> texts; // dimensions' values, in the order of their lines
     /// The meshes for an importer to pack (format/mesh_request.h); empty if there are none.
     std::vector<u8> meshRequest;
 

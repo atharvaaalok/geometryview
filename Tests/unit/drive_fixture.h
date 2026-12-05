@@ -108,6 +108,22 @@ inline std::string driveShapes() {
             {"kind": "point", "at": [33, 8, 10]}]}]})";
 }
 
+// A layer of dimensions over the drive: level, upright and oblique, their values in three tones,
+// with the signs drawings use.
+inline std::string driveDimensions() {
+    return R"({"schema": "geometryview.annotations/1", "id": "dims", "title": "Dimensions",
+        "items": [
+          {"id": "width", "title": "Width", "tone": "reference", "shapes": [
+            {"kind": "dimension", "from": [0, -5, 0], "to": [40, -5, 0], "role": "measure",
+             "text": "40"}]},
+          {"id": "height", "title": "Height", "tone": "critical", "shapes": [
+            {"kind": "dimension", "from": [-4, -5, 0], "to": [-4, -5, 26], "role": "measure",
+             "text": "26.0 \u00b10.1"}]},
+          {"id": "bore", "title": "Bore", "tone": "accent", "shapes": [
+            {"kind": "dimension", "from": [42, 0, 13], "to": [42, 30, 13], "role": "measure",
+             "text": "\u230030 H7 \u0394=0.02 \u00b5m \u222045\u00b0"}]}]})";
+}
+
 // Packs an annotation layer's meshes for a picture, as gcli does: in this process, into a file
 // with no name (GeoRenderOptions.pack_meshes).
 inline int packMeshesHere(const uint8_t* request, size_t size, void*) {

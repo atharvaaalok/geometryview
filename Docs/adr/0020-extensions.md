@@ -300,6 +300,39 @@ It also shows what goes wrong when the work lives in one front end:
 - **Several extensions' labels share one layout,** so none collide. The alternative, each extension
   placing its own, was the prototype's: 1,700 lines, and still jittering.
 
+**Settled in building it (2026-12-05, E4.1: the atlas, the text pass, dimensions' values):**
+- **The atlas** (`Tools/label_atlas.py`) is a signed distance field, 32 pixels to the em, holding
+  6 pixels either side of an edge: 392 glyphs in 896 × 650, a 128 KB PNG, the same bytes each time
+  it is made. `render/label_glyphs.h`, made with it, lists the code points and the cells' metrics.
+- **Plex Mono has no Greek and neither ⌀ nor ∠.** Greek capitals shaped as Latin ones, and Δ, Ω, µ,
+  ο and π, are Plex's own glyphs; the other Greek letters, ⌀ and ∠ come from DejaVu Sans Mono
+  (Bitstream Vera license), brought to Plex's cap height and centred in its advance. A typeface
+  choice, easy to undo: the tool takes any font for them.
+- **Loaded with the first label:** on the Mac the PNG is built into the engine and read with ImageIO,
+  its grey as stored, never colour managed; the page fetches it from beside its engine
+  (`build/label-atlas.png`) when the renderer asks. With no labels, neither reads it.
+- **Drawn twice, in the composite's own pass:** every glyph's halo, in the sheet's colour, then
+  every glyph's ink, so no halo covers a neighbour's ink. Premultiplied over the frame, no depth:
+  the model never covers a label. On WebGPU in the composite pass, after the samples are
+  accumulated, so labels are never jittered. Each pass draws a glyph only over its ink's bounds in
+  the cell (the tool records them), grown by as far as that pass can colour: about half the pixels
+  of whole cells, for the same picture.
+- **The renderer takes glyphs, not text:** `Backend::syncLabels` gives it quads (`LabelGlyph`: a
+  cell and its ink's bounds, a place in pixels, a scale, ink and halo), laid out by the core; a
+  renderer knows no text.
+- **Same bits natively and in WebAssembly:** the layout projects the camera itself, from its pose,
+  rather than through `nav::Camera`, whose code is built with fused multiply-adds natively and has
+  none in WebAssembly, and takes a tangent by series rather than from a library. The text setter is
+  built without fused operations too. A test pins one layout's hash in both builds.
+- **Dimensions' values:** set level, beside the line's middle, on the side facing up the screen,
+  3 points clear; on the other side if the first would leave the view, else slid in whole. Left out
+  while the middle is cut away, off the view or behind the eye. In the shape's tone; stepped back to a third while
+  another item is focused, as the line is.
+- **A glyph the atlas lacks** is drawn as `?`; the report's `missingGlyphs` lists the text.
+- **Cost:** with no values, nothing: no layout, no sync, no atlas. With them, the layout runs on
+  frames that are drawn anyway, and is sent only when it changed
+  (`Docs/measurements/extensions/e4.1.md`).
+
 **8. Focus and the camera.**
 - **Focusing an item:**
   - frames its box, or its targets' and shapes' box, in the clear area;

@@ -2,6 +2,7 @@
 
 #include "base/assert.h"
 #include "base/for_size.h"
+#include "render/labels.h"
 #include "render/style.h"
 #include "render/view.h"
 #include "scene/scene.h"
@@ -14,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -300,6 +302,17 @@ struct Renderer::State {
     wgpu::Buffer overlayUniforms, overlayQuads;
     wgpu::BindGroup overlayGroup;
     float glyphAdvance = 0.0f;
+    // Labels, drawn after the composite in its pass: their module and pipelines, halo then ink,
+    // made with the atlas; their glyphs, and how many.
+    wgpu::ShaderModule labelModule;
+    wgpu::RenderPipeline labelPipelines[2];
+    wgpu::Texture labelAtlas;
+    wgpu::Buffer labelUniforms, labelBuffer;
+    wgpu::BindGroup labelGroup;
+    u64 labelCapacity = 0;
+    u32 labelCount = 0;
+    std::function<void()> askLabelAtlas;
+    bool labelAtlasAsked = false;
     wgpu::ComputePipeline countSurfaces, scanSurfaces, writeSurfaces, chunkDraws, cullEdges;
     wgpu::ComputePipeline occlusion;
     wgpu::RenderPipeline sheet, resolve;
@@ -694,6 +707,70 @@ struct Renderer::State {
             }
         }
         return true;
+    }
+
+    // Labels blend premultiplied over the composited frame, nothing else attached.
+    GEO_FOR_SIZE bool createLabelPipelines() {
+        labelModule = makeModule(device, wgsl::kLabels, "labels");
+        if (!labelModule) {
+            return false;
+        }
+        wgpu::BlendState over{};
+        over.color = {wgpu::BlendOperation::Add, wgpu::BlendFactor::One,
+                      wgpu::BlendFactor::OneMinusSrcAlpha};
+        over.alpha = over.color;
+        wgpu::ColorTargetState target{};
+        target.format = outputFormat;
+        target.blend = &over;
+        for (const bool inked : {false, true}) {
+            const wgpu::ConstantEntry constants[] = {constant("kLabelInk", inked ? 1.0 : 0.0)};
+            wgpu::FragmentState fragment{};
+            fragment.module = labelModule;
+            fragment.entryPoint = "labelFragment";
+            fragment.constantCount = 1;
+            fragment.constants = constants;
+            fragment.targetCount = 1;
+            fragment.targets = &target;
+            wgpu::RenderPipelineDescriptor descriptor{};
+            descriptor.label = inked ? "label ink" : "label halos";
+            descriptor.layout = overlayPipelineLayout; // the scene's group, then the labels'
+            descriptor.vertex.module = labelModule;
+            descriptor.vertex.entryPoint = "labelVertex";
+            descriptor.vertex.constantCount = 1;
+            descriptor.vertex.constants = constants;
+            descriptor.primitive.topology = wgpu::PrimitiveTopology::TriangleStrip;
+            descriptor.fragment = &fragment;
+            labelPipelines[inked] = device.CreateRenderPipeline(&descriptor);
+            if (!labelPipelines[inked]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // Labels over the composited frame, in its pass: every glyph's halo, then every glyph's ink.
+    void encodeLabels(wgpu::RenderPassEncoder& pass, u32 targetWidth, u32 targetHeight) {
+        if (labelCount == 0 || !labelGroup) {
+            return;
+        }
+        const LabelUniforms u = render::labelUniforms(targetWidth, targetHeight, labelCount);
+        queue.WriteBuffer(labelUniforms, 0, &u, sizeof(u));
+        pass.SetBindGroup(1, labelGroup);
+        for (const bool inked : {false, true}) {
+            pass.SetPipeline(labelPipelines[inked]);
+            pass.Draw(4, labelCount);
+        }
+    }
+
+    void makeLabelGroup() {
+        wgpu::BindGroupEntry sampler{};
+        sampler.binding = 3;
+        sampler.sampler = linearClamp;
+        labelGroup = labelAtlas && labelBuffer
+                         ? makeGroup(device, overlayLayout,
+                                     {bufferEntry(0, labelUniforms), bufferEntry(1, labelBuffer),
+                                      textureEntry(2, labelAtlas), sampler})
+                         : nullptr;
     }
 
     wgpu::RenderPipeline overlayPipeline(const char* vertex, const char* fragment,
@@ -1809,6 +1886,7 @@ struct Renderer::State {
         pass.SetBindGroup(0, sceneGroup, 1, &offset);
         pass.SetBindGroup(1, compositeGroup);
         pass.Draw(3);
+        encodeLabels(pass, target.GetWidth(), target.GetHeight());
         pass.End();
         Readback* probeReadback = encodeProbe(encoder);
         Readback* timingReadback = nullptr;
@@ -2277,6 +2355,52 @@ void Renderer::syncMarks(std::span<const MarkSegment> segments) {
     }
     s.queue.WriteBuffer(s.markBuffer, 0, segments.data(), segments.size_bytes());
     s.markCount = u32(segments.size());
+}
+
+void Renderer::syncLabels(std::span<const LabelGlyph> glyphs) {
+    State& s = *state_;
+    s.labelCount = u32(glyphs.size());
+    if (glyphs.empty()) {
+        return; // the buffer kept, for the next view's
+    }
+    if (!s.labelAtlas && !s.labelAtlasAsked && s.askLabelAtlas) {
+        s.labelAtlasAsked = true;
+        s.askLabelAtlas();
+    }
+    if (glyphs.size_bytes() > s.labelCapacity) {
+        s.labelCapacity =
+            std::bit_ceil(u64(std::max<usize>(glyphs.size(), 256)) * sizeof(LabelGlyph));
+        s.labelBuffer = s.buffer(s.labelCapacity, U::Storage | U::CopyDst, "labels");
+        s.makeLabelGroup();
+    }
+    s.queue.WriteBuffer(s.labelBuffer, 0, glyphs.data(), glyphs.size_bytes());
+}
+
+void Renderer::onLabelAtlasNeeded(std::function<void()> ask) {
+    state_->askLabelAtlas = std::move(ask);
+}
+
+void Renderer::setLabelAtlas(std::span<const u8> pixels) {
+    State& s = *state_;
+    const usize size = usize(render::kLabelAtlasWidth) * render::kLabelAtlasHeight;
+    if (pixels.size() < size || s.labelAtlas) {
+        return;
+    }
+    if (!s.labelModule && !s.createLabelPipelines()) {
+        std::fprintf(stderr, "Could not create the labels' pipelines.\n");
+        return;
+    }
+    s.labelAtlas = s.texture(render::kLabelAtlasWidth, render::kLabelAtlasHeight, Format::R8Unorm,
+                             Usage::TextureBinding | Usage::CopyDst, "label atlas");
+    wgpu::TexelCopyTextureInfo destination{};
+    destination.texture = s.labelAtlas;
+    wgpu::TexelCopyBufferLayout layout{};
+    layout.bytesPerRow = render::kLabelAtlasWidth;
+    layout.rowsPerImage = render::kLabelAtlasHeight;
+    const wgpu::Extent3D extent = {render::kLabelAtlasWidth, render::kLabelAtlasHeight, 1};
+    s.queue.WriteTexture(&destination, pixels.data(), size, &layout, &extent);
+    s.labelUniforms = s.buffer(sizeof(LabelUniforms), U::Uniform | U::CopyDst, "label uniforms");
+    s.makeLabelGroup();
 }
 
 void Renderer::syncLooks(std::span<const u16> lookOfOccurrence, std::span<const u32> palette) {

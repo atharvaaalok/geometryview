@@ -1,6 +1,7 @@
 #include "annotate/marks.h"
 
 #include "format/mesh_request.h"
+#include "render/labels.h"
 
 #include <algorithm>
 #include <cmath>
@@ -85,6 +86,13 @@ class Emitter {
 public:
     Emitter(Marks& out, u32 mark, u32 flags, const Frame* frame, Aabb& bounds, bool& any)
         : out_(out), mark_(mark), flags_(flags), frame_(frame), bounds_(bounds), any_(any) {}
+
+    void text(Vec3 from, Vec3 to, const std::string& utf8) {
+        if (!utf8.empty()) {
+            out_.texts.push_back(
+                {from, to, render::codePoints(utf8), mark_, Tone(flags_ & kMarkToneMask)});
+        }
+    }
 
     Vec3 place(const Point& p) const {
         const Vec3 q = simd_make_double3(p[0], p[1], p[2]);
@@ -208,6 +216,7 @@ void emit(const Shape& shape, Emitter& e) {
     case Shape::Kind::Dimension: {
         const Vec3 from = e.place(p[0]), to = e.place(p[1]);
         e.stroke(from, to, 0.0, kStrokeLine);
+        e.text(from, to, shape.text);
         for (const auto& [head, tail] : {std::pair{from, to}, std::pair{to, from}}) {
             e.stroke(head, tail, 0.0, kStrokeArrow);
             e.stroke(head, tail, 0.0, kStrokeArrow, kMarkSecond);

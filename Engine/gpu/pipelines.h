@@ -21,6 +21,7 @@ enum FunctionConstant : NSUInteger {
     kConstantTriangleLines = 10,
     kConstantCapPass = 11,
     kConstantMarkHidden = 12,
+    kConstantLabelInk = 13,
 };
 
 struct Pipelines {
@@ -54,6 +55,8 @@ struct Pipelines {
     id<MTLRenderPipelineState> resolveTile;
     // By whether the style draws outlines: without, the tag search and the fold are left out.
     id<MTLRenderPipelineState> composite[2];
+    // Labels over the composited frame: their halos, then their ink.
+    id<MTLRenderPipelineState> label[2];
     id<MTLComputePipelineState> ambientOcclusion;
 
     id<MTLDepthStencilState> depthWrite;  // reversed depth

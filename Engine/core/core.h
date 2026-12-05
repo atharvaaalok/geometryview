@@ -5,6 +5,7 @@
 
 #include "annotate/emphasis.h"
 #include "annotate/layer_set.h"
+#include "annotate/layout.h"
 #include "annotate/marks.h"
 #include "base/types.h"
 #include "core/host.h"
@@ -183,6 +184,8 @@ private:
     std::vector<u8> meshTones() const;
     void presentMeshes(model::FaceState& state) const;
     void syncScene();
+    /// Lays the labels out for the view, and gives the renderer them if they changed.
+    void syncLabels(const render::ViewState& view);
     scene::Scene drawnScene() const;
     void updateMarkFocus();
     void clickMark(u32 mark);
@@ -320,6 +323,7 @@ private:
     std::optional<MeshDocument> meshes_, meshesPacking_;
     std::vector<u8> meshRequest_; // the request drawn or packing
     u32 markFocus_ = 0; // the focused item's place among marks_.items, plus one; 0 for none
+    annotate::LabelLayout labels_; // as the renderer has them
     bool emphasisDirty_ = false;
     // The item focused, by ids, so a layer sent again keeps its focus; the view and section
     // there were before it; its own section, until you set one.

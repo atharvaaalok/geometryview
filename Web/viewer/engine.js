@@ -104,6 +104,7 @@ export class Engine {
         // the GPU alone keeps here: answered through geo_web_faces_*, later, never at once.
         readFaces: (read, path) => { this.#readFaces(read, path); },
         snapshot: (pointer, width, height, bgra) => this.#snapshotArrived(pointer, width, height, bgra),
+        loadLabelAtlas: () => { this.#loadLabelAtlas(); },
       };
     });
     const { width, height, scale } = this.#size();
@@ -634,6 +635,33 @@ export class Engine {
     for (let p = 0; p < coverage.length; ++p) coverage[p] = rgba[p * 4];
     m._geo_web_set_atlas(pixels, kAtlasWidth * kAtlasHeight, advance);
     m._free(pixels);
+  }
+
+  // ---- The labels' atlas -------------------------------------------------------------------
+
+  // The labels' glyphs (Engine/render/label_atlas.png), read the first time there are labels: a
+  // distance field in its grey, as stored, untouched by colour management.
+  async #loadLabelAtlas() {
+    try {
+      const response = await fetch(new URL("./build/label-atlas.png", import.meta.url));
+      if (!response.ok) throw new Error(`label-atlas.png: ${response.status}`);
+      const image = await createImageBitmap(await response.blob(), {
+        colorSpaceConversion: "none", premultiplyAlpha: "none",
+      });
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      context.drawImage(image, 0, 0);
+      const rgba = context.getImageData(0, 0, image.width, image.height).data;
+      const m = this.#module;
+      const size = image.width * image.height;
+      const pixels = m._malloc(size);
+      const field = new Uint8Array(m.HEAPU8.buffer, pixels, size);
+      for (let p = 0; p < size; ++p) field[p] = rgba[p * 4];
+      m._geo_web_set_label_atlas(pixels, size);
+      m._free(pixels);
+    } catch (error) {
+      reportError(error); // labels stay undrawn
+    }
   }
 
   // Calls `use` with `text` in the module's memory, which the engine copies if it keeps it.

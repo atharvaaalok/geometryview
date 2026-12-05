@@ -1,6 +1,7 @@
 #include "annotate/layer_set.h"
 
 #include "base/json.h"
+#include "render/labels.h"
 
 #include <algorithm>
 #include <span>
@@ -257,6 +258,38 @@ std::string reportJson(const Layer& layer, u32 document, const Report& report) {
     out.close(']');
     if (report.overlaps.size() > kMaxListed) {
         out.key("moreOverlaps").number(report.overlaps.size() - kMaxListed);
+    }
+    // Text the labels can't draw all of: characters their atlas lacks, drawn as question marks.
+    usize lacking = 0;
+    for (u32 i = 0; i < layer.items.size(); ++i) {
+        for (const Shape& shape : layer.items[i].shapes) {
+            if (shape.kind != Shape::Kind::Dimension) {
+                continue;
+            }
+            u32 count = 0;
+            for (const u32 c : render::codePoints(shape.text)) {
+                count += render::labelCell(c) ? 0 : 1;
+            }
+            if (count == 0) {
+                continue;
+            }
+            if (lacking++ == 0) {
+                out.key("missingGlyphs").open('[');
+            }
+            if (lacking <= kMaxListed) {
+                out.item().open('{');
+                out.key("item").text(layer.items[i].id);
+                out.key("shape").number(shape.index);
+                out.key("count").number(count);
+                out.close('}');
+            }
+        }
+    }
+    if (lacking != 0) {
+        out.close(']');
+        if (lacking > kMaxListed) {
+            out.key("moreMissingGlyphs").number(lacking - kMaxListed);
+        }
     }
     out.key("skipped").open('[');
     for (usize k = 0; k < std::min(layer.skipped.size(), kMaxListed); ++k) {

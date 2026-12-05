@@ -54,6 +54,10 @@ public:
         marks.assign(segments.begin(), segments.end());
         ++markSyncs;
     }
+    void syncLabels(std::span<const LabelGlyph> glyphs) override {
+        labels.assign(glyphs.begin(), glyphs.end());
+        ++labelSyncs;
+    }
     void setReducedDetail(bool reduced) override { reducedDetail = reduced; }
     void setTriangleLines(bool shown) override { triangleLines = shown; }
     u64 sceneTriangles() const override { return 0; }
@@ -107,6 +111,8 @@ public:
     u32 toneLooks = 0;
     std::vector<MarkSegment> marks;
     u32 markSyncs = 0;
+    std::vector<LabelGlyph> labels;
+    u32 labelSyncs = 0;
     std::optional<render::PixelHit> pixel; // what every pixel shows
     u32 sceneSyncs = 0, offscreenRenders = 0, width = 0, height = 0;
     u32 sceneOccurrences = 0; // in the scene last synced, annotation meshes and all
@@ -1665,6 +1671,58 @@ TEST_CASE("marks go to the renderer only while some layer draws them, and a clic
     REQUIRE(rig.core.frame().has_value());
     CHECK(rig.renderer.markSyncs == 2);
     CHECK(rig.renderer.marks.empty());
+    unlink(blob.c_str());
+}
+
+TEST_CASE("dimensions' values are laid out for the view, and sent only while there are any") {
+    Rig rig;
+    rig.core.resize(800, 600, 2.0f);
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    // Marks without values: nothing laid out, nothing sent.
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "row",
+        "title": "Row", "items": [{"id": "line", "title": "Line", "shapes": [
+          {"kind": "polyline", "points": [[0, 0, 0], [40, 0, 0]]}]}]})");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.labelSyncs == 0);
+
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "row",
+        "title": "Row", "items": [{"id": "width", "title": "Width", "shapes": [
+          {"kind": "dimension", "from": [0, -4, 0], "to": [40, -4, 0], "text": "40.0"}]}]})");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.labelSyncs == 1);
+    REQUIRE(rig.renderer.labels.size() == 4);
+    const std::vector<LabelGlyph> first = rig.renderer.labels;
+    // Every glyph on the view.
+    for (const LabelGlyph& glyph : first) {
+        CHECK(glyph.origin.x > -20.0f);
+        CHECK(glyph.origin.x < 800.0f);
+        CHECK(glyph.origin.y > -40.0f);
+        CHECK(glyph.origin.y < 600.0f);
+    }
+
+    // The same view again sends nothing; a snapshot of it neither.
+    rig.core.requestFrame();
+    REQUIRE(rig.core.frame().has_value());
+    rig.core.snapshot(false);
+    CHECK(rig.renderer.labelSyncs == 1);
+
+    // Another view sends them again, moved.
+    rig.core.resize(1000, 600, 2.0f);
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.labelSyncs == 2);
+    REQUIRE(rig.renderer.labels.size() == 4);
+    CHECK(rig.renderer.labels[0].origin.x != first[0].origin.x);
+
+    // Taken away, the renderer is told once, then nothing more.
+    rig.core.clearAnnotations("row");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.labelSyncs == 3);
+    CHECK(rig.renderer.labels.empty());
+    rig.core.requestFrame();
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.labelSyncs == 3);
     unlink(blob.c_str());
 }
 

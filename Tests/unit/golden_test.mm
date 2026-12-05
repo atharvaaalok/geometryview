@@ -304,6 +304,34 @@ TEST_CASE("marks match their golden images in every style") {
     }
 }
 
+// Dimensions' values at two pixels a point: level, upright and oblique, in three tones, in a light
+// style and a dark; then one focused, the others stepping back.
+TEST_CASE("dimensions' values match their golden images") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::string layer = test::driveDimensions();
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = kWidth;
+        options.height = kHeight;
+        options.overlay = false;
+        options.pixels_per_point = 2.0f;
+        options.look.color_mode = GeoColorParts;
+        options.annotations = layer.data();
+        options.annotations_length = layer.size();
+        for (const auto& [style, name] : {std::pair{GeoStyleIllustration, "illustration"},
+                                          std::pair{GeoStyleBlueprint, "blueprint"}}) {
+            options.look.style = style;
+            options.look.cast_shadow = geo_style_casts_shadow(style);
+            checkGolden(blob, std::format("dimensions-{}.png", name), options);
+        }
+        options.look.style = GeoStyleTechnical;
+        options.look.cast_shadow = false;
+        options.focus = "height";
+        checkGolden(blob, "dimensions-focus.png", options);
+        unlink(blob.c_str());
+    }
+}
+
 // Meshes drawn as parts are, in three styles; focused, in glass; and cut through the ball, which,
 // closed, is capped.
 TEST_CASE("annotation meshes match their golden images") {

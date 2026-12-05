@@ -255,6 +255,23 @@ public:
         return build(descriptor, "Could not create the composite pipeline");
     }
 
+    // Labels over the composited frame, premultiplied: the halo pass, then the ink.
+    id<MTLRenderPipelineState> label(bool ink) {
+        MTLFunctionConstantValues* constants = [MTLFunctionConstantValues new];
+        [constants setConstantValue:&ink type:MTLDataTypeBool atIndex:kConstantLabelInk];
+        MTL4RenderPipelineDescriptor* descriptor = [MTL4RenderPipelineDescriptor new];
+        descriptor.vertexFunctionDescriptor = function(@"labelVertex", constants);
+        descriptor.fragmentFunctionDescriptor = function(@"labelFragment", constants);
+        MTL4RenderPipelineColorAttachmentDescriptor* color = descriptor.colorAttachments[0];
+        color.pixelFormat = kColorFormat;
+        color.blendingState = MTL4BlendStateEnabled;
+        color.sourceRGBBlendFactor = MTLBlendFactorOne;
+        color.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+        color.sourceAlphaBlendFactor = MTLBlendFactorOne;
+        color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+        return build(descriptor, "Could not create a label pipeline");
+    }
+
     id<MTLComputePipelineState> compute(NSString* name, const char* what) {
         MTL4ComputePipelineDescriptor* descriptor = [MTL4ComputePipelineDescriptor new];
         descriptor.computeFunctionDescriptor = function(name);
@@ -392,10 +409,12 @@ bool Pipelines::create(id<MTLDevice> device, id<MTLLibrary> library) {
     resolveTile = builder.tile(@"resolveTile", "Could not create the tile resolve pipeline");
     composite[0] = builder.composite(false);
     composite[1] = builder.composite(true);
+    label[0] = builder.label(false);
+    label[1] = builder.label(true);
     ambientOcclusion =
         builder.compute(@"ambientOcclusion", "Could not create the occlusion kernel");
-    if (!shadow[0] || !shadow[1] || !sheet || !cube || !quad || !resolveTile || !composite[0] || !composite[1] ||
-        !ambientOcclusion) {
+    if (!shadow[0] || !shadow[1] || !sheet || !cube || !quad || !resolveTile || !composite[0] ||
+        !composite[1] || !label[0] || !label[1] || !ambientOcclusion) {
         return false;
     }
 

@@ -2,6 +2,7 @@
 
 #include "annotate/emphasis.h"
 #include "annotate/focus.h"
+#include "annotate/layout.h"
 #include "annotate/marks.h"
 #include "core/look_state.h"
 #include "model/face_state.h"
@@ -272,6 +273,15 @@ bool prepareOffscreen(render::Backend& backend,
     }
     // Across the whole file, as the live view places it, whatever is isolated.
     render::applySection(section, *sceneBounds, out.view.uniforms);
+    // Laid out cold, from this view alone, so the same picture asked twice comes out the same.
+    const annotate::LabelLayout labels = annotate::layoutLabels(
+        marks, {camera,
+                viewport,
+                pixelsPerPoint,
+                {out.view.uniforms.sectionPlanes, out.view.uniforms.sectionPlaneCount},
+                markFocus,
+                looks.settings().style});
+    backend.syncLabels(labels.glyphs); // none takes away a picture before's
     render::OverlayLayout layout;
     if (geo_style_on_dark(options.look.style)) {
         layout.ink = render::kOverlayInkOnDark;
