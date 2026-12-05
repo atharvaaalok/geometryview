@@ -1,6 +1,7 @@
 // Turns a camera into the uniforms the shaders use.
 #pragma once
 
+#include "base/types.h"
 #include "math/geometry.h"
 #include "nav/camera.h"
 #include "shaders/shared/gpu_types.h"
@@ -23,13 +24,20 @@ struct ViewState {
     DepthDecoder depth;
 };
 
-/// Cuts across the model's axes, each placed as a fraction of the bounds.
+/// The cuts through the model: across its axes, each placed as a fraction of the bounds; or up to
+/// six planes at any angle, in world units, which replace the axis cuts when there are any.
 struct Section {
     std::array<bool, 3> enabled{};
     std::array<float, 3> position{0.5f, 0.5f, 0.5f};
     std::array<bool, 3> flip{};
+    /// As the GPU takes them: where dot(xyz, plane) + w > 0 is cut away.
+    std::array<simd_float4, kMaxSectionPlanes> planes{};
+    u32 planeCount = 0;
 
-    bool any() const { return enabled[0] || enabled[1] || enabled[2]; }
+    bool any() const { return planeCount > 0 || enabled[0] || enabled[1] || enabled[2]; }
+    /// Adds a plane through `point` that removes the side `normal` points to. False, and nothing
+    /// added, if there are six already or the normal is zero or not finite.
+    bool addPlane(Vec3 point, Vec3 normal);
 };
 
 /// Writes the section's planes into the frame, in world space, and their depths on screen.

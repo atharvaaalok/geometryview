@@ -1,11 +1,11 @@
 #include "cache/blob_writer.h"
 
+#include "base/fmt.h"
 #include "base/time.h"
 
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
-#include <format>
 #include <unistd.h>
 
 namespace geo::import {
@@ -86,7 +86,7 @@ bool BlobStream::writeAll(const void* data, u64 size, u64 offset) {
             if (errno == EINTR) {
                 continue;
             }
-            error_ = std::format("Could not write the cache file: {}.", std::strerror(errno));
+            error_ = fmt("Could not write the cache file: {}.", std::strerror(errno));
             return false;
         }
         cursor += written;
@@ -261,7 +261,7 @@ bool BlobStream::finish(const std::array<u8, 16>& sourceHash) {
         return false;
     }
     if (ftruncate(fd_, off_t(offset_)) != 0) {
-        error_ = std::format("Could not size the cache file: {}.", std::strerror(errno));
+        error_ = fmt("Could not size the cache file: {}.", std::strerror(errno));
         return false;
     }
     return true;

@@ -1,9 +1,10 @@
 #include "format/blob.h"
 
+#include "base/fmt.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
-#include <format>
 
 namespace geo::format {
 namespace {
@@ -21,7 +22,7 @@ bool readSection(const SegmentHeader& header, u64 segmentSize, const SectionByte
         if (section.stride != sizeof(T) || section.offset % alignof(T) != 0 ||
             section.offset > segmentSize || section.size > segmentSize - section.offset ||
             section.size % sizeof(T) != 0) {
-            error = std::format("Section {} has an invalid layout.", u32(kind));
+            error = fmt("Section {} has an invalid layout.", u32(kind));
             return false;
         }
         const u64 count = section.size / sizeof(T);
@@ -29,13 +30,13 @@ bool readSection(const SegmentHeader& header, u64 segmentSize, const SectionByte
         const u8* memory = bytes[usize(kind)];
         if (memory == nullptr) {
             if (readOnCpu(kind) && count != 0) {
-                error = std::format("Section {} is not in memory.", u32(kind));
+                error = fmt("Section {} is not in memory.", u32(kind));
                 return false;
             }
             return true;
         }
         if (reinterpret_cast<uintptr_t>(memory) % alignof(T) != 0) {
-            error = std::format("Section {} is misaligned in memory.", u32(kind));
+            error = fmt("Section {} is misaligned in memory.", u32(kind));
             return false;
         }
         // The count fits in usize, the section having been checked against the segment's size.
@@ -177,7 +178,7 @@ bool parseHeaderPrefix(std::span<const u8> prefix, std::span<const SegmentEntry>
         return false;
     }
     if (header.version != kVersion) {
-        error = std::format("Unsupported cache version {}.", header.version);
+        error = fmt("Unsupported cache version {}.", header.version);
         return false;
     }
     if (header.segmentCount > kMaxSegments || header.fileSize < kAlignment) {

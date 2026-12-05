@@ -1,10 +1,10 @@
 #include "gallery/plates.h"
 
+#include "base/fmt.h"
 #include "gallery/draw.h"
 
 #include <algorithm>
 #include <cmath>
-#include <format>
 #include <functional>
 #include <optional>
 
@@ -271,7 +271,7 @@ public:
                     dims = dimensions(sides, true);
                 }
                 if (it.detail) {
-                    dims = std::format("DETAIL {} {}:1 \xC2\xB7 ", it.letter, it.detail) + dims;
+                    dims = fmt("DETAIL {} {}:1 \xC2\xB7 ", it.letter, it.detail) + dims;
                 }
                 std::vector<std::pair<std::string, bool>> lines = {{file.names.label, false}};
                 if (failedBoxes) {
@@ -795,10 +795,9 @@ public:
                 big.mmPerPoint = keepScale("big|" + path, sharp(oversize, big.mmPerPoint));
                 const double ratio = normal.empty() ? 1.0 : big.mmPerPoint / normalMm;
                 y += 18.0f;
-                y = section(
-                    y, width,
-                    std::format("Larger files \xC2\xB7 drawn {}\xC3\x97 smaller", number(ratio)),
-                    {}, big.mmPerPoint, leftGroup);
+                y = section(y, width,
+                            fmt("Larger files \xC2\xB7 drawn {}\xC3\x97 smaller", number(ratio)),
+                            {}, big.mmPerPoint, leftGroup);
                 const double mm = big.mmPerPoint;
                 y = shelf(bySize(tree, oversize), y, width, [mm](u32) { return mm; }, {});
             }

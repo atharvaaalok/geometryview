@@ -23,6 +23,7 @@
 
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -60,6 +61,8 @@ public:
     void nodeAction(u32 document, u32 node, GeoNodeAction action);
     void setLook(const GeoLook& look);
     void setSection(const GeoSection& section);
+    /// The section as up to six planes in millimetres, in place of the axis cuts.
+    void setSectionPlanes(std::span<const GeoPlane> planes);
     /// Whether each triangle's sides are inked, to show how the surfaces are tessellated.
     void setTriangleLines(bool shown);
     void setMouse(const GeoMouseSettings& settings);
@@ -85,6 +88,13 @@ public:
     /// Takes away the annotation layer `id`, or every layer if `id` is empty.
     void clearAnnotations(std::string_view id);
     const annotate::LayerSet& annotations() const { return layers_; }
+    /// Focuses an item of a shown layer (geo_engine_focus); an empty `item` leaves the focus.
+    void focus(std::string_view layer, std::string_view item);
+    /// Focuses the next item, or the one before, through the shown layers in order.
+    void focusStep(i32 step);
+    void setFocusContext(GeoFocusContext context);
+    /// The layer and item focused, if any.
+    std::optional<std::pair<std::string, std::string>> focused() const;
     /// Which occurrences see-through fades, one flag each in global order; empty until it has been
     /// asked for. For tests and tools.
     const std::vector<u8>& shells() const { return look_.shells(); }
@@ -149,6 +159,11 @@ private:
     std::vector<annotate::OpenFile> openFiles() const;
     void emitReports(const std::vector<annotate::LayerSet::Reported>& reports);
     void emphasisChanged();
+    void recompose();
+    std::optional<annotate::Focus> findFocus() const;
+    void endFocus();
+    void leaveFocus();
+    std::optional<Aabb> namedBounds() const;
     void syncStateAndLooks();
     void frameScene(bool reset);
     void evictCache();
@@ -255,13 +270,27 @@ private:
         double started = 0.0;
     };
     std::optional<ShellClassification> classifying_;
-    // Annotation layers, attached to the open files, and what they tone, composed.
+    // Annotation layers, attached to the open files, and what they tone, composed: all of them, or
+    // while an item is focused, what it names.
     annotate::LayerSet layers_;
     annotate::Composed composed_;
     bool emphasisDirty_ = false;
-    // While faces are toned, what the renderer draws: your state, with their tones in it.
-    model::FaceState tonedState_;
-    u64 composedFrom_ = 0; // the version of your state it was made from, 0 for none
+    // The item focused, by ids, so a layer sent again keeps its focus; the view and section
+    // there were before it; its own section, until you set one.
+    struct Focused {
+        std::string layer, item;
+    };
+    std::optional<Focused> focused_;
+    GeoFocusContext focusContext_ = GeoFocusQuiet;
+    std::optional<nav::Camera> cameraBeforeFocus_;
+    render::Section focusSection_;
+    // What the renderer draws while faces are toned or a focus hides, ghosts or reveals: a copy of
+    // your state with the presentation in it.
+    model::FaceState presentedState_;
+    bool presenting_ = false;
+    u64 presentation_ = 1; // counts changes to what is composed or how it is shown
+    u64 presentedAt_ = 0;  // the count the renderer's state was last made at
+    u64 composedFrom_ = 0; // and the version of your state it was made from
     u64 classifyGeneration_ = 0;
     // Held weakly by callbacks the renderer makes later, so none reaches a core that is gone.
     std::shared_ptr<int> alive_ = std::make_shared<int>(0);

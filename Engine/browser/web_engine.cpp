@@ -23,6 +23,7 @@
 #include <webgpu/webgpu_cpp.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -485,6 +486,18 @@ EMSCRIPTEN_KEEPALIVE void geo_web_set_section(u32 bits, float x, float y, float 
     web.core->setSection(section);
 }
 
+/// The section as `count` planes in millimetres, six numbers each: a point, then a normal
+/// pointing to the side cut away.
+EMSCRIPTEN_KEEPALIVE void geo_web_set_section_planes(const double* values, u32 count) {
+    std::array<GeoPlane, kMaxSectionPlanes> planes{};
+    count = std::min<u32>(count, kMaxSectionPlanes);
+    for (u32 p = 0; p < count; ++p) {
+        std::copy(values + 6 * p, values + 6 * p + 3, planes[p].point);
+        std::copy(values + 6 * p + 3, values + 6 * p + 6, planes[p].normal);
+    }
+    web.core->setSectionPlanes({planes.data(), count});
+}
+
 EMSCRIPTEN_KEEPALIVE void geo_web_select_node(u32 document, u32 node, int extend) {
     web.core->selectNode(document, node, extend != 0);
 }
@@ -515,6 +528,21 @@ EMSCRIPTEN_KEEPALIVE void geo_web_set_annotations(const char* text, u32 length) 
 /// Takes away the annotation layer `id`, or every layer if it is empty.
 EMSCRIPTEN_KEEPALIVE void geo_web_clear_annotations(const char* id) {
     web.core->clearAnnotations(id);
+}
+
+/// Focuses item `item` of the annotation layer `layer`, or leaves the focus if `item` is empty.
+EMSCRIPTEN_KEEPALIVE void geo_web_focus(const char* layer, const char* item) {
+    web.core->focus(layer, item);
+}
+
+/// Focuses the next annotation item (1) or the one before (-1).
+EMSCRIPTEN_KEEPALIVE void geo_web_focus_step(int step) {
+    web.core->focusStep(step);
+}
+
+/// How a focused item shows what it doesn't name (GeoFocusContext): 0 quiet, 1 glass, 2 hidden.
+EMSCRIPTEN_KEEPALIVE void geo_web_set_focus_context(u32 context) {
+    web.core->setFocusContext(GeoFocusContext(context));
 }
 
 /// Where the page copies a file's bytes before handing them over: at least `size` bytes, reused.

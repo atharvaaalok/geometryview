@@ -1,7 +1,6 @@
 #include "scene/scene.h"
 
 #include <cmath>
-#include <format>
 #include "base/simd.h"
 
 namespace geo::scene {

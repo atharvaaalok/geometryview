@@ -1,10 +1,10 @@
 #include "annotate/layer.h"
 
+#include "base/fmt.h"
 #include "base/json.h"
 
 #include <algorithm>
 #include <cmath>
-#include <format>
 #include <unordered_set>
 
 namespace geo::annotate {
@@ -266,7 +266,7 @@ bool target(json::Reader& r, Target& out, std::string& why) {
         why = forms > 1 ? "its target names more than one of occurrence, names and part"
               : unknown.empty()
                   ? "its target names none of occurrence, names and part"
-                  : std::format("its target's form, {}, is not one this viewer knows", unknown);
+                  : fmt("its target's form, {}, is not one this viewer knows", unknown);
         return false;
     }
     return ok;
@@ -370,7 +370,7 @@ struct Counts {
 void item(json::Reader& r, u32 index, Layer& layer, Counts& counts) {
     if (r.peek() != Kind::Object) {
         r.skip();
-        layer.skipped.push_back(std::format("items[{}]: it is not an object.", index));
+        layer.skipped.push_back(fmt("items[{}]: it is not an object.", index));
         return;
     }
     r.beginObject();
@@ -415,7 +415,7 @@ void item(json::Reader& r, u32 index, Layer& layer, Counts& counts) {
         } else if (name == "emphasis" || name == "shapes") {
             if (r.peek() != Kind::Array) {
                 r.skip();
-                check(false, std::format("its {} is not a list", name));
+                check(false, fmt("its {} is not a list", name));
                 continue;
             }
             r.beginArray();
@@ -423,7 +423,7 @@ void item(json::Reader& r, u32 index, Layer& layer, Counts& counts) {
             while (r.nextItem()) {
                 if (++count > kMaxPerItem) {
                     r.skip();
-                    check(false, std::format("it has more than 4,096 {}", name));
+                    check(false, fmt("it has more than 4,096 {}", name));
                 } else if (name == "shapes") {
                     r.skip(); // drawn from E3 on
                     ++out.shapes;
@@ -434,7 +434,7 @@ void item(json::Reader& r, u32 index, Layer& layer, Counts& counts) {
                     if (emphasis(r, read, why)) {
                         out.emphasis.push_back(std::move(read));
                     } else {
-                        dropped.push_back(std::format("emphasis[{}]: {}", count - 1, why));
+                        dropped.push_back(fmt("emphasis[{}]: {}", count - 1, why));
                     }
                 }
             }
@@ -456,13 +456,13 @@ void item(json::Reader& r, u32 index, Layer& layer, Counts& counts) {
     check(hasId, "it has no id");
     check(hasTitle, "it has no title");
     const std::string who =
-        hasId && validId(out.id) ? std::format("Item {}", out.id) : std::format("items[{}]", index);
+        hasId && validId(out.id) ? fmt("Item {}", out.id) : fmt("items[{}]", index);
     if (!problem.empty()) {
-        layer.skipped.push_back(std::format("{}: {}.", who, problem));
+        layer.skipped.push_back(fmt("{}: {}.", who, problem));
         return;
     }
     for (const std::string& why : dropped) {
-        layer.skipped.push_back(std::format("{}, {}.", who, why));
+        layer.skipped.push_back(fmt("{}, {}.", who, why));
     }
     counts.labels += out.label.empty() ? 0 : 1;
     layer.items.push_back(std::move(out));
@@ -553,7 +553,7 @@ bool readLayer(std::string_view document, Layer& layer, std::string& error,
         if (name == "schema") {
             std::string schema;
             if (!text(r, schema) || schema != kSchema) {
-                error = std::format("This is not a layer: its schema is not \"{}\".", kSchema);
+                error = fmt("This is not a layer: its schema is not \"{}\".", kSchema);
                 return false;
             }
             hasSchema = true;
@@ -589,12 +589,12 @@ bool readLayer(std::string_view document, Layer& layer, std::string& error,
             u32 index = 0;
             while (r.nextItem()) {
                 if (index == limits.items) {
-                    error = std::format("The layer has more than {} items.", limits.items);
+                    error = fmt("The layer has more than {} items.", limits.items);
                     return false;
                 }
                 item(r, index++, layer, counts);
                 if (counts.labels > limits.labels) {
-                    error = std::format("The layer has more than {} labels.", limits.labels);
+                    error = fmt("The layer has more than {} labels.", limits.labels);
                     return false;
                 }
             }
@@ -607,10 +607,10 @@ bool readLayer(std::string_view document, Layer& layer, std::string& error,
         return false;
     }
     if (!hasSchema || !hasId || !hasTitle || !hasItems) {
-        error = std::format("The layer has no {}.", !hasSchema  ? "schema"
-                                                    : !hasId    ? "id"
-                                                    : !hasTitle ? "title"
-                                                                : "items");
+        error = fmt("The layer has no {}.", !hasSchema  ? "schema"
+                                            : !hasId    ? "id"
+                                            : !hasTitle ? "title"
+                                                        : "items");
         return false;
     }
     // An id names one item: later ones with the same id are skipped.
@@ -622,7 +622,7 @@ bool readLayer(std::string_view document, Layer& layer, std::string& error,
             unique.push_back(std::move(candidate));
         } else {
             layer.skipped.push_back(
-                std::format("Item {}: an item before it has the same id.", candidate.id));
+                fmt("Item {}: an item before it has the same id.", candidate.id));
         }
     }
     layer.items = std::move(unique);

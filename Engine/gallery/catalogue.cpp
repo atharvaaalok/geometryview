@@ -5,6 +5,7 @@
 // the spread in view is set, fitted to the view; ← and → turn it.
 #include "gallery/catalogue.h"
 
+#include "base/fmt.h"
 #include "gallery/draw.h"
 #include "gallery/names.h"
 #include "gallery/text.h"
@@ -13,7 +14,6 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
-#include <format>
 #include <map>
 #include <string>
 #include <vector>
@@ -30,11 +30,10 @@ constexpr usize kRows = 23; // rows of a table a page
 /// A count in thousands or millions, as the board writes triangles: 864, 1.2k, 34k, 1.5M.
 std::string kilo(u64 n) {
     if (n >= 1'000'000) {
-        return std::format("{:.1f}M", double(n) / 1e6);
+        return fmt("{:.1f}M", double(n) / 1e6);
     }
     if (n >= 1'000) {
-        return n >= 10'000 ? std::format("{:.0f}k", double(n) / 1e3)
-                           : std::format("{:.1f}k", double(n) / 1e3);
+        return n >= 10'000 ? fmt("{:.0f}k", double(n) / 1e3) : fmt("{:.1f}k", double(n) / 1e3);
     }
     return std::to_string(n);
 }
@@ -42,13 +41,13 @@ std::string kilo(u64 n) {
 /// Bytes on disk, as the board writes them: 820 B, 34 KB, 1.4 MB, 52 MB.
 std::string bytesText(u64 n) {
     if (n >= 1'000'000) {
-        return n >= 10'000'000 ? std::format("{:.0f} MB", double(n) / 1e6)
-                               : std::format("{:.1f} MB", double(n) / 1e6);
+        return n >= 10'000'000 ? fmt("{:.0f} MB", double(n) / 1e6)
+                               : fmt("{:.1f} MB", double(n) / 1e6);
     }
     if (n >= 1'000) {
-        return std::format("{:.0f} KB", double(n) / 1e3);
+        return fmt("{:.0f} KB", double(n) / 1e3);
     }
-    return std::format("{} B", n);
+    return fmt("{} B", n);
 }
 
 u32 partsOf(const File& file) {
@@ -466,8 +465,7 @@ public:
             break;
         case Kind::Opener:
         case Kind::Composition:
-            text =
-                side == 0 ? book_.title : std::format("Chapter {}", book_.chapters[p.chapter].no);
+            text = side == 0 ? book_.title : fmt("Chapter {}", book_.chapters[p.chapter].no);
             break;
         case Kind::Plate:
         case Kind::Table: {
@@ -637,8 +635,8 @@ public:
                 stand(pick, side, kMargin, 90.0f, kText, 360.0f, pick.size() > 5 ? 2 : 1, true);
             caption("One part from each folder,", "drawn to one scale", side, 476.0f, mm);
             if (left > 0) {
-                out.text(std::format("{} much larger or smaller {} left out", left,
-                                     left == 1 ? "folder" : "folders"),
+                out.text(fmt("{} much larger or smaller {} left out", left,
+                             left == 1 ? "folder" : "folders"),
                          st(10.0f), palette.muted, X(side, kMargin), Y(491.0f), kText * s);
             }
         }
@@ -690,8 +688,8 @@ public:
                 out.target(GeoTargetPage, ch.page);
                 const u32 g = newGroup();
                 out.group(g);
-                out.text(std::format("{:02}", ch.no), st(11.0f, 600), palette.muted,
-                         X(side, kMargin), Y(y), 30.0f * s);
+                out.text(fmt("{:02}", ch.no), st(11.0f, 600), palette.muted, X(side, kMargin), Y(y),
+                         30.0f * s);
                 out.text(ch.title, st(13.0f, 600), palette.on, X(side, kMargin + 34.0f), Y(y),
                          (kText - 34.0f - 60.0f) * s);
                 const std::string n = grouped(ch.count);
@@ -703,7 +701,7 @@ public:
                 y += 30.0f;
             }
             if (book_.chapters.size() > 9) {
-                out.text(std::format("and {} more chapters", book_.chapters.size() - 9), st(11.0f),
+                out.text(fmt("and {} more chapters", book_.chapters.size() - 9), st(11.0f),
                          palette.muted, X(side, kMargin + 34.0f), Y(y), kText * s);
             }
         }
@@ -729,7 +727,7 @@ public:
             if (item.kind == ContentsItem::ChapterHead) {
                 const Chapter& ch = book_.chapters[item.index];
                 out.target(GeoTargetPage, ch.page);
-                out.text(std::format("Chapter {} \xC2\xB7 {}", ch.no, ch.title),
+                out.text(fmt("Chapter {} \xC2\xB7 {}", ch.no, ch.title),
                          st(10.5f, 600, 0.12f, true), palette.muted, X(side, kMargin), Y(y + 22.0f),
                          kText * s);
                 out.target(GeoTargetNone, 0);
@@ -856,7 +854,7 @@ public:
 
     void opener(const Page& p, int side) {
         const Chapter& ch = book_.chapters[p.chapter];
-        eyebrow(std::format("Chapter {}", ch.no), side, 200.0f);
+        eyebrow(fmt("Chapter {}", ch.no), side, 200.0f);
         out.target(GeoTargetFolder, ch.folder);
         out.text(ch.title, fitted(ch.title, st(30.0f, 600), kText * s, 20.0f * s), palette.on,
                  X(side, kMargin), Y(250.0f), kText * s);
@@ -958,14 +956,14 @@ public:
         if (mm > 0) {
             caption("Plate.",
                     pick.size() < fam.files.size()
-                        ? std::format("{} of {}, smallest to largest, to one scale", pick.size(),
-                                      fam.files.size())
+                        ? fmt("{} of {}, smallest to largest, to one scale", pick.size(),
+                              fam.files.size())
                         : std::string("Every part, smallest to largest, to one scale"),
                     side, 306.0f, mm);
         }
         if (!split.oversize.empty()) {
-            out.text(std::format("{} larger {} left out", split.oversize.size(),
-                                 split.oversize.size() == 1 ? "file" : "files"),
+            out.text(fmt("{} larger {} left out", split.oversize.size(),
+                         split.oversize.size() == 1 ? "file" : "files"),
                      st(10.0f), palette.muted, X(side, kMargin), Y(321.0f), kText * s);
         }
         // The figure: the row pointed at, or the part chosen, if this folder's; else its typical
@@ -996,8 +994,8 @@ public:
         if (p.from > 0) {
             // "Ple120, continued · 24–46 of 244".
             const usize last = std::min(fam.files.size(), p.from + kRows);
-            out.text(std::format("{}, continued \xC2\xB7 {}\xE2\x80\x93{} of {}", fam.title,
-                                 p.from + 1, last, fam.files.size()),
+            out.text(fmt("{}, continued \xC2\xB7 {}\xE2\x80\x93{} of {}", fam.title, p.from + 1,
+                         last, fam.files.size()),
                      st(10.0f), palette.muted, X(side, kMargin), Y(y), kText * s);
         }
         y += 20.0f;
@@ -1143,8 +1141,8 @@ public:
             out.target(GeoTargetPage, ch.page);
             out.rect(X(2, 0.0f), Y(y), 22.0f * s, (tabH - 3.0f) * s, on ? palette.on : palette.lift,
                      palette.on, 1.0f, 3.0f);
-            out.text(std::format("{:02}", ch.no), st(8.5f, 600), on ? palette.lift : palette.on,
-                     X(2, 2.0f), Y(y + tabH / 2.0f + 3.0f), 18.0f * s, 1);
+            out.text(fmt("{:02}", ch.no), st(8.5f, 600), on ? palette.lift : palette.on, X(2, 2.0f),
+                     Y(y + tabH / 2.0f + 3.0f), 18.0f * s, 1);
             out.target(GeoTargetNone, 0);
         }
     }

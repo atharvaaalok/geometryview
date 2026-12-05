@@ -3,6 +3,7 @@
 // are in a lane of their own, which scrolls sideways; a flat folder of many very different sizes
 // falls into size bands, whose strips wrap. Hover shows calipers with the measured box; with a part
 // chosen, the one hovered shows its difference.
+#include "base/fmt.h"
 #include "gallery/draw.h"
 #include "gallery/names.h"
 #include "gallery/plates.h"
@@ -10,7 +11,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <format>
 #include <functional>
 #include <map>
 #include <optional>
@@ -77,8 +77,7 @@ Scale snap(double mm) {
             const double d = n * std::pow(10.0, double(e));
             if (d > 1.0) {
                 // 1:2.5 and 1:40 as written, 1:1000 without a separator, as drawings write them.
-                ratios.push_back(
-                    {1.0 / d, "1:" + (d < 10.0 ? number(d) : std::format("{}", u64(d)))});
+                ratios.push_back({1.0 / d, "1:" + (d < 10.0 ? number(d) : fmt("{}", u64(d)))});
             }
         }
     }
@@ -424,8 +423,8 @@ public:
         if (bigScale) {
             x += 14.0f;
             dividers.push_back({row, x,
-                                std::format("drawn {}\xC3\x97 smaller \xC2\xB7 {}",
-                                            number(bigScale->mm / scale.mm), bigScale->label)});
+                                fmt("drawn {}\xC3\x97 smaller \xC2\xB7 {}",
+                                    number(bigScale->mm / scale.mm), bigScale->label)});
             x += 20.0f;
             segStart = x;
             for (const u32 f : big) {
@@ -614,12 +613,12 @@ public:
             return;
         }
         const std::string head = a.names.label + " against " + b.names.label;
-        const std::string delta = std::format("\xCE\x94 x {}   y {}   z {} mm",
-                                              signedMm(a.facts->size[0] - b.facts->size[0]),
-                                              signedMm(a.facts->size[1] - b.facts->size[1]),
-                                              signedMm(a.facts->size[2] - b.facts->size[2]));
+        const std::string delta =
+            fmt("\xCE\x94 x {}   y {}   z {} mm", signedMm(a.facts->size[0] - b.facts->size[0]),
+                signedMm(a.facts->size[1] - b.facts->size[1]),
+                signedMm(a.facts->size[2] - b.facts->size[2]));
         const std::string parts =
-            std::format("parts {}", signedMm(double(a.facts->parts) - double(b.facts->parts)));
+            fmt("parts {}", signedMm(double(a.facts->parts) - double(b.facts->parts)));
         const float w = std::max({textWidth(head, kDeltaSmall), textWidth(delta, kDelta),
                                   textWidth(parts, kDeltaSmall)}) +
                         24.0f;
@@ -757,10 +756,9 @@ LayoutResult layoutLadders(const LayoutInput& input, Display& display,
             }
         }
         const std::string summary =
-            shared ? std::format("{} on one plate, every family at {}", count(n, "file"),
-                                 shared->label)
-                   : std::format("{}, each {} to its own scale, stamped beside it",
-                                 count(n, "file"), bands ? "band" : "family");
+            shared ? fmt("{} on one plate, every family at {}", count(n, "file"), shared->label)
+                   : fmt("{}, each {} to its own scale, stamped beside it", count(n, "file"),
+                         bands ? "band" : "family");
         y = ladders.posterHead(summary, "Ladders", width, ladders.left_, kContentTop + kInside);
         ladders.posterFamilies_ = families;
         ladders.posterBands_ = bands;

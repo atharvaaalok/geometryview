@@ -1,8 +1,9 @@
 #include "gallery/text.h"
 
+#include "base/fmt.h"
+
 #include <algorithm>
 #include <cmath>
-#include <format>
 
 namespace geo::gallery {
 
@@ -60,11 +61,11 @@ std::string number(double value) {
     const double a = std::fabs(value);
     std::string text;
     if (a >= 100.0) {
-        text = std::format("{}", i64(std::llround(value)));
+        text = fmt("{}", i64(std::llround(value)));
     } else if (a >= 10.0) {
-        text = std::format("{}", std::round(value * 10.0) / 10.0);
+        text = fmt("{}", std::round(value * 10.0) / 10.0);
     } else {
-        text = std::format("{}", std::round(value * 100.0) / 100.0);
+        text = fmt("{}", std::round(value * 100.0) / 100.0);
     }
     return text;
 }

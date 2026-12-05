@@ -163,6 +163,7 @@ typedef enum GeoAction {
     GeoActionViewIso = 16,
     GeoActionFitSelection = 17,
     GeoActionToggleSeeThrough = 18, // fade the outer shell to see the mechanism inside
+    GeoActionLeaveFocus = 19,       // leave a focused annotation item, as geo_engine_focus does
 } GeoAction;
 
 /// What a click picks: one face, a whole body, or everything in its part.
@@ -193,6 +194,9 @@ typedef enum GeoEventKind {
     GeoEventVisibilityChanged = 8,
     // message: an annotation layer's report, as JSON (Docs/api/annotations-1.md, "The report")
     GeoEventAnnotations = 9,
+    // message: the annotation item focused, as JSON {"layer": id, "item": id}, or empty once the
+    // focus is left
+    GeoEventFocusChanged = 10,
 } GeoEventKind;
 
 #define GEO_NO_NODE UINT32_MAX
@@ -298,6 +302,27 @@ void geo_engine_set_annotations(GeoEngine* engine, const char* text, size_t leng
 /// Takes away the annotation layer `id`, or every layer if `id` is NULL or empty.
 void geo_engine_clear_annotations(GeoEngine* engine, const char* id);
 
+/// How a focused annotation item shows the parts it doesn't name.
+typedef enum GeoFocusContext {
+    GeoFocusQuiet = 0, // in the style's quiet look
+    GeoFocusGlass = 1, // as ghosts
+    GeoFocusHidden = 2,
+} GeoFocusContext;
+
+/// Focuses item `item` of the annotation layer `layer`: frames it, from its direction if it has
+/// one, cuts its section if it has one, and shows what it names in its tones and the rest in the
+/// context. Parts it names that were hidden show, unless the item says otherwise. `item` NULL or
+/// empty leaves the focus, which brings back the camera and section there were before it.
+/// Announced by GeoEventFocusChanged; your hide, ghost, selection and undo are never changed.
+void geo_engine_focus(GeoEngine* engine, const char* layer, const char* item);
+
+/// Focuses the next item (`step` 1) or the one before (-1), through the shown layers in order,
+/// from the first or the last when none is focused.
+void geo_engine_focus_step(GeoEngine* engine, int32_t step);
+
+/// How a focused item shows what it doesn't name. Quiet unless set.
+void geo_engine_set_focus_context(GeoEngine* engine, GeoFocusContext context);
+
 void geo_engine_perform(GeoEngine* engine, GeoAction action);
 
 void geo_engine_set_selection_mode(GeoEngine* engine, GeoSelectionMode mode);
@@ -326,6 +351,18 @@ typedef struct GeoSection {
 } GeoSection;
 
 void geo_engine_set_section(GeoEngine* engine, const GeoSection* section);
+
+/// A cut through the model, in millimetres in the files' frame: removes the side `normal` points
+/// to.
+typedef struct GeoPlane {
+    double point[3];
+    double normal[3];
+} GeoPlane;
+
+/// Cuts the model with up to six planes at any angle, in place of the section's axis cuts, until
+/// geo_engine_set_section sets those again. Planes past six, or with a zero normal, are left out;
+/// none removes the section.
+void geo_engine_set_section_planes(GeoEngine* engine, const GeoPlane* planes, uint32_t count);
 
 /// Selects everything under a tree node. With `extend` the node toggles instead.
 void geo_engine_select_node(GeoEngine* engine, uint32_t document, uint32_t node, bool extend);

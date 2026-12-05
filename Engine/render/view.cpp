@@ -30,8 +30,27 @@ double DepthDecoder::viewDepth(float depth) const {
     return farPlane - double(depth) * (farPlane - nearPlane);
 }
 
+bool Section::addPlane(Vec3 point, Vec3 normal) {
+    const double length = simd_length(normal);
+    if (planeCount == kMaxSectionPlanes || !std::isfinite(length) || length < 1e-12 ||
+        !std::isfinite(simd_length(point))) {
+        return false;
+    }
+    const Vec3 n = normal / length;
+    planes[planeCount++] =
+        simd_make_float4(float(n.x), float(n.y), float(n.z), float(-simd_dot(n, point)));
+    return true;
+}
+
 void applySection(const Section& section, const Aabb& bounds, FrameUniforms& uniforms) {
     uniforms.sectionPlaneCount = 0;
+    if (section.planeCount > 0) {
+        for (u32 p = 0; p < section.planeCount; ++p) {
+            uniforms.sectionPlanes[uniforms.sectionPlaneCount++] = section.planes[p];
+        }
+        placeSectionDepths(uniforms);
+        return;
+    }
     for (int axis = 0; axis < 3; ++axis) {
         if (!section.enabled[axis]) {
             continue;

@@ -131,7 +131,8 @@ bool prepareOffscreen(render::Backend& backend,
         section.position[axis] = options.section.position[axis];
         section.flip[axis] = options.section.flip[axis];
     }
-    render::applySection(section, bounds, out.view.uniforms);
+    // Across the whole file, as the live view places it, whatever is isolated.
+    render::applySection(section, *sceneBounds, out.view.uniforms);
     render::OverlayLayout layout;
     if (geo_style_on_dark(options.look.style)) {
         layout.ink = render::kOverlayInkOnDark;

@@ -1,9 +1,10 @@
 #include "scene/facts.h"
 
+#include "base/fmt.h"
+
 #include <algorithm>
 #include <cmath>
 #include <fcntl.h>
-#include <format>
 #include <unistd.h>
 #include <unordered_set>
 #include <vector>
@@ -186,7 +187,7 @@ Facts measure(std::span<const std::shared_ptr<Segment>> segments) {
 bool measureCacheFile(const std::string& path, Facts& facts, std::string& error) {
     const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
-        error = std::format("Could not open {}.", path);
+        error = fmt("Could not open {}.", path);
         return false;
     }
     format::Header header{};
@@ -196,14 +197,14 @@ bool measureCacheFile(const std::string& path, Facts& facts, std::string& error)
     close(fd);
     if (!opened) {
         if (error.empty()) {
-            error = std::format("Could not read {}.", path);
+            error = fmt("Could not read {}.", path);
         }
         return false;
     }
     facts = measure(segments);
     facts.hash.clear();
     for (const u8 byte : header.sourceHash) {
-        facts.hash += std::format("{:02x}", byte);
+        facts.hash += fmt("{:02x}", byte);
     }
     return true;
 }

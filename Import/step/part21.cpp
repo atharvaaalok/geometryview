@@ -8,7 +8,6 @@
 #include <atomic>
 #include <bit>
 #include <charconv>
-#include <format>
 
 #if defined(__ARM_NEON)
 #include <arm_neon.h>

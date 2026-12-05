@@ -314,6 +314,101 @@ TEST_CASE("composing tones over a million parts keeps within its budget") {
 #endif
 }
 
+TEST_CASE("focusing an item over a million parts keeps within its budget") {
+    // A rack of a thousand racks of a thousand bolts; the item names one rack and ten bolts, and
+    // the rest goes to glass: composed, your state copied, and the context written.
+    constexpr u32 kRacks = 1000, kBolts = 1000;
+    import::ModelData data;
+    data.definitions.push_back({{0, 0, 0}, {1, 1, 1}, 6, 0});
+    data.nodes.push_back(
+        node(data, format::kNoParent, 0, kRacks * kBolts, "root", format::NodeKind::Assembly));
+    data.nodes[0].subtreeEnd = 1 + kRacks * (1 + kBolts);
+    for (u32 r = 0; r < kRacks; ++r) {
+        const u32 rack = u32(data.nodes.size());
+        data.nodes.push_back(node(data, 0, r * kBolts, (r + 1) * kBolts, std::format("r{}", r),
+                                  format::NodeKind::Assembly));
+        data.nodes[rack].subtreeEnd = rack + 1 + kBolts;
+        for (u32 b = 0; b < kBolts; ++b) {
+            format::OccurrenceRecord occurrence{};
+            occurrence.transform = {1, 0, 0, 0, 1, 0, 0, 0, 1, float(b), float(r), 0};
+            occurrence.node = u32(data.nodes.size());
+            data.occurrences.push_back(occurrence);
+            data.nodes.push_back(node(data, rack, r * kBolts + b, r * kBolts + b + 1,
+                                      std::format("b{}", b), format::NodeKind::Part));
+        }
+    }
+    scene::Scene scene;
+    openModel(data, scene);
+    std::string items = item("rack", R"({"names": ["root", "r500"]})", "critical");
+    for (u32 b = 0; b < 10; ++b) {
+        items +=
+            "," + item(std::format("bolt{}", b),
+                       std::format(R"({{"names": ["root", "r{}", "b{}"]}})", b * 97, b), "note");
+    }
+    LayerSet layers;
+    const std::vector<OpenFile> files{{{"rack.step", std::nullopt, std::nullopt}, true}};
+    CHECK(parsed(layers.set(layerText("rack", items), files, scene))["targets"]["ok"].asNumber() ==
+          11);
+    model::FaceState own;
+    own.resize(scene.faceCounts());
+    own.set({7, model::Target::kWholeOccurrence}, kStateHidden, true);
+
+    const Presentation glass{.focused = true, .context = Context::Glass, .reveal = true};
+    const Focus focus{0, 0};
+    double best = 1e9;
+    model::FaceState shown;
+    for (int run = 0; run < 5; ++run) {
+        const double start = nowSeconds();
+        const Composed composed = compose(layers, scene, &focus);
+        REQUIRE(needsCopy(own, composed, glass));
+        shown = own;
+        present(shown, composed, glass);
+        best = std::min(best, nowSeconds() - start);
+    }
+    MESSAGE(std::format("focused one rack of a million parts in {:.2f} ms", best * 1e3));
+    // The rack it names is drawn as it was; everything else is glass, and your state is untouched.
+    const std::span<const OccurrenceState> words = shown.occurrenceWords();
+    CHECK((words[500 * kBolts].flags & kStateGhost) == 0);
+    CHECK((words[500 * kBolts + 999].flags & kStateGhost) == 0);
+    CHECK((words[0].flags & kStateGhost) != 0);
+    CHECK((words[7].flags & (kStateGhost | kStateHidden)) == (kStateGhost | kStateHidden));
+    CHECK(std::count_if(words.begin(), words.end(), [](const OccurrenceState& word) {
+              return (word.flags & kStateGhost) == 0;
+          }) == kBolts);
+    CHECK((own.occurrenceWords()[0].flags & kStateGhost) == 0);
+#if defined(NDEBUG) && !GEO_SANITIZED
+    CHECK(best < 0.005);
+#endif
+}
+
+TEST_CASE("the renderer is given a copy of your state only when a presentation changes it") {
+    model::FaceState own;
+    const u32 faces[] = {4, 4, 4};
+    own.resize(faces);
+    Composed composed;
+    const Presentation none{};
+    const Presentation quiet{.focused = true, .context = Context::Quiet, .reveal = true};
+    const Presentation glass{.focused = true, .context = Context::Glass, .reveal = true};
+    const Presentation kept{.focused = true, .context = Context::Quiet, .reveal = false};
+    CHECK(!needsCopy(own, composed, none));
+    CHECK(!needsCopy(own, composed, glass)); // a focus that names nothing changes nothing
+
+    composed.tones = {0, toneCode(Tone::Caution), 0};
+    CHECK(!needsCopy(own, composed, none)); // part tones are looks, not state
+    CHECK(!needsCopy(own, composed, quiet));
+    CHECK(needsCopy(own, composed, glass));
+    // Something it names hidden by you: shown for the focus, unless the item keeps it hidden.
+    own.set({1, model::Target::kWholeOccurrence}, kStateHidden, true);
+    CHECK(needsCopy(own, composed, quiet));
+    CHECK(!needsCopy(own, composed, kept));
+    own.set({1, model::Target::kWholeOccurrence}, kStateHidden, false);
+    own.set({0, model::Target::kWholeOccurrence}, kStateHidden, true); // not named
+    CHECK(!needsCopy(own, composed, quiet));
+
+    composed.faceTones = {{2, 1, toneCode(Tone::Note)}};
+    CHECK(needsCopy(own, composed, none)); // face tones live in a copy's face bytes
+}
+
 TEST_CASE("a malformed file's crossing ranges are toned within it") {
     // Depth-first order promises nested ranges, but a cache file is not trusted to keep it: here
     // b's occurrences start inside a's and end past them.
