@@ -178,8 +178,26 @@ const masthead = new Masthead();
 masthead.onClose = () => (galleryShown ? leaveGalleryForWhatIsOpen() : closeFiles());
 masthead.onBack = () => goBack();
 masthead.onForward = () => goForward();
-const structure = new StructureCard(engine, { onSwitch: (show) => showLibrary(show),
-                                              onHide: () => setPanelOpen(false) });
+// How the rest of the model shows while an annotation item is focused, as the card's footer last
+// set it: quiet, glass or hidden.
+const kFocusContexts = ["quiet", "glass", "hidden"];
+const kFocusContext = "annotations.context";
+const savedContext = Math.max(0, kFocusContexts.indexOf((() => {
+  try { return localStorage.getItem(kFocusContext); } catch { return null; }
+})()));
+const structure = new StructureCard(engine, {
+  onSwitch: (show) => showLibrary(show),
+  onHide: () => setPanelOpen(false),
+  // A layer's arrival shows its items, in place of the Library.
+  onLayersArrived: () => { if (showingLibrary) showLibrary(false); },
+  onContext: (index) => {
+    engine.setFocusContext(kFocusContexts[index]);
+    try { localStorage.setItem(kFocusContext, kFocusContexts[index]); } catch { /* this visit only */ }
+  },
+  toneColor: (tone) => (tone >= 0 ? engine.toneSwatch(look.style, tone) : null),
+});
+structure.context = savedContext;
+engine.setFocusContext(kFocusContexts[savedContext]);
 const library = new LibraryCard(libraryStore, {
   open: (row, add) => openFromFolder(row, add),
   reopen: (entry, add) => reopenRecent(entry, add),
@@ -387,6 +405,10 @@ function handle(kind, document, node, done, total, message) {
       break;
     case Events.FocusChanged:
       focused = message !== "";
+      structure.focusChanged(focused ? JSON.parse(message) : null);
+      break;
+    case Events.AnnotationLayers:
+      structure.layersChanged(JSON.parse(message));
       break;
   }
   for (const listener of [...listeners]) listener(event);
@@ -481,6 +503,10 @@ function run(name) {
       return undefined;
     case "undo": return engine.perform(Actions.Undo);
     case "redo": return engine.perform(Actions.Redo);
+    case "nextItem": return engine.perform(Actions.NextItem);
+    case "previousItem": return engine.perform(Actions.PreviousItem);
+    case "nextPlacement": return engine.perform(Actions.NextPlacement);
+    case "previousPlacement": return engine.perform(Actions.PreviousPlacement);
     default: return undefined;
   }
 }
@@ -1546,6 +1572,7 @@ function bridgeHandlers() {
         throw new Error(`The annotation layer has no item ${focus}.`);
       }
       engine.setFocusContext(context);
+      structure.context = kFocusContexts.indexOf(context); // shown, not remembered
       const focused = waitFor(Events.FocusChanged);
       engine.focus(layer.id, focus);
       const event = await Promise.race([focused, sleep(2000).then(() => null)]);

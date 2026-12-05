@@ -33,7 +33,8 @@ before(async () => {
   viewer = await startViewer();
   profile = mkdtempSync(join(tmpdir(), "geometry-e2e-"));
   chrome = spawn(chromePath, ["--headless=new", "--enable-unsafe-webgpu", `--user-data-dir=${profile}`,
-                              "--window-size=1400,900", ...chromeFlags, viewer.url], { stdio: "ignore" });
+                              "--remote-debugging-port=0", "--window-size=1400,900", ...chromeFlags, viewer.url],
+                 { stdio: "ignore" });
   await viewer.bridge.page(30_000);
 });
 
@@ -172,4 +173,135 @@ test("the page opens a STEP file, lists it and pictures it", { skip: !enabled },
 
   await assert.rejects(viewer.bridge.request("render", { isolate: ["no such part"] }),
                        /No part's name contains/);
+});
+
+// The page itself, over the DevTools protocol, for what only a person does: clicks and keys.
+async function devtools() {
+  let port;
+  for (let i = 0; i < 50 && !port; ++i) {
+    try {
+      port = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0];
+    } catch {
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  }
+  const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json());
+  const target = targets.find((t) => t.type === "page" && t.url.startsWith(viewer.url.split("/?")[0]));
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail; });
+  let next = 1;
+  const pending = new Map();
+  socket.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    pending.get(message.id)?.(message);
+    pending.delete(message.id);
+  };
+  const send = (method, params = {}) => new Promise((done) => {
+    const id = next++;
+    pending.set(id, done);
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+  const evaluate = async (expression) => {
+    const answer = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+    if (answer.result?.exceptionDetails) throw new Error(answer.result.exceptionDetails.exception?.description);
+    return answer.result?.result?.value;
+  };
+  // Waits for `expression` to hold, and gives what it last was.
+  const until = async (expression) => {
+    let value;
+    for (let i = 0; i < 100; ++i) {
+      value = await evaluate(expression);
+      if (value) return value;
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    return value;
+  };
+  const key = async (key, code) => {
+    for (const type of ["keyDown", "keyUp"]) {
+      await send("Input.dispatchKeyEvent", { type, key, code, text: type === "keyDown" ? key : undefined,
+                                             modifiers: /[{}]/.test(key) ? 8 : 0 });
+    }
+  };
+  return { evaluate, until, key, close: () => socket.close() };
+}
+
+test("the Annotations card lists the layers, focuses, hides and steps through them", { skip: !enabled }, async () => {
+  const page = await devtools();
+  try {
+    const nodes = await viewer.bridge.request("structure", {});
+    const pathOf = (index) => {
+      const path = [];
+      for (let n = index; n >= 0 && n < nodes.length; n = nodes[n].parent) path.unshift(`#${nodes[n].sourceId}`);
+      return path;
+    };
+    const parts = nodes.map((node, index) => (node.kind === "part" ? index : -1)).filter((index) => index >= 0);
+    // An item naming two placed parts steps between them; one naming nothing there is marked.
+    await page.evaluate("geometryView.clearAnnotations()");
+    await page.evaluate(`geometryView.setAnnotations(${JSON.stringify(JSON.stringify({
+      schema: "geometryview.annotations/1", id: "card", title: "Card",
+      items: [
+        { id: "two", title: "Two parts", emphasis: [
+          { target: { occurrence: pathOf(parts[0]) }, tone: "caution" },
+          { target: { occurrence: pathOf(parts[1]) }, tone: "caution" }] },
+        { id: "one", title: "One part", tone: "critical",
+          emphasis: [{ target: { occurrence: pathOf(parts[2]) }, tone: "critical" }] },
+        { id: "gone", title: "Gone", emphasis: [{ target: { names: ["nothing here"] }, tone: "note" }] },
+      ],
+    }))})`);
+    const rows = `[...document.querySelectorAll(".tree.notes:not([hidden]) .row")]`;
+    assert.equal(await page.until(`${rows}.length === 4`), true);
+    assert.equal(await page.evaluate(`document.querySelector(".structure .modes .on").textContent`), "Annotations");
+    assert.deepEqual(await page.evaluate(`${rows}.map((r) => r.querySelector(".name").textContent)`),
+                     ["Card", "Two parts", "One part", "Gone"]);
+    // Each item's mark in its tone's colour; the one whose target is not there says so.
+    assert.equal(await page.evaluate(`${rows}.slice(1).every((r) => r.querySelector(".tone").style.backgroundColor)`), true);
+    assert.deepEqual(await page.evaluate(`${rows}.map((r) => !!r.querySelector(".mark.problem"))`),
+                     [false, false, false, true]);
+
+    // ] focuses the first item, } frames each place it names in turn, and a click on it leaves it.
+    const selected = `document.querySelector(".tree.notes .row.selected")?.querySelector(".name").textContent`;
+    const count = `document.querySelector(".tree.notes .row.selected .count")?.textContent`;
+    await page.key("]", "BracketRight");
+    assert.equal(await page.until(`${selected} === "Two parts"`), true);
+    await page.key("}", "BracketRight");
+    assert.equal(await page.until(`${count} === "1 of 2"`), true);
+    await page.key("}", "BracketRight");
+    assert.equal(await page.until(`${count} === "2 of 2"`), true);
+    await page.key("{", "BracketLeft");
+    assert.equal(await page.until(`${count} === "1 of 2"`), true);
+    await page.key("]", "BracketRight");
+    assert.equal(await page.until(`${selected} === "One part"`), true);
+    await page.evaluate(`document.querySelector(".tree.notes .row.selected").click()`);
+    assert.equal(await page.until(`!document.querySelector(".tree.notes .row.selected")`), true);
+    await page.evaluate(`${rows}[1].click()`);
+    assert.equal(await page.until(`${selected} === "Two parts"`), true);
+
+    // The eye hides the layer: its focus ends, and its items can't be focused until it shows again.
+    await page.evaluate(`document.querySelector(".tree.notes .row.layer .rowbutton").click()`);
+    assert.equal(await page.until(`${rows}[0].classList.contains("hidden-node") && !document.querySelector(".tree.notes .row.selected")`), true);
+    await page.key("]", "BracketRight");
+    await page.evaluate(`${rows}[2].click()`);
+    await new Promise((done) => setTimeout(done, 300));
+    assert.equal(await page.evaluate(`!document.querySelector(".tree.notes .row.selected")`), true);
+    await page.evaluate(`document.querySelector(".tree.notes .row.layer .rowbutton").click()`);
+    assert.equal(await page.until(`!${rows}[0].classList.contains("hidden-node")`), true);
+
+    // The layer's row folds its items away.
+    await page.evaluate(`${rows}[0].click()`);
+    assert.equal(await page.until(`${rows}.length === 1`), true);
+    await page.evaluate(`${rows}[0].click()`);
+    assert.equal(await page.until(`${rows}.length === 4`), true);
+
+    // The footer's context is remembered; Parts shows the tree again.
+    await page.evaluate(`[...document.querySelectorAll(".structure .footer.context button")][1].click()`);
+    assert.equal(await page.evaluate(`localStorage.getItem("annotations.context")`), "glass");
+    await page.evaluate(`[...document.querySelectorAll(".structure .footer.context button")][0].click()`);
+    await page.evaluate(`document.querySelector(".structure .modes button").click()`);
+    assert.equal(await page.evaluate(`document.querySelector(".tree.notes").hidden`), true);
+    // With no layer left, the switch between them goes.
+    await page.evaluate("geometryView.clearAnnotations()");
+    assert.equal(await page.until(`document.querySelector(".structure .modes").hidden`), true);
+  } finally {
+    page.close();
+  }
 });

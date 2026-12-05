@@ -12,7 +12,9 @@ import GeometryViewEngine
 /// exactly as live input. After each click, once the view has settled, pointer moves over an empty
 /// corner of the view go to the engine, as the view forwards them. Had the click left the engine
 /// holding a press, those moves would turn the camera and draw frames. Last, it checks that the
-/// pointer leaving the view clears the hover, that a tree row's hide and isolate buttons and the
+/// pointer leaving the view clears the hover, that an annotation layer's list, with one opened with
+/// the file, focuses, steps and hides by clicks and keys, that a tree row's hide and isolate
+/// buttons and the
 /// footer's Show all work, that Esc closes the section card and the shortcuts sheet, that the
 /// masthead's close button returns to the invitation, and that presses at the top of the window
 /// reach what moves it. Prints the result and quits.
@@ -54,7 +56,9 @@ final class ChromeCheck {
         movePointerOutside()
         root.layoutSubtreeIfNeeded()
         let hide = URL(string: "geometryview://show?file=check&triangles=0")!
-        let ways: [(name: String, shows: Bool?, act: () -> Void)] = [
+        // A narrow window keeps the button in the toolbar's overflow, where a click can't reach it.
+        let buttonShown = !button.isHiddenOrHasHiddenAncestor
+        var ways: [(name: String, shows: Bool?, act: () -> Void)] = [
             ("the toolbar's button", nil, { [self] in click(button) }),
             (
                 "the W key", nil,
@@ -76,13 +80,17 @@ final class ChromeCheck {
                 }
             ),
         ]
+        if !buttonShown {
+            ways.removeFirst()
+        }
         var shown = false
         for way in ways {
             way.act()
             shown = way.shows ?? !shown
             _ = window.validateMenuItem(item)
             let ticked = item.state == .on
-            if window.trianglesShown != shown || button.isOn != shown || ticked != shown {
+            let lit = buttonShown && button.isOn != shown
+            if window.trianglesShown != shown || lit || ticked != shown {
                 leaks.append(
                     "\(way.name) left the triangles \(window.trianglesShown ? "shown" : "hidden"), "
                         + "the button \(button.isOn ? "lit" : "unlit") "
@@ -174,7 +182,7 @@ final class ChromeCheck {
                     if engine.stats().hovered_id != 0 {
                         leaks.append("the hover stayed after the pointer left the view")
                     }
-                    checkRowButtons()
+                    checkAnnotations()
                 }
             }
         }
@@ -236,6 +244,106 @@ final class ChromeCheck {
             }
         }
         return nil
+    }
+
+    // With an annotation layer shown, its list in the Structure card works by real clicks and keys:
+    // a click on an item focuses it, } frames the first place it names (when it names several), a
+    // second click leaves it, ] focuses an item and Esc leaves it, and the layer's eye hides the
+    // layer, whose items then can't be focused, and shows it again.
+    private func checkAnnotations() {
+        guard let root = window.contentView,
+            let card = Self.views(StructureCard.self, in: root).first,
+            let layer = card.annotations.rows.layers.first, !layer.items.isEmpty,
+            let viewport = Self.views(ViewportView.self, in: root).first
+        else {
+            checkRowButtons()
+            return
+        }
+        let list = card.annotations
+        card.showAnnotations(true)
+        root.layoutSubtreeIfNeeded()
+        window.makeFirstResponder(viewport)
+        guard let table = Self.views(TreeTableView.self, in: list).first else {
+            leaks.append("the Annotations list has no rows")
+            checkRowButtons()
+            return
+        }
+        let first = layer.items[0].id
+        let row = { (index: Int) in table.view(atColumn: 0, row: index, makeIfNecessary: true) }
+        let item = { [self] () -> Void in
+            if let cell = row(1) {
+                clickRow(cell)
+            }
+        }
+        let eye = { [self] () -> Void in
+            table.setHoveredRow(0)
+            let buttons = row(0).map { Self.views(RowButton.self, in: $0) } ?? []
+            if let button = buttons.first(where: { !$0.isHidden }) {
+                click(button)
+            }
+        }
+        // `unchanged` marks a step that must change nothing: checked once, a second after it.
+        let steps: [(name: String, act: () -> Void, holds: () -> Bool, unchanged: Bool)] = [
+            ("a click on an item focuses it", item, { list.focus?.item == first }, false),
+            (
+                "} frames the first place the item names",
+                { [self] in pressKey("}", keyCode: 30, modifiers: .shift) },
+                {
+                    list.focus?.item == first
+                        && (list.focus?.placements == nil || list.focus?.placement == 1)
+                },
+                false
+            ),
+            ("a second click leaves the focus", item, { list.focus == nil }, false),
+            (
+                "] focuses an item",
+                { [self] in pressKey("]", keyCode: 30) },
+                { list.focus != nil },
+                false
+            ),
+            (
+                "Esc leaves the focus",
+                { [self] in
+                    _ = window.dismissCard()
+                    pressEscape()
+                },
+                { list.focus == nil },
+                false
+            ),
+            ("the layer's eye hides it", eye, { list.rows.layers.first?.shown == false }, false),
+            ("a hidden layer's item can't be focused", item, { list.focus == nil }, true),
+            (
+                "the layer's eye shows it again", eye,
+                { list.rows.layers.first?.shown == true },
+                false
+            ),
+        ]
+        // Each step's outcome comes back from the engine as an event: waited for, up to 3 s.
+        func run(_ index: Int) {
+            guard index < steps.count else {
+                card.showAnnotations(false)
+                print("chrome-check: the Annotations list, \(steps.count) steps")
+                checkRowButtons()
+                return
+            }
+            steps[index].act()
+            func wait(_ tries: Int) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [self] in
+                    if steps[index].unchanged && tries < 10 {
+                        wait(tries + 1)
+                    } else if steps[index].holds() {
+                        run(index + 1)
+                    } else if tries < 30 && !steps[index].unchanged {
+                        wait(tries + 1)
+                    } else {
+                        leaks.append("in the Annotations list, \(steps[index].name) did not hold")
+                        run(index + 1)
+                    }
+                }
+            }
+            wait(0)
+        }
+        run(0)
     }
 
     // A tree row's buttons, shown as though the pointer were on the row, must reach the engine:
@@ -304,15 +412,20 @@ final class ChromeCheck {
             return
         }
         window.makeFirstResponder(viewport)
+        // Each by its toolbar button, unless a narrow window keeps it in the toolbar's overflow: then
+        // by its key.
+        func open(button help: String, key: String, keyCode: UInt16, shift: Bool = false) {
+            let button = Self.views(PillButton.self, in: root).first { $0.toolTip == help }
+            if let button, !button.isHiddenOrHasHiddenAncestor {
+                click(button)
+            } else {
+                window.makeFirstResponder(viewport)
+                pressKey(key, keyCode: keyCode, modifiers: shift ? .shift : [])
+            }
+        }
         let opens: [(String, () -> Void)] = [
-            ("the section card", { [self] in
-                Self.views(PillButton.self, in: root).first { $0.toolTip == "Section (S)" }
-                    .map { click($0) }
-            }),
-            ("the shortcuts sheet", { [self] in
-                Self.views(PillButton.self, in: root).first { $0.toolTip == "Shortcuts (?)" }
-                    .map { click($0) }
-            }),
+            ("the section card", { open(button: "Section (S)", key: "s", keyCode: 1) }),
+            ("the shortcuts sheet", { open(button: "Shortcuts (?)", key: "?", keyCode: 44, shift: true) }),
         ]
         func step(_ index: Int) {
             guard index < opens.count else {
@@ -365,10 +478,14 @@ final class ChromeCheck {
         pressKey("\u{1B}", keyCode: 53)
     }
 
-    private func pressKey(_ characters: String, keyCode: UInt16) {
+    private func pressKey(
+        _ characters: String,
+        keyCode: UInt16,
+        modifiers: NSEvent.ModifierFlags = []
+    ) {
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             if let event = NSEvent.keyEvent(
-                with: type, location: .zero, modifierFlags: [],
+                with: type, location: .zero, modifierFlags: modifiers,
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, characters: characters, charactersIgnoringModifiers: characters,
                 isARepeat: false, keyCode: keyCode)
@@ -464,22 +581,34 @@ final class ChromeCheck {
     }
 
     private func send(_ type: NSEvent.EventType, at point: NSPoint) {
-        guard
-            let event = NSEvent.mouseEvent(
-                with: type,
-                location: point,
-                modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber,
-                context: nil,
-                eventNumber: 0,
-                clickCount: type == .mouseMoved ? 0 : 1,
-                pressure: type == .leftMouseDown ? 1 : 0
-            )
-        else {
+        if let event = mouseEvent(type, at: point) {
+            window.sendEvent(event)
+        }
+    }
+
+    /// Clicks a table's row as a person does. A table follows a press in a loop of its own until
+    /// the release comes, so the release waits in the queue before the press is sent.
+    private func clickRow(_ view: NSView) {
+        let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        guard let release = mouseEvent(.leftMouseUp, at: point) else {
             return
         }
-        window.sendEvent(event)
+        NSApp.postEvent(release, atStart: false)
+        send(.leftMouseDown, at: point)
+    }
+
+    private func mouseEvent(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent? {
+        NSEvent.mouseEvent(
+            with: type,
+            location: point,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 0,
+            clickCount: type == .mouseMoved ? 0 : 1,
+            pressure: type == .leftMouseDown ? 1 : 0
+        )
     }
 
     // The plain labels of the visible cards, outside tables.

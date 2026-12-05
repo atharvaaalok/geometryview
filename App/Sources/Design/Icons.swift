@@ -9,7 +9,7 @@ enum Icons {
         case eye, eyeSlash, ghost, scope, undo, redo, seeThrough, triangles, scissors, palette
         case cube, fit
         case chevron, back, forward, assembly, search, folder, folderPlus, file, plus, close, parts, sidebar, more
-        case check, camera
+        case check, camera, layer, alert
         case plates, sheet, ladders, atlas, catalogue, poster
     }
 

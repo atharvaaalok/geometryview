@@ -50,7 +50,8 @@ enum ChromeLayout {
 
     /// The names reported as lists, as the web tool reports them.
     private static let listed: Set<String> = [
-        "structure.segment", "tree.row", "tree.chevron", "tree.glyph", "tree.swatch", "tree.name",
+        "structure.segment", "tree.row", "tree.chevron", "tree.glyph", "tree.swatch", "tree.tone",
+        "tree.name",
         "tree.count", "toolbar.item", "status.button", "library.button",
     ]
 

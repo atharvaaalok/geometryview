@@ -378,6 +378,19 @@ body.phone .tree .row { height: 30px; }
 .tree .rowbutton:hover { border-color: var(--ink); background: var(--sheet); }
 .tree .rowbutton.on { border-color: var(--ink); background: var(--sheet-sunk); }
 .tree .row.hidden-node .name { color: var(--faint); text-decoration: line-through; text-decoration-color: var(--faint); }
+/* An annotation item's mark: its tone's colour, round, in the swatch's slot. */
+.tree .tone {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin: 0 3px 0 6px;
+  border: 1.25px solid var(--ink);
+  border-radius: 50%;
+  background-color: var(--sheet-sunk);
+}
+.tree .row.layer .name { font-weight: 600; }
+.tree .row.hidden-node .tone { opacity: 0.4; }
+.tree .mark.problem { color: var(--ink); }
 .tree .row.ghosted-node .name { color: var(--muted); }
 
 .structure .footer {
@@ -389,6 +402,9 @@ body.phone .tree .row { height: 30px; }
 }
 .structure .footer .counts { display: flex; flex-direction: column; gap: 2px; font-size: var(--text-s); font-weight: 500; }
 .structure .footer .buttons { display: flex; gap: 8px; }
+.structure > .modes { align-self: flex-start; }
+.structure .footer.context .label { font-size: var(--text-s); font-weight: 500; }
+.structure .footer.context .segmented { align-self: flex-start; }
 
 .structure .nothing { margin: 0; color: var(--muted); font-size: var(--text-s); }
 
@@ -402,6 +418,9 @@ body.phone .tree .row { height: 30px; }
 .library .row .pill.small { height: 22px; padding: 0 8px; margin: 0 4px 0 8px; font-size: var(--text-xs); }
 body.phone .library .actions { display: inline-flex; }
 body.phone .library .actions ~ .count { display: none; }
+/* A layer's eye is the only way to hide it: on a phone, with no pointer to hover, always shown. */
+body.phone .tree.notes .row.layer .actions { display: inline-flex; }
+body.phone .tree.notes .row.layer .actions ~ .count, body.phone .tree.notes .row.layer .actions ~ .mark { display: none; }
 
 /* ---- The selection card ----------------------------------------------------------------- */
 

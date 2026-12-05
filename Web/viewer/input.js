@@ -11,6 +11,8 @@ const kKeys = {
   i: { command: "isolate" }, H: { command: "showAll" }, G: { command: "unghostAll" },
   1: { command: "faces" }, 2: { command: "bodies" }, 3: { command: "parts" },
   s: { command: "section" }, t: { command: "seeThrough" }, w: { command: "triangles" },
+  "]": { command: "nextItem" }, "[": { command: "previousItem" },
+  "}": { command: "nextPlacement" }, "{": { command: "previousPlacement" },
   "?": { command: "shortcuts" },
 };
 

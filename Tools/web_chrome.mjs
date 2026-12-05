@@ -6,10 +6,11 @@
 //
 // Writes <out-prefix>.json (each named element's box in CSS pixels from the page's top left) and
 // <out-prefix>.png. Waits for the scene to be ready, or for the empty state if no model is asked
-// for. Chrome is GEOMETRYVIEW_CHROME, or Google Chrome's usual place on a Mac.
+// for. Chrome is GEOMETRYVIEW_CHROME, or Google Chrome's usual place on a Mac. GEOMETRYVIEW_LAYER
+// names an annotation layer file to show over the model, as the Mac app shows one opened with it.
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -49,6 +50,10 @@ const kElements = {
   "tree.chevron": [".tree .row button.chevron"],
   "tree.glyph": [".tree .row .glyph"],
   "tree.swatch": [".tree .row .swatch"],
+  "tree.tone": [".tree .row .tone"],
+  "structure.modes": ".card.structure:not(.library):not([hidden]) .modes",
+  "structure.context": ".card.structure:not(.library):not([hidden]) .footer.context .segmented",
+  "structure.contextLabel": ".card.structure:not(.library):not([hidden]) .footer.context .label",
   "tree.name": [".tree .row .name"],
   "tree.count": [".tree .row .count"],
   "toolbar.card": ".toolbar",
@@ -123,6 +128,15 @@ try {
       ? `(() => { const s = document.querySelector(".masthead .subtitle"); return !!s && s.textContent.includes("bodies") && !document.querySelector(".masthead .progress:not([hidden])"); })()`
       : `!!document.querySelector(".card.status:not([hidden])")`);
     if (ready) break;
+  }
+  // GEOMETRYVIEW_LAYER shows an annotation layer file over the model, and waits for its rows.
+  if (process.env.GEOMETRYVIEW_LAYER) {
+    const text = readFileSync(process.env.GEOMETRYVIEW_LAYER, "utf8");
+    await evaluate(`geometryView.setAnnotations(${JSON.stringify(text)})`);
+    for (let i = 0; i < 100; ++i) {
+      await sleep(100);
+      if (await evaluate(`!!document.querySelector(".tree.notes:not([hidden]) .row")`)) break;
+    }
   }
   await sleep(1500); // the view settles, and fonts are in
   // GEOMETRYVIEW_CLICK clicks an element first, such as a menu's button, to picture what it opens.

@@ -66,6 +66,18 @@ A design-review note on a gearbox: two parts toned, a point marked, and a view t
 A layer goes on the open file its `model` names, else the first, and shows once that file's model is
 in. A layer with the same `id` as one shown replaces it. A file closed takes its layers with it.
 
+**The Annotations list.** In the Mac app and the browser, once a layer shows, the Structure card
+gains a switch, Parts or Annotations, and shows the list:
+- each layer, with its title, its number of items, and an eye that hides or shows it. Choosing the
+  layer's row folds its items away;
+- each item, with a round mark in its tone's colour and its title, and a warning mark where one of
+  its targets did not resolve;
+- choosing an item focuses it, and choosing it again leaves it. The item focused is marked as
+  selected, and while the view frames one of the places it names, the row says which of how many;
+- at the foot, how the rest shows around a focused item: quiet, glass or hidden. The viewer
+  remembers it. A picture or `open_in_viewer` that asks for a context shows it there without
+  changing what is remembered.
+
 **Pictures** with a focus are framed as the live view frames it: from the item's `from`, else from
 the picture's own direction. A section the picture asks for, axis cuts or planes at any angle
 (`--plane px,py,pz,nx,ny,nz`, up to six), replaces the item's.
@@ -222,11 +234,17 @@ The `view` of an item says how to see it when it is focused:
 - cuts its section. If the person sets a section of their own meanwhile, theirs replaces it;
 - tones only what the item names, so other items' and other layers' tones step back;
 - shows what it names that the person hid, unless `reveal` is `false`;
-- shows everything else in the viewer's context, which the person picks: quiet (the default, the
-  style's plain look), glass (see-through, as ghosts), or hidden.
+- shows everything else in the viewer's context, which the person picks at the foot of the
+  Annotations list: quiet (the default, the style's plain look), glass (see-through, as ghosts), or
+  hidden.
 
-**Stepping** goes to the next or the previous item, through the shown layers in their order as one
-list, and wraps around.
+**Stepping** goes to the next or the previous item (`]` and `[`), through the shown layers in their
+order as one list, and wraps around. A hidden layer's items are passed over.
+
+**Places.** While an item is focused, `}` and `{` (⇧] and ⇧[) frame each place it names in turn:
+every placement of a part it names, or each of the parts and bodies its targets name, in the order
+of the tree, wrapping around. Each is framed from where the view looks now. An item that names one
+place has nothing to step through. The Mac app's keys can be changed in Settings.
 
 **The focus ends** when the person leaves it (Esc, once no card is open), or when its layer is
 hidden, removed, or set again without the item. A layer set again with the item keeps its focus.

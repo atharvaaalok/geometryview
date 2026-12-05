@@ -55,6 +55,13 @@ public:
                                 const scene::Scene& scene);
     /// Takes away the layer `id`, or every layer if `id` is empty. Returns whether any was shown.
     bool clear(std::string_view id);
+    /// Shows or hides the layer `id`: hidden, it tones nothing and its items can't be focused, and
+    /// it keeps its place and its report. Returns whether anything changed.
+    bool setShown(std::string_view id, bool shown);
+    /// The layers and their items as the Annotations card lists them, as JSON:
+    /// {"layers": [{"id", "title", "shown", "resolved", "items": [{"id", "title", "tone",
+    /// "problem"}]}]}, `problem` where a target of the item did not resolve.
+    std::string listJson() const;
     /// Resolves the layers whose files have become ready, and returns their reports.
     std::vector<Reported> resolveReady(std::span<const OpenFile> files, const scene::Scene& scene);
     /// For the layers resolved whose faces could not be read, the geometry keeping no face records
@@ -79,6 +86,7 @@ public:
         std::optional<Report> report; // once resolved
         bool askedForFaces = false;   // once only
         u64 readingFaces = 0;         // the read it waits on
+        bool hidden = false;
     };
     const std::vector<Shown>& layers() const { return layers_; }
 

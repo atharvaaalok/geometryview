@@ -185,7 +185,15 @@ final class ShortcutsSheet: NSView {
             ([cap(.seeThrough)], "See through the housing"),
             ([cap(.triangles)], "Show the triangles, or hide them"),
             ([cap(.section)], "Section across X"),
-            ([cap(.clearSelection)], "Close a card, or clear the selection"),
+            ([cap(.clearSelection)], "Close a card, leave a focus, or clear the selection"),
+            (
+                [cap(.nextItem)],
+                "Focus the next annotation item, with \(cap(.previousItem)) the one before"
+            ),
+            (
+                [cap(.nextPlacement)],
+                "Frame the next place the item names, with \(cap(.previousPlacement)) back"
+            ),
             (["⌘", "W"], "Close the file"),
             (["⌘", "["], "Back, with ] to go forward"),
             (["⌘", "C"], "Copy a picture of the view"),

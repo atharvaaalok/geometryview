@@ -14,6 +14,47 @@ const kNoNode = 0xFFFFFFFF;
 const kInk = [0x23, 0x1e, 0x16];
 const kDocumentRow = -1;
 
+// The annotation layers shown and their items, as the engine lists them, in rows: each layer's
+// own, then its items unless it is folded.
+export const kTones = ["critical", "caution", "accent", "note", "partner", "reference"];
+export class AnnotationRows {
+  layers = [];
+  rows = []; // { layer, item }, item -1 for the layer's own row
+  #folded = new Set(); // ids of layers folded away
+
+  set(list) {
+    this.layers = list?.layers ?? [];
+    const ids = new Set(this.layers.map((layer) => layer.id));
+    for (const id of [...this.#folded]) if (!ids.has(id)) this.#folded.delete(id);
+    this.#rebuild();
+  }
+
+  isExpanded(layer) { return !this.#folded.has(this.layers[layer]?.id); }
+
+  toggle(layer) {
+    const id = this.layers[layer]?.id;
+    if (this.#folded.has(id)) this.#folded.delete(id);
+    else this.#folded.add(id);
+    this.#rebuild();
+  }
+
+  // The row of item `item` of layer `layer`, unfolding its layer; -1 if there is none.
+  reveal(layerId, itemId) {
+    const layer = this.layers.findIndex((l) => l.id === layerId);
+    if (layer < 0) return -1;
+    if (this.#folded.delete(layerId)) this.#rebuild();
+    return this.rows.findIndex((row) => row.layer === layer && this.layers[layer].items[row.item]?.id === itemId);
+  }
+
+  #rebuild() {
+    this.rows = [];
+    this.layers.forEach((layer, l) => {
+      this.rows.push({ layer: l, item: -1 });
+      if (!this.#folded.has(layer.id)) layer.items.forEach((_, i) => this.rows.push({ layer: l, item: i }));
+    });
+  }
+}
+
 // The visible rows across all open documents.
 export class TreeRows {
   documents = [];
@@ -179,9 +220,36 @@ export class StructureCard {
   #selected = null; // { document, node } of the selection's focus row
   #highlighted = null; // from the pointer in the view
   #pointerRow = -1;
+  // The annotation layers, in place of the tree while their segment is chosen.
+  annotations = new AnnotationRows();
+  #mode = 0; // 0 the parts, 1 the annotations
+  #modes;
+  #notes;
+  #searchbox;
+  #context;
+  #contextFooter;
+  #counts = false; // the footer has counts to show
+  #nothingShown = false;
+  #focus = null; // { layer, item, placement, placements } focused
+  #toneColor;
+  #onLayersArrived;
 
-  constructor(engine, { onSwitch, onHide }) {
+  constructor(engine, { onSwitch, onHide, onLayersArrived, onContext, toneColor }) {
     this.#engine = engine;
+    this.#toneColor = toneColor;
+    this.#onLayersArrived = onLayersArrived;
+    this.#modes = segmented(["Parts", "Annotations"], { selected: 0, help: "Parts or annotations",
+                                                        onChange: (i) => this.showAnnotations(i === 1) });
+    this.#modes.element.classList.add("modes");
+    this.#notes = new VirtualList({ role: "list", rowHeight, count: () => this.annotations.rows.length,
+                                    row: (index) => this.#noteRow(index) });
+    this.#notes.element.classList.add("notes");
+    this.#context = segmented(["Quiet", "Glass", "Hidden"], {
+      selected: 0, help: "How the rest shows while an item is focused",
+      onChange: (i) => onContext?.(i),
+    });
+    this.#contextFooter = el("div.footer.context", {}, [el("span.label", { text: "Around a focused item" }),
+                                                        this.#context.element]);
     this.switcher = segmented(["Library", "Structure"], { selected: 1, help: "Library or structure",
                                                           onChange: (i) => onSwitch?.(i === 0) });
     this.#search = el("input.search", { type: "search", placeholder: "Search parts",
@@ -213,19 +281,125 @@ export class StructureCard {
     // On a desktop the card can be put away, for the whole window.
     const hide = pill({ icon: icons.sidebar, help: "Hide the sidebar (⌥S)", onPress: () => onHide?.() });
     hide.classList.add("desktop-only");
+    this.#searchbox = el("label.searchbox", {}, [el("span.glyph", { html: icons.search(14) }), this.#search,
+                                                 this.#matchLabel]);
     this.element = el("section.card.structure", { "aria-label": "Structure" }, [
       el("div.header", {}, [this.switcher.element, hide]),
+      this.#modes.element,
       this.#nothing,
-      el("label.searchbox", {}, [el("span.glyph", { html: icons.search(14) }), this.#search, this.#matchLabel]),
+      this.#searchbox,
       this.#list.element,
+      this.#notes.element,
       this.#footer,
+      this.#contextFooter,
     ]);
+    this.#applyMode();
   }
 
   // With nothing open, the card says so in place of the search and the tree.
   showNothing(nothing) {
     this.#nothing.hidden = !nothing;
-    for (const part of this.element.querySelectorAll(".searchbox, .tree")) part.hidden = nothing;
+    this.#nothingShown = nothing;
+    this.#applyMode();
+  }
+
+  // ---- Annotations -------------------------------------------------------------------------
+
+  // The layers shown and their items, as the engine lists them. The first to arrive shows them.
+  layersChanged(list) {
+    const before = this.annotations.layers.length;
+    this.annotations.set(list);
+    const now = this.annotations.layers.length;
+    if (before === 0 && now > 0) {
+      this.#mode = 1;
+      this.#onLayersArrived?.();
+    } else if (now === 0) {
+      this.#mode = 0;
+    }
+    this.#applyMode();
+  }
+
+  // The item focused, from the engine: marked, and revealed in the list.
+  focusChanged(focus) {
+    this.#focus = focus;
+    if (focus) {
+      const index = this.annotations.reveal(focus.layer, focus.item);
+      if (index >= 0 && this.#mode === 1) this.#notes.scrollToRow(index);
+    }
+    this.#notes.render();
+  }
+
+  // How the rest shows while an item is focused: 0 quiet, 1 glass, 2 hidden.
+  set context(context) { this.#context.selected = context; }
+
+  // The annotations in place of the tree, or the tree again.
+  showAnnotations(shown) {
+    this.#mode = shown ? 1 : 0;
+    this.#applyMode();
+  }
+
+  get showingAnnotations() { return this.#mode === 1 && this.annotations.layers.length > 0; }
+
+  #applyMode() {
+    const layers = this.annotations.layers.length > 0;
+    const notes = this.showingAnnotations;
+    const nothing = this.#nothingShown;
+    this.#modes.selected = notes ? 1 : 0;
+    this.#modes.element.hidden = !layers || nothing;
+    this.#searchbox.hidden = notes || nothing;
+    this.#list.element.hidden = notes || nothing;
+    this.#notes.element.hidden = !notes || nothing;
+    this.#footer.hidden = notes || !this.#counts;
+    this.#contextFooter.hidden = !notes || nothing;
+    if (notes) this.#notes.render();
+    else this.#render();
+  }
+
+  #noteRow(index) {
+    const row = this.annotations.rows[index];
+    const layer = this.annotations.layers[row.layer];
+    const element = el("div.row", { role: "listitem", "data-index": index });
+    element.classList.toggle("hidden-node", !layer.shown);
+    if (row.item < 0) {
+      // The layer's own row: folds its items away, and hides or shows it.
+      element.classList.add("layer");
+      element.style.paddingLeft = "8px";
+      const chevron = el("button.chevron", { type: "button", "aria-label": "Expand" }, [iconNode("chevron", 12)]);
+      chevron.classList.toggle("open", this.annotations.isExpanded(row.layer));
+      element.append(chevron, el("span.glyph", {}, [iconNode("layer", 16)]),
+                     el("span.name", { text: layer.title }));
+      element.append(el("span.actions", {}, [
+        this.#rowButton(layer.shown ? "Hide this layer" : "Show this layer", layer.shown ? "eye" : "eyeSlash",
+                        !layer.shown, () => this.#engine.showAnnotations(layer.id, !layer.shown)),
+      ]));
+      if (!layer.shown) element.append(el("span.mark", {}, [iconNode("eyeSlash", 12)]));
+      else element.append(el("span.count", { text: layer.resolved ? String(layer.items.length) : "…" }));
+      element.addEventListener("click", () => {
+        this.annotations.toggle(row.layer);
+        this.#notes.render();
+      });
+      return element;
+    }
+    // An item: its tone's mark and its title. Choosing it focuses it, and again leaves it.
+    const item = layer.items[row.item];
+    element.style.paddingLeft = `${8 + kIndent}px`;
+    const focused = Boolean(this.#focus && this.#focus.layer === layer.id && this.#focus.item === item.id);
+    element.classList.toggle("selected", focused);
+    const tone = el("span.tone", { title: item.tone, "aria-label": item.tone });
+    const color = this.#toneColor?.(kTones.indexOf(item.tone));
+    if (color) tone.style.backgroundColor = color;
+    element.append(el("span.chevron"), tone, el("span.name", { text: item.title }));
+    if (focused && this.#focus.placements) {
+      element.append(el("span.count", { text: `${this.#focus.placement} of ${this.#focus.placements}` }));
+    } else if (item.problem) {
+      element.append(el("span.mark.problem", { title: "A target did not resolve" }, [iconNode("alert", 12)]));
+    }
+    element.addEventListener("click", () => {
+      if (!layer.shown) return;
+      if (focused) this.#engine.perform(Actions.LeaveFocus);
+      else this.#engine.focus(layer.id, item.id);
+    });
+    return element;
   }
 
   reset() {
@@ -275,13 +449,15 @@ export class StructureCard {
     this.#ghostedLabel.textContent = ghosted > 0 ? `${ghosted.toLocaleString("en-US")} ${ghosted === 1 ? "body" : "bodies"} ghosted` : "";
     this.#showAll.hidden = hidden === 0;
     this.#unghostAll.hidden = ghosted === 0;
-    this.#footer.hidden = hidden === 0 && ghosted === 0;
+    this.#counts = hidden > 0 || ghosted > 0;
+    this.#footer.hidden = !this.#counts || this.showingAnnotations;
     this.#schedule();
   }
 
   looksChanged() {
     this.#swatches = this.#engine.swatches();
     this.#schedule();
+    this.#notes.schedule(); // the tones' marks follow the style
   }
 
   clearSearch() {

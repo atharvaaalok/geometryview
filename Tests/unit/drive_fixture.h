@@ -94,8 +94,23 @@ inline std::vector<GeoPlane> driveBoxCut() {
             {{0.0, 0.0, -1.0}, {0.0, 0.0, -1.0}}, {{0.0, 0.0, 12.0}, {0.0, 0.0, 1.0}}};
 }
 
-inline std::string importDrive(const char* workerPath) {
-    const std::string text = driveStep();
+// A row of three bolts, one part placed three times along x, on a plate: for stepping through a
+// part's placements. `bolt` gets the bolt's product definition.
+inline std::string boltRowStep(int& bolt) {
+    test::StepWriter writer;
+    const int root = writer.assembly("row");
+    const int boltShape = writer.box({0, 0, 0}, {4, 4, 12});
+    bolt = writer.part("bolt", boltShape);
+    for (const double x : {0.0, 20.0, 40.0}) {
+        writer.place(root, bolt, boltShape, {x, 0, 0});
+    }
+    const int plateShape = writer.box({0, 0, 0}, {50, 10, 2});
+    writer.place(root, writer.part("plate", plateShape), plateShape, {-3, -3, -2});
+    return writer.text();
+}
+
+// Imports STEP `text` into a cache file of its own, whose path it returns.
+inline std::string importStepText(const std::string& text, const char* workerPath) {
     char path[] = "/tmp/geogoldenXXXXXX";
     const int fd = mkstemp(path);
     REQUIRE(fd >= 0);
@@ -108,6 +123,10 @@ inline std::string importDrive(const char* workerPath) {
     close(fd);
     REQUIRE_MESSAGE(ok, error);
     return path;
+}
+
+inline std::string importDrive(const char* workerPath) {
+    return importStepText(driveStep(), workerPath);
 }
 
 } // namespace geo::test

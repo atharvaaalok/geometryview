@@ -2,7 +2,8 @@ import AppKit
 import GeometryViewEngine
 
 /// The assembly tree of everything open, with search. Selecting a row selects that part in the
-/// view, and selecting in the view reveals its row.
+/// view, and selecting in the view reveals its row. While annotation layers show, a switch below
+/// the header puts their list in the tree's place (AnnotationList).
 @MainActor
 final class StructureCard: StickerCard, NSTableViewDataSource, NSTableViewDelegate,
     NSTextFieldDelegate
@@ -27,6 +28,19 @@ final class StructureCard: StickerCard, NSTableViewDataSource, NSTableViewDelega
     private let footer = VisibilityFooter()
     private var scrollAboveFooter: NSLayoutConstraint?
     private var scrollAtBottom: NSLayoutConstraint?
+    /// The parts or the annotations, while any layer shows.
+    private let modes = SegmentedPill(
+        ["Parts", "Annotations"],
+        selected: 0,
+        help: "Parts or annotations"
+    )
+    let annotations: AnnotationList
+    let contextFooter = ContextFooter()
+    private var searchBelowHeader: NSLayoutConstraint?
+    private var searchBelowModes: NSLayoutConstraint?
+    private var showingAnnotations = false
+    private var nothingShown = false
+    private var footerWanted = false
     private var applyingEngineSelection = false
     private var matches: [(document: UInt32, node: UInt32)] = []
     private var matchIndex = 0
@@ -37,7 +51,10 @@ final class StructureCard: StickerCard, NSTableViewDataSource, NSTableViewDelega
 
     init(engine: EngineHandle) {
         self.engine = engine
+        annotations = AnnotationList(engine: engine)
         super.init()
+        ChromeLayout.name(modes, "structure.modes")
+        modes.onChange = { [weak self] index in self?.showAnnotations(index == 1) }
 
         searchField.delegate = self
         ChromeLayout.name(searchBox, "structure.search")
@@ -80,7 +97,10 @@ final class StructureCard: StickerCard, NSTableViewDataSource, NSTableViewDelega
         nothing.textColor = Palette.muted
         nothing.isHidden = true
         hide.onPress = { [weak self] in self?.onHide?() }
-        for view in [switcher, hide, searchBox, scroll, footer, nothing] as [NSView] {
+        let views: [NSView] = [
+            switcher, hide, modes, searchBox, scroll, annotations, footer, contextFooter, nothing,
+        ]
+        for view in views {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -92,7 +112,16 @@ final class StructureCard: StickerCard, NSTableViewDataSource, NSTableViewDelega
             hide.centerYAnchor.constraint(equalTo: switcher.centerYAnchor),
             searchBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
             searchBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
-            searchBox.topAnchor.constraint(equalTo: switcher.bottomAnchor, constant: 10),
+            modes.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
+            modes.topAnchor.constraint(equalTo: switcher.bottomAnchor, constant: 10),
+            annotations.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            annotations.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            annotations.topAnchor.constraint(equalTo: modes.bottomAnchor, constant: 10),
+            annotations.bottomAnchor.constraint(equalTo: contextFooter.topAnchor, constant: -6),
+            contextFooter.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
+            contextFooter.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
+            // As the page's card ends its foot: 6.5 inside the line.
+            contextFooter.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -7.5),
             nothing.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset - 2),
             nothing.topAnchor.constraint(equalTo: switcher.bottomAnchor, constant: 10),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
@@ -110,6 +139,59 @@ final class StructureCard: StickerCard, NSTableViewDataSource, NSTableViewDelega
         atBottom.isActive = true
         scrollAtBottom = atBottom
         scrollAboveFooter = aboveFooter
+        let belowHeader = searchBox.topAnchor.constraint(
+            equalTo: switcher.bottomAnchor,
+            constant: 10
+        )
+        belowHeader.isActive = true
+        searchBelowHeader = belowHeader
+        searchBelowModes = searchBox.topAnchor.constraint(equalTo: modes.bottomAnchor, constant: 10)
+        applyMode()
+    }
+
+    // MARK: Annotations
+
+    /// The engine's list of annotation layers. Returns whether the first has just arrived, which
+    /// shows the list.
+    @discardableResult
+    func layersChanged(_ list: String) -> Bool {
+        let before = annotations.rows.layers.count
+        annotations.layersChanged(list)
+        let now = annotations.rows.layers.count
+        let arrived = before == 0 && now > 0
+        if arrived {
+            showingAnnotations = true
+        } else if now == 0 {
+            showingAnnotations = false
+        }
+        applyMode()
+        return arrived
+    }
+
+    func focusChanged(_ focus: AnnotationFocus?) {
+        annotations.focusChanged(focus)
+    }
+
+    /// The annotations in the tree's place, or the tree again.
+    func showAnnotations(_ shown: Bool) {
+        showingAnnotations = shown
+        applyMode()
+    }
+
+    private func applyMode() {
+        let layers = !annotations.rows.layers.isEmpty
+        let notes = showingAnnotations && layers
+        modes.selected = notes ? 1 : 0
+        modes.isHidden = !layers || nothingShown
+        searchBelowHeader?.isActive = modes.isHidden
+        searchBelowModes?.isActive = !modes.isHidden
+        searchBox.isHidden = notes || nothingShown
+        scroll.isHidden = notes || nothingShown
+        annotations.isHidden = !notes || nothingShown
+        contextFooter.isHidden = !notes || nothingShown
+        footer.isHidden = notes || !footerWanted
+        scrollAtBottom?.isActive = !footerWanted
+        scrollAboveFooter?.isActive = footerWanted
     }
 
     // MARK: Documents
@@ -186,8 +268,8 @@ final class StructureCard: StickerCard, NSTableViewDataSource, NSTableViewDelega
     /// With nothing open, the card says so in place of the search and the tree.
     func showNothing(_ empty: Bool) {
         nothing.isHidden = !empty
-        searchBox.isHidden = empty
-        scroll.isHidden = empty
+        nothingShown = empty
+        applyMode()
     }
 
     // MARK: Search
@@ -320,10 +402,8 @@ final class StructureCard: StickerCard, NSTableViewDataSource, NSTableViewDelega
     /// changed.
     func visibilityChanged(hidden: UInt32, ghosted: UInt32) {
         footer.show(hidden: hidden, ghosted: ghosted)
-        let showing = hidden > 0 || ghosted > 0
-        footer.isHidden = !showing
-        scrollAtBottom?.isActive = !showing
-        scrollAboveFooter?.isActive = showing
+        footerWanted = hidden > 0 || ghosted > 0
+        applyMode()
         looksChanged()
     }
 
@@ -346,6 +426,7 @@ final class StructureCard: StickerCard, NSTableViewDataSource, NSTableViewDelega
 
     /// Repaints the rows in view, after their colours or states changed.
     func looksChanged() {
+        annotations.looksChanged()
         let visible = table.rows(in: table.visibleRect)
         guard visible.length > 0 else {
             return
@@ -383,6 +464,11 @@ final class StructureCard: StickerCard, NSTableViewDataSource, NSTableViewDelega
 final class TreeTableView: NSTableView {
     var onHover: ((Int?) -> Void)?
     var onToggle: ((Int) -> Void)?
+    /// Leaves the keys to the view when its rows are clicked, as the Annotations list does, so
+    /// that ] and } step on from an item chosen there.
+    var leavesKeysToView = false
+
+    override var acceptsFirstResponder: Bool { !leavesKeysToView && super.acceptsFirstResponder }
     /// Whether a row's part is under the pointer in the view.
     var isLit: ((Int) -> Bool)?
     private var hoveredRow: Int?
