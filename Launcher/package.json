@@ -32,7 +32,8 @@
   "files": [
     "bin",
     "src",
-    "web"
+    "web",
+    "client"
   ],
   "engines": {
     "node": ">=20"

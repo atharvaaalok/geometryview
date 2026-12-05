@@ -12,6 +12,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
+import { connect } from "../client/index.mjs";
 import { startViewer } from "../src/web.mjs";
 
 const chromePath = process.env.GEOMETRYVIEW_CHROME ?? {
@@ -222,7 +223,14 @@ async function devtools() {
                                              modifiers: /[{}]/.test(key) ? 8 : 0 });
     }
   };
-  return { evaluate, until, key, close: () => socket.close() };
+  // A click as a person makes one, at (x, y) in the page's points.
+  const click = async (x, y) => {
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+      await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0,
+                                               clickCount: 1 });
+    }
+  };
+  return { evaluate, until, key, click, close: () => socket.close() };
 }
 
 test("the Annotations card lists the layers, focuses, hides and steps through them", { skip: !enabled }, async () => {
@@ -312,5 +320,127 @@ test("the Annotations card lists the layers, focuses, hides and steps through th
     assert.equal(await page.until(`document.querySelector(".structure .modes").hidden`), true);
   } finally {
     page.close();
+  }
+});
+
+// The GeometryView protocol against the real page: a program opens, finds, marks, focuses, moves
+// the camera, cuts, picks and pictures, and hears what the person does. Its timings are written
+// up in Docs/measurements/extensions/e5.md.
+test("a program drives the page over the protocol, and hears what the person does", { skip: !enabled }, async () => {
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "e2e" } });
+  const page = await devtools();
+  const heard = { camera: [], focus: [], selection: [], pick: [], style: [], hover: [], model: [] };
+  for (const event of Object.keys(heard)) client.on(event, (params) => heard[event].push({ params, at: performance.now() }));
+  const waitFor = async (check, ms = 5000) => {
+    for (const end = Date.now() + ms; Date.now() < end;) {
+      if (check()) return true;
+      await new Promise((done) => setTimeout(done, 5));
+    }
+    return check();
+  };
+  try {
+    // Open, describe, find.
+    const opened = await client.request("open", { path: model });
+    assert.equal(opened.parts, 37);
+    const described = await client.request("describe");
+    assert.equal(described.files[0].name, basename(model));
+    assert.match(described.files[0].hash, /^[0-9a-f]{32}$/);
+    const found = await client.request("structure", { filter: "housing" });
+    const housing = found.rows.find((row) => row.name === "housing");
+    assert.ok(housing.path.length >= 2 && housing.path.every((id) => /^#\d+$/.test(id)), JSON.stringify(housing));
+    assert.equal((await client.request("structure", { max: 3 })).rows.length, 3);
+
+    await client.subscribe(Object.keys(heard));
+
+    // A layer of the program's own, focused and left.
+    const report = await client.request("layers.set", {
+      schema: "geometryview.annotations/1", id: "e2e", title: "E2E",
+      items: [{ id: "housing", title: "Housing", emphasis: [{ target: { occurrence: housing.path }, tone: "caution" }] }],
+    });
+    assert.equal(report.layer, "e2e");
+    assert.equal(report.targets.ok, 1);
+    assert.deepEqual(await client.request("focus", { layer: "e2e", item: "housing" }), { layer: "e2e", item: "housing" });
+    assert.ok(await waitFor(() => heard.focus.some((f) => f.params.layer === "e2e")));
+    await client.request("focus", {});
+    assert.ok(await waitFor(() => heard.focus.at(-1)?.params.layer === undefined));
+    assert.deepEqual((await client.request("layers.list")).layers.map((l) => [l.id, l.shown]), [["e2e", true]]);
+
+    // The camera: read, set, and heard once a frame draws it.
+    const camera = await client.request("camera.get");
+    assert.equal(camera.projection, "orthographic");
+    assert.ok(camera.viewport.width > 0 && camera.clear.left >= 0);
+    const target = camera.target;
+    const eye = [target[0], target[1] - 500, target[2]];
+    heard.camera.length = 0;
+    const asked = performance.now();
+    await client.request("camera.set", { eye, target, up: [0, 0, 1] });
+    assert.ok(await waitFor(() => heard.camera.some((c) => Math.abs(c.params.eye[1] - eye[1]) < 1e-6)));
+    const cameraMs = heard.camera.find((c) => Math.abs(c.params.eye[1] - eye[1]) < 1e-6).at - asked;
+    const now = await client.request("camera.get");
+    assert.deepEqual(now.eye.map((v) => Math.round(v * 1000)), eye.map((v) => Math.round(v * 1000)));
+    await client.request("camera.frame", { box: { min: [-10, -10, -10], max: [10, 10, 10] }, from: [0, 0, 1] });
+    const framed = await client.request("camera.get");
+    assert.ok(framed.eye[2] > framed.target[2]);
+    await client.request("camera.set", { projection: "perspective" });
+    assert.equal((await client.request("camera.get")).projection, "perspective");
+    await client.request("camera.set", { projection: "orthographic" });
+
+    // Everything in view again, then what lies in the middle of the clear area.
+    await page.key("f", "KeyF");
+    await new Promise((done) => setTimeout(done, 800));
+    const view = await client.request("camera.get");
+    const x = view.clear.left + (view.viewport.width - view.clear.left - view.clear.right) / 2;
+    const y = view.clear.top + (view.viewport.height - view.clear.top - view.clear.bottom) / 2;
+    const hit = await client.request("pick", { x, y });
+    assert.ok(Number.isInteger(hit.part) && hit.path?.length > 0, JSON.stringify(hit));
+    assert.equal(hit.point.length, 3);
+    assert.deepEqual(await client.request("pick", { x: -10, y }), {});
+
+    // A click by the person: what they clicked, then the selection it made, with addresses.
+    heard.pick.length = 0;
+    heard.selection.length = 0;
+    await page.click(x, y);
+    assert.ok(await waitFor(() => heard.pick.length > 0 && heard.selection.length > 0));
+    assert.equal(heard.pick[0].params.part, hit.part);
+    assert.ok(heard.pick[0].at <= heard.selection[0].at);
+    assert.ok(heard.selection.at(-1).params.selected[0].path.length > 0);
+
+    // A cut, and none.
+    await client.request("section", { planes: [{ point: view.target, normal: [0, 0, 1] }] });
+    await client.request("section", { planes: [] });
+    await assert.rejects(client.request("section", { planes: [{ point: [0], normal: [0, 0, 1] }] }),
+                         (error) => error.code === -32602);
+
+    // What the person sees, as a PNG.
+    const picture = await client.request("picture");
+    assert.equal(Buffer.from(picture.png, "base64").subarray(1, 4).toString("latin1"), "PNG");
+    assert.ok(picture.width > 0 && picture.height > 0);
+
+    // A layer of 1 MB: from the request to its report, once it is resolved.
+    const items = [];
+    for (let i = 0; JSON.stringify(items).length < 1_000_000; ++i) {
+      items.push({ id: `i${i}`, title: `Item ${i}`, body: "b".repeat(200),
+                   emphasis: [{ target: { occurrence: housing.path }, tone: "note" }] });
+    }
+    const big = { schema: "geometryview.annotations/1", id: "big", title: "Big", items };
+    const sentBig = performance.now();
+    const bigReport = await client.request("layers.set", big);
+    const bigMs = performance.now() - sentBig;
+    assert.equal(bigReport.items, items.length);
+    await client.request("layers.clear", { id: "big" });
+
+    // Nothing is sent while nothing changes.
+    await new Promise((done) => setTimeout(done, 1000));
+    const quiet = Object.values(heard).reduce((n, list) => n + list.length, 0);
+    await new Promise((done) => setTimeout(done, 2000));
+    assert.equal(Object.values(heard).reduce((n, list) => n + list.length, 0), quiet, "silent while still");
+
+    process.stdout.write(`# protocol: camera event ${cameraMs.toFixed(1)} ms after camera.set; ` +
+                         `${(JSON.stringify(big).length / 1e6).toFixed(2)} MB layer (${items.length} items) ` +
+                         `reported in ${bigMs.toFixed(0)} ms\n`);
+    await client.request("layers.clear", {});
+  } finally {
+    page.close();
+    client.close();
   }
 });

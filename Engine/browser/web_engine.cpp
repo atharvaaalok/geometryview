@@ -375,15 +375,19 @@ bool tick(double, void*) {
         }
     } else if (web.settled) {
         // Nothing moves, so no frame takes a probe where the pointer went: one is copied out of
-        // the frame already drawn, and hover reads it once it is back.
-        const bool waiting = web.renderer->refreshProbe(web.pointerX, web.pointerY);
+        // the frame already drawn, and hover reads it once it is back. A pick a program asked for
+        // goes first.
+        const std::optional<std::pair<double, double>> pick = web.core->pendingPick();
+        const bool waiting = pick ? web.renderer->refreshProbe(i32(pick->first), i32(pick->second))
+                                  : web.renderer->refreshProbe(web.pointerX, web.pointerY);
         if (web.probing && !waiting) {
             releaseHeld(false);
             web.core->pointerSettled();
         }
         web.probing = waiting;
     }
-    web.looping = web.coreWantsFrames || !web.settled || web.probing || web.held.has_value();
+    web.looping = web.coreWantsFrames || !web.settled || web.probing || web.held.has_value() ||
+                  web.core->pendingPick().has_value();
     if (!web.looping) {
         jsRunFrames(0);
     }
@@ -705,6 +709,51 @@ EMSCRIPTEN_KEEPALIVE u32 geo_web_tone_swatch(u32 style, u32 tone) {
 }
 
 /// Lands the camera's flight at once, for a picture of where it was going.
+// For programs that drive the viewer (geo_engine_ask and the rest in engine.h).
+EMSCRIPTEN_KEEPALIVE void geo_web_ask(u32 ask, u32 question, double x, double y) {
+    if (web.core) {
+        web.core->ask(ask, GeoQuestion(question), x, y);
+        if (web.core->pendingPick()) {
+            startLoop();
+        }
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE void geo_web_set_reports(u32 reports) {
+    if (web.core) {
+        web.core->setReports(reports);
+    }
+}
+
+// values: eye, target, up, then height and the field of view in degrees.
+EMSCRIPTEN_KEEPALIVE void geo_web_set_camera(const double* values, u32 perspective, u32 fields,
+                                             int fly) {
+    if (web.core) {
+        GeoCamera camera{};
+        std::copy(values, values + 3, camera.eye);
+        std::copy(values + 3, values + 6, camera.target);
+        std::copy(values + 6, values + 9, camera.up);
+        camera.height = values[9];
+        camera.fov_degrees = values[10];
+        camera.perspective = perspective;
+        camera.fields = fields;
+        web.core->setCamera(camera, fly != 0);
+    }
+}
+
+// values: the box's least and greatest corners, then the direction it is seen from, if `from`.
+EMSCRIPTEN_KEEPALIVE void geo_web_frame_box(const double* values, int from, int fly) {
+    if (web.core) {
+        const Aabb box{simd_make_double3(values[0], values[1], values[2]),
+                       simd_make_double3(values[3], values[4], values[5])};
+        web.core->frameBox(box,
+                           from != 0
+                               ? std::optional(simd_make_double3(values[6], values[7], values[8]))
+                               : std::nullopt,
+                           fly != 0);
+    }
+}
+
 EMSCRIPTEN_KEEPALIVE void geo_web_settle_camera() {
     web.core->settleCamera();
 }

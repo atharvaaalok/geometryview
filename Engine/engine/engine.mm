@@ -101,6 +101,22 @@ struct ShowLayerCommand {
     bool shown;
 };
 
+struct AskCommand {
+    u32 ask;
+    GeoQuestion question;
+    double x, y;
+};
+
+struct CameraCommand {
+    GeoCamera camera;
+    bool fly;
+};
+
+struct FrameCommand {
+    double min[3], max[3], from[3];
+    bool hasFrom, fly;
+};
+
 struct Command {
     enum class Kind : u8 {
         AttachLayer,
@@ -133,6 +149,10 @@ struct Command {
         SetFocusContext,
         ShowAnnotations,
         SetDetail,
+        Ask,
+        SetReports,
+        SetCamera,
+        FrameBox,
         Stop
     };
     Kind kind;
@@ -146,6 +166,10 @@ struct Command {
         FocusCommand focus;
         DetailCommand detail;
         ShowLayerCommand showLayer;
+        AskCommand ask;
+        CameraCommand camera;
+        FrameCommand frame;
+        u32 reports;
         i32 step;
         GeoFocusContext context;
         GeoAction action;
@@ -545,6 +569,26 @@ struct GeoEngine final : engine::Host {
             case Command::Kind::SetDetail:
                 core->setDetail(command->detail.width, command->detail.insets);
                 break;
+            case Command::Kind::Ask:
+                core->ask(command->ask.ask, command->ask.question, command->ask.x, command->ask.y);
+                break;
+            case Command::Kind::SetReports:
+                core->setReports(command->reports);
+                break;
+            case Command::Kind::SetCamera:
+                core->setCamera(command->camera.camera, command->camera.fly);
+                break;
+            case Command::Kind::FrameBox: {
+                const FrameCommand& f = command->frame;
+                const Aabb box{simd_make_double3(f.min[0], f.min[1], f.min[2]),
+                               simd_make_double3(f.max[0], f.max[1], f.max[2])};
+                core->frameBox(
+                    box,
+                    f.hasFrom ? std::optional(simd_make_double3(f.from[0], f.from[1], f.from[2]))
+                              : std::nullopt,
+                    f.fly);
+                break;
+            }
             case Command::Kind::SetOverlay:
                 core->setOverlayShown(command->shown);
                 break;
@@ -1059,6 +1103,48 @@ void geo_trace_memory(const char* label) {
     task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count);
     std::fprintf(stderr, "trace: %-28s footprint %7.1f MB, peak %7.1f MB\n", label,
                  double(info.phys_footprint) / 1e6, double(info.ledger_phys_footprint_peak) / 1e6);
+}
+
+void geo_engine_ask(GeoEngine* engine, uint32_t ask, GeoQuestion question, double x, double y) {
+    Command command{};
+    command.kind = Command::Kind::Ask;
+    command.ask = {ask, question, x, y};
+    engine->post(command);
+}
+
+void geo_engine_set_reports(GeoEngine* engine, uint32_t reports) {
+    Command command{};
+    command.kind = Command::Kind::SetReports;
+    command.reports = reports;
+    engine->post(command);
+}
+
+void geo_engine_set_camera(GeoEngine* engine, const GeoCamera* camera, bool fly) {
+    if (camera == nullptr) {
+        return;
+    }
+    Command command{};
+    command.kind = Command::Kind::SetCamera;
+    command.camera = {*camera, fly};
+    engine->post(command);
+}
+
+void geo_engine_frame_box(GeoEngine* engine, const double min[3], const double max[3],
+                          const double* from, bool fly) {
+    if (min == nullptr || max == nullptr) {
+        return;
+    }
+    Command command{};
+    command.kind = Command::Kind::FrameBox;
+    FrameCommand& f = command.frame;
+    std::copy(min, min + 3, f.min);
+    std::copy(max, max + 3, f.max);
+    f.hasFrom = from != nullptr;
+    if (from != nullptr) {
+        std::copy(from, from + 3, f.from);
+    }
+    f.fly = fly;
+    engine->post(command);
 }
 
 GeoSelectionSummary geo_engine_selection(GeoEngine* engine) {

@@ -211,6 +211,13 @@ typedef enum GeoEventKind {
     // The detail card's content changed, or there is none once nothing is focused: read it with
     // geo_engine_detail. Only once geo_engine_set_detail has given the card a width.
     GeoEventDetailChanged = 12,
+    // The answer to geo_engine_ask: done, the ask's number; total, the GeoQuestion; message, JSON.
+    GeoEventAnswer = 13,
+    // With GeoReportCamera: the camera moved, at most once a frame; message, as GeoAskCamera's
+    // answer.
+    GeoEventCameraMoved = 14,
+    // With GeoReportPicks: the person clicked in the view; message, as GeoAskPick's answer.
+    GeoEventPicked = 15,
 } GeoEventKind;
 
 #define GEO_NO_NODE UINT32_MAX
@@ -366,6 +373,70 @@ void geo_engine_show_annotations(GeoEngine* engine, const char* id, bool shown);
 /// RGBA8 with red in the low byte. Tones are numbered strongest first: critical, caution, accent,
 /// note, partner, reference.
 uint32_t geo_tone_swatch(GeoStyle style, uint32_t tone);
+
+// ---- For programs that drive the viewer (Docs/api/protocol-1.md) ----
+
+/// What geo_engine_ask can be asked. Each answer is JSON, in millimetres in the files' frame and
+/// in points from the view's top left:
+/// - GeoAskCamera: {"eye", "target", "up": [x, y, z], "projection": "orthographic" or
+///   "perspective", "height" (the view's height at the target), "fov" (degrees), "viewport":
+///   {"width", "height"}, "clear": {"left", "top", "right", "bottom"}}, the clear area being what
+///   the cards leave.
+/// - GeoAskPick, at (x, y): {} for nothing; for a part, {"document", "node" (the body), "part",
+///   "face" (its index in the body), "point": [x, y, z]}; for an annotation's mark, pin, label or
+///   mesh, {"layer", "item"}.
+/// - GeoAskSelection, the first x entries: {"count", "selected": [{"document", "node" (the body),
+///   "face" (only where a face is selected on its own)}]}.
+/// - GeoAskFiles: {"files": [{"name", "path", "bytes", "hash" (32 hex digits, the cache's
+///   XXH3-128 of the file's contents)}]}, each that has finished opening.
+typedef enum GeoQuestion {
+    GeoAskCamera = 0,
+    GeoAskPick = 1,
+    GeoAskSelection = 2,
+    GeoAskFiles = 3,
+} GeoQuestion;
+
+/// Asks a question, answered by GeoEventAnswer with `ask` as its done. A pick waits for the frame
+/// that shows what is at its point, if it must.
+void geo_engine_ask(GeoEngine* engine, uint32_t ask, GeoQuestion question, double x, double y);
+
+/// Reports made as things happen, which cost nothing until asked for.
+typedef enum GeoReport {
+    GeoReportCamera = 1, // GeoEventCameraMoved
+    GeoReportPicks = 2,  // GeoEventPicked
+} GeoReport;
+
+/// Which reports are made, as GeoReport bits; none, as at first, makes none.
+void geo_engine_set_reports(GeoEngine* engine, uint32_t reports);
+
+/// A camera, in millimetres in the files' frame. Setting it, `fields` says which are given
+/// (GeoCameraField bits); the rest stay as they are.
+typedef struct GeoCamera {
+    double eye[3];
+    double target[3];
+    double up[3];
+    double height;      // orthographic: the view's height at the target
+    double fov_degrees; // perspective: the vertical field of view
+    uint32_t perspective;
+    uint32_t fields;
+} GeoCamera;
+
+typedef enum GeoCameraField {
+    GeoCameraEye = 1,
+    GeoCameraTarget = 2,
+    GeoCameraUp = 4,
+    GeoCameraHeight = 8,
+    GeoCameraFov = 16,
+    GeoCameraProjection = 32,
+} GeoCameraField;
+
+/// Moves the camera, flying there if `fly`, as the view cube does.
+void geo_engine_set_camera(GeoEngine* engine, const GeoCamera* camera, bool fly);
+
+/// Frames a box, in millimetres, in the clear area: looking from `from` (a direction from the box
+/// toward the eye) if it is not NULL, else as the camera looks now.
+void geo_engine_frame_box(GeoEngine* engine, const double min[3], const double max[3],
+                          const double* from, bool fly);
 
 void geo_engine_perform(GeoEngine* engine, GeoAction action);
 

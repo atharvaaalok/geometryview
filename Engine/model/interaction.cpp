@@ -274,6 +274,30 @@ std::pair<u32, u32> Interaction::selectionCounts() const {
     return {occurrences, faces};
 }
 
+u32 Interaction::selected(std::vector<Target>& out, u32 max) const {
+    u32 count = 0;
+    forEachSelected([&](Target target) {
+        if (count++ < max) {
+            out.push_back(target);
+        }
+    });
+    return count;
+}
+
+std::optional<NodeRef> Interaction::bodyOf(u32 occurrence) const {
+    for (u32 d = 0; d < scene_.documentCount(); ++d) {
+        const u32 base = scene_.occurrenceBase(d);
+        if (!scene_.document(d).hasModel() || occurrence < base) {
+            continue;
+        }
+        const format::SegmentView& model = scene_.document(d).model();
+        if (occurrence - base < model.occurrences.size()) {
+            return NodeRef{d, model.occurrences[occurrence - base].node};
+        }
+    }
+    return std::nullopt;
+}
+
 bool Interaction::undo() {
     return history_.undo(state_);
 }

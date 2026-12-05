@@ -15,6 +15,12 @@ import { linkToPage, openBrowser, openInPage, preferredPort, viewerServer } from
 import { instructions, tools } from "../src/tools.mjs";
 import { viewerAt } from "../src/web.mjs";
 
+// Stopped by a signal, the launcher still exits as a program does, so it takes back run.json,
+// which tells programs where it was.
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+  process.once(signal, () => process.exit(code));
+}
+
 const args = process.argv.slice(2);
 const at = args.indexOf("--port");
 if (at >= 0) {

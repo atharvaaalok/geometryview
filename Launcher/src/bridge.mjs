@@ -1,9 +1,14 @@
-// The bridge between the launcher and the viewer's pages: requests from the AI app's tools to the
-// most recently connected page, and the page's answers. Messages are JSON:
+// The bridge between the launcher and the viewer's pages: requests from the AI app's tools and from
+// programs that drive the viewer to the most recently connected page, the page's answers, and the
+// events it sends. Messages are JSON:
 //   launcher to page:  { id, method, params }
-//   page to launcher:  { id, result } or { id, error }
+//   page to launcher:  { id, result }, { id, error, code }, or { event, params }
 
 export class Bridge {
+  /// Called with (event, params) for each event the newest page sends.
+  onevent = null;
+  /// Called once a page connects, with nothing: to tell it again what it should send.
+  onattach = null;
   #pages = [];
   #pending = new Map();
   #next = 1;
@@ -19,12 +24,20 @@ export class Bridge {
       } catch {
         return;
       }
-      const pending = this.#pending.get(message.id);
+      if (typeof message?.event === "string" && message.id === undefined) {
+        if (connection === this.#pages.at(-1)) this.onevent?.(message.event, message.params ?? {});
+        return;
+      }
+      const pending = this.#pending.get(message?.id);
       if (!pending) return;
       this.#pending.delete(message.id);
       clearTimeout(pending.timer);
-      if (message.error !== undefined) pending.reject(new Error(String(message.error)));
-      else pending.resolve(message.result);
+      if (message.error !== undefined) {
+        pending.reject(Object.assign(new Error(String(message.error)),
+                                     Number.isInteger(message.code) ? { code: message.code } : {}));
+      } else {
+        pending.resolve(message.result);
+      }
     };
     connection.onclose = () => {
       this.#pages = this.#pages.filter((page) => page !== connection);
@@ -37,6 +50,7 @@ export class Bridge {
       }
     };
     for (const resolve of this.#waiting.splice(0)) resolve(connection);
+    this.onattach?.();
   }
 
   get connected() { return this.#pages.length > 0; }

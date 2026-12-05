@@ -1,0 +1,414 @@
+// Programs that drive the viewer: the GeometryView protocol, geometryview.api/1
+// (Docs/api/protocol-1.md), spoken over the launcher's /client WebSocket.
+//
+// A client presents the token from run.json in `hello`, and is then trusted as the person is: it
+// could read the model's file itself. Its requests go to the viewer's page over the bridge; the
+// events it subscribes to come back from the page. Each session's layers are its own: their ids
+// are prefixed for the viewer, so two clients' `review` layers are two layers, and a session
+// changes only those it made.
+
+import { timingSafeEqual } from "node:crypto";
+import { stat } from "node:fs/promises";
+import { basename, resolve } from "node:path";
+
+export const kProtocol = "1.0";
+const kMessageBytes = 16 << 20;
+const kRequestsPerSecond = 1000;
+const kOutstanding = 64; // requests a session may have waiting at once
+const kBufferedBytes = 4 << 20; // past this, events wait for the client to read
+const kQueuedEvents = 1000; // past this many waiting, a client that doesn't read is closed
+const kLayerIdLength = 64;
+// The newest of these wins while a client is behind: each says where something is now.
+const kCoalesced = new Set(["camera", "hover"]);
+
+export const kEvents = ["model", "selection", "hover", "pick", "camera", "style", "focus"];
+const kMethods = ["open", "describe", "structure", "layers.set", "layers.patch", "layers.clear",
+                  "layers.list", "focus", "camera.get", "camera.set", "camera.frame", "section",
+                  "picture", "pick", "subscribe"];
+
+export const Codes = Object.freeze({
+  Parse: -32700, InvalidRequest: -32600, NoMethod: -32601, InvalidParams: -32602, Internal: -32603,
+  NotAuthorised: -32001, OverLimit: -32002, NotYours: -32003, NoModel: -32004, NotOffered: -32005,
+});
+
+class ProtocolError extends Error {
+  constructor(code, message, data) {
+    super(message);
+    this.code = code;
+    this.data = data;
+  }
+}
+
+/// The capability report `hello` answers with (welcome-1.schema.json).
+export function welcome(version) {
+  return {
+    protocol: kProtocol,
+    preview: true,
+    host: { version, surface: "browser" },
+    schemas: ["geometryview.annotations/1"],
+    annotations: {
+      shapes: ["point", "polyline", "circle", "axis", "box", "mesh", "dimension"],
+      targets: ["occurrence", "names", "part", "faces"],
+      tones: ["critical", "caution", "accent", "note", "partner", "reference"],
+      roles: ["feature", "limit", "measure", "result"],
+      contexts: ["quiet", "glass", "hidden"],
+    },
+    methods: kMethods,
+    events: kEvents,
+    limits: { messageBytes: kMessageBytes, documentBytes: kMessageBytes, items: 100000,
+              vertices: 1000000, labels: 10000, sectionPlanes: 6 },
+  };
+}
+
+const sameToken = (given, token) => {
+  if (typeof given !== "string" || given.length !== token.length) return false;
+  return timingSafeEqual(Buffer.from(given), Buffer.from(token));
+};
+
+export class Clients {
+  #bridge;
+  #token;
+  #version;
+  #grant;
+  #launch;
+  #opened;
+  #sessions = new Set();
+  #next = 1;
+  #subscribed = ""; // the events the page was last asked to send, joined
+
+  /// `bridge` reaches the page; `token` is what clients must present; `grant(path)` lets the page
+  /// fetch a file; `launch()` opens a page when none is connected; `opened(path, add)` hears of
+  /// each file a client opened.
+  constructor({ bridge, token, version, grant, launch = async () => {}, opened = () => {} }) {
+    this.#bridge = bridge;
+    this.#token = token;
+    this.#version = version;
+    this.#grant = grant;
+    this.#launch = launch;
+    this.#opened = opened;
+    bridge.onevent = (event, params) => this.#event(event, params);
+    // A page that connects starts with no programs listed and no events asked for: it is told only
+    // of those there are.
+    bridge.onattach = () => {
+      this.#subscribed = "";
+      this.#subscribe();
+      if (this.sessions.length > 0) this.#listSessions();
+    };
+  }
+
+  /// The sessions connected, as the status card lists them.
+  get sessions() {
+    return [...this.#sessions].filter((s) => s.client).map((s) => ({ id: s.id, ...s.client }));
+  }
+
+  /// Takes a client's connection, from acceptWebSocket.
+  attach(connection) {
+    const session = { id: this.#next++, connection, client: null, events: new Set(), layers: new Map(),
+                      window: [], outstanding: 0, waiting: [], pending: new Map() };
+    this.#sessions.add(session);
+    connection.onmessage = (text) => this.#message(session, text);
+    connection.ondrain = () => this.#flush(session);
+    connection.onclose = () => {
+      this.#sessions.delete(session);
+      this.#subscribe();
+      if (session.client) this.#listSessions();
+    };
+  }
+
+  close() {
+    for (const session of this.#sessions) session.connection.close(1001);
+  }
+
+  #send(session, message) {
+    session.connection.send(JSON.stringify({ jsonrpc: "2.0", ...message }));
+  }
+
+  #answer(session, id, result) {
+    this.#send(session, { id, result: result ?? {} });
+  }
+
+  #fail(session, id, error) {
+    const code = Number.isInteger(error?.code) ? error.code : Codes.Internal;
+    const message = String(error?.message ?? error);
+    this.#send(session, { id: id ?? null,
+                          error: { code, message, ...(error?.data !== undefined ? { data: error.data } : {}) } });
+  }
+
+  async #message(session, text) {
+    let message;
+    try {
+      message = JSON.parse(text);
+    } catch {
+      this.#fail(session, null, new ProtocolError(Codes.Parse, "The message is not JSON."));
+      return;
+    }
+    const id = message?.id;
+    const wellFormed = message && typeof message === "object" && !Array.isArray(message) &&
+                       message.jsonrpc === "2.0" && typeof message.method === "string" &&
+                       (id === undefined || typeof id === "string" || Number.isFinite(id)) &&
+                       (message.params === undefined || (typeof message.params === "object" && message.params !== null));
+    if (!wellFormed) {
+      this.#fail(session, typeof id === "string" || Number.isFinite(id) ? id : null,
+                 new ProtocolError(Codes.InvalidRequest, "A request is JSON-RPC 2.0: jsonrpc, id, method and params."));
+      return;
+    }
+    if (!session.client) {
+      if (message.method !== "hello" || id === undefined) {
+        this.#fail(session, id, new ProtocolError(Codes.NotAuthorised, "Say hello first, with the token."));
+        session.connection.close(1008);
+        return;
+      }
+      this.#hello(session, id, message.params ?? {});
+      return;
+    }
+    // Over a limit: too many at once, or too many a second.
+    const now = Date.now();
+    session.window = session.window.filter((t) => now - t < 1000);
+    if (session.window.length >= kRequestsPerSecond || session.outstanding >= kOutstanding) {
+      if (id !== undefined) {
+        this.#fail(session, id, new ProtocolError(Codes.OverLimit, session.outstanding >= kOutstanding
+          ? `Over a limit: ${kOutstanding} requests waiting at once.`
+          : `Over a limit: ${kRequestsPerSecond} requests a second.`));
+      }
+      return;
+    }
+    session.window.push(now);
+    session.outstanding += 1;
+    try {
+      const result = await this.#call(session, message.method, message.params ?? {});
+      if (id !== undefined) this.#answer(session, id, result);
+    } catch (error) {
+      if (id !== undefined) this.#fail(session, id, error);
+    } finally {
+      session.outstanding -= 1;
+    }
+  }
+
+  #hello(session, id, { token, protocols, client }) {
+    if (!sameToken(token, this.#token)) {
+      this.#fail(session, id, new ProtocolError(Codes.NotAuthorised, "The token is not this launcher's."));
+      session.connection.close(1008);
+      return;
+    }
+    if (!Array.isArray(protocols) || !protocols.includes(1)) {
+      this.#fail(session, id, new ProtocolError(Codes.NotOffered, "This viewer speaks protocol 1.",
+                                                { protocols: [1] }));
+      return;
+    }
+    const text = (value, most) => (typeof value === "string" ? value.slice(0, most) : "");
+    session.client = { name: text(client?.name, 64) || "client", version: text(client?.version, 32) };
+    this.#answer(session, id, welcome(this.#version));
+    this.#listSessions();
+  }
+
+  // The page, if one is connected; else, for `open` only, one opened in the browser.
+  async #page(method, params, { launch = false, timeoutMs } = {}) {
+    if (!this.#bridge.connected && !launch) throw new ProtocolError(Codes.NoModel, "No model is open: no viewer is.");
+    if (!this.#bridge.connected) await this.#launch();
+    return this.#bridge.request(method, params, { waitMs: launch ? 30_000 : 0, ...(timeoutMs ? { timeoutMs } : {}) });
+  }
+
+  // A layer's id as the viewer knows it: this session's own.
+  #layerId(session, id) {
+    return `c${session.id}:${id}`;
+  }
+
+  // The client's own id for one the viewer knows, if this session made it.
+  #ownId(session, id) {
+    const prefix = `c${session.id}:`;
+    return typeof id === "string" && id.startsWith(prefix) ? id.slice(prefix.length) : null;
+  }
+
+  // A report, a focus or a pick, with this session's layer ids as it gave them.
+  #ownIds(session, value) {
+    if (!value || typeof value !== "object" || typeof value.layer !== "string") return value;
+    const own = this.#ownId(session, value.layer);
+    return own === null ? value : { ...value, layer: own };
+  }
+
+  async #showLayer(session, document) {
+    const viewerId = this.#layerId(session, document.id);
+    if (viewerId.length > kLayerIdLength) {
+      throw new ProtocolError(Codes.InvalidParams,
+                              `A client's layer id is ${kLayerIdLength - viewerId.length + document.id.length} characters at most.`);
+    }
+    const report = await this.#page("annotations", { text: JSON.stringify({ ...document, id: viewerId }) });
+    session.layers.set(document.id, document);
+    return this.#ownIds(session, report);
+  }
+
+  async #call(session, method, params) {
+    switch (method) {
+      case "hello":
+        throw new ProtocolError(Codes.InvalidRequest, "Hello was said already.");
+
+      case "open": {
+        if (typeof params.path !== "string") throw new ProtocolError(Codes.InvalidParams, "open needs a path.");
+        const source = resolve(params.path);
+        const info = await stat(source).catch(() => null);
+        if (!info?.isFile()) throw new ProtocolError(Codes.InvalidParams, `There is no file at ${source}.`);
+        if (!/\.(step|stp|stl|geoblob)$/i.test(source)) {
+          throw new ProtocolError(Codes.InvalidParams, "Only STEP (.step, .stp) and STL (.stl) files can be opened.");
+        }
+        const add = Boolean(params.add);
+        await this.#page("open", { url: this.#grant(source), name: basename(source), lastModified: info.mtimeMs, add },
+                         { launch: true, timeoutMs: 600_000 });
+        this.#opened(source, add);
+        return this.#page("api.describe", {}); // with the files' hashes, as describe gives them
+      }
+
+      case "describe":
+        return this.#page("api.describe", {});
+
+      case "structure":
+        return this.#page("api.structure", {
+          filter: typeof params.filter === "string" ? params.filter : "",
+          max: Number.isInteger(params.max) && params.max > 0 ? params.max : 10000,
+          ...(Number.isInteger(params.document) ? { document: params.document } : {}),
+        });
+
+      case "layers.set": {
+        if (typeof params.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(params.id)) {
+          throw new ProtocolError(Codes.InvalidParams, "A layer needs an id: letters, digits and . _ : -");
+        }
+        return this.#showLayer(session, params);
+      }
+
+      case "layers.patch": {
+        const document = session.layers.get(params.id);
+        if (!document) throw new ProtocolError(Codes.NotYours, `This session has no layer ${params.id}.`);
+        const set = Array.isArray(params.items?.set) ? params.items.set : [];
+        const remove = new Set(Array.isArray(params.items?.remove) ? params.items.remove : []);
+        const replacing = new Map(set.filter((item) => typeof item?.id === "string").map((item) => [item.id, item]));
+        const items = (Array.isArray(document.items) ? document.items : [])
+          .filter((item) => !remove.has(item?.id))
+          .map((item) => replacing.get(item?.id) ?? item);
+        const kept = new Set(items.map((item) => item?.id));
+        for (const item of set) if (!kept.has(item?.id)) items.push(item);
+        return this.#showLayer(session, { ...document, items });
+      }
+
+      case "layers.clear": {
+        const ids = params.id === undefined ? [...session.layers.keys()] : [params.id];
+        for (const id of ids) {
+          if (!session.layers.has(id)) throw new ProtocolError(Codes.NotYours, `This session has no layer ${id}.`);
+        }
+        for (const id of ids) {
+          await this.#page("annotations.clear", { id: this.#layerId(session, id) });
+          session.layers.delete(id);
+        }
+        return {};
+      }
+
+      case "layers.list": {
+        const listed = this.#bridge.connected ? await this.#page("annotations.list", {}) : { layers: [] };
+        const shown = new Map((listed.layers ?? []).map((layer) => [layer.id, layer]));
+        return {
+          layers: [...session.layers.keys()].map((id) => {
+            const layer = shown.get(this.#layerId(session, id));
+            return layer ? { ...layer, id } : { id, shown: false, closed: true };
+          }),
+        };
+      }
+
+      case "focus": {
+        if (params.item === undefined || params.item === null || params.item === "") {
+          return this.#page("focus", {});
+        }
+        if (!session.layers.has(params.layer)) {
+          throw new ProtocolError(Codes.NotYours, `This session has no layer ${params.layer}.`);
+        }
+        return this.#ownIds(session, await this.#page("focus", { layer: this.#layerId(session, params.layer),
+                                                                 item: String(params.item) }));
+      }
+
+      case "camera.get":
+      case "camera.set":
+      case "camera.frame":
+      case "section":
+        return this.#page(method, params);
+
+      case "picture": {
+        const view = { ...params };
+        // A layer and item of this session's own, as the viewer knows them.
+        if (typeof view.layer === "string") {
+          const document = session.layers.get(view.layer);
+          if (!document) throw new ProtocolError(Codes.NotYours, `This session has no layer ${view.layer}.`);
+          view.annotations = JSON.stringify({ ...document, id: this.#layerId(session, view.layer) });
+          delete view.layer;
+        }
+        const picture = await this.#page("picture", view);
+        return picture.annotations ? { ...picture, annotations: this.#ownIds(session, picture.annotations) } : picture;
+      }
+
+      case "pick":
+        return this.#ownIds(session, await this.#page("pick", { x: params.x, y: params.y }));
+
+      case "subscribe": {
+        const events = Array.isArray(params.events) ? params.events : [];
+        const unknown = events.filter((event) => !kEvents.includes(event));
+        if (unknown.length > 0) {
+          throw new ProtocolError(Codes.NotOffered, `Not offered: ${unknown.join(", ")}.`, { events: kEvents });
+        }
+        session.events = new Set(events);
+        await this.#subscribe();
+        return { events: [...session.events] };
+      }
+
+      default:
+        throw new ProtocolError(kMethods.includes(method) ? Codes.NotOffered : Codes.NoMethod,
+                                `This viewer offers no ${method}.`);
+    }
+  }
+
+  // Tells the page which events to send: those some session asked for. Nothing is made for none.
+  async #subscribe() {
+    const events = [...new Set([...this.#sessions].flatMap((s) => (s.client ? [...s.events] : [])))].sort();
+    const key = events.join(" ");
+    if (key === this.#subscribed || !this.#bridge.connected) return;
+    this.#subscribed = key;
+    try {
+      await this.#bridge.request("subscribe", { events }, { waitMs: 0, timeoutMs: 10_000 });
+    } catch {
+      this.#subscribed = ""; // the page went: told again when one connects
+    }
+  }
+
+  // Tells the page who is connected, for the person to see and disconnect.
+  #listSessions() {
+    if (!this.#bridge.connected) return;
+    this.#bridge.request("clients", { sessions: this.sessions }, { waitMs: 0, timeoutMs: 10_000 }).catch(() => {});
+  }
+
+  // An event from the page, to each session that asked for it; or the person disconnecting one.
+  #event(event, params) {
+    if (event === "client.disconnect") {
+      for (const session of this.#sessions) if (session.id === params?.id) session.connection.close(1000);
+      return;
+    }
+    for (const session of this.#sessions) {
+      if (!session.client || !session.events.has(event)) continue;
+      const message = { method: event, params: this.#ownIds(session, params) };
+      if (session.connection.buffered < kBufferedBytes && session.waiting.length === 0) {
+        this.#send(session, message);
+      } else if (kCoalesced.has(event)) {
+        session.pending.set(event, message);
+      } else if (session.waiting.length < kQueuedEvents) {
+        session.waiting.push(message);
+      } else {
+        session.connection.close(1008); // it stopped reading
+      }
+    }
+  }
+
+  // Sends what waited for a slow client, once it has read: in order, the newest of each place last.
+  #flush(session) {
+    while (session.connection.buffered < kBufferedBytes && session.waiting.length > 0) {
+      this.#send(session, session.waiting.shift());
+    }
+    if (session.waiting.length === 0) {
+      for (const message of session.pending.values()) this.#send(session, message);
+      session.pending.clear();
+    }
+  }
+}

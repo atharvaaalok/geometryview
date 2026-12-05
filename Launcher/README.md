@@ -37,7 +37,7 @@ installs it in one click from the `.mcpb` in the
 - `get_structure` lists its assemblies and parts.
 - `render_view` returns a picture: any view, any of six styles, sections at any angle, parts alone,
   and the triangles a model is tessellated into. With an
-  [annotation layer](../Docs/api/annotations-1.md) it tones the parts and faces the layer names,
+  [annotation layer](https://github.com/atharvaaalok/geometryview/blob/main/Docs/api/annotations-1.md) it tones the parts and faces the layer names,
   and can focus one of its items.
 - `open_in_viewer` shows it to you, live.
 - `view_folder` pictures a whole folder on one contact sheet. It needs the native engine: the Claude
@@ -45,6 +45,26 @@ installs it in one click from the `.mcpb` in the
 
 Your files stay on your computer. The pictures, part names and structure the tools return go to
 your AI app, and from it to its provider.
+
+## Drive it from your own programs
+
+While `npx geometryview` runs, a program on your computer can open models in the viewer, mark parts
+and faces with layers of its own, move the camera, and hear what you select and click. Programs
+connect over the [GeometryView protocol](https://github.com/atharvaaalok/geometryview/blob/main/Docs/api/protocol-1.md)
+(a preview), with a token only your own programs can read. No website can connect, and the viewer
+lists each program connected, with Disconnect.
+
+```js
+import { connect } from "geometryview/client/index.mjs";
+
+const viewer = await connect({ client: { name: "my-tool", version: "1.0.0" } });
+await viewer.request("open", { path: "/models/gearbox.step" });
+viewer.on("pick", (pick) => console.log(pick.name, pick.point));
+await viewer.subscribe(["pick"]);
+```
+
+A Python client with no dependencies, and examples in both, are in
+[Launcher/client](https://github.com/atharvaaalok/geometryview/tree/main/Launcher/client).
 
 To cite GeometryView in research, use its DOI, 10.5281/zenodo.24295273, with BibTeX in its
 [CITATION.cff](https://github.com/atharvaaalok/geometryview/blob/main/CITATION.cff).

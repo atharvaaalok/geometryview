@@ -1,7 +1,8 @@
 // Drives the tool server as an AI app does: start it, initialise, list tools and call them.
 
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
@@ -26,7 +27,11 @@ function call(method, params) {
 
 before(() => {
   server = spawn(process.execPath, [fileURLToPath(new URL("../bin/geometryview.mjs", import.meta.url)),
-                                    "--mcp"], { stdio: ["pipe", "pipe", "inherit"] });
+                                    "--mcp"], {
+    stdio: ["pipe", "pipe", "inherit"],
+    // Never the person's own ~/.geometryview.
+    env: { ...process.env, GEOMETRYVIEW_HOME: mkdtempSync(join(tmpdir(), "geometryview-home-")) },
+  });
   let buffered = "";
   server.stdout.on("data", (chunk) => {
     buffered += chunk;

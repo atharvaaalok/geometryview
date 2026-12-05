@@ -486,8 +486,12 @@ export class Masthead {
   #subtitle = el("div.subtitle");
   #bar = el("div.progress", { hidden: true }, [el("div.fill")]);
   #text = el("div.text", {}, [el("div.title-row", {}, [this.#title, this.#close]), this.#subtitle, this.#bar]);
+  // Programs that drive the viewer through the launcher, each with a way to disconnect it: beside
+  // the title, as tall as its row, so the cards below keep their place; shown with no file open too.
+  #programs = el("div.programs", { hidden: true });
+  #hasText = false;
   // Back and Forward stand before the title, once there is somewhere to go.
-  element = el("header.masthead", { hidden: true }, [this.#arrows, this.#text]);
+  element = el("header.masthead", { hidden: true }, [this.#arrows, this.#text, this.#programs]);
   onClose = null;
   onBack = null;
   onForward = null;
@@ -495,6 +499,7 @@ export class Masthead {
   show(title, subtitle) {
     this.#title.textContent = title;
     this.#subtitle.textContent = subtitle;
+    this.#hasText = true;
     this.#text.hidden = false;
     this.element.hidden = false;
   }
@@ -508,8 +513,9 @@ export class Masthead {
 
   /** Nothing shows, but Back and Forward still lead somewhere: the arrows alone. */
   showArrowsOnly() {
+    this.#hasText = false;
     this.#text.hidden = true;
-    this.element.hidden = this.#arrows.hidden;
+    this.element.hidden = this.#arrows.hidden && this.#programs.hidden;
   }
 
   hide() { this.element.hidden = true; }
@@ -520,6 +526,20 @@ export class Masthead {
   }
 
   setOnDark(dark) { this.element.classList.toggle("on-dark", dark); }
+
+  /** The programs connected, [{ id, name, version }], and what Disconnect does with one's id. */
+  setPrograms(programs, onDisconnect) {
+    this.#programs.replaceChildren(...programs.map((program) => el("div.program", {}, [
+      el("span.name", { text: `${program.name}${program.version ? ` ${program.version}` : ""} is connected` }),
+      pill({ title: "Disconnect", help: `Disconnect ${program.name}`, style: "ghostly",
+             onPress: () => onDisconnect(program.id) }),
+    ])));
+    this.#programs.hidden = programs.length === 0;
+    if (!this.#hasText) {
+      this.#text.hidden = true;
+      this.element.hidden = this.#arrows.hidden && this.#programs.hidden;
+    }
+  }
 }
 
 // ---- The status card --------------------------------------------------------------------------

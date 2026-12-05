@@ -5,7 +5,7 @@
 // viewer/?sample=<id>            opens a sample from samples/index.json, where the copy has them
 // viewer/?test=idle&label=...    runs a scripted check and posts its report (see runTest)
 
-import { Actions, Engine, Events, NodeKinds, Tools } from "./engine.js";
+import { Actions, Engine, Events, NodeKinds, Questions, Reports, Tools } from "./engine.js";
 import { ViewportInput } from "./input.js";
 import { StructureCard } from "./structure.js";
 import { LibraryCard, cachedImport, forgetKept, keptFile, keptSource, libraryEntries,
@@ -166,6 +166,10 @@ let names = [];
 const progress = new Map();
 let hovered = null; // { document, node, face }
 let focused = false; // whether an annotation item is focused
+let shownLayers = { layers: [] }; // the annotation layers, as the engine last listed them
+// Programs that drive the viewer through the launcher hear of what the page changes itself here.
+let protocolHooks = null; // { closed(), styled() }
+let sendProtocolEvent = () => {}; // to the launcher, once the bridge is connected
 // The tree and library card: a sheet opened when wanted on a phone; on a desktop open unless put
 // away, which the page remembers.
 const kSidebarHidden = "sidebar.hidden";
@@ -432,7 +436,8 @@ function handle(kind, document, node, done, total, message) {
       structure.focusChanged(focused ? JSON.parse(message) : null);
       break;
     case Events.AnnotationLayers:
-      structure.layersChanged(JSON.parse(message));
+      shownLayers = JSON.parse(message);
+      structure.layersChanged(shownLayers);
       break;
     case Events.DetailChanged:
       showDetail();
@@ -601,6 +606,7 @@ function applyLook(next, { remember = true } = {}) {
   look = next;
   if (remember) look.save();
   engine.setLook(look.engineLook);
+  protocolHooks?.styled();
   const dark = Styles[look.style].onDark;
   masthead.setOnDark(dark);
   document.body.classList.toggle("on-dark", dark);
@@ -1145,6 +1151,7 @@ function closeFiles() {
   closeCards();
   engine.close();
   shownFiles = [];
+  protocolHooks?.closed();
   refreshMasthead();
   if (!galleryShown) showEmpty();
 }
@@ -1517,7 +1524,9 @@ window.webkit?.messageHandlers?.shell?.postMessage({ ready: true });
 // Opened by the launcher: take the AI app's requests.
 if (params.has("token")) {
   const { connectBridge } = await import("./bridge.js");
-  connectBridge(params.get("token"), bridgeHandlers());
+  const handlers = bridgeHandlers();
+  const bridge = connectBridge(params.get("token"), handlers);
+  sendProtocolEvent = (event, params) => bridge.emit(event, params);
 }
 
 if (params.get("test") === "import") runImportTest().catch((error) => post({ error: error.message }));
@@ -1560,6 +1569,7 @@ function bridgeHandlers() {
     look = next;
     lookCard.show(next);
     engine.setLook(next.engineLook);
+    protocolHooks?.styled();
   };
 
   // Shows alone the parts and assemblies whose names contain one of `isolate`, framed, after
@@ -1637,7 +1647,7 @@ function bridgeHandlers() {
     return report;
   };
 
-  return {
+  const own = {
     async open({ url, name, add = false, lastModified }) {
       const ready = waitFor(Events.SceneReady);
       if (/\.geoblob$/i.test(name)) {
@@ -1752,6 +1762,175 @@ function bridgeHandlers() {
       return { png: toBase64(png), width, height, ...(report ? { annotations: report } : {}) };
     },
   };
+  return { ...own, ...protocolHandlers(own) };
+
+  // ---- The GeometryView protocol (Docs/api/protocol-1.md), as the launcher passes it on ----
+
+  function protocolHandlers(own) {
+    // A tree node's address: the file's ids from the root, where the file has them.
+    const pathOf = (document, node) => {
+      const model = engine.model(document);
+      if (!model || !engine.modelIds(document).nodes) return null;
+      const path = [];
+      for (let n = node; n >= 0 && n < model.length; n = model[n].parent) path.unshift(`#${model[n].sourceId}`);
+      return path;
+    };
+    const placed = (document, node) => ({ document, node, name: engine.model(document)?.[node]?.name ?? "",
+                                          path: pathOf(document, node) });
+    const notOpen = () => Object.assign(new Error("No model is open."), { code: -32004 });
+    const finite = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+    const invalid = (message) => Object.assign(new Error(message), { code: -32602 });
+
+    // Events asked for, sent to the launcher as they happen: none made while none is asked for.
+    let wanted = new Set();
+    const emit = (event, params) => { if (wanted.has(event)) sendProtocolEvent(event, params); };
+    const kColourNames = ["material", "parts", "mono", "file"];
+    protocolHooks = {
+      closed: () => emit("model", { files: [] }),
+      styled: () => emit("style", { style: Styles[look.style].title.toLowerCase(),
+                                    colour: kColourNames[look.colour] ?? "material",
+                                    dark: Styles[look.style].onDark }),
+    };
+    const pickWithPath = (answer) => (answer.node === undefined ? answer
+                                      : { ...answer, ...placed(answer.document, answer.node),
+                                          partPath: pathOf(answer.document, answer.part) });
+    listeners.add((event) => {
+      if (wanted.size === 0) return;
+      switch (event.kind) {
+        case Events.SceneReady:
+          emit("model", { files: names.filter(Boolean).map((name) => ({ name })) });
+          break;
+        case Events.SelectionChanged:
+          if (wanted.has("selection")) {
+            engine.ask(Questions.Selection, 1000).then((answer) => emit("selection", {
+              count: answer.count,
+              selected: answer.selected.map((s) => ({ ...placed(s.document, s.node), ...(s.face !== undefined ? { face: s.face } : {}) })),
+            }));
+          }
+          break;
+        case Events.HoverChanged:
+          emit("hover", event.node === 0xFFFFFFFF ? {} : { ...placed(event.document, event.node), face: event.done });
+          break;
+        case Events.Picked:
+          emit("pick", pickWithPath(JSON.parse(event.message)));
+          break;
+        case Events.CameraMoved:
+          emit("camera", JSON.parse(event.message));
+          break;
+        case Events.FocusChanged:
+          emit("focus", event.message ? JSON.parse(event.message) : {});
+          break;
+      }
+    });
+
+    return {
+      // The programs connected, for the masthead to list with a way to disconnect each.
+      async clients({ sessions = [] }) {
+        masthead.setPrograms(sessions, (id) => sendProtocolEvent("client.disconnect", { id }));
+        return {};
+      },
+
+      async subscribe({ events = [] }) {
+        wanted = new Set(events);
+        engine.setReports((wanted.has("camera") ? Reports.Camera : 0) | (wanted.has("pick") ? Reports.Picks : 0));
+        return {};
+      },
+
+      async "api.describe"() {
+        if (names.filter(Boolean).length === 0) throw notOpen();
+        const { files } = await engine.ask(Questions.Files);
+        return { ...describe(), files: files.map(({ name, bytes, hash }) => ({ name, bytes, hash })) };
+      },
+
+      // Rows of the tree, each with its address; those whose names contain `filter`, up to `max`.
+      async "api.structure"({ filter = "", max = 10000, document }) {
+        if (names.filter(Boolean).length === 0) throw notOpen();
+        const wantedName = String(filter).toLowerCase();
+        const rows = [];
+        let count = 0;
+        structure.tree.documents.forEach((d, index) => {
+          if (!d.model || (document !== undefined && document !== index)) return;
+          d.model.forEach((n, node) => {
+            if (wantedName && !n.name.toLowerCase().includes(wantedName)) return;
+            count += 1;
+            if (rows.length < max) {
+              rows.push({ document: index, node, parent: n.parent >= 0 && n.parent < d.model.length ? n.parent : null,
+                          kind: kinds[n.kind] ?? "body", name: n.name, path: pathOf(index, node) });
+            }
+          });
+        });
+        return { count, rows };
+      },
+
+      async "annotations.clear"({ id }) {
+        engine.clearAnnotations(id);
+        return {};
+      },
+
+      async "annotations.list"() { return shownLayers; },
+
+      async focus({ layer, item }) {
+        if (!item) {
+          if (!focused) return {};
+          const left = waitFor(Events.FocusChanged);
+          engine.perform(Actions.LeaveFocus);
+          await Promise.race([left, sleep(2000)]);
+          return {};
+        }
+        const focusedNow = waitFor(Events.FocusChanged);
+        engine.focus(layer, item);
+        const event = await Promise.race([focusedNow, sleep(2000).then(() => null)]);
+        if (!event?.message) throw invalid(`The layer has no item ${item} that can be focused.`);
+        return JSON.parse(event.message);
+      },
+
+      async "camera.get"() { return engine.ask(Questions.Camera); },
+
+      async "camera.set"(camera) {
+        for (const name of ["eye", "target", "up"]) {
+          if (camera[name] !== undefined && !finite(camera[name])) throw invalid(`${name} is three numbers.`);
+        }
+        if (camera.projection !== undefined && !["orthographic", "perspective"].includes(camera.projection)) {
+          throw invalid("The projection is orthographic or perspective.");
+        }
+        engine.setCamera(camera, Boolean(camera.fly));
+        return {};
+      },
+
+      async "camera.frame"({ box, from, fly = false }) {
+        if (!box || !finite(box.min) || !finite(box.max)) throw invalid("The box is { min, max }, each three numbers.");
+        if (from !== undefined && !finite(from)) throw invalid("from is three numbers.");
+        engine.frameBox(box, from, fly);
+        return {};
+      },
+
+      async section({ planes = [] }) {
+        if (!Array.isArray(planes) || planes.length > 6 ||
+            !planes.every((p) => finite(p?.point) && finite(p?.normal))) {
+          throw invalid("A section is up to six planes, each { point, normal }.");
+        }
+        engine.setSectionPlanes(planes);
+        return {};
+      },
+
+      // What the person sees, or a view asked for, as the render request draws one.
+      async picture(view) {
+        if (names.filter(Boolean).length === 0) throw notOpen();
+        const asked = ["azimuth", "elevation", "perspective", "style", "colour", "isolate", "section",
+                       "planes", "annotations", "focus", "triangles"].some((k) => view[k] !== undefined);
+        if (asked) return own.render(view);
+        const blob = await pictureBlob();
+        if (!blob) throw Object.assign(new Error("The viewer could not draw a picture."), { code: -32603 });
+        const bitmap = await createImageBitmap(blob);
+        return { png: toBase64(new Uint8Array(await blob.arrayBuffer())), width: bitmap.width, height: bitmap.height };
+      },
+
+      async pick({ x, y }) {
+        if (!Number.isFinite(x) || !Number.isFinite(y)) throw invalid("A pick is at { x, y }, in points.");
+        return pickWithPath(await engine.ask(Questions.Pick, x, y));
+      },
+    };
+  }
 }
 
 // ---- Scripted checks --------------------------------------------------------------------------

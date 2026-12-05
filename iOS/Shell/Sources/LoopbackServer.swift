@@ -86,7 +86,32 @@ final class LoopbackServer: @unchecked Sendable {
         }
     }
 
+    // Whether a request names this server by its loopback address: no other name may reach it, which
+    // shuts out a page elsewhere that rebinds its own name to 127.0.0.1.
+    private func namesThisServer(_ head: Data) -> Bool {
+        guard let port = listener.port?.rawValue else {
+            return false
+        }
+        let lines = String(decoding: head, as: UTF8.self).split(separator: "\r\n")
+        guard let line = lines.first(where: { $0.lowercased().hasPrefix("host:") }) else {
+            return false
+        }
+        let host = line.dropFirst("host:".count).trimmingCharacters(in: .whitespaces).lowercased()
+        return host == "127.0.0.1:\(port)" || host == "localhost:\(port)"
+    }
+
     private func answer(_ connection: NWConnection, head: Data) {
+        guard namesThisServer(head) else {
+            let refusal =
+                "HTTP/1.1 421 Misdirected Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+            connection.send(
+                content: Data(refusal.utf8),
+                contentContext: .finalMessage,
+                isComplete: true,
+                completion: .contentProcessed { _ in connection.cancel() }
+            )
+            return
+        }
         let line = String(decoding: head.prefix(while: { $0 != 13 }), as: UTF8.self)
         let parts = line.split(separator: " ")
         var path = parts.count >= 2 ? String(parts[1]) : "/"
