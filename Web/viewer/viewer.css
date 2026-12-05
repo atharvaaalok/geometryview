@@ -231,6 +231,11 @@ kbd.cap {
 .masthead .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .masthead .title { font-size: var(--text-l); font-weight: 600; }
 .masthead .subtitle { margin-top: 2px; font-size: var(--text-s); color: var(--muted); }
+.masthead .programs:not([hidden]) { display: flex; align-items: center; gap: 12px; height: var(--pill); min-width: 0; }
+.masthead .text:not([hidden]) + .programs { margin-left: 8px; }
+.masthead .program { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: var(--text-s); color: var(--muted); text-shadow: 0 0 3px var(--paper); }
+.masthead .program .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.masthead .program .pill { pointer-events: auto; flex: none; }
 .masthead .progress {
   position: relative;
   margin-top: 10px;

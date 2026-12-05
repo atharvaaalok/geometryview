@@ -151,6 +151,9 @@ public:
     void emit(const GeoEvent& event) override {
         events.push_back(event.kind);
         messages.push_back(event.message);
+        if (event.kind == GeoEventAnswer) {
+            answers.push_back({event.done, GeoQuestion(event.total), event.message});
+        }
     }
     void publishModel(u32 document, std::shared_ptr<scene::Segment> model) override {
         models.resize(std::max<usize>(models.size(), document + 1));
@@ -199,6 +202,12 @@ public:
     bool canReadFaces = false;
     std::vector<GeoEventKind> events;
     std::vector<std::string> messages;
+    struct Answer {
+        u32 ask;
+        GeoQuestion question;
+        std::string json;
+    };
+    std::vector<Answer> answers;
     std::vector<std::shared_ptr<scene::Segment>> models;
     std::vector<std::vector<model::NodeVisibility>> nodeStates;
     engine::Summary summary;
@@ -1896,3 +1905,194 @@ TEST_CASE("pins are laid out, a click on a pin or its label focuses, on a count 
 }
 
 #endif
+
+namespace {
+
+// The messages of every event of a kind, in order.
+std::vector<std::string> messagesOf(const FakeHost& host, GeoEventKind kind) {
+    std::vector<std::string> out;
+    for (usize i = 0; i < host.events.size(); ++i) {
+        if (host.events[i] == kind) {
+            out.push_back(host.messages[i]);
+        }
+    }
+    return out;
+}
+
+// A number in an answer, as the first one after `key`.
+double numberAfter(const std::string& json, const std::string& key) {
+    const usize at = json.find("\"" + key + "\": ");
+    REQUIRE_MESSAGE(at != std::string::npos, json);
+    return std::strtod(json.c_str() + at + key.size() + 4, nullptr);
+}
+
+// The three numbers of a vector in an answer.
+std::array<double, 3> vectorAfter(const std::string& json, const std::string& key) {
+    const usize at = json.find("\"" + key + "\": [");
+    REQUIRE_MESSAGE(at != std::string::npos, json);
+    std::array<double, 3> v{};
+    const char* p = json.c_str() + at + key.size() + 5;
+    for (double& value : v) {
+        char* end = nullptr;
+        value = std::strtod(p, &end);
+        p = end + 1;
+    }
+    return v;
+}
+
+} // namespace
+
+TEST_CASE("programs ask for the camera, what lies at a point, the selection and the files") {
+    Rig rig;
+    rig.core.resize(800, 600, 2.0f);
+    rig.core.setInsets({10, 20, 30, 40});
+    rig.open();
+    rig.host.answers.clear();
+
+    // The camera, in millimetres, and the view and its clear area in points.
+    rig.core.ask(1, GeoAskCamera, 0, 0);
+    REQUIRE(rig.host.answers.size() == 1);
+    CHECK(rig.host.answers[0].ask == 1);
+    CHECK(rig.host.answers[0].question == GeoAskCamera);
+    const std::string camera = rig.host.answers[0].json;
+    CHECK(camera.find("\"projection\": \"orthographic\"") != std::string::npos);
+    CHECK(numberAfter(camera, "width") == 400);
+    CHECK(camera.find("\"clear\": {\"left\": 10, \"top\": 20, \"right\": 30, \"bottom\": 40}") !=
+          std::string::npos);
+
+    // Set as asked, the camera says so; an eye on its target is refused.
+    GeoCamera set{};
+    set.eye[0] = 5, set.eye[1] = -40, set.eye[2] = 3;
+    set.target[0] = 5, set.target[1] = 0, set.target[2] = 3;
+    set.up[2] = 1;
+    set.height = 50;
+    set.fields = GeoCameraEye | GeoCameraTarget | GeoCameraUp | GeoCameraHeight;
+    rig.core.setCamera(set, false);
+    rig.core.ask(2, GeoAskCamera, 0, 0);
+    const std::string moved = rig.host.answers.back().json;
+    CHECK(vectorAfter(moved, "eye") == std::array<double, 3>{5, -40, 3});
+    CHECK(vectorAfter(moved, "target")[1] == doctest::Approx(0.0));
+    CHECK(numberAfter(moved, "height") == doctest::Approx(50.0));
+    GeoCamera same = set;
+    same.target[1] = -40;
+    rig.core.setCamera(same, false);
+    rig.core.ask(3, GeoAskCamera, 0, 0);
+    CHECK(rig.host.answers.back().json == moved);
+    // Perspective alone keeps the target as large: the eye moves back along the view.
+    GeoCamera perspective{};
+    perspective.perspective = 1;
+    perspective.fields = GeoCameraProjection;
+    rig.core.setCamera(perspective, false);
+    rig.core.ask(4, GeoAskCamera, 0, 0);
+    CHECK(rig.host.answers.back().json.find("\"perspective\"") != std::string::npos);
+    CHECK(numberAfter(rig.host.answers.back().json, "height") == doctest::Approx(50.0));
+
+    // A box framed from a direction: looked at from there, in the middle of the clear area.
+    const double from[3] = {0, 0, 1};
+    rig.core.frameBox({simd_make_double3(20, 0, 0), simd_make_double3(21, 1, 1)},
+                      simd_make_double3(from[0], from[1], from[2]), false);
+    rig.core.ask(5, GeoAskCamera, 0, 0);
+    const std::string framed = rig.host.answers.back().json;
+    const std::array<double, 3> eye = vectorAfter(framed, "eye");
+    const std::array<double, 3> target = vectorAfter(framed, "target");
+    CHECK(eye[2] > target[2]);
+    CHECK(eye[0] == doctest::Approx(target[0]));
+
+    // What lies at a point: the part, its body and face, and where.
+    rig.renderer.pixel = render::PixelHit{1, 10.0};
+    rig.core.ask(6, GeoAskPick, 100, 100);
+    const std::string pick = rig.host.answers.back().json;
+    CHECK(rig.host.answers.back().ask == 6);
+    CHECK(pick.find("\"document\": 0, \"node\": 2, \"part\": 1, \"face\": 0, \"point\": [") == 1);
+    // Off the view, nothing.
+    rig.core.ask(7, GeoAskPick, -5, 100);
+    CHECK(rig.host.answers.back().json == "{}");
+
+    // A pick the renderer can't answer yet is held, a frame drawn for it, and answered once it can.
+    rig.renderer.pixel.reset();
+    const usize answered = rig.host.answers.size();
+    rig.core.ask(8, GeoAskPick, 50, 60);
+    CHECK(rig.host.answers.size() == answered);
+    REQUIRE(rig.core.pendingPick().has_value());
+    CHECK(*rig.core.pendingPick() == std::pair(100.0, 120.0));
+    CHECK(rig.core.frame().has_value());
+    CHECK(rig.host.answers.size() == answered);
+    rig.renderer.pixel = render::PixelHit{1, 10.0};
+    rig.core.pointerSettled();
+    REQUIRE(rig.host.answers.size() == answered + 1);
+    CHECK(rig.host.answers.back().ask == 8);
+    CHECK_FALSE(rig.core.pendingPick().has_value());
+
+    // The selection: part A's two bodies, by their nodes; a face picked alone names its face.
+    rig.core.selectNode(0, 1, false);
+    rig.core.ask(9, GeoAskSelection, 0, 0);
+    CHECK(rig.host.answers.back().json ==
+          R"({"count": 2, "selected": [{"document": 0, "node": 2}, {"document": 0, "node": 3}]})");
+    rig.core.ask(10, GeoAskSelection, 1, 0);
+    CHECK(rig.host.answers.back().json ==
+          R"({"count": 2, "selected": [{"document": 0, "node": 2}]})");
+    rig.core.perform(GeoActionClearSelection);
+    rig.core.setSelectionMode(GeoSelectFaces);
+    rig.core.pointer({GeoPointerDown, GeoButtonLeft, 200, 200, 0, 0, 20.0});
+    rig.core.pointer({GeoPointerUp, GeoButtonLeft, 200, 200, 0, 0, 20.05});
+    rig.core.ask(11, GeoAskSelection, 0, 0);
+    CHECK(rig.host.answers.back().json ==
+          R"({"count": 1, "selected": [{"document": 0, "node": 2, "face": 0}]})");
+
+    // The files open.
+    rig.core.ask(12, GeoAskFiles, 0, 0);
+    CHECK(rig.host.answers.back().json.starts_with(
+        R"({"files": [{"name": "rig.step", "path": "/models/rig.step")"));
+}
+
+TEST_CASE("reports cost nothing until asked for: the camera once a frame it moves, and clicks") {
+    Rig rig;
+    rig.core.resize(800, 600, 2.0f);
+    rig.open();
+    const auto drawAll = [&] {
+        for (int i = 0; i < 4 && rig.core.frame().has_value(); ++i) {
+        }
+    };
+    drawAll();
+    rig.renderer.pixel = render::PixelHit{1, 10.0};
+    const auto click = [&](double at) {
+        rig.core.pointer({GeoPointerDown, GeoButtonLeft, 200, 200, 0, 0, at});
+        rig.core.pointer({GeoPointerUp, GeoButtonLeft, 200, 200, 0, 0, at + 0.05});
+    };
+    // Not asked for: none made, whatever moves or is clicked.
+    rig.core.perform(GeoActionViewTop);
+    drawAll();
+    click(30.0);
+    CHECK(messagesOf(rig.host, GeoEventCameraMoved).empty());
+    CHECK(messagesOf(rig.host, GeoEventPicked).empty());
+
+    // Asked for: the camera as it is, on the next frame drawn, and again only once it moves.
+    rig.core.setReports(GeoReportCamera | GeoReportPicks);
+    rig.core.requestFrame();
+    drawAll();
+    REQUIRE(messagesOf(rig.host, GeoEventCameraMoved).size() == 1);
+    rig.core.requestFrame();
+    drawAll();
+    CHECK(messagesOf(rig.host, GeoEventCameraMoved).size() == 1);
+    rig.core.perform(GeoActionViewFront);
+    drawAll();
+    CHECK(messagesOf(rig.host, GeoEventCameraMoved).size() == 2);
+
+    // A click: what was clicked, before the selection it makes.
+    const usize before = rig.host.events.size();
+    click(40.0);
+    const std::vector<GeoEventKind> after(rig.host.events.begin() + std::ptrdiff_t(before),
+                                          rig.host.events.end());
+    const auto picked = std::find(after.begin(), after.end(), GeoEventPicked);
+    REQUIRE(picked != after.end());
+    CHECK(std::find(after.begin(), after.end(), GeoEventSelectionChanged) > picked);
+    CHECK(messagesOf(rig.host, GeoEventPicked).back().find("\"part\": 1") != std::string::npos);
+
+    // Asked no more: none again.
+    rig.core.setReports(0);
+    rig.core.perform(GeoActionViewTop);
+    drawAll();
+    click(50.0);
+    CHECK(messagesOf(rig.host, GeoEventCameraMoved).size() == 2);
+    CHECK(messagesOf(rig.host, GeoEventPicked).size() == 1);
+}

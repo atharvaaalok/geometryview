@@ -9,8 +9,12 @@ import { readItems } from "./display-list.js";
 export const Events = Object.freeze({
   Loading: 0, SceneReady: 1, Failed: 2, Progress: 3, ModelReady: 4, SelectionChanged: 5,
   HoverChanged: 6, LooksChanged: 7, VisibilityChanged: 8, Annotations: 9, FocusChanged: 10,
-  AnnotationLayers: 11, DetailChanged: 12,
+  AnnotationLayers: 11, DetailChanged: 12, Answer: 13, CameraMoved: 14, Picked: 15,
 });
+// What `ask` can ask, and the reports `setReports` turns on (engine.h).
+export const Questions = Object.freeze({ Camera: 0, Pick: 1, Selection: 2, Files: 3 });
+export const Reports = Object.freeze({ Camera: 1, Picks: 2 });
+const kCameraFields = Object.freeze({ eye: 1, target: 2, up: 4, height: 8, fov: 16, projection: 32 });
 export const Actions = Object.freeze({
   Fit: 0, ClearSelection: 1, ToggleProjection: 2, ShowAll: 3, UnghostAll: 4, Isolate: 5,
   HideSelection: 6, GhostSelection: 7, Undo: 8, Redo: 9, ViewFront: 10, ViewBack: 11,
@@ -77,6 +81,10 @@ export class Engine {
         // A throw here would unwind through the engine, so the page's errors stop at this edge.
         event: (kind, document, node, done, total, message) => {
           try {
+            if (kind === Events.Answer) {
+              this.#answered(done >>> 0, message);
+              return;
+            }
             this.#handlers.event?.(kind >>> 0, document >>> 0, node >>> 0, done >>> 0, total >>> 0, message);
           } catch (error) {
             reportError(error);
@@ -227,6 +235,56 @@ export class Engine {
   setCovered(covered) { this.#module._geo_web_set_covered(covered ? 1 : 0); }
   /** The engine's module, for the gallery's layout core, which lives in it too. */
   get module() { return this.#module; }
+  // ---- For programs that drive the viewer (Docs/api/protocol-1.md) ----
+
+  #asks = new Map(); // ask number to its promise's resolve
+  #nextAsk = 1;
+
+  #answered(ask, message) {
+    const resolve = this.#asks.get(ask);
+    this.#asks.delete(ask);
+    resolve?.(JSON.parse(message));
+  }
+
+  /**
+   * Asks the engine a question (Questions), at (x, y) in points for a pick, or with x the most
+   * entries for the selection: a promise of its answer, as engine.h gives each.
+   */
+  ask(question, x = 0, y = 0) {
+    const ask = this.#nextAsk++;
+    const answer = new Promise((resolve) => this.#asks.set(ask, resolve));
+    this.#module._geo_web_ask(ask, question, x, y);
+    return answer;
+  }
+
+  /** The reports made as things happen (Reports bits): none, as at first, makes none. */
+  setReports(reports) { this.#module._geo_web_set_reports(reports); }
+
+  /**
+   * Moves the camera: any of { eye, target, up: [x, y, z], height, fov, projection: "orthographic"
+   * or "perspective" }, in millimetres and degrees; the rest stay. Flies there if `fly`.
+   */
+  setCamera(camera, fly = false) {
+    const m = this.#module;
+    let fields = 0;
+    for (const [name, bit] of Object.entries(kCameraFields)) if (camera[name] !== undefined) fields |= bit;
+    const pointer = m._malloc(11 * 8);
+    const values = new Float64Array(m.HEAPU8.buffer, pointer, 11);
+    values.set([...(camera.eye ?? [0, 0, 0]), ...(camera.target ?? [0, 0, 0]), ...(camera.up ?? [0, 0, 0]),
+                camera.height ?? 0, camera.fov ?? 0]);
+    m._geo_web_set_camera(pointer, camera.projection === "perspective" ? 1 : 0, fields, fly ? 1 : 0);
+    m._free(pointer);
+  }
+
+  /** Frames a box { min, max } in millimetres in the clear area, from `from` if given. */
+  frameBox(box, from, fly = false) {
+    const m = this.#module;
+    const pointer = m._malloc(9 * 8);
+    new Float64Array(m.HEAPU8.buffer, pointer, 9).set([...box.min, ...box.max, ...(from ?? [0, 0, 0])]);
+    m._geo_web_frame_box(pointer, from ? 1 : 0, fly ? 1 : 0);
+    m._free(pointer);
+  }
+
   // Looks at what is shown from a direction, in degrees around Z and above the XY plane.
   setView(azimuth, elevation, perspective) {
     this.#module._geo_web_set_view(azimuth, elevation, perspective ? 1 : 0);

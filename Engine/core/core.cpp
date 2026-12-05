@@ -447,6 +447,12 @@ void Core::pointer(const GeoPointerEvent& event) {
         pendingInputTime_ = pendingInputTime_ == 0.0 ? event.timestamp : pendingInputTime_;
         requestFrame();
     }
+    // What the person clicked, as a pick answers, for programs that asked to hear of it: before
+    // the click changes anything.
+    if (response.clicked && cubePressed_ == 0 && (reports_ & GeoReportPicks) != 0) {
+        const std::optional<std::string> picked = pickJson(event.x, event.y);
+        emit(GeoEventPicked, picked ? picked->c_str() : "{}");
+    }
     if (response.clicked && cubePressed_ != 0) {
         flyTo(nav::StandardView(cubePressed_ - 1));
     } else if (response.clicked && labelPressed_) {
@@ -466,6 +472,7 @@ void Core::pointer(const GeoPointerEvent& event) {
 
 void Core::pointerSettled() {
     updateHover();
+    answerPicks();
 }
 
 void Core::resetCamera() {
@@ -2117,6 +2124,11 @@ render::ViewState Core::frameView() const {
 std::optional<Frame> Core::frame() {
     // The surface under a still pointer changes as the camera moves, so hover is checked here too.
     updateHover();
+    if (!heldPicks_.empty()) {
+        answerPicks();
+        // Asking again reads the ids around the pick's point from the next frame: one is drawn.
+        needsFrame_ = needsFrame_ || !heldPicks_.empty();
+    }
     const double now = host_.now();
     if (seeThrough_ != seeThroughTarget_) {
         const double t = std::clamp((now - seeThroughStart_) / kSeeThroughSeconds, 0.0, 1.0);
@@ -2143,6 +2155,7 @@ std::optional<Frame> Core::frame() {
         return std::nullopt;
     }
     needsFrame_ = false;
+    reportCamera();
     syncScene();
     syncStateAndLooks();
     publishSwatches();

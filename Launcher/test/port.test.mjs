@@ -1,10 +1,16 @@
 // The viewer's port: the same one each run, so the browser keeps its library, and a second
 // launcher that finds it taken tells whose it is.
 
+import { mkdtempSync } from "node:fs";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { kDefaultPort, startViewer, viewerAt } from "../src/web.mjs";
+
+// Never the person's own ~/.geometryview.
+process.env.GEOMETRYVIEW_HOME = mkdtempSync(join(tmpdir(), "geometryview-home-"));
 
 test("the usual port is fixed", () => {
   assert.equal(kDefaultPort, 47700);

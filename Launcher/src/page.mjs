@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { runHome } from "./run-file.mjs";
 import { kDefaultPort, startViewer } from "./web.mjs";
 
 let viewer = null;
@@ -17,15 +18,22 @@ export function preferredPort() {
 }
 
 /// The viewer's server, started once per launcher, on the preferred port. If something else holds
-/// it, such as another launcher, on any free port: a page there has a library of its own.
+/// it, such as another launcher, on any free port: a page there has a library of its own, and
+/// programs that drive the viewer reach the launcher on the preferred port instead (run.json).
 export async function viewerServer() {
   if (!viewer) {
     const port = preferredPort();
+    const options = {
+      home: runHome(),
+      launch: (url) => openBrowser(url),
+      // A file a program opened is what the page shows now.
+      opened: (source, add) => { shownFor = add ? null : source; },
+    };
     try {
-      viewer = await startViewer({ port });
+      viewer = await startViewer({ ...options, port, runFile: port !== 0 });
     } catch (error) {
       if (error.code !== "EADDRINUSE" || port === 0) throw error;
-      viewer = await startViewer({ port: 0 });
+      viewer = await startViewer({ ...options, port: 0 });
       process.stderr.write(`Port ${port} is in use, so the viewer is at ${viewer.address}, where ` +
                            "the browser keeps a library of its own.\n");
     }

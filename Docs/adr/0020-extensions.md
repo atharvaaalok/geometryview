@@ -472,6 +472,38 @@ It also shows what goes wrong when the work lives in one front end:
   - version 1 stays a preview until the first outside extension has been rebuilt on it.
 - **The status card lists the clients connected,** each with Disconnect.
 
+**Settled in building it (2026-12-05, E5.1: the protocol in the launcher and the page):**
+- **Where clients are listed.** The status card stands in the middle of the view and shows only
+  messages, so connected programs are listed in the masthead, each with Disconnect. They sit beside
+  the file's name, on a row already as tall as its pills, so the cards below keep their place. The
+  list shows with no file open too.
+- **run.json.**
+  - Written only by a launcher that holds the preferred port. One that finds it taken serves a page
+    of its own, and clients reach the first.
+  - It goes when its launcher stops; a signal stops the launcher as `exit` does.
+- **The page's token is kept** in the same folder, so a page left open joins a restarted launcher.
+  That fixes pre-existing issue 2; ADR 0016 is amended.
+- **Ownership by prefix.** The viewer knows a client's layer `review` as `c<session>:review`, and
+  everything the client hears is translated back to its own ids. The engine needs no idea of
+  sessions.
+- **The engine answers questions as events.** `geo_engine_ask` (camera, pick, selection, files) is
+  answered by `GeoEventAnswer`, so the Mac engine's thread and the page's loop answer alike.
+  - A pick the page can't answer yet waits in the core. The page reads ids back only around one
+    point, so the next frame drawn, or the copied probe of a still view, reads them at the pick.
+  - Reports (`geo_engine_set_reports`): the camera as it is drawn, at most once a frame, and the
+    person's clicks, before they select. Neither runs until a client subscribes.
+- **Backpressure.**
+  - Past 4 MB unsent, events wait. Camera and hover keep only the newest.
+  - Past 1,000 waiting, the client is closed.
+  - Also 1,000 requests a second, and 64 at once.
+- **Found on the way:** the HTTP server keeps sockets half open, so a program or browser that went
+  without a close frame lingered as a session or a page. The launcher now ends the connection when
+  its peer does.
+- **Pre-existing issue 3 fixed:** the iPhone shell's loopback server answers only requests whose
+  Host names it.
+- **Cost:** with no client subscribed, the engine makes no report and the page sends nothing. The
+  page's engine grows by 0.86%. Measured in `Docs/measurements/extensions/e5.md`.
+
 **11. The Mac app: files first, then one network service.**
 - **From the start, layers reach it as files:**
   - `<model>.annotations.json` beside the model, opened as a related item and followed as it

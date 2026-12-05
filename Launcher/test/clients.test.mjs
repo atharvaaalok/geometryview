@@ -1,0 +1,418 @@
+// The GeometryView protocol (Docs/api/protocol-1.md) as programs meet it: who may connect, the
+// handshake, requests passed to the page, each session's own layers, events, and limits. The page
+// here is a fake one that answers as the viewer's does; page.test.mjs drives the real one.
+
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { connect as connectSocket } from "node:net";
+import { request as httpRequest } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { connect, ViewerError } from "../client/index.mjs";
+import { startViewer } from "../src/web.mjs";
+import { validate } from "./json-schema.mjs";
+
+const home = mkdtempSync(join(tmpdir(), "geometryview-clients-"));
+const model = join(home, "rotor.stl");
+writeFileSync(model, "solid s\nendsolid s\n");
+const welcomeSchema = JSON.parse(readFileSync(new URL("../../Docs/api/welcome-1.schema.json", import.meta.url)));
+let viewer;
+
+// A page as the bridge sees one: it answers each request with its handler's result, or an error,
+// keeps what it was asked, and sends events when told.
+function fakePage(handlers = {}) {
+  const asked = [];
+  const connection = {
+    send(text) {
+      const { id, method, params } = JSON.parse(text);
+      asked.push({ method, params });
+      setImmediate(async () => {
+        try {
+          const handler = handlers[method] ?? (() => ({}));
+          connection.onmessage(JSON.stringify({ id, result: await handler(params) }));
+        } catch (error) {
+          connection.onmessage(JSON.stringify({ id, error: error.message, code: error.code }));
+        }
+      });
+    },
+    close() {},
+  };
+  return {
+    connection,
+    asked,
+    emit: (event, params) => connection.onmessage(JSON.stringify({ event, params })),
+    detach: () => connection.onclose(),
+  };
+}
+
+const until = async (check, ms = 2000) => {
+  for (const end = Date.now() + ms; Date.now() < end;) {
+    if (check()) return true;
+    await new Promise((done) => setTimeout(done, 5));
+  }
+  return check();
+};
+
+before(async () => {
+  viewer = await startViewer({ home, runFile: true });
+});
+
+after(async () => {
+  await viewer.close();
+});
+
+test("run.json tells the person's programs where the launcher is, readable by them alone", () => {
+  const run = JSON.parse(readFileSync(join(home, "run.json"), "utf8"));
+  assert.deepEqual(Object.keys(run).sort(), ["pid", "port", "token", "version"]);
+  assert.equal(run.port, viewer.port);
+  assert.equal(run.pid, process.pid);
+  assert.match(run.token, /^[0-9a-f]{32}$/);
+  assert.notEqual(run.token, viewer.token, "not the page's token");
+  assert.equal(statSync(join(home, "run.json")).mode & 0o777, 0o600);
+  assert.equal(statSync(home).mode & 0o777, 0o700);
+});
+
+test("the page's token is kept from one run to the next, so an open page joins again", async () => {
+  const again = await startViewer({ home });
+  try {
+    assert.equal(again.token, viewer.token);
+  } finally {
+    await again.close();
+  }
+  // A launcher without a home makes one of its own, as before.
+  const other = await startViewer();
+  try {
+    assert.notEqual(other.token, viewer.token);
+  } finally {
+    await other.close();
+  }
+});
+
+test("a launcher that stops takes run.json back, and leaves another launcher's", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "geometryview-run-"));
+  const first = await startViewer({ home: folder, runFile: true });
+  await first.close();
+  assert.throws(() => statSync(join(folder, "run.json")));
+  const second = await startViewer({ home: folder, runFile: true });
+  writeFileSync(join(folder, "run.json"), JSON.stringify({ pid: process.pid + 1 }));
+  await second.close();
+  assert.equal(JSON.parse(readFileSync(join(folder, "run.json"), "utf8")).pid, process.pid + 1);
+});
+
+// An upgrade to /client, answered with its status line.
+function upgrade(headers) {
+  return new Promise((resolve) => {
+    const request = httpRequest({ host: "127.0.0.1", port: viewer.port, path: "/client", headers: {
+      Host: `127.0.0.1:${viewer.port}`, Connection: "Upgrade", Upgrade: "websocket",
+      "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version": "13", ...headers,
+    } });
+    request.on("upgrade", (response, socket) => {
+      socket.destroy();
+      resolve(response.statusCode);
+    });
+    request.on("response", (response) => resolve(response.statusCode));
+    request.on("error", () => resolve("closed"));
+    request.end();
+  });
+}
+
+test("no web page can connect: an Origin is refused, as is a Host that isn't loopback", async () => {
+  assert.equal(await upgrade({}), 101);
+  assert.notEqual(await upgrade({ Origin: `http://127.0.0.1:${viewer.port}` }), 101);
+  assert.notEqual(await upgrade({ Origin: "https://example.com" }), 101);
+  assert.notEqual(await upgrade({ Origin: "null" }), 101);
+  assert.notEqual(await upgrade({ Host: `attacker.example:${viewer.port}` }), 101);
+});
+
+test("hello first, with the token: else refused and closed", async () => {
+  const run = JSON.parse(readFileSync(join(home, "run.json"), "utf8"));
+  // The token is the gate.
+  await assert.rejects(connect({ port: viewer.port, token: "0".repeat(32) }),
+                       (error) => error instanceof ViewerError && error.code === -32001);
+  await assert.rejects(connect({ port: viewer.port, token: viewer.token }),
+                       (error) => error.code === -32001, "the page's token is not a client's");
+  // Anything before hello.
+  const client = await connect({ home });
+  assert.equal(client.welcome.protocol, "1.0");
+  // A protocol the viewer doesn't speak names the ones it does.
+  await assert.rejects(connect({ home, protocols: [2] }),
+                       (error) => error.code === -32005 && error.data.protocols[0] === 1);
+  client.close();
+  assert.equal(run.port, viewer.port);
+});
+
+test("the welcome is the capability report its schema describes", async () => {
+  const client = await connect({ home, client: { name: "test", version: "1.0.0" } });
+  try {
+    assert.deepEqual(validate(welcomeSchema, client.welcome), []);
+    assert.equal(client.welcome.host.surface, "browser");
+    assert.ok(client.welcome.methods.includes("layers.set"));
+    assert.deepEqual(viewer.clients.sessions.map((s) => s.name), ["test"]);
+  } finally {
+    client.close();
+  }
+});
+
+test("requests go to the page; with none, nothing is open", async () => {
+  const client = await connect({ home });
+  try {
+    await assert.rejects(client.request("describe"), (error) => error.code === -32004);
+    await assert.rejects(client.request("no.such.method"), (error) => error.code === -32601);
+    const page = fakePage({ "api.describe": () => ({ names: ["rotor.stl"] }),
+                            "camera.get": () => ({ projection: "orthographic" }) });
+    viewer.bridge.attach(page.connection);
+    assert.deepEqual(await client.request("describe"), { names: ["rotor.stl"] });
+    assert.deepEqual(await client.request("camera.get"), { projection: "orthographic" });
+    await client.request("section", { planes: [{ point: [0, 0, 0], normal: [0, 0, 1] }] });
+    assert.deepEqual(page.asked.at(-1), { method: "section",
+                                          params: { planes: [{ point: [0, 0, 0], normal: [0, 0, 1] }] } });
+    // The page's errors keep their codes.
+    const failing = fakePage({ "api.describe": () => {
+      throw Object.assign(new Error("No model is open."), { code: -32004 });
+    } });
+    viewer.bridge.attach(failing.connection);
+    await assert.rejects(client.request("describe"), (error) => error.code === -32004);
+    failing.detach();
+    page.detach();
+  } finally {
+    client.close();
+  }
+});
+
+test("open grants the page the file; only models open", async () => {
+  const files = [{ name: "rotor.stl", bytes: 20, hash: "00".repeat(16) }];
+  const page = fakePage({ open: () => ({ names: ["rotor.stl"] }), "api.describe": () => ({ names: ["rotor.stl"], files }) });
+  viewer.bridge.attach(page.connection);
+  const client = await connect({ home });
+  try {
+    // It answers as describe does, with the file's hash.
+    assert.deepEqual(await client.request("open", { path: model }), { names: ["rotor.stl"], files });
+    const asked = page.asked.at(-2);
+    assert.deepEqual(page.asked.slice(-2).map((a) => a.method), ["open", "api.describe"]);
+    assert.equal(asked.method, "open");
+    assert.equal(asked.params.name, "rotor.stl");
+    assert.match(asked.params.url, /^\/file\/[0-9a-f]+\/rotor\.stl\?token=/);
+    await assert.rejects(client.request("open", { path: join(home, "run.json") }), (error) => error.code === -32602);
+    await assert.rejects(client.request("open", { path: join(home, "nothing.step") }), (error) => error.code === -32602);
+  } finally {
+    client.close();
+    page.detach();
+  }
+});
+
+test("each session's layers are its own: two review layers are two, and none changes another's", async () => {
+  const page = fakePage({
+    annotations: ({ text }) => ({ layer: JSON.parse(text).id, items: JSON.parse(text).items.length }),
+    "annotations.list": () => ({ layers: page.asked.filter((a) => a.method === "annotations")
+      .map((a) => ({ id: JSON.parse(a.params.text).id, title: "Review", shown: true })) }),
+    focus: ({ layer, item }) => ({ layer, item }),
+  });
+  viewer.bridge.attach(page.connection);
+  const one = await connect({ home });
+  const two = await connect({ home });
+  try {
+    const layer = { schema: "geometryview.annotations/1", id: "review", title: "Review",
+                    items: [{ id: "a", title: "A" }, { id: "b", title: "B" }] };
+    const reportOne = await one.request("layers.set", layer);
+    const reportTwo = await two.request("layers.set", layer);
+    assert.deepEqual(reportOne, { layer: "review", items: 2 }, "reported by the client's own id");
+    const ids = page.asked.filter((a) => a.method === "annotations").map((a) => JSON.parse(a.params.text).id);
+    assert.equal(new Set(ids).size, 2, `two layers for the viewer: ${ids}`);
+    assert.deepEqual(reportTwo, { layer: "review", items: 2 });
+
+    // A patch changes the items named, and keeps the rest.
+    const patched = await one.request("layers.patch", { id: "review",
+      items: { set: [{ id: "b", title: "B again" }, { id: "c", title: "C" }], remove: ["a"] } });
+    assert.equal(patched.items, 2);
+    const sent = JSON.parse(page.asked.filter((a) => a.method === "annotations").at(-1).params.text);
+    assert.deepEqual(sent.items.map((item) => item.title), ["B again", "C"]);
+
+    // Not another session's, nor one never set.
+    await assert.rejects(one.request("layers.patch", { id: "other", items: {} }), (error) => error.code === -32003);
+    await assert.rejects(one.request("focus", { layer: "nobody's", item: "a" }), (error) => error.code === -32003);
+    assert.deepEqual(await one.request("focus", { layer: "review", item: "b" }), { layer: "review", item: "b" });
+
+    // Each lists its own.
+    assert.deepEqual((await one.request("layers.list")).layers.map((l) => l.id), ["review"]);
+    await two.request("layers.clear", { id: "review" });
+    assert.deepEqual((await two.request("layers.list")).layers, []);
+    await assert.rejects(two.request("layers.clear", { id: "review" }), (error) => error.code === -32003);
+
+    // An id too long once it is the session's own is refused, saying how long one may be.
+    await assert.rejects(one.request("layers.set", { ...layer, id: "x".repeat(64) }),
+                         (error) => error.code === -32602 && /at most/.test(error.message));
+  } finally {
+    one.close();
+    two.close();
+    page.detach();
+  }
+});
+
+test("events go only to those subscribed, and the page sends only what someone asked for", async () => {
+  const page = fakePage({ annotations: ({ text }) => ({ layer: JSON.parse(text).id }) });
+  viewer.bridge.attach(page.connection);
+  const listening = await connect({ home });
+  const quiet = await connect({ home });
+  try {
+    const subscribes = () => page.asked.filter((a) => a.method === "subscribe").map((a) => a.params.events);
+    const heard = { listening: [], quiet: [] };
+    listening.on("selection", (params) => heard.listening.push(params));
+    listening.on("focus", (params) => heard.listening.push(params));
+    quiet.on("selection", (params) => heard.quiet.push(params));
+    assert.deepEqual(subscribes(), [], "nothing asked of a page while no one subscribes");
+    await assert.rejects(listening.subscribe(["selection", "weather"]), (error) => error.code === -32005);
+    await listening.subscribe(["selection", "focus"]);
+    assert.deepEqual(subscribes().at(-1), ["focus", "selection"]);
+
+    page.emit("selection", { count: 1 });
+    await listening.request("layers.set", { schema: "geometryview.annotations/1", id: "mine", title: "Mine", items: [] });
+    const viewerId = JSON.parse(page.asked.find((a) => a.method === "annotations").params.text).id;
+    page.emit("focus", { layer: viewerId, item: "x" });
+    page.emit("focus", { layer: "someone-elses", item: "y" });
+    assert.ok(await until(() => heard.listening.length === 3));
+    assert.deepEqual(heard.listening, [{ count: 1 }, { layer: "mine", item: "x" }, { layer: "someone-elses", item: "y" }]);
+    assert.deepEqual(heard.quiet, []);
+
+    // A page that connects later is told too; once everyone leaves, it sends nothing.
+    const later = fakePage();
+    viewer.bridge.attach(later.connection);
+    assert.ok(await until(() => later.asked.some((a) => a.method === "subscribe")));
+    listening.close();
+    assert.ok(await until(() => later.asked.filter((a) => a.method === "subscribe").at(-1).params.events.length === 0));
+    later.detach();
+  } finally {
+    listening.close();
+    quiet.close();
+    page.detach();
+  }
+});
+
+test("limits: too many requests at once are refused, not queued", async () => {
+  let release;
+  const held = new Promise((done) => { release = done; });
+  const page = fakePage({ "camera.get": () => held });
+  viewer.bridge.attach(page.connection);
+  const client = await connect({ home });
+  try {
+    const answers = await Promise.allSettled([
+      ...Array.from({ length: 80 }, () => client.request("camera.get")),
+      new Promise((done) => setTimeout(done, 200)).then(() => release({})),
+    ]);
+    const refused = answers.filter((a) => a.status === "rejected");
+    assert.equal(refused.length, 80 - 64);
+    assert.ok(refused.every((a) => a.reason.code === -32002));
+  } finally {
+    client.close();
+    page.detach();
+  }
+});
+
+// A raw connection to /client, for frames no client library would send.
+async function rawClient() {
+  const socket = connectSocket({ host: "127.0.0.1", port: viewer.port });
+  await new Promise((done) => socket.once("connect", done));
+  socket.write(`GET /client HTTP/1.1\r\nHost: 127.0.0.1:${viewer.port}\r\nUpgrade: websocket\r\n` +
+               "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
+  await new Promise((done) => socket.once("data", done));
+  const closed = new Promise((done) => socket.once("close", () => done(true)));
+  return { socket, closed };
+}
+
+test("a frame too large, or unmasked, closes the connection", async () => {
+  const big = await rawClient();
+  const header = Buffer.alloc(14);
+  header[0] = 0x81;
+  header[1] = 0x80 | 127;
+  header.writeBigUInt64BE(BigInt((16 << 20) + 1), 2);
+  big.socket.write(header);
+  assert.equal(await big.closed, true);
+
+  const unmasked = await rawClient();
+  unmasked.socket.write(Buffer.from([0x81, 2, 0x7b, 0x7d]));
+  assert.equal(await unmasked.closed, true);
+});
+
+test("a client that stops reading gets the newest camera, not every one, and others are unaffected", async () => {
+  const page = fakePage();
+  viewer.bridge.attach(page.connection);
+  const slow = await rawClient();
+  const token = JSON.parse(readFileSync(join(home, "run.json"), "utf8")).token;
+  const send = (message) => {
+    const payload = Buffer.from(JSON.stringify(message));
+    const head = payload.length < 126 ? Buffer.from([0x81, 0x80 | payload.length])
+                                      : Buffer.from([0x81, 0x80 | 126, payload.length >> 8, payload.length & 255]);
+    slow.socket.write(Buffer.concat([head, Buffer.alloc(4), payload])); // a zero mask
+  };
+  let text = "";
+  slow.socket.on("data", (chunk) => { text += chunk.toString("latin1"); });
+  send({ jsonrpc: "2.0", id: 1, method: "hello", params: { token, protocols: [1] } });
+  send({ jsonrpc: "2.0", id: 2, method: "subscribe", params: { events: ["camera"] } });
+  assert.ok(await until(() => text.includes('"id":2')));
+  slow.socket.pause();
+  const padding = "x".repeat(100_000);
+  for (let i = 0; i < 200; ++i) page.emit("camera", { frame: i, padding });
+  slow.socket.resume();
+  assert.ok(await until(() => text.includes('"frame":199')), "the newest arrives");
+  const frames = [...text.matchAll(/"frame":(\d+)/g)].map((m) => Number(m[1]));
+  assert.ok(frames.length < 200, `${frames.length} cameras of 200 sent`);
+  assert.deepEqual(frames, [...frames].sort((a, b) => a - b), "in order");
+  slow.socket.destroy();
+  page.detach();
+});
+
+test("the page lists who is connected, and the person can disconnect one", async () => {
+  const page = fakePage();
+  viewer.bridge.attach(page.connection);
+  const lists = () => page.asked.filter((a) => a.method === "clients").map((a) => a.params.sessions.map((s) => s.name));
+  const glint = await connect({ home, client: { name: "glint", version: "0.4.0" } });
+  assert.ok(await until(() => JSON.stringify(lists().at(-1)) === JSON.stringify(["glint"])), JSON.stringify(lists()));
+  const closed = new Promise((done) => { glint.onclose = done; });
+  const id = page.asked.filter((a) => a.method === "clients").at(-1).params.sessions[0].id;
+  page.emit("client.disconnect", { id });
+  await closed;
+  assert.ok(await until(() => lists().at(-1).length === 0));
+  page.detach();
+});
+
+test("the Python client says hello, asks, and hears events", { skip: !pythonAvailable() }, async () => {
+  const page = fakePage({ "api.describe": () => ({ names: ["rotor.stl"] }) });
+  viewer.bridge.attach(page.connection);
+  const script = `
+import sys
+sys.path.insert(0, ${JSON.stringify(new URL("../client/python", import.meta.url).pathname)})
+from geometryview_client import connect, ViewerError
+viewer = connect(home=${JSON.stringify(home)}, client={"name": "py"})
+assert viewer.welcome["protocol"] == "1.0"
+print(viewer.request("describe")["names"][0])
+try:
+    viewer.request("layers.patch", {"id": "none"})
+except ViewerError as error:
+    print(error.code)
+viewer.subscribe(["selection"])
+print("subscribed", flush=True)
+for event, params in viewer.events():
+    print(event, params["count"])
+    break
+viewer.close()
+`;
+  const { spawn } = await import("node:child_process");
+  const python = spawn("python3", ["-I", "-c", script], { stdio: ["ignore", "pipe", "inherit"] });
+  let output = "";
+  python.stdout.on("data", (chunk) => { output += chunk; });
+  assert.ok(await until(() => output.includes("subscribed"), 10_000), output);
+  page.emit("selection", { count: 3 });
+  const code = await new Promise((done) => python.once("exit", done));
+  assert.equal(code, 0);
+  assert.deepEqual(output.trim().split("\n"), ["rotor.stl", "-32003", "subscribed", "selection 3"]);
+  page.detach();
+});
+
+function pythonAvailable() {
+  try {
+    return execFileSync("python3", ["-c", "import sys; print(sys.version_info >= (3, 9))"]).toString().trim() === "True";
+  } catch {
+    return false;
+  }
+}

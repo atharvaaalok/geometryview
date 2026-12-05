@@ -2,16 +2,20 @@
 // model files the AI app asked to show, and the bridge to the page.
 //
 // Every request must name this server by its loopback address, which shuts out DNS rebinding;
-// model files and the bridge need the token this run made, and the bridge the page's own origin,
-// so another site in the same browser can neither read a file nor drive the viewer.
+// model files and the bridge need the page's token, and the bridge the page's own origin, so
+// another site in the same browser can neither read a file nor drive the viewer. Programs that
+// drive the viewer connect to /client, which refuses any request with an Origin, as every
+// browser's carries one, and present the token run.json holds (clients.mjs).
 
 import { randomBytes } from "node:crypto";
-import { createReadStream, existsSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Bridge } from "./bridge.mjs";
+import { Clients } from "./clients.mjs";
+import { pageToken, writeRunFile } from "./run-file.mjs";
 import { acceptWebSocket } from "./websocket.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -60,9 +64,17 @@ export function viewerMounts() {
   ];
 }
 
-/// Starts the server on 127.0.0.1. Returns { url, port, token, bridge, grant(path), close() }.
-export async function startViewer({ port = 0 } = {}) {
-  const token = randomBytes(16).toString("hex");
+/// This package's version.
+export const kVersion = JSON.parse(readFileSync(join(here, "../package.json"), "utf8")).version;
+
+/// Starts the server on 127.0.0.1. Returns { url, port, token, bridge, clients, grant(path),
+/// close() }. With `home` (run-file.mjs), the page's token is the one kept there, and, if
+/// `runFile`, run.json tells programs where to connect. `launch(url)` opens a page for a client
+/// when none is connected; `opened(path, add)` hears of each file a client opened.
+export async function startViewer({ port = 0, home = null, runFile = false, launch, opened } = {}) {
+  const token = home ? pageToken(home) : randomBytes(16).toString("hex");
+  const clientToken = randomBytes(16).toString("hex");
+  let removeRunFile = () => {};
   const mounts = viewerMounts();
   const grants = new Map(); // id to an absolute path the AI app asked to show
   const bridge = new Bridge();
@@ -139,6 +151,12 @@ export async function startViewer({ port = 0 } = {}) {
 
   server.on("upgrade", (request, socket) => {
     const url = new URL(request.url, address || "http://127.0.0.1");
+    // A program: no browser's request, which always carries an Origin. Its token comes in hello.
+    if (ours(request) && url.pathname === "/client" && request.headers.origin === undefined) {
+      const connection = acceptWebSocket(request, socket, { maxMessage: 16 << 20 });
+      if (connection) clients.attach(connection);
+      return;
+    }
     if (!ours(request) || url.pathname !== "/bridge" || url.searchParams.get("token") !== token ||
         request.headers.origin !== address) {
       socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
@@ -153,19 +171,30 @@ export async function startViewer({ port = 0 } = {}) {
     server.listen(port, "127.0.0.1", done);
   });
   address = `http://127.0.0.1:${server.address().port}`;
+  const grant = (path) => {
+    const id = `${randomBytes(8).toString("hex")}/${encodeURIComponent(basename(path))}`;
+    grants.set(id, resolve(path));
+    return `/file/${id}?token=${token}`;
+  };
+  const clients = new Clients({ bridge, token: clientToken, version: kVersion, grant,
+                                launch: async () => launch?.(`${address}/?token=${token}`), opened });
+  if (home && runFile) {
+    removeRunFile = writeRunFile(home, { port: server.address().port, token: clientToken, version: kVersion });
+    process.once("exit", () => removeRunFile());
+  }
   return {
     url: `${address}/?token=${token}`,
     address,
     port: server.address().port,
     token,
+    clientToken,
     bridge,
+    clients,
     /// Lets the page fetch `path`, and returns where: a URL on this server.
-    grant(path) {
-      const id = `${randomBytes(8).toString("hex")}/${encodeURIComponent(basename(path))}`;
-      grants.set(id, resolve(path));
-      return `/file/${id}?token=${token}`;
-    },
+    grant,
     close() {
+      removeRunFile();
+      clients.close();
       bridge.close();
       return new Promise((done) => server.close(done));
     },

@@ -73,6 +73,11 @@ public:
 
     /// Selected bodies, and faces counting every face of a wholly selected body.
     std::pair<u32, u32> selectionCounts() const;
+    /// What is selected, in occurrence order, up to `max`: each wholly selected body, and each face
+    /// selected on its own. Returns how many there are in all.
+    u32 selected(std::vector<Target>& out, u32 max) const;
+    /// A body's tree node, from its occurrence's global index.
+    std::optional<NodeRef> bodyOf(u32 occurrence) const;
 
 private:
     struct Located {

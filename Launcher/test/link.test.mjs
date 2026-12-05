@@ -8,9 +8,10 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 
 process.env.GEOMETRYVIEW_PORT = "0"; // any free port, beside a viewer the person may be running
+const folder = await mkdtemp(join(tmpdir(), "geometryview-link-"));
+process.env.GEOMETRYVIEW_HOME = join(folder, "home"); // never the person's own ~/.geometryview
 const { linkToPage, viewerServer } = await import("../src/page.mjs");
 
-const folder = await mkdtemp(join(tmpdir(), "geometryview-link-"));
 const model = join(folder, "rotor.stl");
 await writeFile(model, "solid s\nendsolid s\n");
 

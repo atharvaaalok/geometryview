@@ -21,10 +21,11 @@ add_library(engine_core STATIC ${engine_core_sources})
 file(GLOB annotate_sources CONFIGURE_DEPENDS annotate/*.cpp)
 set_source_files_properties(${annotate_sources} render/labels.cpp
                             PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
-# In WebAssembly, layers and JSON are built for size: no frame runs them, and they would otherwise
-# add 10% to the page's engine (Docs/measurements/extensions/e2.md).
+# In WebAssembly, layers, JSON and the answers to programs are built for size: no frame runs them,
+# and they would otherwise add 10% to the page's engine (Docs/measurements/extensions/e2.md).
 if(GEO_TARGET STREQUAL "wasm")
-    set_property(SOURCE ${annotate_sources} base/json.cpp APPEND PROPERTY COMPILE_OPTIONS -Oz)
+    set_property(SOURCE ${annotate_sources} base/json.cpp core/core_ask.cpp APPEND
+                 PROPERTY COMPILE_OPTIONS -Oz)
 endif()
 target_include_directories(engine_core PUBLIC include PUBLIC .)
 target_include_directories(engine_core SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/ThirdParty/xxhash")

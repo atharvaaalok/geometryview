@@ -2,41 +2,64 @@
 
 `geometryview.api/1`: how a program on this computer drives a viewer. ADR 0020 gives the reasons.
 
-**Status: draft.** E5 builds it, and settles the details below. Version 1 stays a preview until the
-first outside extension has been built on it. The capability report (`welcome-1.schema.json`) is
-fixed first, so clients can be written against it.
+**Status: preview.** It stays a preview until the first outside extension has been built on it.
+The capability report (`welcome-1.schema.json`) says what a viewer offers, so clients can be written
+against it.
+
+**Clients ready to use:**
+- **Node** 20 or later: `Launcher/client/index.mjs`, in the npm package as
+  `geometryview/client/index.mjs`. No dependencies.
+- **Python** 3.9 or later: `Launcher/client/python/geometryview_client.py`. Standard library only.
+- **Examples:** `Launcher/client/examples/`. `mark-picks.mjs` and `mark_picks.py` turn each part
+  you click into an item of a layer.
 
 ## Who may connect
 
-A client is a program the person runs. It is trusted as the person is: it could read the model's
-file itself.
+A client is a program the person runs. It is trusted as the person is, since it could read the
+model's file itself.
 
 **The gate is a token that only the person's own programs can read:**
-- The launcher writes `~/.geometryview/run.json` when it starts: the folder 0700, the file 0600.
-- The file holds `{port, token, pid, version}`.
-- The token is random, made anew each run, and separate from the page's token (ADR 0016).
+- **The folder:** a launcher that holds the preferred port (47700, or `GEOMETRYVIEW_PORT`) writes
+  `~/.geometryview/run.json` when it starts. The folder is 0700 and the file 0600.
+  `GEOMETRYVIEW_HOME` names another folder.
+- **The file** holds `{port, token, pid, version}`, and goes when that launcher stops.
+- **A launcher that finds the port taken** writes nothing. Clients reach the launcher on the
+  preferred port.
+- **The token** is random, made anew each run, and separate from the page's token.
 
 **The connection:**
-- A client connects to `ws://127.0.0.1:<port>/client` and presents the token in its first message.
-- A request with an `Origin` header is refused. Every browser sends one, so no web page can connect,
-  whatever it knows.
+- A client connects to `ws://127.0.0.1:<port>/client`, and presents the token in `hello`.
+- **A request with an `Origin` header is refused.** Every browser sends one, so no web page can
+  connect, whatever it knows.
 - The `Host` must name the loopback address, as for every request the launcher answers.
 - Nothing listens on any address but 127.0.0.1.
+- A first message that is not `hello` with the right token is answered with `-32001`, and the
+  connection closes.
 
 **Where clients can't run:** the iPhone shell and the hosted site run no launcher, so they have no
 clients. They take layers as files.
 
-**On the Mac:** the Mac app joins through its network service, the only GeometryView process on the
-Mac that may make network connections (ADR 0020, decision 11). It works as a viewer behind the
-launcher, as the page does.
+**On the Mac (E5.2):** the Mac app joins through its network service, the only GeometryView process
+on the Mac that may make network connections (ADR 0020, decision 11). It works as a viewer behind
+the launcher, as the page does.
+
+**The person sees who is connected.** The page lists each connected program beside the file's name,
+at the top left, with Disconnect. The list shows with no file open too.
 
 ## Messages
 
 **JSON-RPC 2.0:**
 - one message per WebSocket text frame, UTF-8, 16 MB at most;
-- requests carry `id`, `method` and `params`;
+- requests carry `id`, `method` and `params` (an object);
 - answers carry `result` or `error`;
 - events are notifications, with no `id`.
+
+**Units:**
+- Lengths are in millimetres, in the files' frame.
+- Points on the view are in points from its top left.
+- A tree node is `{document, node}`, its index among the open files and in that file's tree.
+  Where the file has ids, a node also carries `path`, its address: the file's ids from the root
+  (`["#12", "#340", "#355"]`). That is the `occurrence` target annotation layers name it by.
 
 ### The handshake
 
@@ -47,71 +70,90 @@ The client's first message:
   "params": { "token": "…", "protocols": [1], "client": { "name": "glint", "version": "0.4.0" } } }
 ```
 
-The answer is the capability report (`welcome-1.schema.json`; `examples/welcome.json`):
+**The answer is the capability report** (`welcome-1.schema.json`; `examples/welcome.json`):
 - the protocol version chosen, and the viewer's version and surface;
 - the schemas it reads;
 - the shape kinds, target forms, tones and contexts it knows;
-- the events it can send;
+- its methods and events;
 - its limits.
 
 A client uses only what the report lists. A viewer that speaks none of the versions offered answers
-with an error, which names the versions it speaks.
+`-32005`, with `data: {protocols}`, the versions it speaks.
 
 ### Methods
 
 | Method | Params | Result |
 |---|---|---|
-| `open` | `{path, add}` | The model's description |
-| `describe` | `{}` | The description: names, counts, bounds, `hash` |
-| `structure` | `{filter, max}` | Rows of the tree, each with its path of source ids |
-| `layers.set` | A whole layer document | The resolution report |
-| `layers.patch` | `{id, items: {set, remove}}` | The resolution report for what changed |
-| `layers.clear` | `{id}` | |
-| `layers.list` | `{}` | This session's layers, with whether each is shown |
-| `focus` | `{layer, item}`, or `{}` to leave | |
-| `camera.get` | `{}` | Eye, target, up, projection, and the clear area in points |
-| `camera.set` | The same, any subset, and `fly` | |
-| `camera.frame` | `{box, from, fly}` | |
-| `section` | `{planes}` (up to six, in mm), or `{}` to clear | |
-| `picture` | `{width, height, style, layer, focus}` | A PNG of exactly what the person sees, or of the view asked for |
-| `pick` | `{x, y}` in points | What lies there: a part, a face and a point, or a mark of a layer |
-| `subscribe` | `{events}` | |
-| `panels.set` | Declared panels and commands (E6) | Keys refused, if any |
+| `open` | `{path, add}` | The model's description, as `describe`. Opens the browser if no viewer is connected. |
+| `describe` | `{}` | `{names, assemblies, parts, bodies, faces, triangles, min, max, files: [{name, bytes, hash}]}`. `hash` is the cache's XXH3-128 of the file's contents, as layers' `model.hash` names it. |
+| `structure` | `{filter, max, document}` | `{count, rows: [{document, node, parent, kind, name, path}]}`. Rows whose names contain `filter`, up to `max` (10,000 unless given). `count` is how many match. |
+| `layers.set` | A whole layer document (`geometryview.annotations/1`) | The resolution report (annotations-1.md, "The report") |
+| `layers.patch` | `{id, items: {set: [items], remove: [ids]}}` | The report. Items in `set` replace those with their id, or are added; the rest stay. |
+| `layers.clear` | `{id}`, or `{}` for all of this session's | `{}` |
+| `layers.list` | `{}` | `{layers: [{id, title, shown, resolved, items}]}`, this session's |
+| `focus` | `{layer, item}`, or `{}` to leave | `{layer, item}`, with `placement` and `placements` once stepped |
+| `camera.get` | `{}` | `{eye, target, up, projection, height, fov, viewport: {width, height}, clear: {left, top, right, bottom}}`. `height` is the view's height at the target, `fov` is in degrees, and `clear` is what the cards leave clear, in points. |
+| `camera.set` | Any of `eye`, `target`, `up`, `height`, `fov`, `projection` (`orthographic` or `perspective`), and `fly` | `{}`. The rest stay. Projection alone keeps the target as large. |
+| `camera.frame` | `{box: {min, max}, from, fly}` | `{}`. Frames the box in the clear area, looking from `from` (a direction toward the eye) if given. |
+| `section` | `{planes: [{point, normal}]}`, up to six; `[]` for none | `{}`. Each plane removes the side its normal points to. |
+| `picture` | `{}`, or a view as MCP's `render_view` takes it (`azimuth`, `elevation`, `perspective`, `style`, `colour`, `isolate`, `section`, `planes`, `triangles`, `width`, `height`), with `layer` and `focus` naming this session's layer and item | `{png, width, height}`, the PNG in base64. With no view, exactly what the person sees. |
+| `pick` | `{x, y}` in points | `{}` for nothing. For a part: `{document, node, name, path, part, partPath, face, point}`; `node` is the body, `part` its part, `face` its index in the body. For an annotation's mark, pin, label or mesh: `{layer, item}`. |
+| `subscribe` | `{events}` | `{events}`. These events, in place of any asked for before. |
 
-**A session can change only the layers it made.**
-- Layer ids are this session's own; two clients' `review` layers are two layers.
-- When a session closes, its layers stay until the person closes them, marked as no longer
-  followed.
+**A session changes only the layers it made:**
+- **Layer ids are this session's own.** Two clients' `review` layers are two layers. The viewer
+  knows each as `c<session>:<id>`, so a client's id may be up to 64 characters less that prefix.
+- **Everything a session hears names its layers by its own ids:** reports, focus, picks and
+  events.
+- **Another session's layers** keep the viewer's ids, and can't be patched, cleared or focused.
+- **When a session closes,** its layers stay until the person closes the file, or another layer
+  replaces them.
 
 ### Events
 
 | Event | Params | When |
 |---|---|---|
-| `model` | `{opened, closed}` | A file was opened or closed |
-| `selection` | The selected parts and faces, with paths | The selection changed |
-| `hover` | The part, face, or mark under the pointer | It changed; at most once a frame |
-| `pick` | As `pick`'s result | The person clicked |
-| `camera` | As `camera.get`'s result | It moved; at most once a frame, the newest winning |
+| `model` | `{files: [{name}]}`; `[]` once everything closed | A file finished opening, or everything closed |
+| `selection` | `{count, selected: [{document, node, name, path, face}]}`. The first 1,000 entries: each wholly selected body, and each face selected on its own (with `face`). | The selection changed |
+| `hover` | As `pick` for a part, or `{}` | It changed |
+| `pick` | As `pick`'s result | The person clicked in the view, before the click selected anything |
+| `camera` | As `camera.get`'s result | It moved; once a frame drawn at most |
 | `style` | `{style, colour, dark}` | The look changed |
-| `focus` | `{layer, item}`, or `{}` | The focus changed |
+| `focus` | As `focus`'s result, or `{}` | The focus changed |
 | `command` | `{command, value}` | The person used one of this client's commands or panel rows (E6) |
 
 **What events cost:**
 - They are sent only to clients that subscribed to them.
+- The page sends the launcher only those some client asked for. With none asked for, the engine
+  makes none: the camera and pick reports run only while asked for.
 - Nothing is sent while the view is still.
-- With no subscriber, no event is even made.
+
+**A client that falls behind:**
+- **Past 4 MB waiting to be sent:** events wait for the client to read. For `camera` and `hover`
+  only the newest is kept, and the rest arrive in order.
+- **Past 1,000 events waiting,** the connection closes: the client stopped reading.
+
+### Limits
+
+| What | Limit | Past it |
+|---|---|---|
+| A message | 16 MB | The connection closes (1009) |
+| Requests | 1,000 a second | `-32002` |
+| Requests waiting at once | 64 | `-32002` |
+| A layer | annotations-1.md's limits | Refused in its report |
+| Section planes | 6 | `-32602` |
 
 ### Errors
 
-The JSON-RPC codes, plus GeometryView's own:
+The JSON-RPC codes (`-32700`, `-32600`, `-32601`, `-32602`, `-32603`), plus GeometryView's own:
 
 | Code | Meaning |
 |---|---|
-| `-32001` | Not authorised (no token, or a wrong one) |
-| `-32002` | Over a limit (the message names it) |
+| `-32001` | Not authorised: no hello, or the wrong token |
+| `-32002` | Over a limit; the message names it |
 | `-32003` | Not this session's layer |
-| `-32004` | No model open |
-| `-32005` | Not offered by this viewer (see the capability report) |
+| `-32004` | No model open, or no viewer connected |
+| `-32005` | Not offered by this viewer (see the capability report); `data` lists what is |
 
 ## Versions
 

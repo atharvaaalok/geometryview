@@ -111,6 +111,19 @@ public:
     void setFocusContext(GeoFocusContext context);
     /// Lands a flight at once, so a picture taken now shows where the view was going.
     void settleCamera();
+    /// Answers a question (geo_engine_ask) as GeoEventAnswer, `x` and `y` in points. A pick the
+    /// renderer can't answer yet, its picture of the ids being on its way, is held and answered
+    /// once it can be (pendingPick).
+    void ask(u32 ask, GeoQuestion question, double x, double y);
+    /// Where the oldest held pick is, in pixels: for a renderer that reads ids back only around
+    /// the point last asked for, so it reads them there next.
+    std::optional<std::pair<double, double>> pendingPick() const;
+    /// Which reports are made (GeoReport bits); none, as at first, makes none.
+    void setReports(u32 reports);
+    /// Sets the camera's fields that `camera.fields` names; flies there if `fly`.
+    void setCamera(const GeoCamera& camera, bool fly);
+    /// Frames `box` in the clear area, looking from `from` (toward the eye) if given.
+    void frameBox(const Aabb& box, const std::optional<Vec3>& from, bool fly);
     /// The layer and item focused, if any.
     std::optional<std::pair<std::string, std::string>> focused() const;
     /// The focused item's detail card, `width` points wide: its display list, and its height in
@@ -186,6 +199,15 @@ private:
     void emitReports(const std::vector<annotate::LayerSet::Reported>& reports);
     void emitLayers();
     void emitFocus();
+    std::string cameraJson() const;
+    /// What is at a pixel, as GeoAskPick answers; nothing while the renderer can't tell yet.
+    std::optional<std::string> pickJson(double x, double y);
+    std::string itemJson(u32 mark) const;
+    std::string selectionJson(u32 max) const;
+    std::string filesJson() const;
+    /// Answers the held picks the renderer can answer now, oldest first.
+    void answerPicks();
+    void reportCamera();
     void publishDetail();
     void emphasisChanged();
     void refreshMarks();
@@ -266,6 +288,15 @@ private:
     gallery::Display detail_; // the focused item's card, as last laid out
     // As last published: the items' bytes and text, and its height; none while nothing is focused.
     std::optional<std::pair<std::string, float>> publishedDetail_;
+    // For programs that drive the viewer: the reports asked for, the camera as last reported, and
+    // picks held until the renderer can answer them (ask, x and y in pixels).
+    u32 reports_ = 0;
+    std::string reportedCamera_;
+    struct HeldPick {
+        u32 ask;
+        double x, y;
+    };
+    std::vector<HeldPick> heldPicks_;
     nav::Insets insets_;      // in pixels
     LookState look_;
     render::Section section_;

@@ -23,7 +23,10 @@ P4 made a viewer that runs in any browser. P5 had three aims:
 **2. The server trusts only this machine, this run and the page it served.**
 - It listens on 127.0.0.1 and answers only requests that name it by its loopback address. That
   shuts out DNS rebinding.
-- Each run makes a random token, passed to the page in its URL.
+- A random token is passed to the page in its URL. Since 2026-12-05 (ADR 0020, E5) it is kept in
+  `~/.geometryview/page-token` (0600, in a 0700 folder) from one run to the next, so the page can
+  join a restarted launcher. It still opens nothing on its own: the bridge also takes only the
+  page's origin, and each file needs a grant made this run.
 - A model file is served only when the AI app asked to show it, under a random path, with the
   token. Static files cannot leave the viewer's folders.
 - The bridge is a WebSocket. It takes only the page's own origin with the token, so another site
@@ -34,7 +37,11 @@ P4 made a viewer that runs in any browser. P5 had three aims:
 - Requests carry `{ id, method, params }`; answers carry `{ id, result }` or `{ id, error }`.
 - `Launcher/src/websocket.mjs` implements just what the bridge needs: the handshake, masked text
   frames from the page, ping and close.
-- The page reconnects if the launcher restarts.
+- The page reconnects if the launcher restarts. Until 2026-12-05 it couldn't, because each run made
+  a new token and refused the page's old one.
+- A peer that goes without a close frame, as a stopped program or a closed browser does, ends the
+  connection on its side, and the launcher ends it too (fixed 2026-12-05: the HTTP server keeps
+  sockets half open, so such a page or client had lingered).
 
 **4. Without a native engine, the tools work through the page, which the person sees.**
 - On a Mac with `gcli` built or bundled, the tools keep S1's native path. Pictures need no browser
