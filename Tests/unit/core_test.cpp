@@ -632,10 +632,10 @@ TEST_CASE("a layer's tones reach the renderer over your state, and leave nothing
 }
 
 // A layer to focus: the winding, seen from +x and cut at z = 0; the gizmo; the housing's front.
-std::string driveFocusLayer() {
+std::string driveFocusLayer(bool reveal = true) {
     return std::format(R"({{"schema": "geometryview.annotations/1", "id": "focus", "title": "F",
         "items": [
-          {{"id": "winding", "title": "W",
+          {{"id": "winding", "title": "W", "reveal": {},
             "emphasis": [{{"target": {{"names": ["drive", "winding"]}}, "tone": "caution"}}],
             "view": {{"from": [1, 0, 0],
                       "section": [{{"point": [0, 0, 0], "normal": [0, 0, 1]}}]}}}},
@@ -644,7 +644,7 @@ std::string driveFocusLayer() {
           {{"id": "front", "title": "H",
             "emphasis": [{{"target": {{"names": ["drive", "housing"], "faces": ["{}"]}},
                           "tone": "critical"}}]}}]}})",
-                       test::housingFaces()[2]);
+                       reveal, test::housingFaces()[2]);
 }
 
 // What each focus event said, in order: {"layer": ..., "item": ...}, or empty for leaving.
@@ -744,6 +744,27 @@ TEST_CASE("a focused item is framed from its side, cut, and shown over the rest 
     }
     CHECK(std::count_if(rig.renderer.faceBytes.begin(), rig.renderer.faceBytes.end(),
                         [](u8 byte) { return (byte >> kFaceToneShift) != 0; }) == 1);
+    unlink(blob.c_str());
+}
+
+TEST_CASE("an item that doesn't reveal leaves what you hid hidden, in every context") {
+    Rig rig;
+    const std::string blob = openDrive(rig);
+    rig.core.setAnnotations(driveFocusLayer(false));
+    rig.core.nodeAction(0, nodeNamed(rig, "winding"), GeoNodeHide);
+    rig.core.focus("focus", "winding");
+    for (const GeoFocusContext context : {GeoFocusQuiet, GeoFocusGlass, GeoFocusHidden}) {
+        CAPTURE(int(context));
+        rig.core.setFocusContext(context);
+        REQUIRE(rig.core.frame().has_value());
+        CHECK((rig.renderer.words[2].flags & kStateHidden) != 0);
+        CHECK((rig.renderer.words[2].flags & kStateGhost) == 0);
+    }
+    // Sent again revealing, the same focus shows it.
+    rig.core.setAnnotations(driveFocusLayer(true));
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.core.focused().has_value());
+    CHECK((rig.renderer.words[2].flags & kStateHidden) == 0);
     unlink(blob.c_str());
 }
 

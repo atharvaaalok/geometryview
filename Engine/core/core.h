@@ -282,6 +282,7 @@ private:
     };
     std::optional<Focused> focused_;
     GeoFocusContext focusContext_ = GeoFocusQuiet;
+    bool focusReveals_ = true; // the focused item's `reveal`
     std::optional<nav::Camera> cameraBeforeFocus_;
     render::Section focusSection_;
     // What the renderer draws while faces are toned or a focus hides, ghosts or reveals: a copy of

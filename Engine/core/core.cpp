@@ -718,6 +718,7 @@ void Core::recompose() {
     if (focused_ && !focus) {
         endFocus();
     }
+    focusReveals_ = !focus || layers_.layers()[focus->layer].layer.items[focus->item].reveal;
     annotate::Composed next = layers_.empty()
                                   ? annotate::Composed{}
                                   : annotate::compose(layers_, scene_, focus ? &*focus : nullptr);
@@ -743,7 +744,7 @@ void Core::syncStateAndLooks() {
         const annotate::Presentation shown{
             .focused = focused_.has_value(),
             .context = annotate::Context(focusContext_),
-            .reveal = true,
+            .reveal = focusReveals_,
         };
         const bool wasPresenting = presenting_;
         presenting_ = annotate::needsCopy(own, composed_, shown);
