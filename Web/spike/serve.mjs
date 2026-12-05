@@ -34,7 +34,7 @@ const reportsFor = (label) => {
 const port = Number(process.argv[2] ?? 7342);
 const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript",
                 ".wasm": "application/wasm", ".json": "application/json", ".css": "text/css",
-                ".ttf": "font/ttf", ".svg": "image/svg+xml" };
+                ".ttf": "font/ttf", ".svg": "image/svg+xml", ".png": "image/png" };
 // What each URL prefix serves.
 const mounts = [
   // The universal viewer's page, its engine and fonts, and the fixtures it opens.

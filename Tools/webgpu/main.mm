@@ -14,6 +14,7 @@
 #include "core/offscreen_view.h"
 #include "engine.h"
 #include "engine/png.h"
+#include "gpu/label_atlas.h"
 #include "gpu/renderer.h"
 #include "nav/camera.h"
 #include "scene/segment.h"
@@ -202,6 +203,16 @@ double compare(const std::vector<u8>& a, const std::vector<u8>& b, double& chang
     return double(total) / double(pixels * 3);
 }
 
+// The labels' atlas, handed over when the renderer first asks, as the page hands it over.
+void giveLabelAtlas(webgpu::Renderer& web) {
+    web.onLabelAtlasNeeded([&web] {
+        std::vector<u8> pixels;
+        if (gpu::decodeLabelAtlas(pixels)) {
+            web.setLabelAtlas(pixels);
+        }
+    });
+}
+
 int compareCommand(int argc, const char** argv) {
     u32 frames = 0, samples = 4;
     const GeoRenderOptions options = parseOptions(argc, argv, 5, frames, samples);
@@ -219,6 +230,7 @@ int compareCommand(int argc, const char** argv) {
         std::println(stderr, "{}", error);
         return 1;
     }
+    giveLabelAtlas(*web);
     std::vector<u8> images[2];
     render::Backend* backends[2] = {metal.get(), web.get()};
     for (int r = 0; r < 2; ++r) {
@@ -308,6 +320,7 @@ int benchCommand(int argc, const char** argv) {
         std::println(stderr, "{}", error);
         return 1;
     }
+    giveLabelAtlas(*web);
     // --stream reads the file as the browser does: streamed in pieces straight to the GPU.
     bool stream = false;
     for (int i = 3; i < argc; ++i) {

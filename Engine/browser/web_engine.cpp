@@ -13,6 +13,9 @@
 //   geoHost.packMeshes(token, pointer, size)           pack an annotation layer's meshes, the
 //                                                      request at `pointer`, copied at once, and
 //                                                      stream the cache file made, for `token`
+//   geoHost.loadLabelAtlas()                           read the labels' atlas, the first time
+//                                                      there are labels, and hand it over through
+//                                                      geo_web_set_label_atlas
 //
 // A file arrives as a cache file's bytes, streamed through geo_web_stream_*: its segments go
 // straight to GPU buffers as they arrive, and memory keeps only what the CPU reads.
@@ -65,6 +68,7 @@ EM_JS(void, jsStartRefinement,
                                          HEAPU32.slice(definitions >> 2, (definitions >> 2) + count));
       });
 EM_JS(void, jsCancelRefinement, (), { Module.geoHost.cancelRefinement(); });
+EM_JS(void, jsLoadLabelAtlas, (), { Module.geoHost.loadLabelAtlas(); });
 EM_JS(void, jsReadFaces, (double read, const char* path),
       { Module.geoHost.readFaces(read, UTF8ToString(path)); });
 EM_JS(void, jsSnapshot, (const u8* pixels, u32 width, u32 height, int bgra),
@@ -368,6 +372,7 @@ GEO_FOR_SIZE void deviceReady() {
         jsFailed(error.c_str());
         return;
     }
+    web.renderer->onLabelAtlasNeeded([] { jsLoadLabelAtlas(); });
     web.host = std::make_unique<WebHost>();
     web.core = std::make_unique<engine::Core>(*web.renderer, *web.host);
     if (web.phone) {
@@ -861,6 +866,13 @@ EMSCRIPTEN_KEEPALIVE void geo_web_snapshot(int overlay) {
 /// The overlay's text, as the page drew it: kAtlasWidth by kAtlasHeight bytes of coverage.
 EMSCRIPTEN_KEEPALIVE void geo_web_set_atlas(const u8* pixels, u32 size, float glyphAdvance) {
     web.renderer->setOverlayAtlas({pixels, size}, glyphAdvance);
+    web.core->requestFrame();
+}
+
+/// The labels' atlas, as the page decoded label-atlas.png: its field, kLabelAtlasWidth by
+/// kLabelAtlasHeight bytes, copied at once.
+EMSCRIPTEN_KEEPALIVE void geo_web_set_label_atlas(const u8* pixels, u32 size) {
+    web.renderer->setLabelAtlas({pixels, size});
     web.core->requestFrame();
 }
 

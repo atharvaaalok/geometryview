@@ -9,6 +9,7 @@
 #include "drive_fixture.h"
 #include "engine.h"
 #include "engine/png.h"
+#include "gpu/label_atlas.h"
 #include "gpu/overlay_atlas.h"
 #include "gpu/renderer.h"
 #include "hidden_box_fixture.h"
@@ -101,6 +102,15 @@ std::vector<u8> renderWith(render::Backend& backend, const std::string& blob,
     return backend.renderOffscreen(frame.view, nullptr);
 }
 
+// As the page does: the labels' atlas read the first time there are labels.
+void giveLabelAtlas(webgpu::Renderer& web) {
+    web.onLabelAtlasNeeded([&web] {
+        std::vector<u8> pixels;
+        REQUIRE(gpu::decodeLabelAtlas(pixels));
+        web.setLabelAtlas(pixels);
+    });
+}
+
 struct Difference {
     double mean = 0.0;    // mean absolute channel difference
     double changed = 0.0; // share of pixels with a channel more than 12 levels off
@@ -130,14 +140,14 @@ Difference compare(const std::vector<u8>& a, const std::vector<u8>& b, usize cha
 TEST_CASE("every WGSL module compiles") {
     Dawn dawn = makeDawn();
     const std::string common = webgpu::wgsl::kCommon;
-    const std::pair<const char*, const char*> modules[] = {{"cull", webgpu::wgsl::kCull},
-                                                           {"surface", webgpu::wgsl::kSurface},
-                                                           {"edges", webgpu::wgsl::kEdges},
-                                                           {"sheet", webgpu::wgsl::kSheet},
-                                                           {"post", webgpu::wgsl::kPost}};
+    const std::pair<const char*, const char*> modules[] = {
+        {"cull", webgpu::wgsl::kCull},   {"surface", webgpu::wgsl::kSurface},
+        {"edges", webgpu::wgsl::kEdges}, {"sheet", webgpu::wgsl::kSheet},
+        {"post", webgpu::wgsl::kPost},   {"labels", webgpu::wgsl::kLabels}};
     for (const auto& [name, source] : modules) {
         CAPTURE(name);
-        const std::string code = common + source;
+        // Labels are a module of their own, with no common source.
+        const std::string code = (std::string_view(name) == "labels" ? "" : common) + source;
         wgpu::ShaderSourceWGSL wgsl{};
         wgsl.code = code.c_str();
         wgpu::ShaderModuleDescriptor descriptor{};
@@ -1019,6 +1029,7 @@ TEST_CASE("the WebGPU renderer draws marks as Metal does") {
         std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
             dawn.instance, dawn.device, wgpu::TextureFormat::BGRA8Unorm, error);
         REQUIRE_MESSAGE(web != nullptr, error);
+        giveLabelAtlas(*web);
         std::unique_ptr<gpu::Renderer> metal =
             gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
         REQUIRE(metal != nullptr);
@@ -1062,6 +1073,83 @@ TEST_CASE("the WebGPU renderer draws marks as Metal does") {
             CAPTURE(d.changed);
             CHECK(d.mean < 1.0);
             CHECK(d.changed < 0.005);
+        }
+        unlink(blob.c_str());
+    }
+}
+
+// Dimensions' values over the drive, at two pixels a point, in a light style and a dark one: where
+// Metal's labels change the picture, Dawn's draw the same.
+TEST_CASE("the WebGPU renderer draws labels as Metal does") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::string layer = test::driveDimensions();
+        Dawn dawn = makeDawn();
+        std::string error;
+        std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
+            dawn.instance, dawn.device, wgpu::TextureFormat::BGRA8Unorm, error);
+        REQUIRE_MESSAGE(web != nullptr, error);
+        giveLabelAtlas(*web);
+        std::unique_ptr<gpu::Renderer> metal =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(metal != nullptr);
+        const char* keep = std::getenv("GEOMETRYVIEW_WEBGPU_IMAGES");
+        for (const GeoStyle style : {GeoStyleIllustration, GeoStyleBlueprint}) {
+            GeoRenderOptions options = geo_default_render_options();
+            options.width = kWidth;
+            options.height = kHeight;
+            options.overlay = false;
+            options.pixels_per_point = 2.0f;
+            options.look.style = style;
+            options.look.cast_shadow = false;
+            options.annotations = layer.data();
+            options.annotations_length = layer.size();
+            CAPTURE(int(style));
+            // Each picture with its labels, and again without them, for where they are.
+            const auto both = [&](render::Backend& backend) {
+                engine::OffscreenView frame;
+                std::string why;
+                REQUIRE_MESSAGE(
+                    engine::prepareOffscreen(backend, openBlob(blob), options, frame, why), why);
+                std::vector<u8> with = backend.renderOffscreen(frame.view, nullptr);
+                backend.syncLabels({});
+                return std::pair{std::move(with), backend.renderOffscreen(frame.view, nullptr)};
+            };
+            const auto [expected, expectedBare] = both(*metal);
+            const auto [image, imageBare] = both(*web);
+            REQUIRE(image.size() == expected.size());
+            if (keep != nullptr) {
+                engine::writePng(std::format("{}/labels-{}-metal.png", keep, int(style)).c_str(),
+                                 expected, kWidth, kHeight);
+                engine::writePng(std::format("{}/labels-{}-webgpu.png", keep, int(style)).c_str(),
+                                 image, kWidth, kHeight);
+            }
+            usize labelled = 0, off = 0;
+            u64 total = 0;
+            for (usize p = 0; p < expected.size(); p += 4) {
+                int drawn = 0, delta = 0;
+                for (usize c = 0; c < 3; ++c) {
+                    drawn =
+                        std::max(drawn, std::abs(int(expected[p + c]) - int(expectedBare[p + c])));
+                    delta = std::max(delta, std::abs(int(image[p + c]) - int(expected[p + c])));
+                }
+                if (drawn > 24) {
+                    ++labelled;
+                    total += u64(delta);
+                    off += delta > 24 ? 1 : 0;
+                }
+            }
+            CAPTURE(labelled);
+            CAPTURE(off);
+            CHECK(labelled > 1000); // the labels drew
+            CHECK(double(total) / double(labelled) < 4.0);
+            CHECK(double(off) / double(labelled) < 0.01);
+            // And Dawn's own labels drew where Metal's did.
+            usize dawnDrew = 0;
+            for (usize p = 0; p < image.size(); p += 4) {
+                dawnDrew += std::abs(int(image[p + 2]) - int(imageBare[p + 2])) > 24 ? 1 : 0;
+            }
+            CHECK(dawnDrew > labelled / 2);
         }
         unlink(blob.c_str());
     }

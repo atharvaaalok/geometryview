@@ -3,10 +3,12 @@
 #include "base/assert.h"
 #include "base/trace.h"
 #include "gpu/gpu_context.h"
+#include "gpu/label_atlas.h"
 #include "gpu/overlay_atlas.h"
 #include "gpu/pipelines.h"
 #include "gpu/scene_tables.h"
 #include "gpu/targets.h"
+#include "render/labels.h"
 #include "render/style.h"
 #include "render/view.h"
 #include "shaders/shared/gpu_types.h"
@@ -14,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -62,7 +65,8 @@ struct Renderer::State {
     id<MTLLibrary> library;
     id<MTL4CommandBuffer> commandBuffer;
     std::array<id<MTL4CommandAllocator>, kFramesInFlight> allocators;
-    id<MTL4ArgumentTable> surfaceTable, tileTable, overlayTable, compositeTable, markTable;
+    id<MTL4ArgumentTable> surfaceTable, tileTable, overlayTable, compositeTable, markTable,
+        labelTable;
 
     FrameRing<FrameUniforms> frameUniforms;
     FrameRing<StyleUniforms> styleUniforms;
@@ -84,6 +88,12 @@ struct Renderer::State {
     // Annotation marks' strokes, none while no layer draws any.
     id<MTLBuffer> marks;
     u32 markCount = 0;
+    // Labels, written into this frame's slot as it is encoded; the atlas read on the first.
+    std::vector<LabelGlyph> labels;
+    FrameRing<LabelUniforms> labelUniforms;
+    FrameRing<LabelGlyph> labelGlyphs; // none until there are labels; grows to hold them
+    id<MTLTexture> labelAtlas;
+    bool labelAtlasRead = false;
     bool hasShells = false; // some occurrence's look marks it as shell
 
     // The square views that classify the shell, with their own targets and argument table.
@@ -130,8 +140,9 @@ struct Renderer::State {
         classify.maxTextureBindCount = 2;
         classifyTable = [context.device newArgumentTableWithDescriptor:classify error:&error];
         markTable = [context.device newArgumentTableWithDescriptor:surface error:&error];
+        labelTable = [context.device newArgumentTableWithDescriptor:overlay error:&error];
         if (!surfaceTable || !tileTable || !overlayTable || !compositeTable || !classifyTable ||
-            !markTable) {
+            !markTable || !labelTable) {
             reportFailure("Could not create argument tables", error);
             return false;
         }
@@ -194,6 +205,55 @@ struct Renderer::State {
                         vertexStart:0
                         vertexCount:6
                       instanceCount:overlay.uniforms.quadCount];
+        }
+    }
+
+    // Labels over the composited frame: every glyph's halo, then every glyph's ink, so no halo
+    // covers a neighbour's ink.
+    void encodeLabels(id<MTL4RenderCommandEncoder> encoder) {
+        if (labels.empty()) {
+            return;
+        }
+        if (!labelAtlasRead) {
+            labelAtlasRead = true;
+            const double started = nowSeconds();
+            labelAtlas = makeLabelAtlas(context.device);
+            if (traceEnabled()) {
+                std::fprintf(stderr, "trace: label atlas read in %.1f ms\n",
+                             (nowSeconds() - started) * 1000.0);
+            }
+            if (labelAtlas == nil) {
+                std::fprintf(stderr, "Could not read the labels' atlas.\n");
+                return;
+            }
+            [context.residency addAllocation:labelAtlas];
+            [context.residency commit];
+            [labelTable setTexture:labelAtlas.gpuResourceID atIndex:0];
+        }
+        if (labelAtlas == nil) {
+            return;
+        }
+        if (labelGlyphs.buffer == nil || labelGlyphs.count < labels.size()) {
+            if (labelGlyphs.buffer != nil) {
+                retirement.retire(context.frameCount, {labelGlyphs.buffer});
+            }
+            labelGlyphs.create(context, std::bit_ceil(std::max<usize>(labels.size(), 256)));
+            [context.residency commit];
+        }
+        const u64 frame = context.frameCount;
+        const LabelUniforms u =
+            render::labelUniforms(targets.width, targets.height, u32(labels.size()));
+        [labelTable setAddress:labelUniforms.write(frame, &u) atIndex:kLabelUniforms];
+        [labelTable setAddress:labelGlyphs.write(frame, labels.data(), labels.size())
+                       atIndex:kLabelGlyphs];
+        [encoder setArgumentTable:labelTable
+                         atStages:MTLRenderStageVertex | MTLRenderStageFragment];
+        for (const bool ink : {false, true}) {
+            [encoder setRenderPipelineState:pipelines.label[ink]];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip
+                        vertexStart:0
+                        vertexCount:4
+                      instanceCount:labels.size()];
         }
     }
 
@@ -448,6 +508,7 @@ struct Renderer::State {
         [composite setArgumentTable:compositeTable
                            atStages:MTLRenderStageVertex | MTLRenderStageFragment];
         [composite drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        encodeLabels(composite);
         [composite endEncoding];
         [commandBuffer endCommandBuffer];
     }
@@ -517,6 +578,7 @@ std::unique_ptr<Renderer> Renderer::create(id<MTLDevice> device, const char* lib
     s.styleUniforms.create(s.context);
     s.overlayUniforms.create(s.context);
     s.overlayQuads.create(s.context, kOverlayMaxQuads);
+    s.labelUniforms.create(s.context);
     s.occurrenceStates = s.context.makeShared(sizeof(OccurrenceState));
     s.faceStates = s.context.makeShared(16);
     [s.context.residency addAllocation:s.occurrenceStates];
@@ -570,6 +632,10 @@ void Renderer::syncMarks(std::span<const MarkSegment> segments) {
     }
     s.replace(s.marks, segments.data(), segments.size_bytes());
     s.markCount = u32(segments.size());
+}
+
+void Renderer::syncLabels(std::span<const LabelGlyph> glyphs) {
+    state_->labels.assign(glyphs.begin(), glyphs.end());
 }
 
 void Renderer::syncLooks(std::span<const u16> lookOfOccurrence, std::span<const u32> palette) {

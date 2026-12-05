@@ -50,6 +50,10 @@ public:
     /// memory for them.
     virtual void syncMarks(std::span<const MarkSegment> segments) = 0;
 
+    /// Sets the labels drawn over the frames that follow, in pixels of the view, replacing those
+    /// set before; none draws none. The labels' atlas is read the first time there are any.
+    virtual void syncLabels(std::span<const LabelGlyph> glyphs) = 0;
+
     /// Sets which separate assembly each occurrence is classified with for see-through, in global
     /// order, 0 for none. Views with FrameUniforms.classifyGroup set draw only that group. Syncing
     /// the scene sets every occurrence back to 0.

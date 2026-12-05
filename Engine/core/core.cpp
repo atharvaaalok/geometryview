@@ -830,6 +830,26 @@ void Core::refreshMarks() {
     updateMarkFocus();
 }
 
+void Core::syncLabels(const render::ViewState& view) {
+    if (marks_.texts.empty() && labels_.glyphs.empty()) {
+        return;
+    }
+    const annotate::LabelView labelView{
+        .camera = camera_,
+        .viewport = viewport_,
+        .pixelsPerPoint = pixelsPerPoint_,
+        .sectionPlanes = {view.uniforms.sectionPlanes, view.uniforms.sectionPlaneCount},
+        .markFocus = markFocus_,
+        .style = look_.settings().style,
+    };
+    annotate::LabelLayout next = annotate::layoutLabels(marks_, labelView);
+    if (next == labels_) {
+        return;
+    }
+    labels_ = std::move(next);
+    renderer_.syncLabels(labels_.glyphs);
+}
+
 // Asks the host to pack the marks' meshes, dropping those drawn, which are no longer the marks'.
 void Core::requestMeshes() {
     dropMeshes();
@@ -1891,6 +1911,7 @@ std::optional<Frame> Core::frame() {
     frame.inputTime = pendingInputTime_;
     pendingInputTime_ = 0.0;
     depthDecoder_ = frame.view.depth;
+    syncLabels(frame.view);
     if (scene_.hasGeometry() && overlayShown_) {
         frame.overlay = render::makeOverlay(camera_, viewport_, frame.view.uniforms.viewRotation,
                                             pixelsPerPoint_, renderer_.glyphAdvance(), cubeHover_,
@@ -1903,6 +1924,7 @@ std::vector<u8> Core::snapshot(bool withOverlay) {
     syncScene();
     syncStateAndLooks();
     const render::ViewState view = frameView();
+    syncLabels(view);
     render::Overlay overlay;
     if (withOverlay && scene_.hasGeometry() && overlayShown_) {
         overlay =

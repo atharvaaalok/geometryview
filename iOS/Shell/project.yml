@@ -61,6 +61,7 @@ targets:
           viewer="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/viewer"
           mkdir -p "$viewer/build" "$viewer/fonts"
           cp "${SRCROOT}/../../build/wasm-webgpu/Engine/geometryview-"{web,thumbs-web}"."{mjs,wasm} "$viewer/build/"
+          cp "${SRCROOT}/../../build/wasm-webgpu/Engine/label-atlas.png" "$viewer/build/"
           cp "${SRCROOT}/../../ThirdParty/ibm-plex-mono/"*.ttf "$viewer/fonts/"
           # Its importers: the supervisor, single- and multi-threaded, and OCCT for its workers.
           mkdir -p "$viewer/occt" "$viewer/occt-threads"

@@ -40,6 +40,15 @@ commit = "2f9ba1b25957d958db71a849e85d72e3ecfb845a"
 license = "OFL-1.1"
 vendored = true
 
+# Greek and two drafting signs (⌀ ∠) that IBM Plex Mono lacks, for the labels' glyph atlas only
+# (Tools/label_atlas.py). The 2.35 release's ttf/DejaVuSansMono.ttf, as Matplotlib 3.10 ships it;
+# fetch.sh leaves it as it is.
+[dejavu-sans-mono]
+url = "https://github.com/dejavu-fonts/dejavu-fonts"
+tag = "version_2_35"
+license = "Bitstream-Vera AND LicenseRef-Arev-Fonts"
+vendored = true
+
 [xxhash]
 url = "https://github.com/Cyan4973/xxHash.git"
 tag = "v0.8.3"
