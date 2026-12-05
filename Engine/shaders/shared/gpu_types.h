@@ -73,7 +73,8 @@ enum BufferIndex : unsigned {
     kBufferStyle = 8,
     kBufferPalette = 9, // three RGBA8 texels per look
     kBufferLooks = 10,  // a 16-bit look per occurrence
-    kBufferCount = 11,
+    kBufferMarks = 11,  // annotation marks, MarkSegment
+    kBufferCount = 12,
 };
 
 enum TextureIndex : unsigned {
@@ -190,6 +191,52 @@ enum CubeIds : uint32_t {
     kCubeIdBase = 0xFFFFFF00u,
 };
 
+// Annotation marks (ADR 0020, decision 6): lines in a tone's colour, each stroke a screen-space
+// quad, drawn after the ghosts in two passes against the scene's depth: where hidden, in the
+// role's hidden pattern, then where seen, solid. Pick ids from kMarkIdBase are marks', one an
+// annotation item, below the cube's.
+enum MarkIds : uint32_t {
+    kMarkIdBase = 0xFF000000u,
+};
+
+// MarkSegment.flags: the tone, the role, and which stroke of its shape this is.
+enum MarkFlags : uint32_t {
+    kMarkToneMask = 0x7u, // annotate::Tone
+    kMarkRoleShift = 3,   // annotate::Role, two bits
+    kMarkRoleMask = 0x3u << 3,
+    kMarkStrokeShift = 5, // MarkStroke, three bits
+    kMarkStrokeMask = 0x7u << 5,
+    kMarkSecond = 1u << 8, // the second of a pair of strokes: a cross's or an arrow's
+    // A line's stroke runs on smoothly into the one before it, or after it, so it isn't carried
+    // past that end to cover the joint, which would draw the joint twice and stretch its pattern.
+    kMarkSmoothA = 1u << 9,
+    kMarkSmoothB = 1u << 10,
+};
+
+enum MarkStroke : uint32_t {
+    kStrokeLine = 0,  // from a to b, in the role's pattern
+    kStrokeCross = 1, // a point's ×, about a, two strokes
+    kStrokeAxis = 2,  // a centre line from a to b, carried a little past both ends
+    kStrokeEndOn = 3, // an axis from a to b seen end on: a centre cross, two strokes about a
+    kStrokeArrow = 4, // an arrowhead at a, pointing away from b, two strokes
+};
+
+enum MarkRole : uint32_t {
+    kRoleFeature = 0,
+    kRoleLimit = 1,
+    kRoleMeasure = 2,
+    kRoleResult = 3,
+};
+
+struct MarkSegment {
+    simd_float4 a;  // xyz in world units, then the length along its line to a
+    simd_float4 b;  // xyz in world units; w is unused
+    uint32_t flags; // MarkFlags
+    uint32_t mark;  // its item among the marks: its pick id less kMarkIdBase
+    uint32_t pad0;
+    uint32_t pad1;
+};
+
 enum OverlayBufferIndex : unsigned {
     kOverlayUniforms = 0,
     kOverlayQuads = 1,
@@ -272,6 +319,8 @@ struct StyleUniforms {
     float sheetAlpha;   // 1 for an opaque sheet; 0 leaves the background clear, premultiplied
     float triangleLine; // the width of each triangle's sides, while they are shown, pixels
     uint32_t toneLooks; // where annotation tones' looks start in the palette, then the quiet look
+    // Each annotation tone's colour for marks, RGBA8 with red in the low byte (ToneTable.swatches).
+    simd_uint4 toneSwatches[2];
 };
 
 struct FrameUniforms {
@@ -321,4 +370,7 @@ struct FrameUniforms {
     // the WebGPU renderer's jittered samples, whose shaders move what Metal evaluates once per
     // pixel back to the centre.
     simd_float2 sampleOffset;
+    // The annotation item focused, as MarkSegment.mark plus one, or 0: other items' marks step
+    // back.
+    uint32_t markFocus;
 };

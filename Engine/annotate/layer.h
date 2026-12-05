@@ -37,6 +37,29 @@ struct Emphasis {
     u32 index = 0; // its place in the item's list in the document, from 0
 };
 
+/// The line pattern a drawing would use for a shape (Docs/api/annotations-1.md, "Shapes").
+enum class Role : u8 { Feature, Limit, Measure, Result };
+inline constexpr u32 kRoleCount = 4;
+const char* roleName(Role role);
+
+/// A shape to draw. Its points are millimetres in the file's frame, or in the frame of what `in`
+/// names, which places it at every placement of that.
+struct Shape {
+    enum class Kind : u8 { Point, Polyline, Circle, Axis, Box, Mesh, Dimension };
+    Kind kind = Kind::Point;
+    Role role = Role::Feature;
+    std::optional<Tone> tone; // the item's if absent
+    std::optional<Target> in;
+    /// point: at; polyline: its points; circle: center, then normal; axis and dimension: from,
+    /// then to; box: min, then max; mesh: its positions.
+    std::vector<Point> points;
+    bool closed = false;        // polyline
+    double radius = 0.0;        // circle
+    std::string text;           // dimension
+    std::vector<u32> triangles; // mesh: three indices into `points` a triangle
+    u32 index = 0;              // its place in the item's list in the document, from 0
+};
+
 /// How to see an item when it is focused.
 struct ItemView {
     std::optional<Box> frame;
@@ -51,7 +74,7 @@ struct Item {
     std::vector<Emphasis> emphasis;
     ItemView view;
     bool reveal = true;
-    u32 shapes = 0; // drawn from E3 on; counted until then
+    std::vector<Shape> shapes;
 
     /// The tone of its pin and its mark: its own, else its emphasis's strongest, else note.
     Tone markTone() const;
@@ -104,14 +127,23 @@ struct Outcome {
     Resolution resolution;
 };
 
+/// The target a shape's coordinates are in, resolved.
+struct ShapeOutcome {
+    u32 item = 0;  // in the layer's items
+    u32 shape = 0; // in that item's shapes
+    Resolution resolution;
+};
+
 /// A layer resolved against the file shown.
 struct Report {
     bool stale = false;            // made for another version of the file
     std::vector<Outcome> outcomes; // every emphasis of every item, in order
+    std::vector<ShapeOutcome> shapes; // every shape with an `in`, in order
     // Outcomes, by index, whose targets tone a part or face that an earlier target already tones,
     // in this layer or one shown before it.
     std::vector<u32> overlaps;
 
+    /// Targets of emphasis and of shapes' `in` with that status.
     u32 count(Status status) const;
 };
 

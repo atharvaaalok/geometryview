@@ -83,6 +83,28 @@ inline std::string driveFocus() {
                        housingFaces()[2]);
 }
 
+// A layer of shapes over the drive, every kind drawn as lines and every role, each partly behind a
+// part: a line through the stator core and the winding, the winding's axis, a ring round the
+// magnet, a limit round the widget, the housing's width, and a point on the gizmo.
+inline std::string driveShapes() {
+    return R"({"schema": "geometryview.annotations/1", "id": "shapes", "title": "Shapes",
+        "items": [
+          {"id": "through", "title": "Through", "tone": "critical", "shapes": [
+            {"kind": "polyline", "points": [[-6, 8, 13], [46, 8, 13]]}]},
+          {"id": "axis", "title": "Winding axis", "tone": "accent", "shapes": [
+            {"kind": "axis", "from": [19, 7, 0], "to": [19, 7, 26]}]},
+          {"id": "ring", "title": "Ring", "tone": "caution", "shapes": [
+            {"kind": "circle", "center": [30, 22, 10], "normal": [0, 0, 1], "radius": 7,
+             "role": "result"}]},
+          {"id": "envelope", "title": "Envelope", "tone": "note", "shapes": [
+            {"kind": "box", "min": [2, 18, 6], "max": [18, 28, 18], "role": "limit"}]},
+          {"id": "width", "title": "Width", "tone": "reference", "shapes": [
+            {"kind": "dimension", "from": [0, -5, 0], "to": [40, -5, 0], "role": "measure",
+             "text": "40"}]},
+          {"id": "probe", "title": "Probe", "tone": "partner", "shapes": [
+            {"kind": "point", "at": [33, 8, 10]}]}]})";
+}
+
 // Section planes over the drive: one oblique cut through its middle, facing the default view, and a
 // box of six around the middle of it.
 inline std::vector<GeoPlane> driveObliqueCut() {

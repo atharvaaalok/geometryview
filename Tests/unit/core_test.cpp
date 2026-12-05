@@ -41,6 +41,10 @@ public:
         paletteTexels = palette.size();
     }
     void setShellGroups(std::span<const u32>) override {}
+    void syncMarks(std::span<const MarkSegment> segments) override {
+        marks.assign(segments.begin(), segments.end());
+        ++markSyncs;
+    }
     void setReducedDetail(bool reduced) override { reducedDetail = reduced; }
     void setTriangleLines(bool shown) override { triangleLines = shown; }
     u64 sceneTriangles() const override { return 0; }
@@ -52,7 +56,7 @@ public:
     float glyphAdvance() const override { return 16.0f; }
     std::optional<render::PixelHit> readPixel(int, int,
                                               const render::DepthDecoder&) const override {
-        return std::nullopt;
+        return pixel;
     }
     render::OccurrenceIds renderOccurrenceIds(const render::ViewState&, u32 size) override {
         return {std::vector<u32>(usize(size) * size), std::vector<u32>(usize(size) * size)};
@@ -92,6 +96,9 @@ public:
     std::vector<u16> looks;
     usize paletteTexels = 0;
     u32 toneLooks = 0;
+    std::vector<MarkSegment> marks;
+    u32 markSyncs = 0;
+    std::optional<render::PixelHit> pixel; // what every pixel shows
     u32 sceneSyncs = 0, offscreenRenders = 0, width = 0, height = 0;
     bool reducedDetail = false;
     bool triangleLines = false;
@@ -1428,6 +1435,58 @@ TEST_CASE("keys step through the items, and through the placements of a part") {
     rig.core.perform(GeoActionPreviousPlacement);
     CHECK(focusEvents(rig.host).back() ==
           R"({"layer": "row", "item": "bolts", "placement": 3, "placements": 3})");
+    unlink(blob.c_str());
+}
+
+TEST_CASE("marks go to the renderer only while some layer draws them, and a click focuses") {
+    Rig rig;
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    // Tones alone: no marks, and nothing sent for them.
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "tones",
+        "title": "Tones", "items": [{"id": "plate", "title": "Plate",
+          "emphasis": [{"target": {"names": ["row", "plate"]}, "tone": "note"}]}]})");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.markSyncs == 0);
+
+    rig.core.setAnnotations(std::format(R"({{"schema": "geometryview.annotations/1", "id": "row",
+        "title": "Row", "items": [
+          {{"id": "axes", "title": "Axes", "shapes": [
+            {{"kind": "axis", "from": [2, 2, 0], "to": [2, 2, 12], "in": {{"part": "#{}"}}}}]}}]}})",
+                                        bolt));
+    const std::optional<engine::Frame> drawn = rig.core.frame();
+    REQUIRE(drawn.has_value());
+    CHECK(rig.renderer.markSyncs == 1);
+    CHECK(rig.renderer.marks.size() == 3 * 3); // an axis and its end-on cross, at each bolt
+    CHECK(drawn->view.uniforms.markFocus == 0);
+
+    // A click on a mark focuses its item, and frames its marks; one more leaves it.
+    rig.renderer.pixel = render::PixelHit{kMarkIdBase + 0, 10.0};
+    const usize selections =
+        std::count(rig.host.events.begin(), rig.host.events.end(), GeoEventSelectionChanged);
+    const auto click = [&](double at) {
+        rig.core.pointer({GeoPointerDown, GeoButtonLeft, 20, 20, 0, 0, at});
+        rig.core.pointer({GeoPointerUp, GeoButtonLeft, 20, 20, 0, 0, at + 0.05});
+    };
+    click(10.0);
+    REQUIRE_FALSE(focusEvents(rig.host).empty());
+    CHECK(focusEvents(rig.host).back() == R"({"layer": "row", "item": "axes"})");
+    rig.core.requestFrame();
+    const std::optional<engine::Frame> focusedFrame = rig.core.frame();
+    REQUIRE(focusedFrame.has_value());
+    CHECK(focusedFrame->view.uniforms.markFocus == 1);
+    click(11.0);
+    CHECK(focusEvents(rig.host).back().empty());
+    // Nothing was selected by either click: a mark is no surface.
+    CHECK(usize(std::count(rig.host.events.begin(), rig.host.events.end(),
+                           GeoEventSelectionChanged)) == selections);
+
+    // Taken away, the renderer lets them go.
+    rig.core.clearAnnotations("row");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.markSyncs == 2);
+    CHECK(rig.renderer.marks.empty());
     unlink(blob.c_str());
 }
 

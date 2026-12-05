@@ -11,5 +11,6 @@ extern const char* const kEdges;
 extern const char* const kSheet;
 extern const char* const kPost;
 extern const char* const kOverlay;
+extern const char* const kAnnotate;
 
 } // namespace geo::webgpu::wgsl

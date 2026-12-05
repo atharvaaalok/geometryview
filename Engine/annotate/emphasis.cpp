@@ -112,7 +112,16 @@ u8 stronger(u8 a, u8 b) {
         }
     }
     if (tones.empty() && out.faceTones.empty()) {
-        return {};
+        // A focused item that names nothing but draws shapes still shows the rest in its context,
+        // so its marks stand out, and can be seen inside: quiet, glass or hidden, all of it.
+        const bool marks = focus != nullptr && focus->layer < layers.layers().size() &&
+                           focus->item < layers.layers()[focus->layer].layer.items.size() &&
+                           !layers.layers()[focus->layer].layer.items[focus->item].shapes.empty();
+        if (!marks || count == 0) {
+            return {};
+        }
+        out.tones.assign(count, 0);
+        return out;
     }
     if (tones.empty()) {
         tones.assign(count, 0); // faces only: the rest goes quiet all the same

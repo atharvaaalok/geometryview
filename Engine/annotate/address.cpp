@@ -4,6 +4,7 @@
 #include "base/parallel_sort.h"
 
 #include <algorithm>
+#include <cmath>
 #include <ranges>
 #include <string_view>
 #include <utility>
@@ -364,6 +365,32 @@ Resolution Addresses::resolve(const Target& target, bool stale,
         out.status = Status::Stale;
     }
     return out;
+}
+
+std::optional<std::array<float, 12>> nodeFrame(const format::SegmentView& model, u32 node) {
+    if (node >= model.nodes.size()) {
+        return std::nullopt;
+    }
+    const format::NodeRecord& n = model.nodes[node];
+    const u32 end = std::min<u32>(n.occurrenceEnd, u32(model.occurrences.size()));
+    if (n.firstOccurrence >= end) {
+        return std::nullopt;
+    }
+    const std::array<float, 12>& first = model.occurrences[n.firstOccurrence].transform;
+    // A thousandth of a millimetre, or a millionth of the frame's own scale and reach.
+    double reach = 1.0;
+    for (const float value : first) {
+        reach = std::max(reach, double(std::abs(value)));
+    }
+    for (u32 o = n.firstOccurrence + 1; o < end; ++o) {
+        const std::array<float, 12>& other = model.occurrences[o].transform;
+        for (usize k = 0; k < first.size(); ++k) {
+            if (std::abs(double(other[k]) - double(first[k])) > 1e-6 * reach) {
+                return std::nullopt;
+            }
+        }
+    }
+    return first;
 }
 
 } // namespace geo::annotate

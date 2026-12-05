@@ -29,12 +29,18 @@ std::optional<Aabb> namedBounds(const scene::Scene& scene, const Composed& compo
     });
 }
 
-std::optional<Aabb> focusBox(const Item& item, const scene::Scene& scene,
-                             const Composed& composed) {
+std::optional<Aabb> focusBox(const Item& item, const scene::Scene& scene, const Composed& composed,
+                             const std::optional<Aabb>& marks) {
     if (item.view.frame) {
         return Aabb{vec(item.view.frame->min), vec(item.view.frame->max)};
     }
-    return namedBounds(scene, composed);
+    std::optional<Aabb> box = namedBounds(scene, composed);
+    if (marks && box) {
+        box = Aabb{simd_min(box->min, marks->min), simd_max(box->max, marks->max)};
+    } else if (marks) {
+        box = marks;
+    }
+    return box;
 }
 
 void lookFrom(const Item& item, const Aabb& box, nav::Camera& camera) {

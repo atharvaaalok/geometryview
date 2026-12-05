@@ -2,6 +2,7 @@
 
 #include "annotate/emphasis.h"
 #include "annotate/focus.h"
+#include "annotate/marks.h"
 #include "core/look_state.h"
 #include "model/face_state.h"
 #include "model/visibility.h"
@@ -95,6 +96,8 @@ bool prepareOffscreen(render::Backend& backend,
     annotate::Composed toned;
     const annotate::Item* focused = nullptr;
     std::optional<Aabb> focusBox; // what a focus fits in view
+    annotate::Marks marks;
+    u32 markFocus = 0;
     if (options.annotations != nullptr) {
         const std::vector<annotate::OpenFile> files{{{}, true}};
         const std::optional<annotate::LayerSet::Reported> report =
@@ -115,8 +118,15 @@ bool prepareOffscreen(render::Backend& backend,
             return false;
         }
         toned = annotate::compose(layers, out.scene, focus ? &*focus : nullptr);
+        marks = annotate::buildMarks(layers, out.scene);
+        std::optional<Aabb> marked;
+        if (const std::optional<u32> mark =
+                focus ? marks.find(u32(focus->layer), focus->item) : std::nullopt) {
+            marked = marks.items[*mark].bounds;
+            markFocus = *mark + 1;
+        }
         if (focused != nullptr) {
-            focusBox = annotate::focusBox(*focused, out.scene, toned);
+            focusBox = annotate::focusBox(*focused, out.scene, toned, marked);
         }
         annotate::present(state, toned,
                           {.focused = focused != nullptr,
@@ -124,6 +134,7 @@ bool prepareOffscreen(render::Backend& backend,
                            .reveal = focused == nullptr || focused->reveal});
     }
     backend.syncState(state);
+    backend.syncMarks(marks.segments); // none takes away a picture before's
     const float pixelsPerPoint =
         options.pixels_per_point > 0.0f ? std::clamp(options.pixels_per_point, 0.25f, 8.0f) : 2.0f;
     LookState looks;
@@ -159,9 +170,10 @@ bool prepareOffscreen(render::Backend& backend,
     }
     out.worldPerPixel = 2.0 * camera.halfHeightAt(camera.focusDistance) / double(height);
 
-    out.view = render::makeView(camera, viewport, bounds);
+    out.view = render::makeView(camera, viewport, marks.reach(bounds));
     out.view.uniforms.aoRadius = float(0.025 * simd_length(bounds.max - bounds.min));
     out.view.uniforms.aoSamples = 12;
+    out.view.uniforms.markFocus = markFocus;
     // The picture's own section, planes or axis cuts, else the focus's.
     render::Section section;
     if (options.section_planes != nullptr && options.section_plane_count > 0) {

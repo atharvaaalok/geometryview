@@ -43,7 +43,8 @@ struct Focus {
 };
 
 /// Composes what the shown, resolved layers tone in `scene`; with a focus, only what its item
-/// names, so all it names, and nothing else, is toned.
+/// names, so all it names, and nothing else, is toned. A focused item that names nothing but has
+/// shapes tones nothing, and all the rest takes the context.
 Composed compose(const LayerSet& layers, const scene::Scene& scene, const Focus* focus = nullptr);
 
 /// Gives `state`'s faces their tones: a copy for the renderer, never the person's own.

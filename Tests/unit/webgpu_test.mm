@@ -1007,6 +1007,66 @@ TEST_CASE("the WebGPU renderer draws an opened part's inside behind a face it to
 
 // Picking reads ids and depths back a few frames late, but what it reads must be what Metal
 // reads at once: the same face and nearly the same depth, across the view and the cube's grid.
+// Marks, seen and hidden, in every style; then focused, cut, and in perspective, where lines are
+// cut at the near plane.
+TEST_CASE("the WebGPU renderer draws marks as Metal does") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::string layer = test::driveShapes();
+        const std::vector<GeoPlane> oblique = test::driveObliqueCut();
+        Dawn dawn = makeDawn();
+        std::string error;
+        std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
+            dawn.instance, dawn.device, wgpu::TextureFormat::BGRA8Unorm, error);
+        REQUIRE_MESSAGE(web != nullptr, error);
+        std::unique_ptr<gpu::Renderer> metal =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(metal != nullptr);
+        const char* keep = std::getenv("GEOMETRYVIEW_WEBGPU_IMAGES");
+        for (u32 shot = 0; shot < render::kStyleCount + 3; ++shot) {
+            GeoRenderOptions options = geo_default_render_options();
+            options.width = kWidth;
+            options.height = kHeight;
+            options.overlay = false;
+            options.look.color_mode = GeoColorParts;
+            options.annotations = layer.data();
+            options.annotations_length = layer.size();
+            const bool styled = shot < render::kStyleCount;
+            options.look.style = styled ? GeoStyle(shot) : GeoStyleIllustration;
+            options.look.cast_shadow = geo_style_casts_shadow(options.look.style);
+            const u32 extra = shot - render::kStyleCount;
+            if (!styled && extra == 0) {
+                options.focus = "ring";
+                options.focus_context = GeoFocusGlass;
+            } else if (!styled && extra == 1) {
+                options.section_planes = oblique.data();
+                options.section_plane_count = u32(oblique.size());
+            } else if (!styled) {
+                options.perspective = true;
+                options.azimuth_degrees = 62.0;
+                options.elevation_degrees = 30.0;
+            }
+            const std::string name = std::format("marks-{}", shot);
+            CAPTURE(name);
+            const std::vector<u8> expected = renderWith(*metal, blob, options);
+            const std::vector<u8> image = renderWith(*web, blob, options);
+            REQUIRE(image.size() == expected.size());
+            if (keep != nullptr) {
+                engine::writePng(std::format("{}/{}-metal.png", keep, name).c_str(), expected,
+                                 kWidth, kHeight);
+                engine::writePng(std::format("{}/{}-webgpu.png", keep, name).c_str(), image, kWidth,
+                                 kHeight);
+            }
+            const Difference d = compare(image, expected);
+            CAPTURE(d.mean);
+            CAPTURE(d.changed);
+            CHECK(d.mean < 1.0);
+            CHECK(d.changed < 0.005);
+        }
+        unlink(blob.c_str());
+    }
+}
+
 TEST_CASE("the WebGPU renderer picks as Metal does") {
     @autoreleasepool {
         const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);

@@ -20,6 +20,7 @@ struct Writes {
     bool color = true;
     bool blended = false;   // colour blends over what is there
     bool ids = true;        // pick id and depth copy
+    bool depthCopy = true;  // with ids: the depth copy too, which outlines and occlusion read
     bool ink = false;       // edge coverage, keeping the larger of what is there and what is drawn
     bool clearsInk = false; // takes away ink beneath, by the colour's alpha
     bool parity = false;    // the section's per-part count of surfaces behind the cut
@@ -70,6 +71,8 @@ void describeMainPass(MTL4RenderPipelineColorAttachmentDescriptorArray* attachme
     }
     if (!writes.ids) {
         attachments[kAttachmentId].writeMask = MTLColorWriteMaskNone;
+    }
+    if (!writes.ids || !writes.depthCopy) {
         attachments[kAttachmentDepth].writeMask = MTLColorWriteMaskNone;
     }
 }
@@ -204,6 +207,23 @@ public:
         mesh.rasterSampleCount = kSampleCount;
         describeMainPass(mesh.colorAttachments, {.color = false, .ids = false, .ink = true});
         return build(mesh, "Could not create an edge pipeline");
+    }
+
+    // Annotation marks. Where hidden they only blend, so the model's ink prints over them; where
+    // seen they take the ink beneath away and write their item's pick id, but no depth, which
+    // would draw outlines and folds along them.
+    id<MTLRenderPipelineState> marks(bool hidden, bool section) {
+        MTLFunctionConstantValues* constants = [MTLFunctionConstantValues new];
+        [constants setConstantValue:&hidden type:MTLDataTypeBool atIndex:kConstantMarkHidden];
+        [constants setConstantValue:&section type:MTLDataTypeBool atIndex:kConstantSection];
+        MTL4RenderPipelineDescriptor* descriptor = [MTL4RenderPipelineDescriptor new];
+        descriptor.vertexFunctionDescriptor = function(@"markVertex", constants);
+        descriptor.fragmentFunctionDescriptor = function(@"markFragment", constants);
+        descriptor.rasterSampleCount = kSampleCount;
+        describeMainPass(descriptor.colorAttachments,
+                         hidden ? Writes{.blended = true, .ids = false}
+                                : Writes{.blended = true, .depthCopy = false, .clearsInk = true});
+        return build(descriptor, "Could not create a mark pipeline");
     }
 
     id<MTLRenderPipelineState> classic(NSString* vertex, NSString* fragment, Writes writes,
@@ -351,6 +371,14 @@ bool Pipelines::create(id<MTLDevice> device, id<MTLLibrary> library) {
             }
         }
     }
+    for (const bool section : {false, true}) {
+        for (const bool hidden : {false, true}) {
+            marks[hidden][section] = builder.marks(hidden, section);
+            if (!marks[hidden][section]) {
+                return false;
+            }
+        }
+    }
     sheet = builder.classic(@"sheetVertex", @"sheetFragment", {.ids = false},
                             "Could not create the sheet pipeline");
     // The cube writes pick ids, so it can be clicked; the scale bar's quads blend and do not.
@@ -392,6 +420,7 @@ bool Pipelines::create(id<MTLDevice> device, id<MTLLibrary> library) {
 
     depthWrite = depthState(device, MTLCompareFunctionGreater, true);
     depthTest = depthState(device, MTLCompareFunctionGreater, false);
+    depthBehind = depthState(device, MTLCompareFunctionLess, false);
     farOnly = depthState(device, MTLCompareFunctionGreaterEqual, false);
     depthAlways = depthState(device, MTLCompareFunctionAlways, false);
     return true;

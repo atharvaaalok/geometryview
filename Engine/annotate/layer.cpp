@@ -17,6 +17,9 @@ constexpr u32 kMaxPath = 256;
 constexpr u32 kMaxFaces = 4096;
 constexpr u32 kMaxPerItem = 4096; // emphasis, and shapes
 constexpr u32 kMaxPlanes = 6;
+// The farthest a coordinate or a radius may be, in millimetres: a thousand kilometres. Further,
+// a point is a mistake, and as a float on the GPU, past about 3e38, it is no point at all.
+constexpr double kMaxCoordinate = 1e9;
 // The longest text a field may hold, in bytes: a body of 4,096 characters of four bytes each.
 constexpr usize kMaxStringBytes = 4 * 4096;
 
@@ -89,7 +92,7 @@ bool point(json::Reader& r, Point& out) {
     bool ok = true;
     while (r.nextItem()) {
         double value = 0.0;
-        const bool read = finite(r, value);
+        const bool read = finite(r, value) && std::abs(value) <= kMaxCoordinate;
         if (read && count < 3) {
             out[count] = value;
         } else {
@@ -364,7 +367,268 @@ bool view(json::Reader& r, ItemView& out, std::string& why) {
 
 struct Counts {
     u32 labels = 0;
+    u64 shapeVertices = 0;
 };
+
+std::optional<Role> roleNamed(std::string_view name) {
+    for (u32 k = 0; k < kRoleCount; ++k) {
+        if (name == roleName(Role(k))) {
+            return Role(k);
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<Shape::Kind> kindNamed(std::string_view name) {
+    static constexpr std::array<std::string_view, 7> kKinds = {
+        "point", "polyline", "circle", "axis", "box", "mesh", "dimension"};
+    for (u32 k = 0; k < kKinds.size(); ++k) {
+        if (name == kKinds[k]) {
+            return Shape::Kind(k);
+        }
+    }
+    return std::nullopt;
+}
+
+// A list of numbers, at most `most` of them; integers only if asked.
+bool numbers(json::Reader& r, std::vector<double>& out, usize most, bool integers) {
+    if (r.peek() != Kind::Array) {
+        r.skip();
+        return false;
+    }
+    r.beginArray();
+    bool ok = true;
+    while (r.nextItem()) {
+        double value = 0.0;
+        const bool read =
+            finite(r, value) &&
+            (integers ? value >= 0.0 && value == std::floor(value) && value < 4294967296.0
+                      : std::abs(value) <= kMaxCoordinate);
+        if (read && out.size() < most) {
+            out.push_back(value);
+        } else {
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+constexpr u32 kMaxPolylinePoints = 100'000;
+constexpr u32 kMaxDimensionText = 64;
+
+// A shape, or why it is skipped. Fields of other kinds are ignored, as unknown fields are.
+bool shape(json::Reader& r, Shape& out, std::string& why) {
+    if (r.peek() != Kind::Object) {
+        r.skip();
+        why = "it is not an object";
+        return false;
+    }
+    r.beginObject();
+    // The fields every kind may have, read in any order before the kind is known.
+    std::optional<Point> at, center, normal, from, to, min, max;
+    std::vector<Point> points;
+    std::vector<double> positions, triangles;
+    std::optional<double> radius;
+    std::string kindName;
+    bool hasKind = false, ok = true;
+    std::string name;
+    const auto fail = [&](std::string_view reason) {
+        if (ok) {
+            why = reason;
+        }
+        ok = false;
+    };
+    const auto readPoint = [&](std::optional<Point>& into, std::string_view field) {
+        Point p{};
+        if (point(r, p)) {
+            into = p;
+        } else {
+            fail(fmt("its {} is not a point", field));
+        }
+    };
+    while (r.nextMember(name)) {
+        if (name == "kind") {
+            hasKind = text(r, kindName);
+        } else if (name == "role") {
+            std::string role;
+            const bool read = text(r, role);
+            const std::optional<Role> found = read ? roleNamed(role) : std::nullopt;
+            if (found) {
+                out.role = *found;
+            } else {
+                fail("its role is not one of feature, limit, measure, result");
+            }
+        } else if (name == "tone") {
+            Tone value = Tone::Note;
+            if (tone(r, value)) {
+                out.tone = value;
+            } else {
+                fail("its tone is not one of critical, caution, accent, note, partner, reference");
+            }
+        } else if (name == "in") {
+            Target frame;
+            std::string reason;
+            if (!target(r, frame, reason)) {
+                fail(fmt("its in is not a target: {}", reason));
+            } else if (!frame.faces.empty()) {
+                fail("its in names faces, where a frame is a part's or a body's");
+            } else {
+                out.in = std::move(frame);
+            }
+        } else if (name == "at") {
+            readPoint(at, name);
+        } else if (name == "center") {
+            readPoint(center, name);
+        } else if (name == "normal") {
+            readPoint(normal, name);
+        } else if (name == "from") {
+            readPoint(from, name);
+        } else if (name == "to") {
+            readPoint(to, name);
+        } else if (name == "min") {
+            readPoint(min, name);
+        } else if (name == "max") {
+            readPoint(max, name);
+        } else if (name == "radius") {
+            double value = 0.0;
+            if (finite(r, value) && value > 0.0 && value <= kMaxCoordinate) {
+                radius = value;
+            } else {
+                fail("its radius is not a number above 0 and at most 1e9");
+            }
+        } else if (name == "closed") {
+            if (r.peek() == Kind::Bool) {
+                r.boolean(out.closed);
+            } else {
+                r.skip();
+                fail("its closed is not true or false");
+            }
+        } else if (name == "text") {
+            if (!text(r, out.text) || characters(out.text) > kMaxDimensionText) {
+                fail("its text is not up to 64 characters");
+            }
+        } else if (name == "points") {
+            if (r.peek() != Kind::Array) {
+                r.skip();
+                fail("its points are not a list of points");
+                continue;
+            }
+            r.beginArray();
+            bool read = true;
+            while (r.nextItem()) {
+                Point p{};
+                if (point(r, p) && points.size() < kMaxPolylinePoints) {
+                    points.push_back(p);
+                } else {
+                    read = false;
+                }
+            }
+            if (!read) {
+                fail("its points are not 2 to 100,000 points");
+            }
+        } else if (name == "positions") {
+            if (!numbers(r, positions, 3'000'000, false)) {
+                fail("its positions are not up to 3,000,000 numbers");
+            }
+        } else if (name == "triangles") {
+            if (!numbers(r, triangles, 6'000'000, true)) {
+                fail("its triangles are not up to 6,000,000 indices");
+            }
+        } else {
+            r.skip();
+        }
+    }
+    if (!ok) {
+        return false;
+    }
+    const std::optional<Shape::Kind> kind = hasKind ? kindNamed(kindName) : std::nullopt;
+    if (!kind) {
+        why = hasKind ? fmt("its kind, {}, is not one this viewer knows", kindName)
+                      : "it has no kind";
+        return false;
+    }
+    out.kind = *kind;
+    const auto need =
+        [&](std::initializer_list<std::pair<const std::optional<Point>*, const char*>> fields) {
+            for (const auto& [field, label] : fields) {
+                if (!field->has_value()) {
+                    why = fmt("it has no {}", label);
+                    return false;
+                }
+                out.points.push_back(**field);
+            }
+            return true;
+        };
+    switch (out.kind) {
+    case Shape::Kind::Point:
+        return need({{&at, "at"}});
+    case Shape::Kind::Polyline:
+        if (points.size() < 2) {
+            why = "its points are not 2 to 100,000 points";
+            return false;
+        }
+        out.points = std::move(points);
+        return true;
+    case Shape::Kind::Circle:
+        if (!need({{&center, "center"}, {&normal, "normal"}})) {
+            return false;
+        }
+        if (!nonZero(*normal)) {
+            why = "its normal is zero";
+            return false;
+        }
+        if (!radius) {
+            why = "it has no radius";
+            return false;
+        }
+        out.radius = *radius;
+        return true;
+    case Shape::Kind::Axis:
+    case Shape::Kind::Dimension:
+        if (!need({{&from, "from"}, {&to, "to"}})) {
+            return false;
+        }
+        if (*from == *to) {
+            why = "its from and to are the same point";
+            return false;
+        }
+        return true;
+    case Shape::Kind::Box:
+        if (!need({{&min, "min"}, {&max, "max"}})) {
+            return false;
+        }
+        if ((*min)[0] > (*max)[0] || (*min)[1] > (*max)[1] || (*min)[2] > (*max)[2]) {
+            why = "its min is greater than its max";
+            return false;
+        }
+        return true;
+    case Shape::Kind::Mesh: {
+        if (positions.size() < 9 || positions.size() % 3 != 0) {
+            why = "its positions are not three or more points, three numbers each";
+            return false;
+        }
+        if (triangles.size() < 3 || triangles.size() % 3 != 0) {
+            why = "its triangles are not one or more, three indices each";
+            return false;
+        }
+        const usize count = positions.size() / 3;
+        out.points.resize(count);
+        for (usize k = 0; k < count; ++k) {
+            out.points[k] = {positions[3 * k], positions[3 * k + 1], positions[3 * k + 2]};
+        }
+        out.triangles.reserve(triangles.size());
+        for (const double index : triangles) {
+            if (index >= double(count)) {
+                why = "a triangle's index is not less than the number of points";
+                return false;
+            }
+            out.triangles.push_back(u32(index));
+        }
+        return true;
+    }
+    }
+    return false;
+}
 
 // Reads item `index`, adding it to the layer, or listing why it is skipped.
 void item(json::Reader& r, u32 index, Layer& layer, Counts& counts) {
@@ -425,8 +689,15 @@ void item(json::Reader& r, u32 index, Layer& layer, Counts& counts) {
                     r.skip();
                     check(false, fmt("it has more than 4,096 {}", name));
                 } else if (name == "shapes") {
-                    r.skip(); // drawn from E3 on
-                    ++out.shapes;
+                    Shape read;
+                    read.index = count - 1;
+                    std::string why;
+                    if (shape(r, read, why)) {
+                        counts.shapeVertices += read.points.size();
+                        out.shapes.push_back(std::move(read));
+                    } else {
+                        dropped.push_back(fmt("shapes[{}]: {}", count - 1, why));
+                    }
                 } else {
                     Emphasis read;
                     read.index = count - 1;
@@ -520,6 +791,11 @@ const char* toneName(Tone tone) {
     return kNames[std::min<u32>(u32(tone), kToneCount - 1)];
 }
 
+const char* roleName(Role role) {
+    static constexpr const char* kNames[kRoleCount] = {"feature", "limit", "measure", "result"};
+    return kNames[std::min<u32>(u32(role), kRoleCount - 1)];
+}
+
 Tone Item::markTone() const {
     if (tone) {
         return *tone;
@@ -597,6 +873,11 @@ bool readLayer(std::string_view document, Layer& layer, std::string& error,
                     error = fmt("The layer has more than {} labels.", limits.labels);
                     return false;
                 }
+                if (counts.shapeVertices > limits.shapeVertices) {
+                    error =
+                        fmt("The layer's shapes have more than {} points.", limits.shapeVertices);
+                    return false;
+                }
             }
         } else {
             r.skip();
@@ -641,7 +922,9 @@ bool madeForAnother(const Layer& layer, const FileFacts& file) {
 
 u32 Report::count(Status status) const {
     return u32(std::count_if(outcomes.begin(), outcomes.end(),
-                             [&](const Outcome& o) { return o.resolution.status == status; }));
+                             [&](const Outcome& o) { return o.resolution.status == status; }) +
+               std::count_if(shapes.begin(), shapes.end(),
+                             [&](const ShapeOutcome& o) { return o.resolution.status == status; }));
 }
 
 Report resolveLayer(const Layer& layer, const Addresses& addresses, bool stale,
@@ -653,6 +936,28 @@ Report resolveLayer(const Layer& layer, const Addresses& addresses, bool stale,
         for (u32 e = 0; e < item.emphasis.size(); ++e) {
             report.outcomes.push_back(
                 {i, e, addresses.resolve(item.emphasis[e].target, stale, faceRecords)});
+        }
+        for (u32 k = 0; k < item.shapes.size(); ++k) {
+            if (item.shapes[k].kind == Shape::Kind::Mesh) {
+                // Read and checked, but not drawn yet: said, rather than passed over.
+                Resolution unsupported;
+                unsupported.status = Status::Unsupported;
+                report.shapes.push_back({i, k, std::move(unsupported)});
+                continue;
+            }
+            if (!item.shapes[k].in) {
+                continue;
+            }
+            ShapeOutcome outcome{i, k, addresses.resolve(*item.shapes[k].in, stale)};
+            // A frame is a part's or a body's: an assembly whose parts are placed apart has none.
+            Resolution& r = outcome.resolution;
+            if (r.status == Status::Ok &&
+                std::any_of(r.nodes.begin(), r.nodes.end(),
+                            [&](u32 node) { return !nodeFrame(addresses.model(), node); })) {
+                r.status = Status::Unsupported;
+                r.nodes.clear();
+            }
+            report.shapes.push_back(std::move(outcome));
         }
     }
     return report;
