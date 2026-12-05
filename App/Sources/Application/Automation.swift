@@ -11,7 +11,7 @@ enum Automation {
     static let isRunning: Bool = {
         let flags: Set<String> = [
             "--snapshot", "--chrome-check", "--chrome-layout", "--exercise", "--gallery-check",
-            "--gallery-layout", "--gallery-walk",
+            "--gallery-layout", "--gallery-walk", "--network-probe", "--programs-check",
         ]
         return CommandLine.arguments.contains(where: flags.contains)
     }()
@@ -71,5 +71,101 @@ enum Automation {
             print(line)
             fflush(stdout)
         }
+    }
+
+    /// `--network-probe <port>`: whether the app, and a helper spawned as the importer is, can
+    /// reach 127.0.0.1:<port>. Neither may: only the network service has the network (ADR 0020,
+    /// decision 11). The helper is a probe bundled into test copies alone, signed as the helpers are,
+    /// so it runs in the sandbox they inherit. Returns whether it was asked for.
+    static func probeNetwork() -> Bool {
+        let arguments = CommandLine.arguments
+        guard let at = arguments.firstIndex(of: "--network-probe"),
+            let port = arguments.dropFirst(at + 1).first.flatMap(UInt16.init)
+        else {
+            return false
+        }
+        report("network app: \(connecting(to: port))")
+        guard let probe = Bundle.main.path(forAuxiliaryExecutable: "geometryview-netprobe") else {
+            report("network helper: no probe")
+            return true
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: probe)
+        process.arguments = [String(port)]
+        let output = Pipe()
+        process.standardOutput = output
+        do {
+            try process.run()
+            process.waitUntilExit()
+            let said = String(
+                decoding: output.fileHandleForReading.readDataToEndOfFile(),
+                as: UTF8.self
+            )
+            report("network helper: \(said.trimmingCharacters(in: .whitespacesAndNewlines))")
+        } catch {
+            report("network helper: \(error.localizedDescription)")
+        }
+        return true
+    }
+
+    /// `--programs-check <name>`: presses Disconnect beside the program of that name once it is
+    /// listed, with the mouse events a click makes, to show the masthead takes the click and the
+    /// launcher lets the program go (Launcher/test/app.test.mjs).
+    static func pressDisconnect(
+        of programs: [ConnectedProgram],
+        in window: NSWindow,
+        at point: @escaping (Int) -> NSPoint?
+    ) {
+        let arguments = CommandLine.arguments
+        guard let at = arguments.firstIndex(of: "--programs-check"),
+            let name = arguments.dropFirst(at + 1).first,
+            let index = programs.firstIndex(where: { $0.name == name })
+        else {
+            return
+        }
+        Task {
+            window.contentView?.layoutSubtreeIfNeeded()
+            guard let location = point(index) else {
+                report("programs pressed: no Disconnect")
+                return
+            }
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = NSEvent.mouseEvent(
+                    with: type,
+                    location: location,
+                    modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber,
+                    context: nil,
+                    eventNumber: 0,
+                    clickCount: 1,
+                    pressure: type == .leftMouseDown ? 1 : 0
+                )
+                if let event {
+                    window.sendEvent(event)
+                }
+            }
+            report("programs pressed Disconnect: \(name)")
+        }
+    }
+
+    // What connecting to 127.0.0.1:port gives: "connected", or the error.
+    private static func connecting(to port: UInt16) -> String {
+        let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard socket >= 0 else {
+            return String(cString: strerror(errno))
+        }
+        defer { close(socket) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = port.bigEndian
+        address.sin_addr.s_addr = UInt32(0x7F00_0001).bigEndian
+        let result = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        return result == 0 ? "connected" : String(cString: strerror(errno))
     }
 }

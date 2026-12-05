@@ -10,8 +10,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Files opened from Finder arrive before launch finishes, while there is no window yet.
     private var pendingURLs: [URL] = []
     private var pendingShows: [MainWindow.ShowRequest] = []
+    private var pendingJoin = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if Automation.probeNetwork() {
+            exit(0)
+        }
         geo_trace_memory("did finish launching")
         NSApp.mainMenu = MainMenu.make()
 
@@ -36,6 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pendingURLs = []
         pendingShows.forEach(window.show)
         pendingShows = []
+        if pendingJoin {
+            window.programs.join()
+            pendingJoin = false
+        }
 
         // GEOMETRYVIEW_SNAPSHOT_SETTINGS saves the Settings window to settings.png in the temporary
         // directory, for checking its layout.
@@ -113,17 +121,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Files to open, and geometryview://show requests from AI apps' tools, in the order sent.
+    /// Files to open, geometryview://show requests from AI apps' tools, in the order sent, and
+    /// geometryview://connect, the launcher asking the app to join it for programs that drive it.
     func application(_ application: NSApplication, open urls: [URL]) {
         Automation.report("open \(urls.map(\.lastPathComponent).joined(separator: " "))")
         let files = urls.filter(\.isFileURL)
         let shows = urls.compactMap(MainWindow.ShowRequest.init(url:))
+        let join = urls.contains { $0.scheme == "geometryview" && $0.host == "connect" }
         if let window {
             open(files, in: window)
             shows.forEach(window.show)
+            if join {
+                window.programs.join()
+            }
         } else {
             pendingURLs += files
             pendingShows += shows
+            pendingJoin = pendingJoin || join
         }
     }
 
@@ -131,10 +145,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// over what is open.
     private func open(_ urls: [URL], in window: MainWindow) {
         for (index, url) in urls.filter({ !AnnotationLayers.isLayer($0) }).enumerated() {
-            if index == 0 {
-                window.open(url)
-            } else {
-                window.add(url)
+            // A file a program asked to open opens as it asked: in place of what is open, or added.
+            switch window.programs.claim(url) ?? (index == 0 ? .open : .add) {
+            case .open: window.open(url)
+            case .add: window.add(url)
             }
         }
         urls.filter(AnnotationLayers.isLayer).forEach(window.showLayer)

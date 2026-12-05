@@ -540,6 +540,42 @@ It also shows what goes wrong when the work lives in one front end:
 - **The rule, on every surface:** network access lives only where model files are never parsed. That
   means the launcher, the iPhone shell's native side, this service, and the person's own clients.
 
+**Settled in building it (2026-12-05, E5.2: the Mac app's network service):**
+- **The spike's three questions:**
+  - **Its entitlements are its own.** `Contents/XPCServices/GeometryViewNetwork.xpc` is signed with
+    the sandbox, `network.client`, and read-only `~/.geometryview`. The last is a home-relative
+    temporary exception, which Developer ID allows; the App Store would question it. The app's
+    entitlements are as they were.
+  - **The helpers gain nothing.** Measured by `Launcher/test/app.test.mjs`: a connection to the
+    launcher's port, from the app and from a probe signed as the import helpers are, fails with
+    "Operation not permitted". The service connects.
+  - **Notarizing** needs the Developer ID, so it wasn't run. `mac_release.sh --check` signs inside
+    out and verifies.
+- **How the app joins.**
+  - When a client opens a file in the app, the launcher sends it `geometryview://connect` if it
+    hasn't joined.
+  - The service reads run.json and dials `/viewer`.
+  - The app answers the launcher's requests as the page does (`Programs.swift`).
+  - The launcher holds viewers of two kinds, and requests go to the one used last.
+- **Files reach the app as the person's do,** so its sandbox is granted each. The launcher tells the
+  app to expect the file (opened or added), opens it with the app, and asks when it is in.
+- **`open` goes to the app on a Mac that has it** when no viewer is connected; `where` chooses.
+- **Pictures:** what the person sees comes from the app; other views from gcli, with one file open.
+  The launcher checks and normalises a view as `render_view` does, for the page too, which had been
+  passed style names as given.
+- **The engine describes the scene for `describe`:** `GeoAskScene` gives faces, triangles and
+  bounds.
+- **Found on the way:**
+  - A pick over nothing drawn waited forever, on both renderers.
+  - A pick asked just after the camera moved answered from the frame before.
+  - **The fix:** the core numbers its frames, and a pick waits for the frame owed when it was asked.
+    The renderer says when it can read that frame at the point (`Backend::canRead`): Metal once the
+    frame has finished, WebGPU once a probe from it has come back.
+- **Test copies of the app** take their own bundle id, `com.aalok.geometryview.e2e`, so their
+  settings and caches are their own. macOS keeps the container it makes for it.
+- **Cost:** with no client, the app makes no XPC connection and the engine no report. The frame
+  number is one counter.
+
 **12. Commands and panels are declared, not coded.**
 - **A client can declare panels.** A panel's rows are headings, text, keys and values, lists,
   toggles, buttons and choices. There is no text input in version 1.

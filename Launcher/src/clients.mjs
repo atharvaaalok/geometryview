@@ -2,14 +2,16 @@
 // (Docs/api/protocol-1.md), spoken over the launcher's /client WebSocket.
 //
 // A client presents the token from run.json in `hello`, and is then trusted as the person is: it
-// could read the model's file itself. Its requests go to the viewer's page over the bridge; the
-// events it subscribes to come back from the page. Each session's layers are its own: their ids
-// are prefixed for the viewer, so two clients' `review` layers are two layers, and a session
-// changes only those it made.
+// could read the model's file itself. Its requests go over the bridge to the viewer: a page in the
+// browser, or the Mac app, whose network service joins at /viewer with the same token (ADR 0020,
+// decision 11). The events it subscribes to come back from the viewer. Each session's layers are
+// its own: their ids are prefixed for the viewer, so two clients' `review` layers are two layers,
+// and a session changes only those it made.
 
 import { timingSafeEqual } from "node:crypto";
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { basename, resolve } from "node:path";
+import { viewOf } from "./view.mjs";
 
 export const kProtocol = "1.0";
 const kMessageBytes = 16 << 20;
@@ -40,11 +42,11 @@ class ProtocolError extends Error {
 }
 
 /// The capability report `hello` answers with (welcome-1.schema.json).
-export function welcome(version) {
+export function welcome(version, surface = "browser") {
   return {
     protocol: kProtocol,
     preview: true,
-    host: { version, surface: "browser" },
+    host: { version, surface },
     schemas: ["geometryview.annotations/1"],
     annotations: {
       shapes: ["point", "polyline", "circle", "axis", "box", "mesh", "dimension"],
@@ -60,6 +62,28 @@ export function welcome(version) {
   };
 }
 
+// A picture's view must be as render_view takes it.
+function checkView(params) {
+  const invalid = (message) => new ProtocolError(Codes.InvalidParams, message);
+  const number = (value) => value === undefined || Number.isFinite(value);
+  const list = (value, check) => value === undefined || (Array.isArray(value) && value.length <= 64 && value.every(check));
+  const three = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+  if (!number(params.azimuth) || !number(params.elevation)) throw invalid("azimuth and elevation are degrees.");
+  for (const key of ["width", "height"]) {
+    const value = params[key];
+    if (value !== undefined && !(Number.isInteger(value) && value >= 16 && value <= 8192)) {
+      throw invalid(`${key} is a whole number of pixels, 16 to 8192.`);
+    }
+  }
+  if (!list(params.isolate, (name) => typeof name === "string")) throw invalid("isolate is a list of names.");
+  if (!list(params.section, (cut) => ["x", "y", "z"].includes(cut?.axis) && Number.isFinite(cut?.at))) {
+    throw invalid("section is a list of { axis, at, flip }.");
+  }
+  if (!list(params.planes, (plane) => three(plane?.point) && three(plane?.normal)) || (params.planes?.length ?? 0) > 6) {
+    throw invalid("planes are up to six { point, normal }.");
+  }
+}
+
 const sameToken = (given, token) => {
   if (typeof given !== "string" || given.length !== token.length) return false;
   return timingSafeEqual(Buffer.from(given), Buffer.from(token));
@@ -71,20 +95,27 @@ export class Clients {
   #version;
   #grant;
   #launch;
+  #launchApp;
+  #renderNative;
   #opened;
   #sessions = new Set();
   #next = 1;
   #subscribed = ""; // the events the page was last asked to send, joined
 
-  /// `bridge` reaches the page; `token` is what clients must present; `grant(path)` lets the page
-  /// fetch a file; `launch()` opens a page when none is connected; `opened(path, add)` hears of
-  /// each file a client opened.
-  constructor({ bridge, token, version, grant, launch = async () => {}, opened = () => {} }) {
+  /// `bridge` reaches the viewers; `token` is what clients and the Mac app must present;
+  /// `grant(path)` lets a page fetch a file; `launch()` opens a page when none is connected;
+  /// `launchApp(target)`, on a Mac with the app, opens a file or URL in it, which grants its
+  /// sandbox the file; `renderNative(path, view)` pictures a file with gcli, where it is built;
+  /// `opened(path, add)` hears of each file a client opened.
+  constructor({ bridge, token, version, grant, launch = async () => {}, launchApp = null, renderNative = null,
+                opened = () => {} }) {
     this.#bridge = bridge;
     this.#token = token;
     this.#version = version;
     this.#grant = grant;
     this.#launch = launch;
+    this.#launchApp = launchApp;
+    this.#renderNative = renderNative;
     this.#opened = opened;
     bridge.onevent = (event, params) => this.#event(event, params);
     // A page that connects starts with no programs listed and no events asked for: it is told only
@@ -113,6 +144,30 @@ export class Clients {
       this.#subscribe();
       if (session.client) this.#listSessions();
     };
+  }
+
+  /// Takes the Mac app's connection, from its network service at /viewer: it says hello with the
+  /// token, as a client does, and is then a viewer requests go to, as a page is.
+  attachViewer(connection) {
+    connection.onmessage = (text) => {
+      let message = null;
+      try {
+        message = JSON.parse(text);
+      } catch {
+        // refused below
+      }
+      const params = message?.params ?? {};
+      const id = typeof message?.id === "string" || Number.isFinite(message?.id) ? message.id : null;
+      if (message?.method !== "hello" || !sameToken(params.token, this.#token) || params.viewer?.surface !== "mac") {
+        connection.send(JSON.stringify({ jsonrpc: "2.0", id, error: { code: Codes.NotAuthorised,
+                                                                      message: "Say hello first, with the token." } }));
+        connection.close(1008);
+        return;
+      }
+      connection.send(JSON.stringify({ jsonrpc: "2.0", id, result: { protocol: kProtocol, version: this.#version } }));
+      this.#bridge.attach(connection, { kind: "mac" });
+    };
+    connection.onclose = () => {};
   }
 
   close() {
@@ -197,11 +252,71 @@ export class Clients {
     }
     const text = (value, most) => (typeof value === "string" ? value.slice(0, most) : "");
     session.client = { name: text(client?.name, 64) || "client", version: text(client?.version, 32) };
-    this.#answer(session, id, welcome(this.#version));
+    this.#answer(session, id, welcome(this.#version, this.#bridge.kind === "mac" ? "mac" : "browser"));
     this.#listSessions();
   }
 
-  // The page, if one is connected; else, for `open` only, one opened in the browser.
+  // Opens a file in a page in the browser, opening one if none is connected.
+  async #openInPage(source, info, add) {
+    if (!this.#bridge.has("browser")) await this.#launch();
+    await this.#bridge.prefer("browser", 30_000);
+    await this.#bridge.request("open", { url: this.#grant(source), name: basename(source), lastModified: info.mtimeMs,
+                                         add }, { waitMs: 0, timeoutMs: 600_000 });
+  }
+
+  // Opens a file in the Mac app, asking it to join if it hasn't. The app is told to expect the
+  // file, which then reaches it the usual way, granting its sandbox the file; it answers `opened`
+  // once the file is in.
+  async #openInApp(source, add) {
+    if (!this.#launchApp) {
+      throw new ProtocolError(Codes.NotOffered,
+                              "No GeometryView app here can be driven by programs: that needs 0.8 or later. " +
+                              "Open it in the browser.",
+                              { where: ["browser"] });
+    }
+    if (!this.#bridge.has("mac")) await this.#launchApp("geometryview://connect");
+    await this.#bridge.prefer("mac", 30_000);
+    const path = await realpath(source);
+    await this.#bridge.request("open", { path, name: basename(path), add }, { waitMs: 0 });
+    await this.#launchApp(path);
+    await this.#bridge.request("opened", { path }, { waitMs: 0, timeoutMs: 600_000 });
+  }
+
+  // A picture: what the person sees, or a view asked for (viewOf), with a layer and item of this
+  // session's own. The Mac app pictures what the person sees; other views of a file open there are
+  // drawn by gcli, as the MCP tools draw them on a Mac.
+  async #picture(session, params) {
+    const view = {};
+    // A layer and item of this session's own, as the viewer knows them.
+    if (params.layer !== undefined) {
+      const document = session.layers.get(params.layer);
+      if (!document) throw new ProtocolError(Codes.NotYours, `This session has no layer ${params.layer}.`);
+      view.annotations = JSON.stringify({ ...document, id: this.#layerId(session, params.layer) });
+      if (params.focus !== undefined) view.focus = String(params.focus);
+      if (params.context !== undefined) view.context = String(params.context);
+    } else if (params.focus !== undefined) {
+      throw new ProtocolError(Codes.InvalidParams, "focus names an item of a layer: name the layer too.");
+    }
+    const kViewKeys = ["view", "azimuth", "elevation", "perspective", "style", "colour", "isolate", "section",
+                       "planes", "triangles", "width", "height"];
+    const asked = kViewKeys.some((key) => params[key] !== undefined) || view.annotations !== undefined;
+    if (!asked) return this.#page("picture", {});
+    checkView(params);
+    if (this.#bridge.kind !== "mac") {
+      return this.#page("picture", { ...viewOf(params), section: params.section ?? [], ...view });
+    }
+    const { files = [] } = await this.#page("api.files", {});
+    if (files.length !== 1 || !this.#renderNative) {
+      throw new ProtocolError(Codes.NotOffered, files.length !== 1
+        ? "The Mac app pictures other views of one file open at a time: leave the view out for what the person sees."
+        : "Other views from the Mac app need gcli, the native engine: leave the view out for what the person sees.");
+    }
+    const { png, annotations } = await this.#renderNative(files[0].path, { ...viewOf(params), context: "quiet", ...view });
+    const size = viewOf(params);
+    return { png: png.toString("base64"), width: size.width, height: size.height, ...(annotations ? { annotations } : {}) };
+  }
+
+  // The viewer requests go to, if one is connected; else, for `open` only, one opened in the browser.
   async #page(method, params, { launch = false, timeoutMs } = {}) {
     if (!this.#bridge.connected && !launch) throw new ProtocolError(Codes.NoModel, "No model is open: no viewer is.");
     if (!this.#bridge.connected) await this.#launch();
@@ -250,9 +365,15 @@ export class Clients {
         if (!/\.(step|stp|stl|geoblob)$/i.test(source)) {
           throw new ProtocolError(Codes.InvalidParams, "Only STEP (.step, .stp) and STL (.stl) files can be opened.");
         }
+        if (params.where !== undefined && params.where !== "app" && params.where !== "browser") {
+          throw new ProtocolError(Codes.InvalidParams, "where is app or browser.");
+        }
         const add = Boolean(params.add);
-        await this.#page("open", { url: this.#grant(source), name: basename(source), lastModified: info.mtimeMs, add },
-                         { launch: true, timeoutMs: 600_000 });
+        // Where it was asked for; else where the viewer is; else the app, on a Mac that has it.
+        const kind = params.where === "app" ? "mac" : params.where === "browser" ? "browser"
+          : this.#bridge.kind ?? (this.#launchApp ? "mac" : "browser");
+        if (kind === "mac") await this.#openInApp(source, add);
+        else await this.#openInPage(source, info, add);
         this.#opened(source, add);
         return this.#page("api.describe", {}); // with the files' hashes, as describe gives them
       }
@@ -329,15 +450,7 @@ export class Clients {
         return this.#page(method, params);
 
       case "picture": {
-        const view = { ...params };
-        // A layer and item of this session's own, as the viewer knows them.
-        if (typeof view.layer === "string") {
-          const document = session.layers.get(view.layer);
-          if (!document) throw new ProtocolError(Codes.NotYours, `This session has no layer ${view.layer}.`);
-          view.annotations = JSON.stringify({ ...document, id: this.#layerId(session, view.layer) });
-          delete view.layer;
-        }
-        const picture = await this.#page("picture", view);
+        const picture = await this.#picture(session, params);
         return picture.annotations ? { ...picture, annotations: this.#ownIds(session, picture.annotations) } : picture;
       }
 

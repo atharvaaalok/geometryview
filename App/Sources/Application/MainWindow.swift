@@ -38,6 +38,8 @@ final class MainWindow: NSWindow {
     }()
     /// The annotation item focused, by its layer's id and its own.
     private var focused: (layer: String, item: String)?
+    /// Programs on this computer that drive the window, once the launcher asks it to join.
+    let programs: Programs
     /// The layers whose targets have resolved, by id, so a focus asked for waits for its layer.
     private var resolvedLayers = Set<String>()
     /// An item an AI app's tool asked to focus, once its layer has resolved.
@@ -96,6 +98,7 @@ final class MainWindow: NSWindow {
 
     init(engine: EngineHandle) {
         self.engine = engine
+        programs = Programs(engine: engine)
         structure = StructureCard(engine: engine)
         viewport = ViewportView(engine: engine)
         super.init(
@@ -105,6 +108,7 @@ final class MainWindow: NSWindow {
             defer: false
         )
 
+        programs.host = self
         title = "GeometryView"
         titlebarAppearsTransparent = true
         titleVisibility = .hidden
@@ -113,8 +117,12 @@ final class MainWindow: NSWindow {
         isReleasedWhenClosed = false
         minSize = NSSize(width: 960, height: 600)
         // --window WxH sizes the window, for the layout checks at narrower widths.
-        if let at = CommandLine.arguments.firstIndex(of: "--window"), at + 1 < CommandLine.arguments.count {
-            let parts = CommandLine.arguments[at + 1].split(separator: "x").compactMap { Double($0) }
+        if let at = CommandLine.arguments.firstIndex(of: "--window"),
+            at + 1 < CommandLine.arguments.count
+        {
+            let parts = CommandLine.arguments[at + 1].split(separator: "x").compactMap {
+                Double($0)
+            }
             if parts.count == 2 {
                 setContentSize(NSSize(width: max(parts[0], 960), height: max(parts[1], 600)))
             }
@@ -163,7 +171,8 @@ final class MainWindow: NSWindow {
         guard checking else {
             return
         }
-        let check = GalleryCheck(controller: galleryController, engine: engine) { [weak self] style in
+        let check = GalleryCheck(controller: galleryController, engine: engine) {
+            [weak self] style in
             guard let self, let chosen = Look.Style(rawValue: Int(style.rawValue)) else {
                 return
             }
@@ -543,6 +552,7 @@ final class MainWindow: NSWindow {
         lookCard.isHidden = true
         clearSection()
         engine.close()
+        programs.closed()
         refreshMasthead()
         showLibrary(true)
         // In the gallery the files close behind it, and it stays.
@@ -709,9 +719,15 @@ final class MainWindow: NSWindow {
             }
             let value = { (name: String) in items.first { $0.name == name }?.value?.lowercased() }
             self.path = path
-            isolate = items.filter { $0.name == "isolate" }.compactMap(\.value).filter { !$0.isEmpty }
-            style = value("style").flatMap { name in Look.Style.allCases.first { $0.title.lowercased() == name } }
-            colour = value("colour").flatMap { name in Look.Colour.allCases.first { $0.title.lowercased() == name } }
+            isolate = items.filter { $0.name == "isolate" }.compactMap(\.value).filter {
+                !$0.isEmpty
+            }
+            style = value("style").flatMap { name in
+                Look.Style.allCases.first { $0.title.lowercased() == name }
+            }
+            colour = value("colour").flatMap { name in
+                Look.Colour.allCases.first { $0.title.lowercased() == name }
+            }
             triangles = value("triangles").map { $0 == "1" || $0 == "true" }
             let raw = { (name: String) in items.first { $0.name == name }?.value }
             if let layer = raw("layer"), let item = raw("focus"), !layer.isEmpty, !item.isEmpty {
@@ -794,6 +810,7 @@ final class MainWindow: NSWindow {
         masthead.setOnDarkSheet(look.style.onDark)
         engine.setLook(look)
         galleryController.setStyle(look.engineLook.style)
+        programs.styled()
     }
 
     @objc func chooseStyle(_ sender: NSMenuItem) {
@@ -1609,6 +1626,7 @@ final class MainWindow: NSWindow {
                 break
             }
         }
+        programs.observe(event)
         switch event {
         case .loading(let document, _):
             progress[document] = 0
@@ -1666,6 +1684,8 @@ final class MainWindow: NSWindow {
             }
         case .detailChanged:
             showDetail()
+        case .answer, .cameraMoved, .picked:
+            break  // for programs, above
         }
     }
 
@@ -1831,11 +1851,19 @@ final class MainWindow: NSWindow {
             // sub-folder, and shows the Library with both open: the app's sandbox reads its own
             // temporary folder, as it would one the person chose.
             if environment["GEOMETRYVIEW_SNAPSHOT_LIBRARY"] != nil, let source = openURLs.first {
-                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("library-test")
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+                    "library-test"
+                )
                 let inner = folder.appendingPathComponent("sub")
                 try? FileManager.default.removeItem(at: folder)
-                try? FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
-                try? FileManager.default.copyItem(at: source, to: inner.appendingPathComponent(source.lastPathComponent))
+                try? FileManager.default.createDirectory(
+                    at: inner,
+                    withIntermediateDirectories: true
+                )
+                try? FileManager.default.copyItem(
+                    at: source,
+                    to: inner.appendingPathComponent(source.lastPathComponent)
+                )
                 try? Data().write(to: folder.appendingPathComponent("notes.txt"))
                 let root = library.connect(folder)
                 libraryCard.expand(root)
@@ -1908,6 +1936,24 @@ final class MainWindow: NSWindow {
             exercise = run
             run.start(window: self)
         }
+    }
+}
+
+// What programs that drive the window see of it (Programs.swift).
+extension MainWindow: ProgramsHost {
+    var openFiles: [URL] { openURLs }
+
+    var lookForPrograms: (style: String, colour: String, dark: Bool) {
+        (look.style.title.lowercased(), look.colour.title.lowercased(), look.style.onDark)
+    }
+
+    var hasFocus: Bool { focused != nil }
+
+    func showPrograms(_ list: [ConnectedProgram], disconnect: @escaping (Int) -> Void) {
+        masthead.setPrograms(list, onDisconnect: disconnect)
+        refreshMasthead()
+        Automation.report("programs listed: \(list.map(\.name).joined(separator: ", "))")
+        Automation.pressDisconnect(of: list, in: self, at: masthead.disconnectPoint)
     }
 }
 

@@ -3,7 +3,10 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canRunNative } from "../src/native.mjs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { canRunNative, joiningApplication, viewerApplication } from "../src/native.mjs";
 
 test("the native engine runs on Apple silicon with macOS 26 or later only", () => {
   assert.equal(canRunNative("darwin", "arm64", "25.0.0"), true);   // macOS 26
@@ -36,4 +39,19 @@ test("the cache keeps within its budget, the files used longest ago going first"
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("programs drive the Mac app only where it has its network service", (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "geometryview-app-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const app = join(folder, "GeometryView.app");
+  mkdirSync(join(app, "Contents/MacOS"), { recursive: true });
+  const was = process.env.GEOMETRYVIEW_APP;
+  process.env.GEOMETRYVIEW_APP = app;
+  t.after(() => { if (was === undefined) delete process.env.GEOMETRYVIEW_APP; else process.env.GEOMETRYVIEW_APP = was; });
+  // An app from before it opens files for the AI tools, but can't join for programs.
+  assert.equal(viewerApplication(), app);
+  assert.equal(joiningApplication(), null);
+  mkdirSync(join(app, "Contents/XPCServices/GeometryViewNetwork.xpc"), { recursive: true });
+  assert.equal(joiningApplication(), app);
 });

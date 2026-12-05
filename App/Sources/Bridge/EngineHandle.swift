@@ -28,6 +28,13 @@ enum EngineEvent: Sendable {
     case annotationLayers(list: String)
     /// The detail card's content changed, or there is none: read it with `detail()`.
     case detailChanged
+    /// The answer to `ask`, as JSON (GeoEventAnswer).
+    case answer(ask: UInt32, json: String)
+    /// The camera as drawn, as JSON, while programs asked for it (GeoEventCameraMoved).
+    case cameraMoved(json: String)
+    /// The person clicked in the view: what is there, as JSON, while programs asked for it
+    /// (GeoEventPicked).
+    case picked(json: String)
 }
 
 /// The annotation item focused: its layer's id and its own, and while the view frames one place it
@@ -238,6 +245,51 @@ final class EngineHandle {
         return DisplayPanel(items: items, text: text, height: CGFloat(panel.height))
     }
 
+    // MARK: For programs that drive the app (Docs/api/protocol-1.md)
+
+    /// Asks a question, answered by `.answer` with `ask`.
+    func ask(_ ask: UInt32, _ question: GeoQuestion, x: Double = 0, y: Double = 0) {
+        geo_engine_ask(engine, ask, question, x, y)
+    }
+
+    /// The reports programs asked for (GeoReport bits), which cost nothing while none are.
+    func setReports(_ reports: UInt32) {
+        geo_engine_set_reports(engine, reports)
+    }
+
+    func setCamera(_ camera: GeoCamera, fly: Bool) {
+        var camera = camera
+        geo_engine_set_camera(engine, &camera, fly)
+    }
+
+    /// Frames a box in the clear area, looking from `from` (a direction toward the eye) if given.
+    func frameBox(min: [Double], max: [Double], from: [Double]?, fly: Bool) {
+        min.withUnsafeBufferPointer { low in
+            max.withUnsafeBufferPointer { high in
+                if let from {
+                    from.withUnsafeBufferPointer { direction in
+                        geo_engine_frame_box(
+                            engine,
+                            low.baseAddress,
+                            high.baseAddress,
+                            direction.baseAddress,
+                            fly
+                        )
+                    }
+                } else {
+                    geo_engine_frame_box(engine, low.baseAddress, high.baseAddress, nil, fly)
+                }
+            }
+        }
+    }
+
+    /// Cuts the model with up to six planes, in millimetres; none removes the section.
+    func setSectionPlanes(_ planes: [GeoPlane]) {
+        planes.withUnsafeBufferPointer { buffer in
+            geo_engine_set_section_planes(engine, buffer.baseAddress, UInt32(buffer.count))
+        }
+    }
+
     func writeSnapshot(to path: String) {
         geo_engine_write_snapshot(engine, path)
     }
@@ -375,6 +427,9 @@ private func receiveEngineEvent(context: UnsafeMutableRawPointer?, event: Unsafe
         }
     case GeoEventAnnotationLayers: translated = .annotationLayers(list: message)
     case GeoEventDetailChanged: translated = .detailChanged
+    case GeoEventAnswer: translated = .answer(ask: event.done, json: message)
+    case GeoEventCameraMoved: translated = .cameraMoved(json: message)
+    case GeoEventPicked: translated = .picked(json: message)
     default: translated = nil
     }
     if let translated {

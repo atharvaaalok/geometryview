@@ -450,7 +450,7 @@ void Core::pointer(const GeoPointerEvent& event) {
     // What the person clicked, as a pick answers, for programs that asked to hear of it: before
     // the click changes anything.
     if (response.clicked && cubePressed_ == 0 && (reports_ & GeoReportPicks) != 0) {
-        const std::optional<std::string> picked = pickJson(event.x, event.y);
+        const std::optional<std::string> picked = pickJson(event.x, event.y, 0);
         emit(GeoEventPicked, picked ? picked->c_str() : "{}");
     }
     if (response.clicked && cubePressed_ != 0) {
@@ -2168,6 +2168,7 @@ std::optional<Frame> Core::frame() {
     Frame frame;
     frame.started = now;
     frame.view = frameView();
+    frame.view.serial = ++frames_;
     frame.inputTime = pendingInputTime_;
     pendingInputTime_ = 0.0;
     depthDecoder_ = frame.view.depth;

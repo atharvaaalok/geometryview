@@ -6,6 +6,8 @@ import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { importModel, joiningApplication, nativeAvailable, render } from "./native.mjs";
 import { runHome } from "./run-file.mjs";
 import { kDefaultPort, startViewer } from "./web.mjs";
 
@@ -26,6 +28,13 @@ export async function viewerServer() {
     const options = {
       home: runHome(),
       launch: (url) => openBrowser(url),
+      // On a Mac with the app, a program's files reach it as the person's do, which grants its
+      // sandbox each one, and so does the request to join (geometryview://connect).
+      // The Mac app, where programs can drive it.
+      launchApp: process.platform === "darwin" && joiningApplication()
+        ? (target) => promisify(execFile)("open", ["-a", joiningApplication(), target]) : null,
+      // Other views of a file the app shows are drawn by gcli, as the MCP tools draw them.
+      renderNative: nativeAvailable() ? async (path, view) => render((await importModel(path)).blob, view) : null,
       // A file a program opened is what the page shows now.
       opened: (source, add) => { shownFor = add ? null : source; },
     };

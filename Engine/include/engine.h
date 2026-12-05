@@ -389,11 +389,14 @@ uint32_t geo_tone_swatch(GeoStyle style, uint32_t tone);
 ///   "face" (only where a face is selected on its own)}]}.
 /// - GeoAskFiles: {"files": [{"name", "path", "bytes", "hash" (32 hex digits, the cache's
 ///   XXH3-128 of the file's contents)}]}, each that has finished opening.
+/// - GeoAskScene: {"faces", "triangles", "min": [x, y, z], "max": [x, y, z]}, of everything open;
+///   the box is all zeros while nothing is.
 typedef enum GeoQuestion {
     GeoAskCamera = 0,
     GeoAskPick = 1,
     GeoAskSelection = 2,
     GeoAskFiles = 3,
+    GeoAskScene = 4,
 } GeoQuestion;
 
 /// Asks a question, answered by GeoEventAnswer with `ask` as its done. A pick waits for the frame

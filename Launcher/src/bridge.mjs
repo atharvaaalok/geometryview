@@ -1,21 +1,25 @@
-// The bridge between the launcher and the viewer's pages: requests from the AI app's tools and from
-// programs that drive the viewer to the most recently connected page, the page's answers, and the
-// events it sends. Messages are JSON:
-//   launcher to page:  { id, method, params }
-//   page to launcher:  { id, result }, { id, error, code }, or { event, params }
+// The bridge between the launcher and its viewers: requests from the AI app's tools and from
+// programs that drive the viewer to the viewer most recently connected or asked for, its answers,
+// and the events it sends. A viewer is a page in a browser, or the Mac app, which joins through its
+// network service (ADR 0020, decision 11). Messages are JSON:
+//   launcher to viewer:  { id, method, params }
+//   viewer to launcher:  { id, result }, { id, error, code }, or { event, params }
 
 export class Bridge {
-  /// Called with (event, params) for each event the newest page sends.
+  /// Called with (event, params) for each event the newest viewer sends.
   onevent = null;
-  /// Called once a page connects, with nothing: to tell it again what it should send.
+  /// Called once a viewer connects, with nothing: to tell it again what it should send.
   onattach = null;
   #pages = [];
+  #kinds = new WeakMap();
   #pending = new Map();
   #next = 1;
   #waiting = [];
 
-  /// Takes a page's connection, from acceptWebSocket.
-  attach(connection) {
+  /// Takes a viewer's connection, from acceptWebSocket: a page's ("browser"), or the Mac app's
+  /// ("mac").
+  attach(connection, { kind = "browser" } = {}) {
+    this.#kinds.set(connection, kind);
     this.#pages.push(connection);
     connection.onmessage = (text) => {
       let message;
@@ -49,25 +53,45 @@ export class Bridge {
         }
       }
     };
-    for (const resolve of this.#waiting.splice(0)) resolve(connection);
+    for (const waiting of this.#waiting.filter((w) => !w.kind || w.kind === kind)) waiting.done(connection);
     this.onattach?.();
   }
 
   get connected() { return this.#pages.length > 0; }
 
-  /// The newest page, waiting up to `timeoutMs` for one to connect.
-  page(timeoutMs) {
-    if (this.connected) return Promise.resolve(this.#pages.at(-1));
+  /// The kind of the viewer requests go to, or null with none connected.
+  get kind() { return this.#pages.length > 0 ? this.#kinds.get(this.#pages.at(-1)) : null; }
+
+  /// Whether a viewer of `kind` is connected.
+  has(kind) { return this.#pages.some((page) => this.#kinds.get(page) === kind); }
+
+  /// Sends requests to the newest viewer of `kind` from now on, waiting up to `timeoutMs` for one
+  /// to connect.
+  async prefer(kind, timeoutMs) {
+    const page = await this.page(timeoutMs, kind);
+    this.#pages = [...this.#pages.filter((p) => p !== page), page];
+    this.onattach?.();
+  }
+
+  /// The newest viewer, of `kind` if given, waiting up to `timeoutMs` for one to connect.
+  page(timeoutMs, kind = null) {
+    const found = this.#pages.findLast((page) => !kind || this.#kinds.get(page) === kind);
+    if (found) return Promise.resolve(found);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.#waiting = this.#waiting.filter((w) => w !== done);
-        reject(new Error("The viewer did not open in a browser in time."));
+        this.#waiting = this.#waiting.filter((w) => w !== waiting);
+        reject(new Error(kind === "mac" ? "The GeometryView app did not join in time."
+                                        : "The viewer did not open in a browser in time."));
       }, timeoutMs);
-      const done = (page) => {
-        clearTimeout(timer);
-        resolve(page);
+      const waiting = {
+        kind,
+        done: (page) => {
+          clearTimeout(timer);
+          this.#waiting = this.#waiting.filter((w) => w !== waiting);
+          resolve(page);
+        },
       };
-      this.#waiting.push(done);
+      this.#waiting.push(waiting);
     });
   }
 
