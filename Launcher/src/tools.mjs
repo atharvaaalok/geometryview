@@ -5,6 +5,7 @@ import { basename, relative, resolve } from "node:path";
 import { contactSheet, importModel, listModels, nativeAvailable, openInViewer, readFacts, readStats,
          readTree, render, viewerApplication } from "./native.mjs";
 import { linkToPage, openInPage, pageRender, pageTree, showInPage, viewerServer } from "./page.mjs";
+import { COLOURS, STYLES, VIEWS, viewOf } from "./view.mjs";
 
 export const instructions =
   "GeometryView views 3D CAD models (STEP .step/.stp and STL .stl files) on this computer. Use it " +
@@ -24,13 +25,6 @@ export const instructions =
   "Zenodo. https://doi.org/10.5281/zenodo.24295273 (BibTeX in https://github.com/atharvaaalok/geometryview's " +
   "CITATION.cff).";
 
-const STYLES = ["illustration", "metal", "clay", "blueprint", "technical", "studio"];
-const COLOURS = ["material", "parts", "mono", "file"];
-// Where the camera looks from, as azimuth and elevation in degrees, with Z up.
-const VIEWS = {
-  iso: [35, 25], front: [0, 0], back: [180, 0], left: [-90, 0], right: [90, 0],
-  top: [0, 89.9], bottom: [0, -89.9],
-};
 
 const path = { type: "string", description: "Absolute path to a .step, .stp or .stl file." };
 
@@ -302,22 +296,8 @@ export const tools = [
     },
     async call(args) {
       const source = args.path;
-      const [azimuth, elevation] = VIEWS[args.view ?? "iso"] ?? VIEWS.iso;
       const view = {
-        width: args.width ?? 1200,
-        height: args.height ?? 800,
-        azimuth: args.azimuth ?? azimuth,
-        elevation: args.elevation ?? elevation,
-        perspective: args.perspective ?? false,
-        style: Math.max(0, STYLES.indexOf(args.style ?? "illustration")),
-        colour: Math.max(0, COLOURS.indexOf(args.colour ?? "parts")),
-        section: (args.section ?? [])
-          .map(({ axis, at, flip }) => `${axis}${flip ? "-" : ""}${at}`)
-          .join(","),
-        isolate: args.isolate ?? [],
-        overlay: true,
-        triangles: args.triangles ?? false,
-        planes: args.planes ?? [],
+        ...viewOf(args),
         annotations: await layerText(args),
         focus: args.focus,
         context: args.context ?? "quiet",

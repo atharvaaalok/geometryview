@@ -5,7 +5,8 @@
 // model files and the bridge need the page's token, and the bridge the page's own origin, so
 // another site in the same browser can neither read a file nor drive the viewer. Programs that
 // drive the viewer connect to /client, which refuses any request with an Origin, as every
-// browser's carries one, and present the token run.json holds (clients.mjs).
+// browser's carries one, and present the token run.json holds (clients.mjs). The Mac app joins as a
+// viewer at /viewer, through its network service, with the same token and no Origin either.
 
 import { randomBytes } from "node:crypto";
 import { createReadStream, existsSync, readFileSync } from "node:fs";
@@ -71,7 +72,8 @@ export const kVersion = JSON.parse(readFileSync(join(here, "../package.json"), "
 /// close() }. With `home` (run-file.mjs), the page's token is the one kept there, and, if
 /// `runFile`, run.json tells programs where to connect. `launch(url)` opens a page for a client
 /// when none is connected; `opened(path, add)` hears of each file a client opened.
-export async function startViewer({ port = 0, home = null, runFile = false, launch, opened } = {}) {
+export async function startViewer({ port = 0, home = null, runFile = false, launch, launchApp = null,
+                                     renderNative = null, opened } = {}) {
   const token = home ? pageToken(home) : randomBytes(16).toString("hex");
   const clientToken = randomBytes(16).toString("hex");
   let removeRunFile = () => {};
@@ -157,6 +159,13 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
       if (connection) clients.attach(connection);
       return;
     }
+    // The Mac app, through its network service: no browser's request either, and the same token.
+    // Its answers carry pictures, so a message may be larger.
+    if (ours(request) && url.pathname === "/viewer" && request.headers.origin === undefined) {
+      const connection = acceptWebSocket(request, socket, { maxMessage: 64 << 20 });
+      if (connection) clients.attachViewer(connection);
+      return;
+    }
     if (!ours(request) || url.pathname !== "/bridge" || url.searchParams.get("token") !== token ||
         request.headers.origin !== address) {
       socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
@@ -177,7 +186,8 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
     return `/file/${id}?token=${token}`;
   };
   const clients = new Clients({ bridge, token: clientToken, version: kVersion, grant,
-                                launch: async () => launch?.(`${address}/?token=${token}`), opened });
+                                launch: async () => launch?.(`${address}/?token=${token}`), launchApp, renderNative,
+                                opened });
   if (home && runFile) {
     removeRunFile = writeRunFile(home, { port: server.address().port, token: clientToken, version: kVersion });
     process.once("exit", () => removeRunFile());

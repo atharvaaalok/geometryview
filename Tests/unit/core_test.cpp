@@ -72,6 +72,7 @@ public:
                                               const render::DepthDecoder&) const override {
         return pixel;
     }
+    bool canRead(int, int, u64 since) const override { return readable && since <= drawn; }
     render::OccurrenceIds renderOccurrenceIds(const render::ViewState&, u32 size) override {
         return {std::vector<u32>(usize(size) * size), std::vector<u32>(usize(size) * size)};
     }
@@ -115,6 +116,8 @@ public:
     std::vector<LabelGlyph> labels;
     u32 labelSyncs = 0;
     std::optional<render::PixelHit> pixel; // what every pixel shows
+    bool readable = true;                  // whether pixel answers from a frame drawn
+    u64 drawn = UINT64_MAX;                // the newest frame it answers from (ViewState::serial)
     u32 sceneSyncs = 0, offscreenRenders = 0, width = 0, height = 0;
     u32 sceneOccurrences = 0; // in the scene last synced, annotation meshes and all
     u32 annotationIds = 0;    // where the annotation meshes' pick ids start in it
@@ -1942,7 +1945,8 @@ std::array<double, 3> vectorAfter(const std::string& json, const std::string& ke
 
 } // namespace
 
-TEST_CASE("programs ask for the camera, what lies at a point, the selection and the files") {
+TEST_CASE(
+    "programs ask for the camera, what lies at a point, the selection, the files and the scene") {
     Rig rig;
     rig.core.resize(800, 600, 2.0f);
     rig.core.setInsets({10, 20, 30, 40});
@@ -2008,8 +2012,15 @@ TEST_CASE("programs ask for the camera, what lies at a point, the selection and 
     rig.core.ask(7, GeoAskPick, -5, 100);
     CHECK(rig.host.answers.back().json == "{}");
 
-    // A pick the renderer can't answer yet is held, a frame drawn for it, and answered once it can.
+    // Over nothing drawn, nothing, at once.
     rig.renderer.pixel.reset();
+    rig.core.ask(12, GeoAskPick, 50, 60);
+    CHECK(rig.host.answers.back().ask == 12);
+    CHECK(rig.host.answers.back().json == "{}");
+    CHECK_FALSE(rig.core.pendingPick().has_value());
+
+    // A pick the renderer can't answer yet is held, a frame drawn for it, and answered once it can.
+    rig.renderer.readable = false;
     const usize answered = rig.host.answers.size();
     rig.core.ask(8, GeoAskPick, 50, 60);
     CHECK(rig.host.answers.size() == answered);
@@ -2018,10 +2029,35 @@ TEST_CASE("programs ask for the camera, what lies at a point, the selection and 
     CHECK(rig.core.frame().has_value());
     CHECK(rig.host.answers.size() == answered);
     rig.renderer.pixel = render::PixelHit{1, 10.0};
+    rig.renderer.readable = true;
     rig.core.pointerSettled();
     REQUIRE(rig.host.answers.size() == answered + 1);
     CHECK(rig.host.answers.back().ask == 8);
     CHECK_FALSE(rig.core.pendingPick().has_value());
+
+    // Asked while a frame is owed, as after the camera is set, a pick answers from that frame,
+    // not from the one before, which no longer shows what is there.
+    while (rig.core.frame()) {
+    }
+    GeoCamera projection{};
+    projection.fields = GeoCameraProjection;
+    projection.perspective = 0;
+    rig.core.setCamera(projection, false);
+    rig.renderer.pixel.reset(); // what the frame before showed there
+    rig.renderer.drawn = 0;
+    rig.core.ask(13, GeoAskPick, 50, 60);
+    REQUIRE(rig.core.pendingPick().has_value());
+    const std::optional<engine::Frame> owed = rig.core.frame();
+    REQUIRE(owed.has_value());
+    CHECK(owed->view.serial > 0);
+    CHECK(rig.core.pendingPick().has_value());
+    rig.renderer.drawn = owed->view.serial;
+    rig.renderer.pixel = render::PixelHit{1, 10.0}; // what it shows
+    rig.core.pointerSettled();
+    CHECK(rig.host.answers.back().ask == 13);
+    CHECK(rig.host.answers.back().json.find("\"node\": 2") != std::string::npos);
+    CHECK_FALSE(rig.core.pendingPick().has_value());
+    rig.renderer.drawn = UINT64_MAX;
 
     // The selection: part A's two bodies, by their nodes; a face picked alone names its face.
     rig.core.selectNode(0, 1, false);
@@ -2043,6 +2079,19 @@ TEST_CASE("programs ask for the camera, what lies at a point, the selection and 
     rig.core.ask(12, GeoAskFiles, 0, 0);
     CHECK(rig.host.answers.back().json.starts_with(
         R"({"files": [{"name": "rig.step", "path": "/models/rig.step")"));
+
+    // What is open, counted, and its box.
+    rig.core.ask(13, GeoAskScene, 0, 0);
+    const std::string scene = rig.host.answers.back().json;
+    CHECK(rig.host.answers.back().ask == 13);
+    CHECK(numberAfter(scene, "faces") == double(rig.core.sceneFaces()));
+    CHECK(numberAfter(scene, "triangles") == double(rig.core.sceneTriangles()));
+    const auto bounds = rig.core.sceneBounds();
+    REQUIRE(bounds.has_value());
+    CHECK(vectorAfter(scene, "min") ==
+          std::array{double(bounds->min.x), double(bounds->min.y), double(bounds->min.z)});
+    CHECK(vectorAfter(scene, "max") ==
+          std::array{double(bounds->max.x), double(bounds->max.y), double(bounds->max.z)});
 }
 
 TEST_CASE("reports cost nothing until asked for: the camera once a frame it moves, and clicks") {

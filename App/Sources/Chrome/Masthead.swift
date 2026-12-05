@@ -2,6 +2,8 @@ import AppKit
 
 /// The title over the top left of the view: what is open, with a button that closes it, a line
 /// about it, and import progress. Back and Forward stand before it, once there is somewhere to go.
+/// Programs that drive the app are listed beside the title, each with Disconnect, as tall as its
+/// row so the cards below keep their place, and shown with nothing open too.
 /// It sits on the figure itself, not in a card, so text gets a paper halo to stay readable. Like a
 /// window's title, dragging it moves the window.
 @MainActor
@@ -14,8 +16,15 @@ final class Masthead: NSView {
     private let subtitle = NSTextField(labelWithString: "")
     private let progress = ProgressPill()
     private let stack = NSStackView()
+    private let titleRow = NSStackView()
     private var textBesideArrows: NSLayoutConstraint?
     private var textAtEdge: NSLayoutConstraint?
+    private let programs = NSStackView()
+    private var programLabels: [NSTextField] = []
+    private var disconnectButtons: [PillButton] = []
+    private var programsBesideText: NSLayoutConstraint?
+    private var programsInTextsPlace: NSLayoutConstraint?
+    private var onDark = false
 
     /// Closes what is open.
     var onClose: (() -> Void)? {
@@ -51,7 +60,7 @@ final class Masthead: NSView {
         ChromeLayout.name(close, "masthead.close")
         ChromeLayout.name(back, "masthead.back")
         ChromeLayout.name(forward, "masthead.forward")
-        let titleRow = NSStackView(views: [title, close])
+        titleRow.setViews([title, close], in: .leading)
         titleRow.orientation = .horizontal
         titleRow.alignment = .centerY
         titleRow.spacing = 4
@@ -79,8 +88,27 @@ final class Masthead: NSView {
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        programs.orientation = .horizontal
+        programs.alignment = .centerY
+        programs.spacing = 12
+        programs.translatesAutoresizingMaskIntoConstraints = false
+        ChromeLayout.name(programs, "masthead.programs")
+        addSubview(programs)
+        let besideText = programs.leadingAnchor.constraint(
+            equalTo: stack.trailingAnchor,
+            constant: 8
+        )
+        let inTextsPlace = programs.leadingAnchor.constraint(equalTo: stack.leadingAnchor)
+        programsBesideText = besideText
+        programsInTextsPlace = inTextsPlace
+        NSLayoutConstraint.activate([
+            besideText,
+            programs.centerYAnchor.constraint(equalTo: titleRow.centerYAnchor),
+            programs.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+        ])
         arrows.isHidden = true
         progress.isHidden = true
+        programs.isHidden = true
         isHidden = true
     }
 
@@ -95,11 +123,14 @@ final class Masthead: NSView {
         guard !isHidden,
             (!stack.isHidden && stack.frame.contains(local))
                 || (!arrows.isHidden && arrows.frame.contains(local))
+                || (!programs.isHidden && programs.frame.contains(local))
         else {
             return nil
         }
         if let hit = super.hitTest(point),
-            [close, back, forward].contains(where: { hit.isDescendant(of: $0) })
+            ([close, back, forward] + disconnectButtons).contains(where: {
+                hit.isDescendant(of: $0)
+            })
         {
             return hit
         }
@@ -122,20 +153,83 @@ final class Masthead: NSView {
     /// Nothing shows, but Back and Forward still lead somewhere: the arrows alone.
     func showArrowsOnly() {
         stack.isHidden = true
-        isHidden = arrows.isHidden
+        placePrograms()
+        isHidden = arrows.isHidden && programs.isHidden
     }
 
     /// On a dark sheet, Blueprint's or Studio's, the masthead, drawn straight on it, turns light.
     func setOnDarkSheet(_ dark: Bool) {
+        onDark = dark
         title.textColor = dark ? Palette.inkOnDark : Palette.ink
         subtitle.textColor = dark ? Palette.mutedOnDark : Palette.muted
+        for label in programLabels {
+            label.textColor = subtitle.textColor
+        }
     }
 
     func show(title text: String, subtitle detail: String) {
         title.stringValue = text
         subtitle.stringValue = detail
         stack.isHidden = false
+        placePrograms()
         isHidden = false
+    }
+
+    /// The programs connected, and what Disconnect does with one's id.
+    func setPrograms(_ list: [ConnectedProgram], onDisconnect: @escaping (Int) -> Void) {
+        for view in programs.arrangedSubviews {
+            view.removeFromSuperview()
+        }
+        programLabels = []
+        disconnectButtons = []
+        for program in list {
+            let label = NSTextField(
+                labelWithString:
+                    "\(program.name)\(program.version.isEmpty ? "" : " \(program.version)") is connected"
+            )
+            label.font = Typography.font(Typography.textSmall)
+            label.textColor = onDark ? Palette.mutedOnDark : Palette.muted
+            label.lineBreakMode = .byTruncatingTail
+            label.wantsLayer = true
+            label.layer?.shadowColor = Palette.paper.cgColor
+            label.layer?.shadowOpacity = 1
+            label.layer?.shadowRadius = 3
+            label.layer?.shadowOffset = .zero
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let button = PillButton(
+                title: "Disconnect",
+                style: .ghostly,
+                help: "Disconnect \(program.name)"
+            )
+            button.onPress = { onDisconnect(program.id) }
+            let row = NSStackView(views: [label, button])
+            row.orientation = .horizontal
+            row.alignment = .centerY
+            row.spacing = 4
+            programs.addArrangedSubview(row)
+            programLabels.append(label)
+            disconnectButtons.append(button)
+        }
+        programs.isHidden = list.isEmpty
+        placePrograms()
+        if stack.isHidden {
+            isHidden = arrows.isHidden && programs.isHidden
+        }
+    }
+
+    /// The middle of the Disconnect beside the program listed at `index`, in the window.
+    func disconnectPoint(_ index: Int) -> NSPoint? {
+        guard index < disconnectButtons.count, !programs.isHidden else {
+            return nil
+        }
+        let button = disconnectButtons[index]
+        return button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+    }
+
+    // Beside the title, or in its place while nothing is open.
+    private func placePrograms() {
+        programsBesideText?.isActive = !stack.isHidden
+        programsInTextsPlace?.isActive = stack.isHidden
     }
 
     /// Shows progress as a fraction, or hides the bar when nil.

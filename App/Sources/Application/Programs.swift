@@ -1,0 +1,729 @@
+import AppKit
+import GeometryViewEngine
+
+/// What the window offers the programs that drive it.
+@MainActor
+protocol ProgramsHost: AnyObject {
+    /// The files open, in order.
+    var openFiles: [URL] { get }
+    /// The look, as programs name it: the style and colours in lower case, and whether the sheet
+    /// is dark.
+    var lookForPrograms: (style: String, colour: String, dark: Bool) { get }
+    /// Whether an annotation item is focused.
+    var hasFocus: Bool { get }
+    /// Lists the programs connected in the masthead, each with Disconnect.
+    func showPrograms(_ programs: [ConnectedProgram], disconnect: @escaping (Int) -> Void)
+}
+
+/// A program connected to the launcher, as the launcher names it.
+struct ConnectedProgram: Equatable {
+    var id: Int
+    var name: String
+    var version: String
+}
+
+/// Programs on this computer that drive the app (ADR 0020, decision 11; Docs/api/protocol-1.md).
+///
+/// The app's network service joins the launcher as a viewer, as a page is one, when the launcher
+/// asks (geometryview://connect). This answers the launcher's requests as the page answers them,
+/// and sends the events programs asked for. A file a program opens reaches the app the way the
+/// person's do, so the sandbox grants it: the launcher says to expect it, opens it with the app, and
+/// asks when it is in. Nothing is made for programs while none asked: the engine's reports stay off.
+@MainActor
+final class Programs {
+    weak var host: ProgramsHost?
+    private let engine: EngineHandle
+    private var connection: NSXPCConnection?
+    private(set) var joined = false
+    private var wanted: Set<String> = []
+    private var nextAsk: UInt32 = 1
+    private var asks: [UInt32: (String) -> Void] = [:]
+    /// The annotation layers, as the engine last listed them.
+    private var layersList: [String: Any] = ["layers": []]
+    private var reportWaiters: [(layer: String?, done: (String) -> Void)] = []
+    private var focusWaiters: [(AnnotationFocus?) -> Void] = []
+    /// Files a program asked to open, by path, and whether each is added to what is open.
+    private var expected: [String: Bool] = [:]
+    /// Files a program opened that are in, or failed, and those waiting to hear which.
+    private var ready: Set<String> = []
+    private var failures: [String: String] = [:]
+    private var openWaiters: [String: [(String?) -> Void]] = [:]
+
+    init(engine: EngineHandle) {
+        self.engine = engine
+    }
+
+    // MARK: Joining the launcher
+
+    /// Joins the launcher running on this computer, through the network service, unless joined.
+    func join() {
+        guard !joined else {
+            return
+        }
+        let service =
+            (connection ?? connect()).remoteObjectProxyWithErrorHandler { [weak self] error in
+                let reason = error.localizedDescription
+                Task { @MainActor [self] in self?.left(reason) }
+            } as? NetworkService
+        let folder = ProcessInfo.processInfo.environment["GEOMETRYVIEW_HOME"]
+        let version =
+            Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+            ?? "0.0.0"
+        service?.join(folder: folder, version: version) { [weak self] error in
+            guard let error else {
+                return
+            }
+            Task { @MainActor [self] in self?.left(error) }
+        }
+    }
+
+    private func connect() -> NSXPCConnection {
+        let connection = NSXPCConnection(serviceName: NetworkLink.serviceName)
+        connection.remoteObjectInterface = NetworkLink.interface()
+        connection.exportedInterface = NetworkLink.viewerInterface()
+        connection.exportedObject = ViewerEndpoint(
+            received: { [weak self] text in Task { @MainActor [self] in self?.received(text) } },
+            left: { [weak self] reason in Task { @MainActor [self] in self?.left(reason) } }
+        )
+        connection.invalidationHandler = { [weak self] in
+            Task { @MainActor [self] in
+                self?.connection = nil
+                self?.left("The network service stopped.")
+            }
+        }
+        connection.resume()
+        self.connection = connection
+        return connection
+    }
+
+    /// The launcher went, or could not be reached: the programs went with it, and what they asked.
+    private func left(_ reason: String) {
+        let wasJoined = joined
+        joined = false
+        wanted = []
+        engine.setReports(0)
+        host?.showPrograms([], disconnect: { _ in })
+        Automation.report(
+            wasJoined ? "programs left: \(reason)" : "programs could not join: \(reason)"
+        )
+    }
+
+    // MARK: Requests
+
+    private struct Failure: Error {
+        var code: Int
+        var message: String
+    }
+
+    private static let invalid = { (message: String) in Failure(code: -32602, message: message) }
+    private static let notOpen = Failure(code: -32004, message: "No model is open.")
+
+    private func received(_ text: String) {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)),
+            let message = object as? [String: Any]
+        else {
+            return
+        }
+        // The launcher's answer to the service's hello.
+        if message["method"] == nil, (message["id"] as? Int) == 0 {
+            if let error = message["error"] as? [String: Any] {
+                left(error["message"] as? String ?? "refused")
+            } else {
+                joined = true
+                Automation.report("programs joined")
+            }
+            return
+        }
+        guard let method = message["method"] as? String, let id = message["id"] as? Int else {
+            return
+        }
+        let params = message["params"] as? [String: Any] ?? [:]
+        let request = Request(method: method, params: params)
+        Task {
+            do {
+                let result = try await handle(request)
+                send(["id": id, "result": result])
+            } catch let failure as Failure {
+                send(["id": id, "error": failure.message, "code": failure.code])
+            } catch {
+                send(["id": id, "error": error.localizedDescription])
+            }
+        }
+    }
+
+    // A request's parts, which stay on the main thread.
+    private struct Request: @unchecked Sendable {
+        var method: String
+        var params: [String: Any]
+    }
+
+    private func handle(_ request: Request) async throws -> Any {
+        let params = request.params
+        switch request.method {
+        case "clients":
+            let sessions = params["sessions"] as? [[String: Any]] ?? []
+            let programs = sessions.compactMap { session -> ConnectedProgram? in
+                guard let id = session["id"] as? Int else {
+                    return nil
+                }
+                return ConnectedProgram(
+                    id: id,
+                    name: session["name"] as? String ?? "client",
+                    version: session["version"] as? String ?? ""
+                )
+            }
+            host?.showPrograms(programs) { [weak self] id in
+                self?.send(["event": "client.disconnect", "params": ["id": id]])
+            }
+            return [String: Any]()
+
+        case "subscribe":
+            wanted = Set(params["events"] as? [String] ?? [])
+            engine.setReports(
+                (wanted.contains("camera") ? GeoReportCamera.rawValue : 0)
+                    | (wanted.contains("pick") ? GeoReportPicks.rawValue : 0)
+            )
+            return [String: Any]()
+
+        case "open":
+            guard let path = params["path"] as? String else {
+                throw Self.invalid("open needs a path.")
+            }
+            expected[path] = (params["add"] as? Bool) ?? false
+            ready.remove(path)
+            failures[path] = nil
+            return [String: Any]()
+
+        case "opened":
+            guard let path = params["path"] as? String else {
+                throw Self.invalid("opened needs a path.")
+            }
+            if let failure = await opened(path) {
+                throw Failure(code: -32603, message: failure)
+            }
+            return [String: Any]()
+
+        case "api.files":
+            return ["files": (await ask(GeoAskFiles))["files"] ?? []]
+
+        case "api.describe":
+            return try await describe()
+
+        case "api.structure":
+            return try structureRows(
+                filter: params["filter"] as? String ?? "",
+                max: params["max"] as? Int ?? 10000,
+                document: params["document"] as? Int
+            )
+
+        case "annotations":
+            guard let text = params["text"] as? String else {
+                throw Failure(code: -32603, message: "An annotation layer is sent as its text.")
+            }
+            return try await showLayer(text)
+
+        case "annotations.clear":
+            engine.clearAnnotations(params["id"] as? String)
+            return [String: Any]()
+
+        case "annotations.list":
+            return layersList
+
+        case "focus":
+            return try await focus(
+                layer: params["layer"] as? String,
+                item: params["item"] as? String
+            )
+
+        case "camera.get":
+            return await ask(GeoAskCamera)
+
+        case "camera.set":
+            engine.setCamera(try Self.camera(params), fly: (params["fly"] as? Bool) ?? false)
+            return [String: Any]()
+
+        case "camera.frame":
+            let box = params["box"] as? [String: Any]
+            guard let low = Self.three(box?["min"]), let high = Self.three(box?["max"]) else {
+                throw Self.invalid("The box is { min, max }, each three numbers.")
+            }
+            let from = params["from"].map(Self.three)
+            if case .some(.none) = from {
+                throw Self.invalid("from is three numbers.")
+            }
+            engine.frameBox(
+                min: low,
+                max: high,
+                from: from ?? nil,
+                fly: (params["fly"] as? Bool) ?? false
+            )
+            return [String: Any]()
+
+        case "section":
+            let planes = params["planes"] as? [[String: Any]] ?? []
+            let cuts = planes.compactMap { plane -> GeoPlane? in
+                guard let point = Self.three(plane["point"]),
+                    let normal = Self.three(plane["normal"])
+                else {
+                    return nil
+                }
+                return GeoPlane(
+                    point: (point[0], point[1], point[2]),
+                    normal: (normal[0], normal[1], normal[2])
+                )
+            }
+            guard cuts.count == planes.count, cuts.count <= 6 else {
+                throw Self.invalid("A section is up to six planes, each { point, normal }.")
+            }
+            engine.setSectionPlanes(cuts)
+            return [String: Any]()
+
+        case "picture":
+            // Other views are drawn by gcli, in the launcher: this pictures what the person sees.
+            guard params.isEmpty else {
+                throw Failure(code: -32005, message: "The Mac app pictures what the person sees.")
+            }
+            return try await picture()
+
+        case "pick":
+            guard let x = params["x"] as? Double, let y = params["y"] as? Double, x.isFinite,
+                y.isFinite
+            else {
+                throw Self.invalid("A pick is at { x, y }, in points.")
+            }
+            return withPaths(await ask(GeoAskPick, x: x, y: y))
+
+        default:
+            throw Failure(code: -32601, message: "The viewer does not know \(request.method).")
+        }
+    }
+
+    // MARK: Files
+
+    /// How a file the app is handed opens: as a program asked, if it asked, else nil.
+    enum Opening {
+        case open, add
+    }
+
+    func claim(_ url: URL) -> Opening? {
+        let path = url.resolvingSymlinksInPath().path
+        guard let add = expected.removeValue(forKey: path) ?? expected.removeValue(forKey: url.path)
+        else {
+            return nil
+        }
+        return add ? .add : .open
+    }
+
+    /// Nil once the file a program opened is in, or why it could not open.
+    private func opened(_ path: String) async -> String? {
+        if ready.contains(path) {
+            return nil
+        }
+        if let failure = failures[path] {
+            return failure
+        }
+        return await withCheckedContinuation { continuation in
+            openWaiters[path, default: []].append { continuation.resume(returning: $0) }
+        }
+    }
+
+    private var openPaths: [String] {
+        (host?.openFiles ?? []).map { $0.resolvingSymlinksInPath().path }
+    }
+
+    private func describe() async throws -> [String: Any] {
+        let names = (host?.openFiles ?? []).map(\.lastPathComponent)
+        guard !names.isEmpty else {
+            throw Self.notOpen
+        }
+        var assemblies = 0
+        var parts = 0
+        var bodies = 0
+        for document in names.indices {
+            guard let model = engine.model(document: UInt32(document)) else {
+                continue
+            }
+            var most = 0
+            for node in model.nodes {
+                if node.kind == GeoNodeAssembly.rawValue {
+                    assemblies += 1
+                } else if node.kind == GeoNodePart.rawValue {
+                    parts += 1
+                }
+                most = max(most, Int(node.occurrence_end))
+            }
+            bodies += most
+        }
+        let scene = await ask(GeoAskScene)
+        let files = ((await ask(GeoAskFiles))["files"] as? [[String: Any]] ?? []).map { file in
+            file.filter { ["name", "bytes", "hash"].contains($0.key) }
+        }
+        return [
+            "names": names, "assemblies": assemblies, "parts": parts, "bodies": bodies,
+            "faces": scene["faces"] ?? 0, "triangles": scene["triangles"] ?? 0,
+            "min": scene["min"] ?? [0, 0, 0], "max": scene["max"] ?? [0, 0, 0], "files": files,
+        ]
+    }
+
+    // MARK: The tree
+
+    private static let kinds = ["assembly", "part", "body"]
+
+    /// Rows of the tree, each with its address; those whose names contain `filter`, up to `max`.
+    private func structureRows(filter: String, max: Int, document only: Int?) throws -> [String:
+        Any]
+    {
+        let count = host?.openFiles.count ?? 0
+        guard count > 0 else {
+            throw Self.notOpen
+        }
+        let wantedName = filter.lowercased()
+        var rows: [[String: Any]] = []
+        var matched = 0
+        for document in 0..<count where only == nil || only == document {
+            guard let model = engine.model(document: UInt32(document)) else {
+                continue
+            }
+            for node in 0..<model.count {
+                let name = model.name(node)
+                if !wantedName.isEmpty && !name.lowercased().contains(wantedName) {
+                    continue
+                }
+                matched += 1
+                guard rows.count < max else {
+                    continue
+                }
+                let record = model.nodes[node]
+                rows.append([
+                    "document": document, "node": node,
+                    "parent": record.parent == GEO_NO_NODE ? NSNull() : Int(record.parent),
+                    "kind": Self.kinds[min(Int(record.kind), 2)], "name": name,
+                    "path": Self.path(model, node) ?? NSNull(),
+                ])
+            }
+        }
+        return ["count": matched, "rows": rows]
+    }
+
+    /// A tree node's address: the file's ids from the root, where the file has them.
+    private static func path(_ model: TreeModel, _ node: Int) -> [String]? {
+        guard model.nodes.contains(where: { $0.source_id != 0 }) else {
+            return nil
+        }
+        var path: [String] = []
+        var at = node
+        while at >= 0 && at < model.count {
+            path.insert("#\(model.nodes[at].source_id)", at: 0)
+            let parent = model.nodes[at].parent
+            at = parent == GEO_NO_NODE ? -1 : Int(parent)
+        }
+        return path
+    }
+
+    /// A node, with its name and address, as events and picks give one.
+    private func placed(document: Int, node: Int) -> [String: Any] {
+        let model = engine.model(document: UInt32(document))
+        let name = model.flatMap { node < $0.count ? $0.name(node) : nil } ?? ""
+        let path = model.flatMap { node < $0.count ? Self.path($0, node) : nil }
+        return ["document": document, "node": node, "name": name, "path": path ?? NSNull()]
+    }
+
+    private func withPaths(_ pick: [String: Any]) -> [String: Any] {
+        guard let document = pick["document"] as? Int, let node = pick["node"] as? Int else {
+            return pick
+        }
+        var answer = pick.merging(placed(document: document, node: node)) { $1 }
+        if let part = pick["part"] as? Int {
+            answer["partPath"] = placed(document: document, node: part)["path"]
+        }
+        return answer
+    }
+
+    // MARK: Layers and focus
+
+    private func showLayer(_ text: String) async throws -> Any {
+        let id =
+            ((try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any])?["id"]
+            as? String
+        let report: String = await withCheckedContinuation { continuation in
+            reportWaiters.append((layer: id, done: { continuation.resume(returning: $0) }))
+            engine.setAnnotations(Data(text.utf8))
+        }
+        return (try? JSONSerialization.jsonObject(with: Data(report.utf8))) ?? [String: Any]()
+    }
+
+    private func focus(layer: String?, item: String?) async throws -> [String: Any] {
+        guard let layer, let item, !item.isEmpty else {
+            if host?.hasFocus == true {
+                engine.perform(GeoActionLeaveFocus)
+                _ = await focusChange()
+            }
+            return [:]
+        }
+        engine.focus(layer: layer, item: item)
+        guard let focus = await focusChange() else {
+            throw Self.invalid("The layer has no item \(item) that can be focused.")
+        }
+        return Self.json(focus)
+    }
+
+    /// The next focus the engine reports, or nil if it leaves or none comes within two seconds.
+    private func focusChange() async -> AnnotationFocus? {
+        await withCheckedContinuation { continuation in
+            var done = false
+            let finish = { (focus: AnnotationFocus?) in
+                guard !done else {
+                    return
+                }
+                done = true
+                continuation.resume(returning: focus)
+            }
+            focusWaiters.append(finish)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                MainActor.assumeIsolated { finish(nil) }
+            }
+        }
+    }
+
+    private static func json(_ focus: AnnotationFocus) -> [String: Any] {
+        var fields: [String: Any] = ["layer": focus.layer, "item": focus.item]
+        if let placement = focus.placement, let placements = focus.placements {
+            fields["placement"] = placement
+            fields["placements"] = placements
+        }
+        return fields
+    }
+
+    // MARK: The camera
+
+    private static func three(_ value: Any?) -> [Double]? {
+        guard let numbers = value as? [Any], numbers.count == 3 else {
+            return nil
+        }
+        let doubles = numbers.compactMap { ($0 as? NSNumber)?.doubleValue }
+        return doubles.count == 3 && doubles.allSatisfy(\.isFinite) ? doubles : nil
+    }
+
+    private static func camera(_ params: [String: Any]) throws -> GeoCamera {
+        var camera = GeoCamera()
+        var fields: UInt32 = 0
+        func vector(_ name: String, _ field: GeoCameraField) throws -> (Double, Double, Double)? {
+            guard let value = params[name] else {
+                return nil
+            }
+            guard let v = three(value) else {
+                throw invalid("\(name) is three numbers.")
+            }
+            fields |= field.rawValue
+            return (v[0], v[1], v[2])
+        }
+        if let eye = try vector("eye", GeoCameraEye) {
+            camera.eye = eye
+        }
+        if let target = try vector("target", GeoCameraTarget) {
+            camera.target = target
+        }
+        if let up = try vector("up", GeoCameraUp) {
+            camera.up = up
+        }
+        if let height = params["height"] {
+            guard let value = (height as? NSNumber)?.doubleValue, value.isFinite, value > 0 else {
+                throw invalid("height is a length.")
+            }
+            camera.height = value
+            fields |= GeoCameraHeight.rawValue
+        }
+        if let fov = params["fov"] {
+            guard let value = (fov as? NSNumber)?.doubleValue, value.isFinite else {
+                throw invalid("fov is degrees.")
+            }
+            camera.fov_degrees = value
+            fields |= GeoCameraFov.rawValue
+        }
+        if let projection = params["projection"] {
+            guard let name = projection as? String, ["orthographic", "perspective"].contains(name)
+            else {
+                throw invalid("The projection is orthographic or perspective.")
+            }
+            camera.perspective = name == "perspective" ? 1 : 0
+            fields |= GeoCameraProjection.rawValue
+        }
+        camera.fields = fields
+        return camera
+    }
+
+    // MARK: Pictures
+
+    /// What the person sees, without the view cube and scale bar, as a PNG.
+    private func picture() async throws -> [String: Any] {
+        guard !(host?.openFiles.isEmpty ?? true) else {
+            throw Self.notOpen
+        }
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("program-picture-\(UUID().uuidString).png")
+        engine.writePicture(to: file.path)
+        defer { try? FileManager.default.removeItem(at: file) }
+        // The engine writes it on its thread, and it appears once it is complete.
+        for _ in 0..<500 {
+            if let data = try? Data(contentsOf: file),
+                let source = CGImageSourceCreateWithData(data as CFData, nil),
+                let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+            {
+                return [
+                    "png": data.base64EncodedString(), "width": image.width, "height": image.height,
+                ]
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        throw Failure(code: -32603, message: "The viewer could not draw a picture.")
+    }
+
+    // MARK: Asks
+
+    private func ask(_ question: GeoQuestion, x: Double = 0, y: Double = 0) async -> [String: Any] {
+        let number = nextAsk
+        nextAsk = nextAsk == UInt32.max ? 1 : nextAsk + 1
+        let json: String = await withCheckedContinuation { continuation in
+            asks[number] = { continuation.resume(returning: $0) }
+            engine.ask(number, question, x: x, y: y)
+        }
+        return (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+    }
+
+    // MARK: Events
+
+    /// Hears every engine event the window does: answers what waits on one, and tells programs
+    /// what they asked to hear.
+    func observe(_ event: EngineEvent) {
+        switch event {
+        case .answer(let ask, let json):
+            asks.removeValue(forKey: ask)?(json)
+        case .sceneReady:
+            let paths = openPaths
+            ready.formUnion(paths)
+            for path in paths {
+                for waiter in openWaiters.removeValue(forKey: path) ?? [] {
+                    waiter(nil)
+                }
+            }
+            emit("model", ["files": (host?.openFiles ?? []).map { ["name": $0.lastPathComponent] }])
+        case .failed(let document, let message):
+            let paths = openPaths
+            if Int(document) < paths.count {
+                let path = paths[Int(document)]
+                failures[path] = message
+                for waiter in openWaiters.removeValue(forKey: path) ?? [] {
+                    waiter(message)
+                }
+            }
+        case .selectionChanged:
+            guard joined, wanted.contains("selection") else {
+                break
+            }
+            Task {
+                let answer = await ask(GeoAskSelection, x: 1000)
+                let selected = (answer["selected"] as? [[String: Any]] ?? []).map { entry in
+                    var row = placed(
+                        document: entry["document"] as? Int ?? 0,
+                        node: entry["node"] as? Int ?? 0
+                    )
+                    row["face"] = entry["face"]
+                    return row
+                }
+                emit("selection", ["count": answer["count"] ?? 0, "selected": selected])
+            }
+        case .hoverChanged(let document, let node, let face):
+            guard let node else {
+                emit("hover", [:])
+                break
+            }
+            var hover = placed(document: Int(document), node: Int(node))
+            hover["face"] = Int(face)
+            emit("hover", hover)
+        case .picked(let json):
+            emit(
+                "pick",
+                withPaths(
+                    (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
+                        ?? [:]
+                )
+            )
+        case .cameraMoved(let json):
+            emit(
+                "camera",
+                (try? JSONSerialization.jsonObject(with: Data(json.utf8))) ?? [String: Any]()
+            )
+        case .focusChanged(let focus):
+            for waiter in focusWaiters {
+                waiter(focus)
+            }
+            focusWaiters = []
+            emit("focus", focus.map(Self.json) ?? [:])
+        case .annotations(let report):
+            let layer =
+                ((try? JSONSerialization.jsonObject(with: Data(report.utf8))) as? [String: Any])?[
+                    "layer"
+                ]
+                as? String
+            if let index = reportWaiters.firstIndex(where: { $0.layer == nil || $0.layer == layer })
+            {
+                reportWaiters.remove(at: index).done(report)
+            }
+        case .annotationLayers(let list):
+            layersList =
+                (try? JSONSerialization.jsonObject(with: Data(list.utf8))) as? [String: Any]
+                ?? layersList
+        default:
+            break
+        }
+    }
+
+    /// The look changed.
+    func styled() {
+        guard let look = host?.lookForPrograms else {
+            return
+        }
+        emit("style", ["style": look.style, "colour": look.colour, "dark": look.dark])
+    }
+
+    /// Everything open closed.
+    func closed() {
+        emit("model", ["files": []])
+    }
+
+    private func emit(_ event: String, _ params: Any) {
+        guard joined, wanted.contains(event) else {
+            return
+        }
+        send(["event": event, "params": params])
+    }
+
+    private func send(_ message: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: message),
+            let service = connection?.remoteObjectProxy as? NetworkService
+        else {
+            return
+        }
+        service.send(String(decoding: data, as: UTF8.self))
+    }
+}
+
+/// Hears the network service, on its queue, and passes what it says on.
+private final class ViewerEndpoint: NSObject, NetworkViewer, Sendable {
+    private let onReceived: @Sendable (String) -> Void
+    private let onLeft: @Sendable (String) -> Void
+
+    init(received: @escaping @Sendable (String) -> Void, left: @escaping @Sendable (String) -> Void)
+    {
+        onReceived = received
+        onLeft = left
+    }
+
+    func received(_ text: String) {
+        onReceived(text)
+    }
+
+    func left(_ reason: String) {
+        onLeft(reason)
+    }
+}

@@ -22,6 +22,9 @@ struct DepthDecoder {
 struct ViewState {
     FrameUniforms uniforms;
     DepthDecoder depth;
+    /// The live view's frames are numbered from 1 by the core; 0 for any other, as a picture's.
+    /// A pick waits for the frame that draws what was asked before it (Backend::canRead).
+    u64 serial = 0;
 };
 
 /// The cuts through the model: across its axes, each placed as a fraction of the bounds; or up to

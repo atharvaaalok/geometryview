@@ -52,7 +52,8 @@ While `npx geometryview` runs, a program on your computer can open models in the
 and faces with layers of its own, move the camera, and hear what you select and click. Programs
 connect over the [GeometryView protocol](https://github.com/atharvaaalok/geometryview/blob/main/Docs/api/protocol-1.md)
 (a preview), with a token only your own programs can read. No website can connect, and the viewer
-lists each program connected, with Disconnect.
+lists each program connected, with Disconnect. On a Mac with the GeometryView app, 0.8 or later,
+models open in the app; `where: "browser"` opens them in your browser instead.
 
 ```js
 import { connect } from "geometryview/client/index.mjs";

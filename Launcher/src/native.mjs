@@ -308,6 +308,13 @@ export function viewerApplication() {
   return candidates.find((candidate) => existsSync(candidate)) ?? null;
 }
 
+/// The Mac app, if it can join the launcher for programs that drive it: one with its network
+/// service (ADR 0020, decision 11). An older app opens files, but programs can't drive it.
+export function joiningApplication() {
+  const app = viewerApplication();
+  return app && existsSync(join(app, "Contents/XPCServices/GeometryViewNetwork.xpc")) ? app : null;
+}
+
 /// Opens `path` in the app, then, if asked, shows some parts alone, in a style and colours, with
 /// each triangle's sides, and an annotation layer with an item of it focused: a
 /// geometryview://show request sent after the files, which the app applies once the model is in.

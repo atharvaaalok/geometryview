@@ -39,12 +39,28 @@ model's file itself.
 **Where clients can't run:** the iPhone shell and the hosted site run no launcher, so they have no
 clients. They take layers as files.
 
-**On the Mac (E5.2):** the Mac app joins through its network service, the only GeometryView process
-on the Mac that may make network connections (ADR 0020, decision 11). It works as a viewer behind
-the launcher, as the page does.
+**On the Mac:** the Mac app is a viewer behind the launcher, as the page is. Clients see no
+difference, except where this section says.
+- **How it joins:**
+  - When a client opens a file in the app and the app hasn't joined, the launcher opens
+    `geometryview://connect` with it.
+  - The app's network service then connects to `ws://127.0.0.1:<port>/viewer` with run.json's token,
+    and says `hello` with `viewer: {surface: "mac"}`.
+  - The service is the only GeometryView process on the Mac that may make network connections, and
+    it reads nothing but `~/.geometryview` (ADR 0020, decision 11). The app, its importer and the
+    OCCT workers stay offline.
+- **Files reach the app as the person's do.** The launcher tells the app to expect the file, opens
+  it with the app, which grants the app's sandbox the file, and answers `open` once the file is in.
+- **Pictures:**
+  - With no view, the app pictures what the person sees.
+  - Any other view is drawn by gcli, as the MCP tools draw it on a Mac. That needs one file open,
+    and gcli built; otherwise `-32005`.
+- **The capability report** gives `surface: "mac"` while the app is the viewer.
+- **Where only a page can be a viewer:** on the iPhone, on the hosted site, and wherever there is no
+  app.
 
-**The person sees who is connected.** The page lists each connected program beside the file's name,
-at the top left, with Disconnect. The list shows with no file open too.
+**The person sees who is connected.** The page and the Mac app list each connected program beside
+the file's name, at the top left, with Disconnect. The list shows with no file open too.
 
 ## Messages
 
@@ -84,7 +100,7 @@ A client uses only what the report lists. A viewer that speaks none of the versi
 
 | Method | Params | Result |
 |---|---|---|
-| `open` | `{path, add}` | The model's description, as `describe`. Opens the browser if no viewer is connected. |
+| `open` | `{path, add, where}` | The model's description, as `describe`. `where` is `app` or `browser`. Unless it is given, the file opens where the viewer connected is; with none connected, in the Mac app on a Mac that has one with its network service (0.8 or later), else in the browser, which is opened. `-32005` if the app was asked for and can't be driven. |
 | `describe` | `{}` | `{names, assemblies, parts, bodies, faces, triangles, min, max, files: [{name, bytes, hash}]}`. `hash` is the cache's XXH3-128 of the file's contents, as layers' `model.hash` names it. |
 | `structure` | `{filter, max, document}` | `{count, rows: [{document, node, parent, kind, name, path}]}`. Rows whose names contain `filter`, up to `max` (10,000 unless given). `count` is how many match. |
 | `layers.set` | A whole layer document (`geometryview.annotations/1`) | The resolution report (annotations-1.md, "The report") |
@@ -96,8 +112,8 @@ A client uses only what the report lists. A viewer that speaks none of the versi
 | `camera.set` | Any of `eye`, `target`, `up`, `height`, `fov`, `projection` (`orthographic` or `perspective`), and `fly` | `{}`. The rest stay. Projection alone keeps the target as large. |
 | `camera.frame` | `{box: {min, max}, from, fly}` | `{}`. Frames the box in the clear area, looking from `from` (a direction toward the eye) if given. |
 | `section` | `{planes: [{point, normal}]}`, up to six; `[]` for none | `{}`. Each plane removes the side its normal points to. |
-| `picture` | `{}`, or a view as MCP's `render_view` takes it (`azimuth`, `elevation`, `perspective`, `style`, `colour`, `isolate`, `section`, `planes`, `triangles`, `width`, `height`), with `layer` and `focus` naming this session's layer and item | `{png, width, height}`, the PNG in base64. With no view, exactly what the person sees. |
-| `pick` | `{x, y}` in points | `{}` for nothing. For a part: `{document, node, name, path, part, partPath, face, point}`; `node` is the body, `part` its part, `face` its index in the body. For an annotation's mark, pin, label or mesh: `{layer, item}`. |
+| `picture` | `{}`, or a view as MCP's `render_view` takes it (`view`, `azimuth`, `elevation`, `perspective`, `style`, `colour`, `isolate`, `section`, `planes`, `triangles`, `width`, `height`), with `layer` and `focus` naming this session's layer and item | `{png, width, height}`, the PNG in base64. With no view, exactly what the person sees, without the view cube. A view is checked as `render_view` checks it: sizes from 16 to 8,192, `section` as `[{axis, at}]`, up to six `planes`. |
+| `pick` | `{x, y}` in points | `{}` for nothing. For a part: `{document, node, name, path, part, partPath, face, point}`; `node` is the body, `part` its part, `face` its index in the body. For an annotation's mark, pin, label or mesh: `{layer, item}`. It answers from the view as left by everything asked before it: after `camera.set`, from the frame that draws the new camera. |
 | `subscribe` | `{events}` | `{events}`. These events, in place of any asked for before. |
 
 **A session changes only the layers it made:**

@@ -3,7 +3,7 @@
 // here is a fake one that answers as the viewer's does; page.test.mjs drives the real one.
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { connect as connectSocket } from "node:net";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
@@ -101,10 +101,10 @@ test("a launcher that stops takes run.json back, and leaves another launcher's",
   assert.equal(JSON.parse(readFileSync(join(folder, "run.json"), "utf8")).pid, process.pid + 1);
 });
 
-// An upgrade to /client, answered with its status line.
-function upgrade(headers) {
+// An upgrade to /client, or another path, answered with its status line.
+function upgrade(headers, path = "/client") {
   return new Promise((resolve) => {
-    const request = httpRequest({ host: "127.0.0.1", port: viewer.port, path: "/client", headers: {
+    const request = httpRequest({ host: "127.0.0.1", port: viewer.port, path, headers: {
       Host: `127.0.0.1:${viewer.port}`, Connection: "Upgrade", Upgrade: "websocket",
       "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version": "13", ...headers,
     } });
@@ -416,3 +416,165 @@ function pythonAvailable() {
     return false;
   }
 }
+
+// The Mac app as the launcher meets it, through its network service: it joins at /viewer with the
+// token, answers each request with its handler's result, or an error, and keeps what it was asked.
+async function fakeApp(port, token, handlers = {}) {
+  const asked = [];
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/viewer`);
+  await new Promise((done, fail) => {
+    socket.onopen = done;
+    socket.onerror = fail;
+  });
+  const hello = new Promise((done) => {
+    socket.onmessage = (event) => {
+      const message = JSON.parse(event.data);
+      if (message.id === 0) {
+        done(message);
+        return;
+      }
+      asked.push({ method: message.method, params: message.params });
+      Promise.resolve().then(() => (handlers[message.method] ?? (() => ({})))(message.params)).then(
+        (result) => socket.send(JSON.stringify({ id: message.id, result })),
+        (error) => socket.send(JSON.stringify({ id: message.id, error: error.message, code: error.code })));
+    };
+  });
+  socket.send(JSON.stringify({ jsonrpc: "2.0", id: 0, method: "hello",
+                               params: { token, viewer: { surface: "mac", version: "0.8.0" } } }));
+  const answer = await hello;
+  const closed = new Promise((done) => socket.addEventListener("close", done));
+  return { asked, answer, close: async () => { socket.close(); await closed; } };
+}
+
+test("the Mac app joins at /viewer with the token; nothing else may", async () => {
+  // A browser's request, or one naming another host, is refused before a word is said.
+  assert.equal(await upgrade({ Origin: `http://127.0.0.1:${viewer.port}` }, "/viewer"), 403);
+  assert.equal(await upgrade({ Host: `evil.example:${viewer.port}` }, "/viewer"), 403);
+  // A wrong token is refused and closed.
+  const refused = await fakeApp(viewer.port, "0".repeat(32));
+  assert.equal(refused.answer.error.code, -32001);
+  await refused.close();
+  assert.equal(viewer.bridge.kind, null);
+
+  const app = await fakeApp(viewer.port, viewer.clientToken, { "api.describe": () => ({ names: ["rotor.stl"] }) });
+  try {
+    assert.equal(app.answer.result.protocol, "1.0");
+    assert.equal(viewer.bridge.kind, "mac");
+    const client = await connect({ home });
+    try {
+      assert.equal(client.welcome.host.surface, "mac");
+      assert.deepEqual(await client.request("describe"), { names: ["rotor.stl"] });
+      assert.equal(app.asked.at(-1).method, "api.describe");
+    } finally {
+      client.close();
+    }
+  } finally {
+    await app.close();
+  }
+  assert.ok(await until(() => viewer.bridge.kind === null));
+});
+
+test("a program's file reaches the Mac app as the person's do: asked to join, told to expect it", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "geometryview-app-"));
+  const launched = [];
+  let app = null;
+  let page = null;
+  const files = [{ name: "rotor.stl", bytes: 20, hash: "00".repeat(16) }];
+  const launcher = await startViewer({
+    home: folder, runFile: true,
+    // The app joins when asked to, as its network service does.
+    launchApp: async (target) => {
+      launched.push(target);
+      if (target === "geometryview://connect") {
+        app = await fakeApp(launcher.port, launcher.clientToken, { "api.describe": () => ({ names: ["rotor.stl"], files }) });
+      }
+    },
+    launch: async () => {
+      page = fakePage({ "api.describe": () => ({ names: ["rotor.stl"], files }) });
+      launcher.bridge.attach(page.connection);
+    },
+  });
+  const client = await connect({ home: folder });
+  try {
+    // With no viewer, on a Mac with the app, the app.
+    assert.deepEqual(await client.request("open", { path: model }), { names: ["rotor.stl"], files });
+    const real = realpathSync(model);
+    assert.deepEqual(launched, ["geometryview://connect", real]);
+    const asked = app.asked.filter((a) => ["open", "opened", "api.describe"].includes(a.method));
+    assert.deepEqual(asked.map((a) => a.method), ["open", "opened", "api.describe"]);
+    assert.deepEqual(asked[0].params, { path: real, name: "rotor.stl", add: false });
+    assert.deepEqual(asked[1].params, { path: real });
+
+    // Joined, it isn't asked again; the browser, asked for, opens beside it and takes requests.
+    await client.request("open", { path: model, add: true });
+    assert.deepEqual(launched, ["geometryview://connect", real, real]);
+    assert.equal(app.asked.filter((a) => a.method === "open").at(-1).params.add, true);
+    await client.request("open", { path: model, where: "browser" });
+    assert.equal(launcher.bridge.kind, "browser");
+    assert.equal(page.asked.find((a) => a.method === "open").params.name, "rotor.stl");
+    await client.request("open", { path: model, where: "app" });
+    assert.equal(launcher.bridge.kind, "mac");
+    await assert.rejects(client.request("open", { path: model, where: "phone" }), (error) => error.code === -32602);
+  } finally {
+    client.close();
+    await app?.close();
+    page?.detach();
+    await launcher.close();
+  }
+  // Without the app, asking for it is refused, with where else it can open.
+  const bare = await startViewer({ home: folder, runFile: true });
+  const other = await connect({ home: folder });
+  try {
+    await assert.rejects(other.request("open", { path: model, where: "app" }),
+                         (error) => error.code === -32005 && error.data.where[0] === "browser");
+  } finally {
+    other.close();
+    await bare.close();
+  }
+});
+
+test("pictures: what the person sees, from either viewer; other views as render_view draws them", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "geometryview-app-"));
+  const drawn = [];
+  const launcher = await startViewer({
+    home: folder, runFile: true,
+    renderNative: async (path, view) => {
+      drawn.push({ path, view });
+      return { png: Buffer.from("native") };
+    },
+  });
+  const client = await connect({ home: folder });
+  const page = fakePage({ picture: () => ({ png: "cGFnZQ==", width: 2, height: 2 }) });
+  launcher.bridge.attach(page.connection);
+  let app = null;
+  try {
+    // The page draws a view asked for by name, as render_view takes it.
+    await client.request("picture", { style: "blueprint", colour: "mono", section: [{ axis: "z", at: 0.5 }],
+                                      width: 64, height: 48 });
+    const asked = page.asked.at(-1).params;
+    assert.equal(asked.style, 3);
+    assert.equal(asked.colour, 2);
+    assert.deepEqual(asked.section, [{ axis: "z", at: 0.5 }]);
+    assert.deepEqual([asked.width, asked.height, asked.azimuth, asked.elevation], [64, 48, 35, 25]);
+    await assert.rejects(client.request("picture", { width: 1e6 }), (error) => error.code === -32602);
+    await assert.rejects(client.request("picture", { section: "z" }), (error) => error.code === -32602);
+    await assert.rejects(client.request("picture", { focus: "a" }), (error) => error.code === -32602);
+    page.detach();
+
+    // The app pictures what the person sees; another view of its one file comes from gcli.
+    app = await fakeApp(launcher.port, launcher.clientToken, {
+      picture: () => ({ png: "YXBw", width: 3, height: 3 }),
+      "api.files": () => ({ files: [{ name: "rotor.stl", path: model }] }),
+    });
+    assert.deepEqual(await client.request("picture"), { png: "YXBw", width: 3, height: 3 });
+    assert.deepEqual(app.asked.at(-1), { method: "picture", params: {} });
+    const native = await client.request("picture", { view: "top", width: 64, height: 48 });
+    assert.deepEqual(native, { png: Buffer.from("native").toString("base64"), width: 64, height: 48 });
+    assert.equal(drawn[0].path, model);
+    assert.deepEqual([drawn[0].view.azimuth, drawn[0].view.elevation, drawn[0].view.style], [0, 89.9, 0]);
+  } finally {
+    client.close();
+    await app?.close();
+    await launcher.close();
+  }
+});

@@ -407,6 +407,7 @@ struct Renderer::State {
     static constexpr u64 kProbePlane = u64(kProbeSize) * 256;
     static constexpr u64 kProbeBytes = 2 * kProbePlane + 2 * kProbeSamples * 256;
     struct Probe {
+        u64 serial = 0; // the live frame it was copied from (ViewState::serial)
         i32 x0 = 0, y0 = 0;
         u32 width = 0, height = 0;
         std::vector<u32> ids;
@@ -421,6 +422,7 @@ struct Renderer::State {
     // another processes the instance's events, does nothing.
     std::shared_ptr<int> lifetime = std::make_shared<int>(0);
     mutable i32 probeX = -1, probeY = -1; // where the engine last asked
+    u64 drawnSerial = 0;                  // the live frame drawn last
     u64 probesArrived = 0, probesFailed = 0;
     // GPU time per frame, from timestamps around the frame's passes, where the device has them.
     wgpu::QuerySet timestamps;
@@ -1818,6 +1820,9 @@ struct Renderer::State {
 #ifndef __EMSCRIPTEN__
         instance.ProcessEvents(); // earlier frames' readbacks
 #endif
+        if (view.serial != 0) {
+            drawnSerial = view.serial;
+        }
         ensureGroups();
         queue.WriteBuffer(styleBuffer, 0, &style, sizeof(style));
         if (step != kNoStep) {
@@ -1948,6 +1953,7 @@ struct Renderer::State {
         copy(ids, x0, y0, w, h, 0);
         copy(depthCopy, x0, y0, w, h, kProbePlane);
         Probe next;
+        next.serial = drawnSerial;
         next.x0 = i32(x0);
         next.y0 = i32(y0);
         next.width = w;
@@ -2565,6 +2571,13 @@ std::array<u64, 2> Renderer::memoryBytes() const {
 }
 bool Renderer::probeCovers(int x, int y) const {
     return state_->probeCovers(x, y);
+}
+bool Renderer::canRead(int x, int y, u64 since) const {
+    const State& s = *state_;
+    if (x < 0 || y < 0 || u32(x) >= s.width || u32(y) >= s.height) {
+        return true;
+    }
+    return s.probe.serial >= since && s.probeCovers(x, y);
 }
 bool Renderer::refreshProbe(int x, int y) {
     return state_->refreshProbe(x, y);

@@ -81,6 +81,12 @@ public:
     /// can only read back asynchronously answers with what its latest probe found.
     virtual std::optional<PixelHit> readPixel(int x, int y, const DepthDecoder& depth) const = 0;
 
+    /// Whether `readPixel` at a point answers from the live frame numbered `since` or a later one
+    /// (ViewState::serial), so that nothing there means nothing drawn there: once that frame has
+    /// finished, for a renderer that reads its own copy; once a probe taken from it covers the
+    /// point, for one that reads back. A point off the view always does.
+    virtual bool canRead(int x, int y, u64 since) const = 0;
+
     /// Renders the occurrence ids of a square view, `size` pixels wide, and waits for them.
     virtual OccurrenceIds renderOccurrenceIds(const ViewState& view, u32 size) = 0;
 

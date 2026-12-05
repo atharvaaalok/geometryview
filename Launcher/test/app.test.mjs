@@ -1,0 +1,205 @@
+// The protocol against the Mac app (ADR 0020, decision 11): a program drives the app through the
+// launcher, which the app's network service joins, and the app answers as the page does. And the
+// sandbox: the app, and a helper spawned as the importer is, cannot reach the network at all.
+//
+// It runs a copy of the release build, with GEOMETRYVIEW_E2E_APP=1, on a Mac. The copy is the
+// app as built but for three things: its own bundle id, so its settings and caches are its own and
+// nothing sent to it can reach the person's app; the network service may also read this test's run
+// folder, as it reads ~/.geometryview; and a probe helper for --network-probe. It is unregistered
+// from Launch Services when done.
+
+import { execFile, execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { connect } from "../client/index.mjs";
+import { importModel, nativeAvailable, render } from "../src/native.mjs";
+import { startViewer } from "../src/web.mjs";
+
+const run = promisify(execFile);
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const built = join(root, "build/release/App/GeometryView.app");
+const fixtures = process.env.GEOMETRYVIEW_FIXTURES ?? join(root, "test-models");
+const model = join(fixtures, "models/ple120_gearbox.step");
+const enabled = process.env.GEOMETRYVIEW_E2E_APP === "1" && process.platform === "darwin" &&
+                existsSync(built) && existsSync(model);
+const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+
+let folder, home, copy, viewer, log;
+
+const until = async (check, ms) => {
+  for (const end = Date.now() + ms; Date.now() < end;) {
+    if (await check()) return true;
+    await new Promise((done) => setTimeout(done, 50));
+  }
+  return check();
+};
+
+const plist = (entries) => `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>${entries}</dict></plist>
+`;
+
+before(async () => {
+  if (!enabled) return;
+  folder = realpathSync(mkdtempSync(join(tmpdir(), "geometryview-app-")));
+  home = join(folder, "home");
+  copy = join(folder, "app.noindex/GeometryViewE2E.app");
+  execFileSync("ditto", [built, copy]);
+  execFileSync("plutil", ["-replace", "CFBundleIdentifier", "-string", "com.aalok.geometryview.e2e",
+                          join(copy, "Contents/Info.plist")]);
+  const sign = (entitlements, path) =>
+    execFileSync("codesign", ["--force", "--sign", "-", "--options", "runtime", "--entitlements", entitlements, path],
+                 { stdio: "ignore" });
+  const probe = join(copy, "Contents/MacOS/geometryview-netprobe");
+  execFileSync("clang", ["-O2", "-o", probe, join(root, "Tests/sandbox/netprobe.c")]);
+  sign(join(root, "App/Resources/Helper.entitlements"), probe);
+  const service = join(folder, "network.entitlements");
+  writeFileSync(service, plist(`
+    <key>com.apple.security.app-sandbox</key><true/>
+    <key>com.apple.security.network.client</key><true/>
+    <key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
+    <array><string>/.geometryview/</string></array>
+    <key>com.apple.security.temporary-exception.files.absolute-path.read-only</key>
+    <array><string>${home}/</string></array>`));
+  sign(service, join(copy, "Contents/XPCServices/GeometryViewNetwork.xpc"));
+  sign(join(root, "App/Resources/GeometryView.entitlements"), copy);
+  viewer = await startViewer({
+    home, runFile: true,
+    launchApp: (target) => run("open", ["-a", copy, target]),
+    renderNative: nativeAvailable() ? async (path, view) => render((await importModel(path)).blob, view) : null,
+  });
+});
+
+after(async () => {
+  if (!enabled) return;
+  await viewer?.close();
+  try {
+    execFileSync("pkill", ["-TERM", "-f", `${copy}/Contents/MacOS/GeometryView`]);
+  } catch {
+    // not running
+  }
+  await until(() => {
+    try {
+      execFileSync("pgrep", ["-f", `${copy}/Contents/MacOS/GeometryView`]);
+      return false;
+    } catch {
+      return true;
+    }
+  }, 10_000);
+  execFileSync(lsregister, ["-u", copy]);
+  rmSync(folder, { recursive: true, force: true });
+});
+
+test("neither the app nor its helpers can reach the network; only the network service can",
+     { skip: !enabled }, async () => {
+  const said = join(folder, "probe.log");
+  await run("open", ["-n", "-W", "-a", copy, "--stdout", said, "--stderr", said, "--args", "--network-probe",
+                     String(viewer.port)]);
+  const lines = readFileSync(said, "utf8");
+  assert.match(lines, /^network app: Operation not permitted$/m);
+  assert.match(lines, /^network helper: Operation not permitted$/m);
+});
+
+test("a program drives the Mac app through the launcher, and hears what happens there",
+     { skip: !enabled }, async () => {
+  log = join(folder, "app.log");
+  await run("open", ["-n", "-a", copy, "--env", `GEOMETRYVIEW_HOME=${home}`, "--stdout", log, "--stderr", log,
+                     "--args", "--programs-check", "press-me"]);
+  assert.ok(await until(() => existsSync(log) && readFileSync(log, "utf8").includes("settings"), 30_000),
+            "the app started");
+  const said = () => readFileSync(log, "utf8");
+  const program = await connect({ home, client: { name: "e2e", version: "1.0.0" } });
+  const events = [];
+  program.on("camera", (camera) => events.push({ event: "camera", at: performance.now(), camera }));
+  program.on("pick", (pick) => events.push({ event: "pick", pick }));
+  program.on("focus", (focus) => events.push({ event: "focus", focus }));
+  try {
+    // The app joins when asked, the file reaches it as the person's do, and it is described.
+    const described = await program.request("open", { path: model, where: "app" });
+    assert.equal(viewer.bridge.kind, "mac");
+    assert.deepEqual(described.names, ["ple120_gearbox.step"]);
+    assert.ok(described.parts > 0 && described.bodies > 0 && described.faces > 0 && described.triangles > 0);
+    assert.match(described.files[0].hash, /^[0-9a-f]{32}$/);
+    assert.ok(described.max[0] > described.min[0]);
+    assert.ok(await until(() => said().includes("programs listed: e2e"), 5000), said());
+
+    // Its tree, with each node's address.
+    assert.equal(described.parts, 37);
+    assert.equal((await program.request("structure", { max: 3 })).rows.length, 3);
+    const { rows } = await program.request("structure", { filter: "housing" });
+    const housing = rows.find((row) => row.name === "housing");
+    assert.ok(housing.path.length >= 2 && housing.path.every((id) => /^#\d+$/.test(id)), JSON.stringify(housing));
+
+    // A layer of its own, toning a part by its address, focused and left.
+    const report = await program.request("layers.set", {
+      schema: "geometryview.annotations/1", id: "review", title: "Review",
+      items: [{ id: "a", title: "Housing", emphasis: [{ target: { occurrence: housing.path }, tone: "caution" }] }],
+    });
+    assert.equal(report.layer, "review");
+    assert.equal(report.targets.ok, 1, JSON.stringify(report));
+    assert.deepEqual((await program.request("layers.list")).layers.map((layer) => layer.id), ["review"]);
+    await program.subscribe(["camera", "pick", "focus", "selection", "model", "style", "hover"]);
+    assert.deepEqual(await program.request("focus", { layer: "review", item: "a" }), { layer: "review", item: "a" });
+    assert.ok(await until(() => events.some((e) => e.event === "focus" && e.focus.item === "a"), 2000));
+    assert.deepEqual(await program.request("focus", {}), {});
+
+    // The camera: read, set and heard, framed.
+    const camera = await program.request("camera.get");
+    assert.ok(camera.viewport.width > 0 && camera.eye.length === 3);
+    // Still, and orthographic, as heard, so the change timed is this one: setting the camera ends
+    // the flight back from the focus, and events arrive in order.
+    await program.request("camera.set", { projection: "orthographic" });
+    assert.ok(await until(() => events.some((e) => e.event === "camera" && e.camera.projection === "orthographic"), 2000));
+    events.length = 0;
+    const asked = performance.now();
+    await program.request("camera.set", { projection: "perspective" });
+    assert.ok(await until(() => events.some((e) => e.event === "camera" && e.camera.projection === "perspective"), 2000));
+    const heard = events.find((e) => e.event === "camera").at - asked;
+    await program.request("camera.set", { projection: "orthographic" });
+    await program.request("camera.frame", { box: { min: described.min, max: described.max }, from: [1, -1, 1] });
+
+    // What lies in the middle of the clear area, at once after the camera moved there: a part, by
+    // its address. Off the view, nothing.
+    const view = await program.request("camera.get");
+    const x = view.clear.left + (view.viewport.width - view.clear.left - view.clear.right) / 2;
+    const y = view.clear.top + (view.viewport.height - view.clear.top - view.clear.bottom) / 2;
+    const pick = await program.request("pick", { x, y });
+    assert.ok(Number.isInteger(pick.part) && pick.path.length >= 2 && pick.point.length === 3, JSON.stringify(pick));
+    assert.deepEqual(await program.request("pick", { x: -10, y }), {});
+
+    // A cut, and none.
+    const middle = described.min.map((low, i) => (low + described.max[i]) / 2);
+    assert.deepEqual(await program.request("section", { planes: [{ point: middle, normal: [0, 0, 1] }] }), {});
+    assert.deepEqual(await program.request("section", { planes: [] }), {});
+    await assert.rejects(program.request("section", { planes: [{ point: [0, 0] }] }), (error) => error.code === -32602);
+
+    // The picture the person sees, and another view of the file, drawn by gcli.
+    const seen = await program.request("picture");
+    const png = Buffer.from(seen.png, "base64");
+    assert.equal(png.subarray(1, 4).toString(), "PNG");
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [seen.width, seen.height]);
+    if (nativeAvailable()) {
+      const top = await program.request("picture", { view: "top", width: 320, height: 200 });
+      const drawn = Buffer.from(top.png, "base64");
+      assert.deepEqual([drawn.readUInt32BE(16), drawn.readUInt32BE(20)], [320, 200]);
+    }
+    test.diagnostic?.(`app: camera event ${heard.toFixed(1)} ms after camera.set`);
+    console.log(`# app: camera event ${heard.toFixed(1)} ms after camera.set`);
+  } finally {
+    program.close();
+  }
+  // The program went: the app lists none.
+  assert.ok(await until(() => said().trimEnd().endsWith("programs listed:"), 5000), said().slice(-400));
+
+  // The person presses Disconnect beside a program in the masthead: the launcher lets it go.
+  const pressed = await connect({ home, client: { name: "press-me", version: "1.0.0" } });
+  const gone = new Promise((done) => { pressed.onclose = done; });
+  assert.ok(await until(() => said().includes("programs pressed Disconnect: press-me"), 5000), said().slice(-400));
+  await Promise.race([gone, new Promise((_, fail) => setTimeout(() => fail(new Error("not disconnected")), 5000))]);
+  assert.ok(await until(() => said().trimEnd().endsWith("programs listed:"), 5000), said().slice(-400));
+});

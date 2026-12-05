@@ -78,18 +78,25 @@ std::string Core::itemJson(u32 mark) const {
     return out;
 }
 
-std::optional<std::string> Core::pickJson(double x, double y) {
-    if (x < 0.0 || y < 0.0 || x >= viewport_.width || y >= viewport_.height ||
-        cubeFaceAt(x, y) != 0) {
+// Nothing until the renderer can read the frame `since` at the point (Backend::canRead).
+std::optional<std::string> Core::pickJson(double x, double y, u64 since) {
+    if (x < 0.0 || y < 0.0 || x >= viewport_.width || y >= viewport_.height) {
+        return std::string("{}");
+    }
+    // Reading first moves a renderer's probe there, so the next frames are read where it waits.
+    const std::optional<render::PixelHit> pixel =
+        renderer_.readPixel(int(x), int(y), depthDecoder_);
+    if (!renderer_.canRead(int(x), int(y), since)) {
+        return std::nullopt;
+    }
+    if (cubeFaceAt(x, y) != 0) {
         return std::string("{}");
     }
     if (const annotate::LabelHit* hit = labels_.hitAt(float(x), float(y))) {
         return itemJson(hit->mark);
     }
-    const std::optional<render::PixelHit> pixel =
-        renderer_.readPixel(int(x), int(y), depthDecoder_);
     if (!pixel) {
-        return std::nullopt;
+        return std::string("{}"); // nothing drawn there
     }
     if (const u32 mark = markAt(x, y); mark != 0) {
         return itemJson(mark - 1);
@@ -171,7 +178,11 @@ void Core::ask(u32 ask, GeoQuestion question, double x, double y) {
         answer = cameraJson();
         break;
     case GeoAskPick:
-        heldPicks_.push_back({ask, x * pixelsPerPoint_, y * pixelsPerPoint_});
+        // A pick asked while a frame is owed, as after the camera is set, answers from that frame.
+        heldPicks_.push_back({ask, x * pixelsPerPoint_, y * pixelsPerPoint_,
+                              needsFrame_ || flight_.active() || seeThrough_ != seeThroughTarget_
+                                  ? frames_ + 1
+                                  : frames_});
         answerPicks();
         if (!heldPicks_.empty()) {
             requestFrame(); // a frame reads the ids where the pick is
@@ -183,6 +194,15 @@ void Core::ask(u32 ask, GeoQuestion question, double x, double y) {
     case GeoAskFiles:
         answer = filesJson();
         break;
+    case GeoAskScene: {
+        const std::optional<Aabb> bounds = sceneBounds();
+        const Vec3 low = bounds ? bounds->min : Vec3{};
+        const Vec3 high = bounds ? bounds->max : Vec3{};
+        answer =
+            fmt(R"({{"faces": {}, "triangles": {}, "min": [{}, {}, {}], "max": [{}, {}, {}]}})",
+                sceneFaces(), sceneTriangles(), low.x, low.y, low.z, high.x, high.y, high.z);
+        break;
+    }
     default:
         answer = "{}";
         break;
@@ -193,7 +213,7 @@ void Core::ask(u32 ask, GeoQuestion question, double x, double y) {
 void Core::answerPicks() {
     while (!heldPicks_.empty()) {
         const HeldPick pick = heldPicks_.front();
-        const std::optional<std::string> answer = pickJson(pick.x, pick.y);
+        const std::optional<std::string> answer = pickJson(pick.x, pick.y, pick.since);
         if (!answer) {
             return;
         }

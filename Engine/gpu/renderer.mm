@@ -61,6 +61,9 @@ struct Renderer::State {
     Targets targets;
     SceneTables tables;
     OverlayAtlas atlas;
+    // The live frame drawn last (ViewState::serial), and the GPU frame that draws it: its pick
+    // ids can be read once that has finished.
+    u64 drawnSerial = 0, drawnFrame = 0;
 
     id<MTLLibrary> library;
     id<MTL4CommandBuffer> commandBuffer;
@@ -831,6 +834,10 @@ void Renderer::render(id<CAMetalDrawable> drawable, const render::ViewState& vie
                       const render::Overlay* overlay) {
     State& s = *state_;
     s.encodeFrame(drawable.texture, view, overlay);
+    if (view.serial != 0) {
+        s.drawnSerial = view.serial;
+        s.drawnFrame = s.context.frameCount;
+    }
     [s.context.queue waitForDrawable:drawable];
     s.commitAndSignal();
     [s.context.queue signalDrawable:drawable];
@@ -906,6 +913,15 @@ std::optional<PixelHit> Renderer::readPixel(int x, int y, const render::DepthDec
         return std::nullopt;
     }
     return PixelHit{id, depth.viewDepth(value)};
+}
+
+bool Renderer::canRead(int x, int y, u64 since) const {
+    const State& s = *state_;
+    if (x < 0 || y < 0 || u32(x) >= s.targets.width || u32(y) >= s.targets.height) {
+        return true;
+    }
+    return s.targets.pickIdBuffer != nil && s.drawnSerial >= since &&
+           s.context.frameFinished.signaledValue >= s.drawnFrame;
 }
 
 } // namespace geo::gpu

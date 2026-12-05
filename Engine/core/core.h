@@ -201,7 +201,7 @@ private:
     void emitFocus();
     std::string cameraJson() const;
     /// What is at a pixel, as GeoAskPick answers; nothing while the renderer can't tell yet.
-    std::optional<std::string> pickJson(double x, double y);
+    std::optional<std::string> pickJson(double x, double y, u64 since);
     std::string itemJson(u32 mark) const;
     std::string selectionJson(u32 max) const;
     std::string filesJson() const;
@@ -295,8 +295,10 @@ private:
     struct HeldPick {
         u32 ask;
         double x, y;
+        u64 since; // the frame it waits for: the one owed when it was asked, if any
     };
     std::vector<HeldPick> heldPicks_;
+    u64 frames_ = 0;          // live frames made, which number them (ViewState::serial)
     nav::Insets insets_;      // in pixels
     LookState look_;
     render::Section section_;

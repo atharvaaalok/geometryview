@@ -1,5 +1,7 @@
+add_subdirectory(NetworkService)
+
 file(GLOB_RECURSE app_sources CONFIGURE_DEPENDS Sources/*.swift)
-add_executable(GeometryView MACOSX_BUNDLE ${app_sources})
+add_executable(GeometryView MACOSX_BUNDLE ${app_sources} Shared/NetworkLink.swift)
 
 set_target_properties(GeometryView PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Info.plist.in"
@@ -17,11 +19,12 @@ target_link_libraries(GeometryView PRIVATE engine "-framework AppKit")
 target_link_options(GeometryView PRIVATE
     "$<$<CONFIG:Release>:SHELL:-Xlinker -dead_strip>"
 )
-add_dependencies(GeometryView engine_shaders geometryview-import geometryview-occt-worker)
-# The bundle gets the shaders and the helpers below, after it links: a change to any of them alone
-# relinks the app too, or the bundle would keep the old ones.
+add_dependencies(GeometryView engine_shaders geometryview-import geometryview-occt-worker GeometryViewNetwork)
+# The bundle gets the shaders, the helpers and the network service below, after it links: a change
+# to any of them alone relinks the app too, or the bundle would keep the old ones.
 set_property(TARGET GeometryView APPEND PROPERTY LINK_DEPENDS "${GEO_METALLIB}"
-    "$<TARGET_FILE:geometryview-import>" "$<TARGET_FILE:geometryview-occt-worker>")
+    "$<TARGET_FILE:geometryview-import>" "$<TARGET_FILE:geometryview-occt-worker>"
+    "$<TARGET_FILE:GeometryViewNetwork>")
 
 # The icon, made from its 1024 px master.
 set(app_icon "${CMAKE_CURRENT_BINARY_DIR}/AppIcon.icns")
@@ -38,7 +41,8 @@ set_property(TARGET GeometryView APPEND PROPERTY LINK_DEPENDS "${app_icon}")
 # So do new entitlements: the bundle is signed with them after it links.
 set_property(TARGET GeometryView APPEND PROPERTY LINK_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/Resources/GeometryView.entitlements"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Helper.entitlements")
+    "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Helper.entitlements"
+    "${CMAKE_CURRENT_SOURCE_DIR}/NetworkService/Network.entitlements")
 
 file(GLOB font_files CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/ThirdParty/ibm-plex-mono/*.ttf")
 # The chrome's icons, shared with the web viewer (App/Sources/Design/Icons.swift reads them). A
@@ -61,6 +65,13 @@ add_custom_command(TARGET GeometryView POST_BUILD
             --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Helper.entitlements"
             "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/MacOS/geometryview-import"
             "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/MacOS/geometryview-occt-worker"
+    # The network service, with entitlements of its own: the network, and reading ~/.geometryview.
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/XPCServices"
+    COMMAND rsync -a --delete "$<TARGET_BUNDLE_DIR:GeometryViewNetwork>"
+            "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/XPCServices/"
+    COMMAND codesign --force --sign - --options runtime
+            --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/NetworkService/Network.entitlements"
+            "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/XPCServices/GeometryViewNetwork.xpc"
     COMMAND codesign --force --sign - --options runtime
             --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/Resources/GeometryView.entitlements"
             "$<TARGET_BUNDLE_DIR:GeometryView>"

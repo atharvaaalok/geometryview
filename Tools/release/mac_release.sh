@@ -36,11 +36,15 @@ mkdir -p build/release-dist/native
 app=build/release-dist/GeometryView.app
 ditto build/release/App/GeometryView.app "$app"
 
-# Inside out: the helpers, then the app, each with the hardened runtime. The helpers keep the
-# sandbox they inherit from the app.
+# Inside out: the helpers, the network service, then the app, each with the hardened runtime. The
+# helpers keep the sandbox they inherit from the app, which has no network; the network service,
+# which never reads a model, has a sandbox of its own with it (ADR 0020, decision 11).
 codesign --force --sign "$identity" --options runtime $timestamp \
   --entitlements App/Resources/Helper.entitlements \
   "$app/Contents/MacOS/geometryview-import" "$app/Contents/MacOS/geometryview-occt-worker"
+codesign --force --sign "$identity" --options runtime $timestamp \
+  --entitlements App/NetworkService/Network.entitlements \
+  "$app/Contents/XPCServices/GeometryViewNetwork.xpc"
 codesign --force --sign "$identity" --options runtime $timestamp \
   --entitlements App/Resources/GeometryView.entitlements "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
@@ -52,7 +56,10 @@ codesign --force --sign "$identity" --options runtime $timestamp "$native/gcli" 
 codesign --verify --strict --verbose=2 "$native/gcli" "$native/geometryview-occt-worker"
 
 if $check; then
-  codesign --display --entitlements - "$app" 2>/dev/null | grep -E "key|true" | head -20
+  for signed in "$app" "$app/Contents/XPCServices/GeometryViewNetwork.xpc"; do
+    echo "$signed:"
+    codesign --display --entitlements - "$signed" 2>/dev/null | grep -E "Key|String|key|string" | head -20
+  done
   echo "Checked: built and signed ad hoc in build/release-dist. Notarizing needs a Developer ID."
   exit 0
 fi
