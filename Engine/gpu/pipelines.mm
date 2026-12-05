@@ -123,6 +123,7 @@ public:
         uint32_t shellLayer = kShellNone;
         bool holdsForLines = false; // the opaque pass: faces held back for the lines on them
         bool triangleLines = false; // each triangle's sides inked
+        bool capPass = false;       // a section's parity and caps: cut only where the view enters
     };
 
     MTLFunctionConstantValues* surfaceConstants(SurfaceKind kind) {
@@ -144,6 +145,7 @@ public:
         [constants setConstantValue:&kind.triangleLines
                                type:MTLDataTypeBool
                             atIndex:kConstantTriangleLines];
+        [constants setConstantValue:&kind.capPass type:MTLDataTypeBool atIndex:kConstantCapPass];
         return constants;
     }
 
@@ -327,11 +329,12 @@ bool Pipelines::create(id<MTLDevice> device, id<MTLLibrary> library) {
     }
     // Caps that touching parts cannot break: each part's count of the surfaces behind the cut,
     // then its nearest back face drawn on the plane where its count is odd.
-    parity = builder.surfaceKind({.section = true}, {.color = false, .ids = false, .parity = true},
-                                 kSampleCount, @"parityFragment");
+    parity = builder.surfaceKind({.section = true, .capPass = true},
+                                 {.color = false, .ids = false, .parity = true}, kSampleCount,
+                                 @"parityFragment");
     for (const bool physical : {false, true}) {
         cap[physical] =
-            builder.surfaceKind({.physical = physical, .section = true},
+            builder.surfaceKind({.physical = physical, .section = true, .capPass = true},
                                 {.tags = MTLColorWriteMaskRed}, kSampleCount, @"capFragment");
         if (!cap[physical]) {
             return false;

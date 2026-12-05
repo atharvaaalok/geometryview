@@ -8,6 +8,7 @@
 #include "gpu/scene_tables.h"
 #include "gpu/targets.h"
 #include "render/style.h"
+#include "render/view.h"
 #include "shaders/shared/gpu_types.h"
 
 #include <algorithm>
@@ -303,7 +304,7 @@ struct Renderer::State {
                 setRenderPipelineState:pipelines.surface[drawsTriangleLines()][physical][section]];
             [encoder setDepthStencilState:pipelines.depthWrite];
             drawSurfaces(encoder);
-            if (section) {
+            if (section && render::sectionCapsShow(view.uniforms)) {
                 drawCaps(encoder);
             }
         }

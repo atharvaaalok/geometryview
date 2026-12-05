@@ -5,7 +5,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, open, readdir, readFile, rename, rm, stat, utimes } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { cpus, homedir, release, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -260,27 +260,40 @@ export async function readStats(blob) {
 }
 
 /// Renders the cache file and returns the PNG's bytes.
+/// A picture of a cache file as `view` asks, with an annotation layer's text, an item of it
+/// focused and its context, and section planes, if given. Returns the PNG, and the layer's report
+/// if a layer was shown.
 export async function render(blob, view) {
   const { gcli, shaders } = binaries();
-  const png = join(tmpdir(), `geometry-view-${process.pid}-${Date.now()}.png`);
+  const stem = join(tmpdir(), `geometry-view-${process.pid}-${Date.now()}`);
+  const png = `${stem}.png`, layer = `${stem}.annotations.json`;
   const args = [
     "render", shaders, blob, png,
-    String(view.width), String(view.height),
-    String(view.azimuth), String(view.elevation),
-    view.perspective ? "perspective" : "ortho",
-    String(view.style), String(view.colour),
-    view.section ?? "",
-    view.overlay ? "overlay" : "plain",
-    (view.isolate ?? []).join(","),
-    ...(view.triangles ? ["triangles"] : []),
+    "--size", `${view.width}x${view.height}`,
+    "--az", String(view.azimuth), "--el", String(view.elevation),
+    view.perspective ? "--perspective" : "--ortho",
+    "--style", String(view.style), "--colour", String(view.colour),
+    view.overlay ? "--overlay" : "--plain",
+    ...(view.section ? ["--section", view.section] : []),
+    ...((view.isolate ?? []).length ? ["--isolate", view.isolate.join(",")] : []),
+    ...(view.triangles ? ["--triangles"] : []),
+    ...(view.planes ?? []).flatMap(({ point, normal }) => ["--plane", [...point, ...normal].join(",")]),
   ];
+  if (view.annotations !== undefined) {
+    await writeFile(layer, view.annotations);
+    args.push("--annotations", layer, "--report");
+    if (view.focus) args.push("--focus", view.focus, "--context", view.context ?? "quiet");
+  }
   try {
-    await withSlot(() => run(gcli, args, { maxBuffer: 1 << 20 }));
-    return await readFile(png);
+    const { stdout } = await withSlot(() => run(gcli, args, { maxBuffer: 1 << 24 }));
+    const reported = view.annotations === undefined ? null : JSON.parse(stdout.trim().split("\n").pop());
+    return { png: await readFile(png), annotations: reported?.annotations };
   } catch (error) {
-    throw new Error((error.stderr || error.message).trim());
+    // gcli names the picture it could not draw: a file of the launcher's, of no use to the caller.
+    throw new Error((error.stderr || error.message).replaceAll(`${png}: `, "").trim());
   } finally {
     await rm(png, { force: true });
+    await rm(layer, { force: true });
   }
 }
 
@@ -296,23 +309,43 @@ export function viewerApplication() {
 }
 
 /// Opens `path` in the app, then, if asked, shows some parts alone, in a style and colours, with
-/// each triangle's sides: a geometryview://show request sent after the file, which the app applies
-/// once the model is in. The file itself goes the usual way, which grants the app's sandbox access
-/// to it.
-export async function openInViewer(path, { isolate = [], style, colour, triangles } = {}) {
+/// each triangle's sides, and an annotation layer with an item of it focused: a
+/// geometryview://show request sent after the files, which the app applies once the model is in.
+/// The files themselves go the usual way, which grants the app's sandbox access to them: the
+/// layer's own file if it has one, which the app then follows as it changes, or else its text kept
+/// in a file of the launcher's.
+export async function openInViewer(path, { isolate = [], style, colour, triangles, annotations,
+                                           layerFile, focus, context } = {}) {
   const application = viewerApplication();
   if (!application) {
     throw new Error("The GeometryView app was not found on this Mac.");
   }
   const file = resolve(path);
   await run("open", ["-a", application, file]);
-  if (isolate.length > 0 || style || colour || triangles !== undefined) {
+  if (annotations !== undefined) {
+    await run("open", ["-a", application, layerFile ? resolve(layerFile) : await keepLayer(annotations)]);
+  }
+  if (isolate.length > 0 || style || colour || triangles !== undefined || focus) {
     const query = new URLSearchParams({ file });
     for (const name of isolate) query.append("isolate", name);
     if (style) query.set("style", style);
     if (colour) query.set("colour", colour);
     if (triangles !== undefined) query.set("triangles", triangles ? "1" : "0");
+    if (focus) {
+      query.set("layer", String(JSON.parse(annotations).id ?? ""));
+      query.set("focus", focus);
+      query.set("context", context ?? "quiet");
+    }
     await run("open", ["-a", application, `geometryview://show?${query}`]);
   }
   return application;
+}
+
+/// A layer's text in a file the app can be handed, named by what it holds.
+async function keepLayer(text) {
+  const folder = join(tmpdir(), "geometryview-layers");
+  await mkdir(folder, { recursive: true, mode: 0o700 });
+  const kept = join(folder, `${createHash("sha256").update(text).digest("hex").slice(0, 16)}.annotations.json`);
+  await writeFile(kept, text, { mode: 0o600 });
+  return kept;
 }

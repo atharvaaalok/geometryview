@@ -7,13 +7,13 @@ import createGeometryView from "./build/geometryview-web.mjs";
 // GeoEventKind, as engine.h numbers them.
 export const Events = Object.freeze({
   Loading: 0, SceneReady: 1, Failed: 2, Progress: 3, ModelReady: 4, SelectionChanged: 5,
-  HoverChanged: 6, LooksChanged: 7, VisibilityChanged: 8, Annotations: 9,
+  HoverChanged: 6, LooksChanged: 7, VisibilityChanged: 8, Annotations: 9, FocusChanged: 10,
 });
 export const Actions = Object.freeze({
   Fit: 0, ClearSelection: 1, ToggleProjection: 2, ShowAll: 3, UnghostAll: 4, Isolate: 5,
   HideSelection: 6, GhostSelection: 7, Undo: 8, Redo: 9, ViewFront: 10, ViewBack: 11,
   ViewLeft: 12, ViewRight: 13, ViewTop: 14, ViewBottom: 15, ViewIso: 16, FitSelection: 17,
-  ToggleSeeThrough: 18,
+  ToggleSeeThrough: 18, LeaveFocus: 19,
 });
 export const Pointer = Object.freeze({ Move: 0, Down: 1, Up: 2, Scroll: 3, Magnify: 4, Leave: 5,
                                        Cancel: 6 });
@@ -285,6 +285,11 @@ export class Engine {
   // Focuses the next annotation item (1) or the one before (-1).
   focusStep(step) {
     this.#module._geo_web_focus_step(step);
+  }
+
+  // Lands the camera's flight at once, for a picture of where it was going.
+  settleCamera() {
+    this.#module._geo_web_settle_camera();
   }
 
   // How a focused item shows what it doesn't name: "quiet", "glass" or "hidden".

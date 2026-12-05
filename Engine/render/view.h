@@ -43,6 +43,12 @@ struct Section {
 /// Writes the section's planes into the frame, in world space, and their depths on screen.
 void applySection(const Section& section, const Aabb& bounds, FrameUniforms& uniforms);
 
+/// Whether a section's caps can show: the view enters some plane, the eye on its cut side (in
+/// orthographic, looking along it). Where the view only leaves planes, each cap lies behind the
+/// near side of its own part, so the renderers count and cap nothing. The surface shaders'
+/// sectionEnters decides each plane the same way.
+bool sectionCapsShow(const FrameUniforms& uniforms);
+
 /// Writes each section plane's stored depth across the screen from the frame's view projection,
 /// which must be final: the WebGPU renderer calls it again after jittering a sample.
 void placeSectionDepths(FrameUniforms& uniforms);

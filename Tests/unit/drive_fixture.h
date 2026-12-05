@@ -1,6 +1,7 @@
 // A small assembly for image tests: a drive's worth of named boxes, imported into a cache file.
 #pragma once
 
+#include "engine.h"
 #include "step/step_import.h"
 #include "step_fixture.h"
 
@@ -67,6 +68,30 @@ inline std::string driveTones() {
                        part("winding", "winding", "caution"), part("magnet", "Magnet 1", "accent"),
                        part("widget", "widget", "note"), part("gizmo", "gizmo", "partner"),
                        face("top", faces[1], "reference"), face("front", faces[2], "critical"));
+}
+
+// An annotation layer to focus over the drive: the stator core and its winding as one item, and the
+// housing's front face as another.
+inline std::string driveFocus() {
+    return std::format(R"({{"schema": "geometryview.annotations/1", "id": "focus", "title": "Focus",
+        "items": [
+          {{"id": "core", "title": "Core", "emphasis": [
+            {{"target": {{"names": ["drive", "Stator_Core"]}}, "tone": "caution"}},
+            {{"target": {{"names": ["drive", "winding"]}}, "tone": "partner"}}]}},
+          {{"id": "front", "title": "Front", "emphasis": [
+            {{"target": {{"names": ["drive", "housing"], "faces": ["{}"]}}, "tone": "critical"}}]}}]}})",
+                       housingFaces()[2]);
+}
+
+// Section planes over the drive: one oblique cut through its middle, facing the default view, and a
+// box of six around the middle of it.
+inline std::vector<GeoPlane> driveObliqueCut() {
+    return {{{20.0, 15.0, 10.0}, {1.0, -1.0, 1.0}}};
+}
+inline std::vector<GeoPlane> driveBoxCut() {
+    return {{{8.0, 0.0, 0.0}, {-1.0, 0.0, 0.0}},  {{32.0, 0.0, 0.0}, {1.0, 0.0, 0.0}},
+            {{0.0, 2.0, 0.0}, {0.0, -1.0, 0.0}},  {{0.0, 24.0, 0.0}, {0.0, 1.0, 0.0}},
+            {{0.0, 0.0, -1.0}, {0.0, 0.0, -1.0}}, {{0.0, 0.0, 12.0}, {0.0, 0.0, 1.0}}};
 }
 
 inline std::string importDrive(const char* workerPath) {

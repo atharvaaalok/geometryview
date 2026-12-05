@@ -297,6 +297,21 @@ It also shows what goes wrong when the work lives in one front end:
   - a file opened or dropped;
   - a file the launcher opens in the app for `open_in_viewer`.
 - **Pictures for clients come from `gcli`.**
+
+**Settled in building it (2026-12-04, E2.4):**
+- **macOS grants a sandboxed app a file beside one the person opened only when their names differ
+  in the last extension alone** (`NSIsRelatedItemType`). `motor.annotations.json` beside
+  `motor.step` isn't such a file, and a dotted extension declared as a related type stops the app
+  from launching. Measured: `motor.json` was granted, `motor.annotations.json` refused.
+- **So the layer beside a model shows where the app may read the model's folder,** one connected in
+  the Library, which is where the person's models usually are; elsewhere, once its folder is
+  connected, or when the layer file itself is opened or dropped. The name stays
+  `<model>.annotations.json`, as extensions write it on every surface. A name with one extension
+  would let a model opened from anywhere show its layer at once; that change, to the convention
+  extensions follow, is the person's to make.
+- **Check and picture runs of the app put its settings back as they quit** (`--snapshot`,
+  `--chrome-check` and the rest), since its container can't be relied on to be readable from
+  outside.
 - **The app never holds a network entitlement.** The import helpers inherit its sandbox
   (`com.apple.security.inherit`), so the processes that parse untrusted STEP and STL files would
   gain it too.

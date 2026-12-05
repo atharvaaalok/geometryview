@@ -19,6 +19,7 @@ enum FunctionConstant : NSUInteger {
     kConstantOutlines = 8,
     kConstantHoldsForLines = 9,
     kConstantTriangleLines = 10,
+    kConstantCapPass = 11,
 };
 
 struct Pipelines {

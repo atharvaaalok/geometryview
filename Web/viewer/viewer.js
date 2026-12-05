@@ -122,6 +122,7 @@ let trianglesShown = false; // each triangle's sides inked: kept for every file 
 let names = [];
 const progress = new Map();
 let hovered = null; // { document, node, face }
+let focused = false; // whether an annotation item is focused
 // The tree and library card: a sheet opened when wanted on a phone; on a desktop open unless put
 // away, which the page remembers.
 const kSidebarHidden = "sidebar.hidden";
@@ -212,7 +213,7 @@ const holdHint = new HoldHint();
 const hoverChip = new HoverChip();
 const dropZone = new DropZone();
 const shortcuts = new ShortcutsSheet({ onCite: (format) => copyCitation(format) });
-const picker = el("input", { type: "file", accept: ".step,.stp,.stl,.geoblob", multiple: true, hidden: true });
+const picker = el("input", { type: "file", accept: ".step,.stp,.stl,.geoblob,.json", multiple: true, hidden: true });
 picker.addEventListener("change", () => {
   openFiles([...picker.files], picker.dataset.adding === "1");
   picker.value = "";
@@ -270,7 +271,9 @@ addEventListener("keydown", (e) => {
   } else if (galleryShown && gallery?.key(e)) {
     e.preventDefault();
     e.stopImmediatePropagation();
-  } else if (!galleryShown && e.key === "Escape" && navigation.behind?.place.kind === "folder" && !dismissCard()) {
+  } else if (!galleryShown && e.key === "Escape" && !focused && navigation.behind?.place.kind === "folder" &&
+             !dismissCard()) {
+    // A focus is left first, by the clear command.
     e.preventDefault();
     e.stopImmediatePropagation();
     goBack();
@@ -358,6 +361,12 @@ function handle(kind, document, node, done, total, message) {
     case Events.VisibilityChanged:
       structure.visibilityChanged(done, total);
       break;
+    case Events.Annotations:
+      layerReported(message);
+      break;
+    case Events.FocusChanged:
+      focused = message !== "";
+      break;
   }
   for (const listener of [...listeners]) listener(event);
 }
@@ -429,8 +438,9 @@ function run(name) {
       toolbar.projection.selected = perspective ? 1 : 0;
       return engine.perform(Actions.ToggleProjection);
     case "clear":
-      // Esc closes what is open first, and only then clears the selection.
-      if (!dismissCard()) engine.perform(Actions.ClearSelection);
+      // Esc closes what is open first, then leaves a focused annotation item, and only then
+      // clears the selection.
+      if (!dismissCard()) engine.perform(focused ? Actions.LeaveFocus : Actions.ClearSelection);
       return undefined;
     case "isolate": return engine.perform(Actions.Isolate);
     case "showAll": return engine.perform(Actions.ShowAll);
@@ -1043,8 +1053,11 @@ function openCache(source, name, add) {
   engine.open(source, name, { add });
 }
 
+// Models open, the first in place of what is shown unless adding; annotation layers, JSON
+// documents, show over them, or over what is open.
 async function openFiles(files, adding) {
-  for (const [index, file] of files.entries()) {
+  const models = files.filter((file) => !isLayerFile(file));
+  for (const [index, file] of models.entries()) {
     const add = adding || index > 0;
     if (/\.geoblob$/i.test(file.name)) {
       openCache(file, file.name, add);
@@ -1053,6 +1066,41 @@ async function openFiles(files, adding) {
     } else {
       status.showFailure(`${file.name} is not a STEP, STL or cache file.`);
     }
+  }
+  for (const file of files.filter(isLayerFile)) await showLayerFile(file);
+}
+
+// ---- Annotation layers ------------------------------------------------------------------------
+
+// The largest layer a viewer reads (Docs/api/annotations-1.md).
+const kLayerBytes = 16 << 20;
+const isLayerFile = (file) => /\.json$/i.test(file.name);
+
+// Shows an annotation layer file over what is open. It goes on the file its model names, and
+// resolves once that file's model is in; its report says how, or why it was refused.
+async function showLayerFile(file) {
+  if (names.length === 0) {
+    status.showLayerFailure("Open a model first, then its annotation layer.");
+    return;
+  }
+  if (file.size > kLayerBytes) {
+    status.showLayerFailure(`${file.name} is larger than a layer can be (16 MB).`);
+    return;
+  }
+  engine.setAnnotations(await file.text());
+}
+
+// A layer's report: a refusal is said.
+function layerReported(message) {
+  let report;
+  try {
+    report = JSON.parse(message);
+  } catch {
+    return;
+  }
+  if (typeof report?.refused === "string") {
+    status.showLayerFailure(report.layer ? `The layer ${report.layer} was refused: ${report.refused}`
+                                         : report.refused);
   }
 }
 
@@ -1442,6 +1490,39 @@ function bridgeHandlers() {
     return btoa(text);
   };
 
+  // Shows a layer, given as its text, and answers with its report once it is resolved.
+  const showLayer = async (text) => {
+    if (typeof text !== "string") throw new Error("An annotation layer is sent as its text.");
+    const reported = waitFor(Events.Annotations);
+    engine.setAnnotations(text);
+    const event = await reported;
+    if (event.kind === Events.Failed) throw new Error(event.message);
+    return JSON.parse(event.message);
+  };
+
+  // Shows a layer if one is given, then focuses an item of it in a context, once the item is
+  // known to be there. Answers with the layer's report.
+  const showFocused = async ({ annotations, focus, context = "quiet" }) => {
+    if (focus && annotations === undefined) throw new Error("A focus needs an annotation layer.");
+    if (!["quiet", "glass", "hidden"].includes(context)) {
+      throw new Error("The context is quiet, glass or hidden.");
+    }
+    const report = annotations === undefined ? undefined : await showLayer(annotations);
+    if (focus) {
+      const layer = JSON.parse(annotations);
+      if (!layer.items?.some?.((item) => item?.id === focus)) {
+        throw new Error(`The annotation layer has no item ${focus}.`);
+      }
+      engine.setFocusContext(context);
+      const focused = waitFor(Events.FocusChanged);
+      engine.focus(layer.id, focus);
+      const event = await Promise.race([focused, sleep(2000).then(() => null)]);
+      if (event?.kind === Events.Failed) throw new Error(event.message);
+      if (!event?.message) throw new Error(`The annotation layer has no item ${focus}.`);
+    }
+    return report;
+  };
+
   return {
     async open({ url, name, add = false, lastModified }) {
       const ready = waitFor(Events.SceneReady);
@@ -1469,12 +1550,7 @@ function bridgeHandlers() {
     // resolved, or why it was refused. The file it goes on has finished opening by now, so the
     // report comes at once.
     async annotations({ text }) {
-      if (typeof text !== "string") throw new Error("An annotation layer is sent as its text.");
-      const reported = waitFor(Events.Annotations);
-      engine.setAnnotations(text);
-      const event = await reported;
-      if (event.kind === Events.Failed) throw new Error(event.message);
-      return JSON.parse(event.message);
+      return showLayer(text);
     },
 
     async structure({ document = 0 }) {
@@ -1491,16 +1567,26 @@ function bridgeHandlers() {
     // cuts. The viewer shows it too, so the person sees what the AI looked at.
     // Some parts shown alone, and a style and colours, and the triangles if asked, as the AI app
     // asked: the view stays the person's to turn.
-    async show({ style, colour, isolate = [], triangles }) {
+    // With a layer, an item of it focused, as the person would focus it.
+    async show({ style, colour, isolate = [], triangles, annotations, focus, context }) {
       if (names.length === 0) throw new Error("Nothing is open in the viewer.");
       restyle(style, colour);
       if (triangles !== undefined) setTriangles(Boolean(triangles));
-      return { ...describe(), isolated: showAlone(isolate) };
+      const isolated = showAlone(isolate);
+      const report = await showFocused({ annotations, focus, context });
+      return { ...describe(), isolated, ...(report ? { annotations: report } : {}) };
     },
 
+    // With a layer, an item of it focused, as the live view focuses it: framed from its view, cut
+    // by its section unless the picture cuts, and the rest in a context. Section planes at any
+    // angle, in millimetres, replace the axis cuts.
     async render({ azimuth = 35, elevation = 25, perspective: persp = false, style, colour,
-                   isolate = [], section = [], triangles = false, width = 1200, height = 800 }) {
+                   isolate = [], section = [], triangles = false, width = 1200, height = 800,
+                   annotations, focus, context = "quiet", planes = [] }) {
       if (names.length === 0) throw new Error("Nothing is open in the viewer.");
+      // A focus from before, an earlier picture's or the person's, would frame and cut this one.
+      // Leaving it brings back their camera and section, which this picture then sets.
+      if (focused) engine.perform(Actions.LeaveFocus);
       restyle(style, colour);
       setTriangles(Boolean(triangles));
 
@@ -1511,12 +1597,20 @@ function bridgeHandlers() {
       }
       sectionCard.show();
       engine.setSection(sectionCard.cuts);
+      if (planes.length > 0) engine.setSectionPlanes(planes);
 
       showAlone(isolate);
 
       perspective = persp;
       toolbar.projection.selected = persp ? 1 : 0;
       engine.setView(azimuth, elevation, persp);
+      const report = await showFocused({ annotations, focus, context });
+      if (focus) {
+        // A cut of the picture's own replaces the item's, as one the person sets does.
+        if (planes.length > 0) engine.setSectionPlanes(planes);
+        else if (section.length > 0) engine.setSection(sectionCard.cuts);
+        engine.settleCamera();
+      }
       const image = await engine.snapshot();
       if (!image) {
         const reason = engine.lastError();
@@ -1532,16 +1626,16 @@ function bridgeHandlers() {
       whole.getContext("2d").putImageData(
           new ImageData(new Uint8ClampedArray(image.pixels.buffer), image.width, image.height), 0, 0);
       const picture = new OffscreenCanvas(width, height);
-      const context = picture.getContext("2d");
+      const sheet = picture.getContext("2d");
       // Letterboxed with the picture's own background, from its corner.
       const corner = (y * image.width + x) * 4;
-      context.fillStyle = `rgb(${image.pixels[corner]}, ${image.pixels[corner + 1]}, ${image.pixels[corner + 2]})`;
-      context.fillRect(0, 0, width, height);
+      sheet.fillStyle = `rgb(${image.pixels[corner]}, ${image.pixels[corner + 1]}, ${image.pixels[corner + 2]})`;
+      sheet.fillRect(0, 0, width, height);
       const fit = Math.min(width / w, height / h);
-      context.drawImage(whole, x, y, w, h, (width - w * fit) / 2, (height - h * fit) / 2, w * fit, h * fit);
+      sheet.drawImage(whole, x, y, w, h, (width - w * fit) / 2, (height - h * fit) / 2, w * fit, h * fit);
       const drawn = new Uint8Array(await (await picture.convertToBlob({ type: "image/png" })).arrayBuffer());
       const png = engine.tagPicture(drawn);
-      return { png: toBase64(png), width, height };
+      return { png: toBase64(png), width, height, ...(report ? { annotations: report } : {}) };
     },
   };
 }

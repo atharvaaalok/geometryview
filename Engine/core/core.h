@@ -93,6 +93,8 @@ public:
     /// Focuses the next item, or the one before, through the shown layers in order.
     void focusStep(i32 step);
     void setFocusContext(GeoFocusContext context);
+    /// Lands a flight at once, so a picture taken now shows where the view was going.
+    void settleCamera();
     /// The layer and item focused, if any.
     std::optional<std::pair<std::string, std::string>> focused() const;
     /// Which occurrences see-through fades, one flag each in global order; empty until it has been
@@ -163,7 +165,6 @@ private:
     std::optional<annotate::Focus> findFocus() const;
     void endFocus();
     void leaveFocus();
-    std::optional<Aabb> namedBounds() const;
     void syncStateAndLooks();
     void frameScene(bool reset);
     void evictCache();

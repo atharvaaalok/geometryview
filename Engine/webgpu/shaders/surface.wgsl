@@ -188,6 +188,19 @@ fn sectionCuts(world: vec3f) -> bool {
     return false;
 }
 
+// For the parity and the caps: cut only by the planes the view enters through. A cap shows where
+// the view ray enters the kept region, and whether that point is inside a part is told by every
+// surface behind it, out to infinity, past any plane the ray leaves through.
+fn sectionCutsBefore(world: vec3f) -> bool {
+    for (var k = 0u; k < frame.sectionPlaneCount; k++) {
+        let plane = frame.sectionPlanes[k];
+        if (dot(plane.xyz, world) + plane.w > 0.0 && sectionEnters(plane)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // ---- Flat bands, after Colorfigures --------------------------------------------------------
 
 // Three flat tones with a soft step between them. The step widens with the normal's rate of
@@ -327,6 +340,21 @@ fn cutEntry(pixel: vec2f) -> Entry {
     return Entry(entry, ray.origin + ray.direction * select(0.0, entryT, entered));
 }
 
+// Whether the view ray through a pixel enters the kept region at all: where it crosses the last
+// plane it enters through, it is inside every other plane. A ray that passes beside a box of planes
+// crosses the near ones outside it, and has no cap.
+fn entryKept(pixel: vec2f) -> bool {
+    let world = cutEntry(pixel).world;
+    let tolerance = 1e-4 * max(1.0, length(world));
+    for (var k = 0u; k < frame.sectionPlaneCount; k++) {
+        let plane = frame.sectionPlanes[k];
+        if (dot(plane.xyz, world) + plane.w > tolerance) {
+            return false;
+        }
+    }
+    return true;
+}
+
 fn capHatch(pixel: vec2f, tag: u32) -> f32 {
     let entry = cutEntry(pixel);
     let normal = frame.sectionPlanes[entry.plane].xyz;
@@ -429,7 +457,7 @@ struct ParityOutput {
 
 @fragment
 fn parityFragment(in: SurfaceVertex) -> ParityOutput {
-    if (kSection && sectionCuts(in.world)) {
+    if (kSection && sectionCutsBefore(in.world)) {
         discard;
     }
     let tag = (in.flags >> 8u) & 0x7Fu;
@@ -450,7 +478,7 @@ struct CapOutput {
 // but on the plane, so a part touching it from behind can neither show through nor claim the cut.
 @fragment
 fn capFragment(in: SurfaceVertex, @builtin(front_facing) frontFacing: bool) -> CapOutput {
-    if (sectionCuts(in.world)) {
+    if (sectionCutsBefore(in.world) || !entryKept(in.position.xy)) {
         discard;
     }
     let p = vec2i(in.position.xy);

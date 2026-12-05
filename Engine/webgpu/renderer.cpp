@@ -1528,7 +1528,8 @@ struct Renderer::State {
     void encodeMain(const wgpu::CommandEncoder& encoder, u32 slot, const render::ViewState& view,
                     const render::Overlay* overlay) {
         const bool section = view.uniforms.sectionPlaneCount > 0;
-        if (section && surfaceInstances != 0) {
+        const bool caps = section && render::sectionCapsShow(view.uniforms);
+        if (caps && surfaceInstances != 0) {
             encodeParity(encoder, slot);
         }
         wgpu::RenderPassColorAttachment attachments[5] = {};
@@ -1562,7 +1563,7 @@ struct Renderer::State {
                       .section = section,
                       .lines = !reducedDetail},
                      0);
-            if (section) {
+            if (caps) {
                 // The caps again, on the plane, where the count finds the plane inside a part.
                 pass.SetBindGroup(1, capGroup);
                 pass.SetPipeline(pipeline(

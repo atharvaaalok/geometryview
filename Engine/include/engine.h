@@ -502,6 +502,16 @@ typedef struct GeoRenderOptions {
     // geometryview.annotations/1 document (Docs/api/annotations-1.md), or null for none.
     const char* annotations;
     size_t annotations_length;
+    // An item of that layer to focus, by its id, or null for none. The picture is framed as a focus
+    // frames the view: the item's frame, else what it names, from the item's direction if it gives
+    // one, else from the azimuth and elevation above. It is cut by the item's section, unless
+    // `section` or `section_planes` set one, and shows the rest in `focus_context`.
+    const char* focus;
+    GeoFocusContext focus_context;
+    // Up to six planes that cut the model, as geo_engine_set_section_planes takes them. They
+    // replace `section`'s cuts. Null, or a count of 0, for none.
+    const GeoPlane* section_planes;
+    uint32_t section_plane_count;
 } GeoRenderOptions;
 
 /// The options gcli render starts from: 1600 by 1000 pixels at 2 per point, from the front right

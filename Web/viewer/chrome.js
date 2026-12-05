@@ -523,6 +523,8 @@ export class StatusCard {
                                               : "Reading its structure…");
   }
   showFailure(message) { this.#show("That did not open", message, true); }
+  // An annotation layer that did not show, over a model that did.
+  showLayerFailure(message) { this.#show("That layer did not show", message); }
   hide() { this.element.hidden = true; }
 
   #show(heading, body, offerOpen = false) {

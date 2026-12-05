@@ -168,6 +168,55 @@ TEST_CASE("a section through the assembly matches its golden image") {
 // An annotation layer's tones over the drive in every style: each tone on a part or on faces of the
 // housing, the rest of it quiet. Then cut, where a part's cap keeps the part's own look, not a
 // toned face's (ADR 0020).
+// A focus over the drive: the stator core and winding over the rest as glass, in every style; the
+// rest hidden; a face of the housing focused, the housing kept from the glass. Then the section at
+// any plane: an oblique cut, and a box of six (ADR 0020, decision 8).
+TEST_CASE("a focus and sections at any plane match their golden images") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::string layer = test::driveFocus();
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = kWidth;
+        options.height = kHeight;
+        options.overlay = false;
+        options.look.color_mode = GeoColorParts;
+        options.annotations = layer.data();
+        options.annotations_length = layer.size();
+        options.focus = "core";
+        options.focus_context = GeoFocusGlass;
+        const char* styles[] = {"illustration", "metal",     "clay",
+                                "blueprint",    "technical", "studio"};
+        static_assert(std::size(styles) == render::kStyleCount);
+        for (u32 style = 0; style < render::kStyleCount; ++style) {
+            options.look.style = GeoStyle(style);
+            options.look.cast_shadow = geo_style_casts_shadow(options.look.style);
+            checkGolden(blob, std::format("focus-glass-{}.png", styles[style]), options);
+        }
+        options.look.style = GeoStyleIllustration;
+        options.look.cast_shadow = true;
+        options.focus_context = GeoFocusHidden;
+        checkGolden(blob, "focus-hidden.png", options);
+        options.focus = "front";
+        options.focus_context = GeoFocusGlass;
+        checkGolden(blob, "focus-face.png", options);
+
+        options.annotations = nullptr;
+        options.annotations_length = 0;
+        options.focus = nullptr;
+        const std::vector<GeoPlane> oblique = test::driveObliqueCut();
+        options.section_planes = oblique.data();
+        options.section_plane_count = u32(oblique.size());
+        checkGolden(blob, "section-oblique.png", options);
+        const std::vector<GeoPlane> box = test::driveBoxCut();
+        options.section_planes = box.data();
+        options.section_plane_count = u32(box.size());
+        options.azimuth_degrees = 62.0;
+        options.elevation_degrees = 30.0;
+        checkGolden(blob, "section-box.png", options);
+        unlink(blob.c_str());
+    }
+}
+
 TEST_CASE("annotation tones match their golden images in every style") {
     @autoreleasepool {
         const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);

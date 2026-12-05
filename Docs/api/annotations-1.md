@@ -53,6 +53,23 @@ A design-review note on a gearbox: two parts toned, a point marked, and a view t
 | `measure` | measurement |
 | `agent` | an AI agent |
 
+## Showing a layer
+
+| Where | How |
+|---|---|
+| The Mac app | The layer beside a model, `motor.annotations.json` beside `motor.step`, shows with it where the app may read the model's folder, one connected in the Library, and again whenever it changes. A layer file opened or dropped shows over what is open, and is followed too. |
+| The browser | A layer file opened (⌘O) or dropped shows over what is open. |
+| `gcli render` | `--annotations layer.json`, with `--focus ID` and `--context quiet\|glass\|hidden` to focus an item, and `--report` to print how its targets resolved. |
+| AI apps (MCP) | `render_view` and `open_in_viewer` take the document whole as `annotations`, or its path as `annotations_file`, with `focus` and `context`. Their answer gives the report. |
+| C API | `geo_engine_set_annotations` and `geo_engine_focus`; pictures take `annotations`, `focus` and `focus_context` in `GeoRenderOptions`. |
+
+A layer goes on the open file its `model` names, else the first, and shows once that file's model is
+in. A layer with the same `id` as one shown replaces it. A file closed takes its layers with it.
+
+**Pictures** with a focus are framed as the live view frames it: from the item's `from`, else from
+the picture's own direction. A section the picture asks for, axis cuts or planes at any angle
+(`--plane px,py,pz,nx,ny,nz`, up to six), replaces the item's.
+
 ## The document
 
 | Field | | |
@@ -211,9 +228,9 @@ The `view` of an item says how to see it when it is focused:
 **Stepping** goes to the next or the previous item, through the shown layers in their order as one
 list, and wraps around.
 
-**The focus ends** when the person leaves it, or when its layer is hidden, removed, or set again
-without the item. A layer set again with the item keeps its focus. Leaving brings back the camera
-and the section the person had.
+**The focus ends** when the person leaves it (Esc, once no card is open), or when its layer is
+hidden, removed, or set again without the item. A layer set again with the item keeps its focus.
+Leaving brings back the camera and the section the person had.
 
 **The person's own** hide, ghost, selection, undo, look and section are never changed by a layer or
 a focus.

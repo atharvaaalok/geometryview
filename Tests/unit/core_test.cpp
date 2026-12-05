@@ -925,6 +925,121 @@ TEST_CASE("a focus never changes your state or your undo, whatever you do meanwh
     }
 }
 
+TEST_CASE("a picture focuses an item as the live view does") {
+    const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+    const std::string layer = driveFocusLayer();
+    const std::string kept = driveFocusLayer(false);
+    struct Picture {
+        FakeRenderer renderer;
+        engine::OffscreenView view;
+        std::string error;
+        bool ok = false;
+    };
+    const auto picture = [&](const GeoRenderOptions& options) {
+        auto out = std::make_unique<Picture>();
+        const int fd = open(blob.c_str(), O_RDONLY);
+        REQUIRE(fd >= 0);
+        std::vector<std::shared_ptr<scene::Segment>> segments;
+        REQUIRE_MESSAGE(scene::openCacheFile(fd, segments, out->error), out->error);
+        close(fd);
+        out->ok = engine::prepareOffscreen(out->renderer, segments, options, out->view, out->error);
+        return out;
+    };
+    GeoRenderOptions options = geo_default_render_options();
+    options.width = 64;
+    options.height = 48;
+    options.annotations = layer.data();
+    options.annotations_length = layer.size();
+    options.focus = "winding";
+    options.focus_context = GeoFocusGlass;
+
+    // Only the winding toned, the rest as glass; cut by its section; seen from its side.
+    std::unique_ptr<Picture> focused = picture(options);
+    REQUIRE_MESSAGE(focused->ok, focused->error);
+    const u32 base = focused->renderer.toneLooks;
+    for (u32 o = 0; o < 6; ++o) {
+        CHECK(focused->renderer.looks[o] == (o == 2 ? base + 1 : base + 6));
+        CHECK(((focused->renderer.words[o].flags & kStateGhost) != 0) == (o != 2));
+    }
+    REQUIRE(focused->view.view.uniforms.sectionPlaneCount == 1);
+    CHECK(focused->view.view.uniforms.sectionPlanes[0].z == doctest::Approx(1.0));
+    CHECK(focused->view.view.uniforms.forward.x == doctest::Approx(-1.0).epsilon(1e-4));
+    // Framed on the winding: as a picture of it alone, from the same side.
+    GeoRenderOptions alone = geo_default_render_options();
+    alone.width = 64;
+    alone.height = 48;
+    alone.isolate = "winding";
+    alone.azimuth_degrees = 90.0;
+    alone.elevation_degrees = 0.0;
+    std::unique_ptr<Picture> isolated = picture(alone);
+    REQUIRE_MESSAGE(isolated->ok, isolated->error);
+    CHECK(focused->view.worldPerPixel == doctest::Approx(isolated->view.worldPerPixel));
+
+    // Hidden: the rest hidden, not ghosted. Quiet, on a face: the housing kept, one face toned.
+    options.focus_context = GeoFocusHidden;
+    std::unique_ptr<Picture> hidden = picture(options);
+    for (u32 o = 0; o < 6; ++o) {
+        CHECK(((hidden->renderer.words[o].flags & kStateHidden) != 0) == (o != 2));
+        CHECK((hidden->renderer.words[o].flags & kStateGhost) == 0);
+    }
+    options.focus = "front";
+    options.focus_context = GeoFocusQuiet;
+    std::unique_ptr<Picture> face = picture(options);
+    CHECK(std::count_if(face->renderer.faceBytes.begin(), face->renderer.faceBytes.end(),
+                        [](u8 byte) { return (byte >> kFaceToneShift) != 0; }) == 1);
+    CHECK(face->view.view.uniforms.sectionPlaneCount == 0);
+
+    // The picture's own section replaces the item's: planes, or an axis cut.
+    options.focus = "winding";
+    const GeoPlane plane{{20.0, 0.0, 0.0}, {2.0, 0.0, 0.0}};
+    options.section_planes = &plane;
+    options.section_plane_count = 1;
+    std::unique_ptr<Picture> planes = picture(options);
+    REQUIRE(planes->view.view.uniforms.sectionPlaneCount == 1);
+    CHECK(planes->view.view.uniforms.sectionPlanes[0].x == doctest::Approx(1.0));
+    CHECK(planes->view.view.uniforms.sectionPlanes[0].w == doctest::Approx(-20.0));
+    options.section_planes = nullptr;
+    options.section_plane_count = 0;
+    options.section.enabled[1] = true;
+    options.section.position[1] = 0.5f;
+    std::unique_ptr<Picture> axis = picture(options);
+    REQUIRE(axis->view.view.uniforms.sectionPlaneCount == 1);
+    CHECK(axis->view.view.uniforms.sectionPlanes[0].y != doctest::Approx(0.0));
+    options.section.enabled[1] = false;
+
+    // What it names shows over a picture's isolation, unless the item keeps it hidden.
+    options.isolate = "gizmo";
+    std::unique_ptr<Picture> revealed = picture(options);
+    CHECK((revealed->renderer.words[2].flags & kStateHidden) == 0);
+    options.annotations = kept.data();
+    options.annotations_length = kept.size();
+    std::unique_ptr<Picture> notRevealed = picture(options);
+    CHECK((notRevealed->renderer.words[2].flags & kStateHidden) != 0);
+    options.isolate = nullptr;
+    options.annotations = layer.data();
+    options.annotations_length = layer.size();
+
+    // What it can't do, it says.
+    options.focus = "nothing";
+    CHECK(picture(options)->error == "The annotation layer has no item nothing.");
+    options.focus = "winding";
+    options.focus_context = GeoFocusContext(3);
+    CHECK(!picture(options)->ok);
+    options.focus_context = GeoFocusQuiet;
+    const GeoPlane flat{{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+    options.section_planes = &flat;
+    options.section_plane_count = 1;
+    CHECK(!picture(options)->ok);
+    const GeoPlane seven[7] = {};
+    options.section_planes = seven;
+    options.section_plane_count = 7;
+    CHECK(picture(options)->error == "A section has at most six planes.");
+    GeoRenderOptions bare = geo_default_render_options();
+    bare.focus = "winding";
+    CHECK(picture(bare)->error == "A focus needs an annotation layer.");
+    unlink(blob.c_str());
+}
+
 TEST_CASE("a picture's section is placed across the whole file, whatever it isolates") {
     // As the live view places it: an isolated part's picture cuts where the app does.
     const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);

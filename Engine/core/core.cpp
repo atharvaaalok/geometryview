@@ -1,5 +1,6 @@
 #include "core/core.h"
 
+#include "annotate/focus.h"
 #include "base/for_size.h"
 #include "base/json.h"
 #include "base/trace.h"
@@ -187,6 +188,16 @@ void Core::flyTo(nav::StandardView view) {
 void Core::flyTo(const nav::Camera& target) {
     flight_.start(camera_, target, host_.now(), host_.reduceMotion() ? 0.0 : kFlightSeconds);
     requestFrame();
+}
+
+void Core::settleCamera() {
+    if (flight_.active()) {
+        camera_ = flight_.destination();
+        flight_.cancel();
+        orbit_.navigated();
+        navigated();
+        requestFrame();
+    }
 }
 
 void Core::flyToFit(const Aabb& box) {
@@ -767,22 +778,6 @@ std::optional<std::pair<std::string, std::string>> Core::focused() const {
 }
 
 // The bounds of what the focused item names, as composed.
-std::optional<Aabb> Core::namedBounds() const {
-    const std::vector<u8>& tones = composed_.tones;
-    const std::vector<annotate::Composed::FaceTone>& faces = composed_.faceTones;
-    return model::boundsWhere(scene_, [&](u32 o) {
-        if (o < tones.size() && tones[o] != 0) {
-            return true;
-        }
-        const auto at =
-            std::lower_bound(faces.begin(), faces.end(), o,
-                             [](const annotate::Composed::FaceTone& face, u32 occurrence) {
-                                 return face.occurrence < occurrence;
-                             });
-        return at != faces.end() && at->occurrence == o;
-    });
-}
-
 void Core::focus(std::string_view layer, std::string_view item) {
     if (item.empty()) {
         leaveFocus();
@@ -800,30 +795,12 @@ void Core::focus(std::string_view layer, std::string_view item) {
     if (!cameraBeforeFocus_) {
         cameraBeforeFocus_ = flight_.active() ? flight_.destination() : camera_;
     }
-    focusSection_ = {};
-    for (const annotate::Plane& plane : it.view.section) {
-        focusSection_.addPlane(
-            simd_make_double3(plane.point[0], plane.point[1], plane.point[2]),
-            simd_make_double3(plane.normal[0], plane.normal[1], plane.normal[2]));
-    }
+    focusSection_ = annotate::focusSection(it);
     // Framed in the clear part of the view, from its direction if it has one.
-    std::optional<Aabb> box;
-    if (it.view.frame) {
-        const annotate::Box& frame = *it.view.frame;
-        box = Aabb{simd_make_double3(frame.min[0], frame.min[1], frame.min[2]),
-                   simd_make_double3(frame.max[0], frame.max[1], frame.max[2])};
-    } else {
-        box = namedBounds();
-    }
+    const std::optional<Aabb> box = annotate::focusBox(it, scene_, composed_);
     if (box && scene_.hasGeometry()) {
         nav::Camera target = flight_.active() ? flight_.destination() : camera_;
-        if (it.view.from) {
-            const Vec3 from = simd_normalize(
-                simd_make_double3((*it.view.from)[0], (*it.view.from)[1], (*it.view.from)[2]));
-            const Vec3 up = std::abs(from.z) > 0.999 ? simd_make_double3(0.0, 1.0, 0.0)
-                                                     : simd_make_double3(0.0, 0.0, 1.0);
-            target.lookAt(box->center() + from, box->center(), up);
-        }
+        annotate::lookFrom(it, *box, target);
         nav::fit(target, *box, viewport_, kFitMargin, insets_);
         flyTo(target);
         orbit_.setVisibleBounds(*box);

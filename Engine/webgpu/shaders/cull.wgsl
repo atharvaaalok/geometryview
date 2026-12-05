@@ -84,10 +84,20 @@ fn meshletVisible(m: Meshlet, d: Definition, o: Occurrence, cone: bool) -> bool 
     if (!sphereInView(center, radius)) {
         return false;
     }
-    // Wholly on the cut side of a plane, it would be clipped away.
-    for (var k = 0u; k < frame.sectionPlaneCount; k++) {
-        let plane = frame.sectionPlanes[k];
-        if (dot(plane.xyz, center) + plane.w > radius) {
+    // Wholly on the cut side of a plane, it is clipped away. While the view enters some plane,
+    // though, the caps' count of the surfaces behind the cut needs all of every part that reaches
+    // into what is kept, beyond the planes the view leaves through too, as a box's far sides; the
+    // other passes discard what lies there (surface.wgsl). A part wholly cut away holds no cap, so
+    // it goes whole.
+    if (frame.sectionPlaneCount > 0u) {
+        let entered = sectionEntered();
+        for (var k = 0u; k < frame.sectionPlaneCount; k++) {
+            let plane = frame.sectionPlanes[k];
+            if (dot(plane.xyz, center) + plane.w > radius && (!entered || sectionEnters(plane))) {
+                return false;
+            }
+        }
+        if (entered && cutAway(d, o)) {
             return false;
         }
     }

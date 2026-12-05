@@ -28,6 +28,41 @@ constant uint kShellLayer [[function_constant(7)]];
 constant bool kHoldsForLines [[function_constant(9)]];
 // Each triangle's sides are inked, to show how the surface is tessellated (triangleInk).
 constant bool kTriangleLines [[function_constant(10)]];
+// A section's parity and cap passes. A cap shows where the view ray enters the kept region, and
+// whether that point is inside a part is told by every surface behind it, out to infinity. So these
+// passes are cut only by the planes the view enters through, never by those it leaves through, as
+// the far sides of a box of planes are.
+constant bool kCapPass [[function_constant(11)]];
+
+// Whether the view enters the kept region through `plane`, rather than leaving through it: the same
+// for every pixel, since from the kept side of a plane a ray can only leave through it.
+static inline bool sectionEnters(float4 plane, constant FrameUniforms& frame) {
+    return frame.perspective != 0 ? dot(plane.xyz, frame.eye) + plane.w > 0.0
+                                  : dot(plane.xyz, frame.forward) < 0.0;
+}
+
+// Whether a placed part lies wholly on the cut side of some section plane, so that none of it is
+// kept: its box's reach along the normal, from its centre, is the normal in the part's own axes
+// against the box's half sizes.
+static inline bool cutAway(const device GpuDefinition& definition,
+                           const device GpuOccurrence& occurrence, constant FrameUniforms& frame) {
+    const float3 halfSize = definition.boundsScale * (65535.0 / 2.0);
+    const float3 center = transformPoint(occurrence, definition.boundsMin + halfSize);
+    for (uint k = 0; k < frame.sectionPlaneCount; ++k) {
+        const float4 plane = frame.sectionPlanes[k];
+        const float3 local = plane.x * occurrence.rows[0].xyz + plane.y * occurrence.rows[1].xyz +
+                             plane.z * occurrence.rows[2].xyz;
+        if (dot(plane.xyz, center) + plane.w > dot(abs(local), halfSize)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether a section plane clips this pass.
+static inline bool sectionClips(uint k, constant FrameUniforms& frame) {
+    return k < frame.sectionPlaneCount && (!kCapPass || sectionEnters(frame.sectionPlanes[k], frame));
+}
 // How steep a face is reckoned at most, in depth across a pixel, when it is held back for lines.
 constant float kSteepest = 8.0;
 
@@ -101,9 +136,14 @@ static inline bool isVisible(const device Meshlet& m, const device GpuDefinition
         // Wholly on the cut side of a plane, it would be clipped away.
         for (uint k = 0; k < frame.sectionPlaneCount; ++k) {
             const float4 plane = frame.sectionPlanes[k];
-            if (dot(plane.xyz, center) + plane.w > radius) {
+            if (dot(plane.xyz, center) + plane.w > radius && sectionClips(k, frame)) {
                 return false;
             }
+        }
+        // Counting the surfaces behind a cap needs all of every part reaching into what is kept,
+        // but a part wholly cut away holds no cap, so it goes whole.
+        if (kCapPass && cutAway(definition, occurrence, frame)) {
+            return false;
         }
     }
 
@@ -265,7 +305,7 @@ static inline SurfaceVertex decodeVertex(const device Meshlet& m,
     if (kSection) {
         for (uint k = 0; k < kMaxSectionPlanes; ++k) {
             const float4 plane = frame.sectionPlanes[k];
-            out.clip[k] = k < frame.sectionPlaneCount ? -(dot(plane.xyz, world) + plane.w) : 1.0;
+            out.clip[k] = sectionClips(k, frame) ? -(dot(plane.xyz, world) + plane.w) : 1.0;
         }
     }
     // Faces never share vertices, so moving all of a face's vertices to one point outside the view
@@ -479,6 +519,22 @@ static uint cutEntry(float2 pixel, constant FrameUniforms& frame, thread float3&
     return entry;
 }
 
+// Whether the view ray through a pixel enters the kept region at all: where it crosses the last
+// plane it enters through, it is inside every other plane. A ray that passes beside a box of planes
+// crosses the near ones outside it, and has no cap.
+static bool entryKept(float2 pixel, constant FrameUniforms& frame) {
+    float3 world;
+    (void)cutEntry(pixel, frame, world);
+    const float tolerance = 1e-4 * max(1.0, length(world));
+    for (uint k = 0; k < frame.sectionPlaneCount; ++k) {
+        const float4 plane = frame.sectionPlanes[k];
+        if (dot(plane.xyz, world) + plane.w > tolerance) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static float capHatch(float2 pixel, uint tag, constant FrameUniforms& frame,
                       constant StyleUniforms& style) {
     float3 world;
@@ -592,7 +648,8 @@ fragment CapOutput capFragment(SurfaceFragmentIn in [[stage_in]],
                                constant FrameUniforms& frame [[buffer(kBufferFrame)]],
                                constant StyleUniforms& style [[buffer(kBufferStyle)]],
                                const device uint* palette [[buffer(kBufferPalette)]]) {
-    if ((code & 0x80u) == 0 || (code & 0x7Fu) != ((in.flags >> 8) & 0x7Fu)) {
+    if ((code & 0x80u) == 0 || (code & 0x7Fu) != ((in.flags >> 8) & 0x7Fu) ||
+        !entryKept(in.position.xy, frame)) {
         discard_fragment();
     }
     const SurfaceOutput s = shade(in, frontFacing, frame, style, palette, 0.0);
