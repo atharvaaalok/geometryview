@@ -1,6 +1,7 @@
 #include "core/offscreen_view.h"
 
 #include "annotate/emphasis.h"
+#include "annotate/focus.h"
 #include "core/look_state.h"
 #include "model/face_state.h"
 #include "model/visibility.h"
@@ -80,16 +81,47 @@ bool prepareOffscreen(render::Backend& backend,
         bounds = model::visibleBounds(out.scene, state).value_or(bounds);
     }
     // An annotation layer, resolved here: the file's name isn't known, so the layer is taken to be
-    // for it.
+    // for it. Focused, as the live view shows a focus.
+    const bool focusing = options.focus != nullptr && options.focus[0] != '\0';
+    if (focusing && options.annotations == nullptr) {
+        error = "A focus needs an annotation layer.";
+        return false;
+    }
+    if (u32(options.focus_context) > u32(GeoFocusHidden)) {
+        error = "The focus context is not quiet, glass or hidden.";
+        return false;
+    }
+    annotate::LayerSet layers;
     annotate::Composed toned;
+    const annotate::Item* focused = nullptr;
+    std::optional<Aabb> focusBox; // what a focus fits in view
     if (options.annotations != nullptr) {
-        annotate::LayerSet layers;
         const std::vector<annotate::OpenFile> files{{{}, true}};
         const std::optional<annotate::LayerSet::Reported> report =
             layers.set({options.annotations, options.annotations_length}, files, out.scene);
         out.annotationReport = report ? report->json : "null";
-        toned = annotate::compose(layers, out.scene);
-        annotate::toneFaces(state, toned.faceTones);
+        std::optional<annotate::Focus> focus;
+        for (usize l = 0; focusing && l < layers.layers().size(); ++l) {
+            const std::vector<annotate::Item>& items = layers.layers()[l].layer.items;
+            for (u32 i = 0; i < items.size() && !focus; ++i) {
+                if (items[i].id == options.focus) {
+                    focus = annotate::Focus{l, i};
+                    focused = &items[i];
+                }
+            }
+        }
+        if (focusing && !focus) {
+            error = std::string("The annotation layer has no item ") + options.focus + ".";
+            return false;
+        }
+        toned = annotate::compose(layers, out.scene, focus ? &*focus : nullptr);
+        if (focused != nullptr) {
+            focusBox = annotate::focusBox(*focused, out.scene, toned);
+        }
+        annotate::present(state, toned,
+                          {.focused = focused != nullptr,
+                           .context = annotate::Context(options.focus_context),
+                           .reveal = focused == nullptr || focused->reveal});
     }
     backend.syncState(state);
     const float pixelsPerPoint =
@@ -113,10 +145,15 @@ bool prepareOffscreen(render::Backend& backend,
     const Vec3 direction =
         simd_make_double3(std::cos(elevation) * std::sin(azimuth),
                           -std::cos(elevation) * std::cos(azimuth), std::sin(elevation));
+    // A focus fits its box, from its direction if it gives one; the view keeps the file's bounds.
+    const Aabb fitted = focusBox.value_or(bounds);
     nav::Camera camera;
     camera.perspective = options.perspective;
-    camera.lookAt(bounds.center() + direction, bounds.center(), simd_make_double3(0.0, 0.0, 1.0));
-    nav::fit(camera, bounds, viewport, kFitMargin);
+    camera.lookAt(fitted.center() + direction, fitted.center(), simd_make_double3(0.0, 0.0, 1.0));
+    if (focusBox) {
+        annotate::lookFrom(*focused, *focusBox, camera);
+    }
+    nav::fit(camera, fitted, viewport, kFitMargin);
     if (options.world_per_pixel > 0.0 && !options.perspective) {
         camera.orthoHalfHeight = options.world_per_pixel * double(height) * 0.5;
     }
@@ -125,11 +162,31 @@ bool prepareOffscreen(render::Backend& backend,
     out.view = render::makeView(camera, viewport, bounds);
     out.view.uniforms.aoRadius = float(0.025 * simd_length(bounds.max - bounds.min));
     out.view.uniforms.aoSamples = 12;
+    // The picture's own section, planes or axis cuts, else the focus's.
     render::Section section;
-    for (int axis = 0; axis < 3; ++axis) {
-        section.enabled[axis] = options.section.enabled[axis];
-        section.position[axis] = options.section.position[axis];
-        section.flip[axis] = options.section.flip[axis];
+    if (options.section_planes != nullptr && options.section_plane_count > 0) {
+        if (options.section_plane_count > kMaxSectionPlanes) {
+            error = "A section has at most six planes.";
+            return false;
+        }
+        for (u32 p = 0; p < options.section_plane_count; ++p) {
+            const GeoPlane& plane = options.section_planes[p];
+            if (!section.addPlane(
+                    simd_make_double3(plane.point[0], plane.point[1], plane.point[2]),
+                    simd_make_double3(plane.normal[0], plane.normal[1], plane.normal[2]))) {
+                error = "A section plane's normal is zero or not a number.";
+                return false;
+            }
+        }
+    } else {
+        for (int axis = 0; axis < 3; ++axis) {
+            section.enabled[axis] = options.section.enabled[axis];
+            section.position[axis] = options.section.position[axis];
+            section.flip[axis] = options.section.flip[axis];
+        }
+        if (!section.any() && focused != nullptr) {
+            section = annotate::focusSection(*focused);
+        }
     }
     // Across the whole file, as the live view places it, whatever is isolated.
     render::applySection(section, *sceneBounds, out.view.uniforms);
@@ -162,5 +219,9 @@ GeoRenderOptions geo_default_render_options(void) {
             .supersample = 1,
             .triangles = false,
             .annotations = nullptr,
-            .annotations_length = 0};
+            .annotations_length = 0,
+            .focus = nullptr,
+            .focus_context = GeoFocusQuiet,
+            .section_planes = nullptr,
+            .section_plane_count = 0};
 }

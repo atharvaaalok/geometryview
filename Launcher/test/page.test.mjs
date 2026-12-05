@@ -110,6 +110,45 @@ test("the page opens a STEP file, lists it and pictures it", { skip: !enabled },
   const shown = await viewer.bridge.request("show", { triangles: true });
   assert.equal(shown.parts, 37);
 
+  // A picture focused on the housing, the rest as glass, framed as the live view frames a focus:
+  // not the picture unfocused, and the same when drawn again.
+  const layer = JSON.stringify({
+    schema: "geometryview.annotations/1", id: "focus", title: "Focus",
+    items: [{ id: "housing", title: "Housing", emphasis: [{ target: { occurrence: path }, tone: "critical" }] }],
+  });
+  const unfocused = await viewer.bridge.request("render", {
+    azimuth: 30, elevation: 20, style: 1, width: 400, height: 300, triangles: false,
+  });
+  const focusedPicture = await viewer.bridge.request("render", {
+    azimuth: 30, elevation: 20, style: 1, width: 400, height: 300,
+    annotations: layer, focus: "housing", context: "glass",
+  });
+  assert.deepEqual(focusedPicture.annotations.targets, { ok: 1, missing: 0, ambiguous: 0, stale: 0, unsupported: 0 });
+  assert.notEqual(focusedPicture.png, unfocused.png);
+  const focusedAgain = await viewer.bridge.request("render", {
+    azimuth: 30, elevation: 20, style: 1, width: 400, height: 300,
+    annotations: layer, focus: "housing", context: "glass",
+  });
+  assert.equal(focusedAgain.png, focusedPicture.png);
+  // The next picture without a focus is the person's view again, as before it.
+  const after = await viewer.bridge.request("render", {
+    azimuth: 30, elevation: 20, style: 1, width: 400, height: 300, triangles: false,
+  });
+  assert.notEqual(after.png, focusedPicture.png);
+
+  // Cut by a plane at any angle.
+  const cut = await viewer.bridge.request("render", {
+    azimuth: 30, elevation: 20, style: 1, width: 400, height: 300,
+    planes: [{ point: [0, 0, 0], normal: [1, 1, 0] }],
+  });
+  assert.notEqual(cut.png, after.png);
+
+  // A focus needs its layer, and an item the layer has; open_in_viewer's way focuses too.
+  await assert.rejects(viewer.bridge.request("render", { focus: "housing" }), /needs an annotation layer/);
+  await assert.rejects(viewer.bridge.request("render", { annotations: layer, focus: "nope" }), /no item nope/);
+  const focusedShow = await viewer.bridge.request("show", { annotations: layer, focus: "housing" });
+  assert.equal(focusedShow.annotations.layer, "focus");
+
   await assert.rejects(viewer.bridge.request("render", { isolate: ["no such part"] }),
                        /No part's name contains/);
 });

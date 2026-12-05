@@ -35,8 +35,10 @@ installs it in one click from the `.mcpb` in the
 
 - `open_model` opens a file and sums it up.
 - `get_structure` lists its assemblies and parts.
-- `render_view` returns a picture: any view, any of six styles, sections, parts alone, and the
-  triangles a model is tessellated into.
+- `render_view` returns a picture: any view, any of six styles, sections at any angle, parts alone,
+  and the triangles a model is tessellated into. With an
+  [annotation layer](../Docs/api/annotations-1.md) it tones the parts and faces the layer names,
+  and can focus one of its items.
 - `open_in_viewer` shows it to you, live.
 - `view_folder` pictures a whole folder on one contact sheet. It needs the native engine: the Claude
   Desktop extension for Mac, or a build from source.

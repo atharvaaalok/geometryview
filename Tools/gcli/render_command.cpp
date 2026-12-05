@@ -77,6 +77,8 @@ void parseSection(std::string_view text, GeoSection& section) {
 struct Shot {
     std::string blob, png, isolate;
     std::string annotations; // a layer's text
+    std::string focus;       // an item of it
+    std::vector<GeoPlane> planes;
     GeoRenderOptions options = geo_default_render_options();
     bool fixedScale = false; // given its own --world-per-pixel
 };
@@ -169,6 +171,39 @@ bool applyFlags(const std::vector<std::string>& args, usize from, Shot& shot, bo
                 return false;
             }
             shot.annotations.assign(std::istreambuf_iterator<char>(in), {});
+        } else if (flag == "--focus") {
+            shot.focus = value;
+        } else if (flag == "--context") {
+            if (value == "quiet") {
+                o.focus_context = GeoFocusQuiet;
+            } else if (value == "glass") {
+                o.focus_context = GeoFocusGlass;
+            } else if (value == "hidden") {
+                o.focus_context = GeoFocusHidden;
+            } else {
+                error = "--context takes quiet, glass or hidden";
+                return false;
+            }
+        } else if (flag == "--plane") {
+            // A point and a normal in millimetres; the side the normal points to is cut away.
+            GeoPlane plane{};
+            usize at = 0, n = 0;
+            for (; n < 6 && at <= value.size(); ++n) {
+                const usize comma = std::min(value.find(',', at), value.size());
+                const std::string part = value.substr(at, comma - at);
+                char* end = nullptr;
+                const double v = std::strtod(part.c_str(), &end);
+                if (part.empty() || end != part.c_str() + part.size()) {
+                    break;
+                }
+                (n < 3 ? plane.point[n] : plane.normal[n - 3]) = v;
+                at = comma + 1;
+            }
+            if (n != 6 || at != value.size() + 1) {
+                error = "--plane takes px,py,pz,nx,ny,nz";
+                return false;
+            }
+            shot.planes.push_back(plane);
         } else if (flag == "--supersample") {
             o.supersample = u32(std::clamp(std::atoi(value.c_str()), 1, 4));
         } else if (flag == "--world-per-pixel") {
@@ -274,6 +309,9 @@ int drawShots(const char* shaders, std::vector<Shot>& shots, bool sameScale, boo
         shot.options.isolate = shot.isolate.empty() ? nullptr : shot.isolate.c_str();
         shot.options.annotations = shot.annotations.empty() ? nullptr : shot.annotations.data();
         shot.options.annotations_length = shot.annotations.size();
+        shot.options.focus = shot.focus.empty() ? nullptr : shot.focus.c_str();
+        shot.options.section_planes = shot.planes.empty() ? nullptr : shot.planes.data();
+        shot.options.section_plane_count = u32(shot.planes.size());
         const auto start = std::chrono::steady_clock::now();
         GeoThumbnail picture{};
         const bool drawn = geo_thumbnailer_render(thumbnailer, shot.blob.c_str(), &shot.options,
@@ -310,7 +348,8 @@ int usage() {
         stderr,
         "usage: gcli render <metallib> <blob> <png> [--size WxH] [--az A] "
         "[--el E] [--perspective] [--style S] [--colour C] [--section x0.5,z-0.3] "
-        "[--isolate a,b] [--annotations layer.json] [--overlay] [--transparent] [--supersample N] "
+        "[--isolate a,b] [--annotations layer.json [--focus ITEM] [--context quiet|glass|hidden]] "
+        "[--plane px,py,pz,nx,ny,nz]... [--overlay] [--transparent] [--supersample N] "
         "[--world-per-pixel X] [--line-scale X] [--pixels-per-point X] "
         "[--first-color N] [--shadow on|off] [--grain X] [--wobble X] "
         "[--triangles] [--report]");

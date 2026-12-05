@@ -1,5 +1,6 @@
 // The tools an AI app can call: open a model, read its parts, picture it, and show it to the user.
 
+import { readFile, stat } from "node:fs/promises";
 import { basename, relative, resolve } from "node:path";
 import { contactSheet, importModel, listModels, nativeAvailable, openInViewer, readFacts, readStats,
          readTree, render, viewerApplication } from "./native.mjs";
@@ -36,6 +37,41 @@ const path = { type: "string", description: "Absolute path to a .step, .stp or .
 // How long view_folder waits for imports before drawing what it has; the rest keep importing, so
 // asking again shows them.
 const kFolderDeadline = 90_000;
+
+// An annotation layer and a focus, as render_view and open_in_viewer take them.
+const layerProperties = {
+  annotations: {
+    type: "object",
+    description: "An annotation layer to show: a geometryview.annotations/1 document, given " +
+                 "whole. It names parts and faces by the addresses get_structure gives " +
+                 "(addresses: true) or by names, each with a tone: critical, caution, accent, " +
+                 "note, partner or reference.",
+  },
+  annotations_file: { type: "string", description: "Or the absolute path to such a document." },
+  focus: { type: "string", description: "The id of an item of the layer to focus." },
+  context: { type: "string", enum: ["quiet", "glass", "hidden"], default: "quiet",
+             description: "How a focus shows what its item doesn't name." },
+};
+
+// The largest annotation layer a viewer reads (Docs/api/annotations-1.md).
+const kLayerBytes = 16 << 20;
+
+// An annotation layer's text, given whole or as a file; undefined for none.
+async function layerText({ annotations, annotations_file: file }) {
+  if (annotations !== undefined && file !== undefined) {
+    throw new Error("Pass annotations or annotations_file, not both.");
+  }
+  if (annotations !== undefined) {
+    if (typeof annotations !== "object" || annotations === null || Array.isArray(annotations)) {
+      throw new Error("annotations is a geometryview.annotations/1 document, as an object.");
+    }
+    return JSON.stringify(annotations);
+  }
+  if (file === undefined) return undefined;
+  const { size } = await stat(file);
+  if (size > kLayerBytes) throw new Error(`${basename(file)} is larger than a layer can be (16 MB).`);
+  return readFile(file, "utf8");
+}
 
 const naturalOrder = new Intl.Collator("en", { numeric: true, sensitivity: "base" }).compare;
 
@@ -209,8 +245,11 @@ export const tools = [
     description: "Renders a picture of a 3D CAD model (STEP or STL) for you to look at: a " +
                  "standard view or any angle, a drawing style (illustration, metal, clay, " +
                  "blueprint, technical, or studio: polished metal on a dark backdrop), named parts " +
-                 "shown alone, section cuts through it, and its triangles, to see how a mesh or a " +
-                 "STEP file's faces are tessellated.",
+                 "shown alone, section cuts through it at any angle, and its triangles, to see how a " +
+                 "mesh or a STEP file's faces are tessellated. An annotation layer " +
+                 "(geometryview.annotations/1) tones the parts and faces it names, and one of its " +
+                 "items can be focused: framed from its view, cut by its section, the rest quiet, " +
+                 "glass or hidden. The answer says how the layer's targets resolved.",
     inputSchema: {
       type: "object",
       properties: {
@@ -236,6 +275,21 @@ export const tools = [
             required: ["axis", "at"],
           },
         },
+        planes: {
+          type: "array",
+          maxItems: 6,
+          description: "Section planes at any angle, in place of section, in the file's " +
+                       "millimetres: each cuts away the side its normal points to. Six make a box.",
+          items: {
+            type: "object",
+            properties: {
+              point: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 },
+              normal: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 },
+            },
+            required: ["point", "normal"],
+          },
+        },
+        ...layerProperties,
         width: { type: "integer", minimum: 64, maximum: 4096, default: 1200 },
         height: { type: "integer", minimum: 64, maximum: 4096, default: 800 },
         perspective: { type: "boolean", default: false },
@@ -263,16 +317,26 @@ export const tools = [
         isolate: args.isolate ?? [],
         overlay: true,
         triangles: args.triangles ?? false,
+        planes: args.planes ?? [],
+        annotations: await layerText(args),
+        focus: args.focus,
+        context: args.context ?? "quiet",
       };
-      const png = nativeAvailable()
+      if (view.focus && view.annotations === undefined) {
+        throw new Error("focus names an item of an annotation layer: pass the layer too.");
+      }
+      const { png, annotations } = nativeAvailable()
         ? await render((await importModel(args.path)).blob, view)
         : await pageRender(args.path, { ...view, section: args.section ?? [] });
       const shown = (view.isolate.length ? ` showing only ${view.isolate.join(", ")}` : "") +
+                    (view.focus ? `, focused on ${view.focus} (the rest ${view.context})` : "") +
                     (view.triangles ? ", with its triangles" : "");
       return [
         { type: "image", data: png.toString("base64"), mimeType: "image/png" },
         { type: "text", text: `${basename(source)}${shown}, ${args.style ?? "illustration"} ` +
-                              `style, from azimuth ${view.azimuth}°, elevation ${view.elevation}°.` },
+                              `style, from azimuth ${view.azimuth}°, elevation ${view.elevation}°.` +
+                              (annotations ? `\nThe annotation layer's report: ` +
+                                             JSON.stringify(annotations) : "") },
       ];
     },
   },
@@ -382,7 +446,8 @@ export const tools = [
                  "app), in their web browser (where: browser), or as a link for this chat app to " +
                  "open in its own browser (where: link; open the returned address there, and the " +
                  "model appears once the page loads). It can show only some parts, in a chosen " +
-                 "style and colours, and with its triangles.",
+                 "style and colours, and with its triangles, and an annotation layer with one " +
+                 "of its items focused.",
     inputSchema: {
       type: "object",
       properties: {
@@ -397,25 +462,35 @@ export const tools = [
         triangles: { type: "boolean",
                      description: "Show every triangle's edges, or hide them, to see how the " +
                                   "model is tessellated." },
+        ...layerProperties,
       },
       required: ["path"],
     },
-    async call({ path: file, where, isolate = [], style, colour, triangles }) {
+    async call(args) {
+      const { path: file, isolate = [], style, colour, triangles, focus, context = "quiet" } = args;
       const application = process.platform === "darwin" ? viewerApplication() : null;
-      where ??= application ? "app" : "browser";
+      const where = args.where ?? (application ? "app" : "browser");
       const name = basename(file);
+      const annotations = await layerText(args);
+      if (focus && annotations === undefined) {
+        throw new Error("focus names an item of an annotation layer: pass the layer too.");
+      }
       const shown = (isolate.length ? `, showing only ${isolate.join(", ")}` : "") +
                     (style ? `, in ${style} style` : "") + (colour ? `, coloured by ${colour}` : "") +
-                    (triangles === true ? ", with its triangles" : "");
+                    (triangles === true ? ", with its triangles" : "") +
+                    (annotations !== undefined ? ", with the annotation layer" : "") +
+                    (focus ? `, focused on ${focus} (the rest ${context})` : "");
       if (where === "app") {
         if (!application) throw new Error("The GeometryView app is not installed here: use where browser or link.");
-        await openInViewer(file, { isolate, style, colour, triangles });
+        await openInViewer(file, { isolate, style, colour, triangles, annotations,
+                                   layerFile: args.annotations_file, focus, context });
         return [{ type: "text", text: `Opened ${name} in GeometryView${shown}.` }];
       }
       const show = { isolate };
       if (style) show.style = STYLES.indexOf(style);
       if (colour) show.colour = COLOURS.indexOf(colour);
       if (triangles !== undefined) show.triangles = triangles;
+      if (annotations !== undefined) Object.assign(show, { annotations, focus, context });
       if (where === "link") {
         const { url, shown: now } = await linkToPage(file, show);
         return [{ type: "text", text: now

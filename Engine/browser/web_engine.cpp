@@ -540,6 +540,11 @@ EMSCRIPTEN_KEEPALIVE void geo_web_focus_step(int step) {
     web.core->focusStep(step);
 }
 
+/// Lands the camera's flight at once, for a picture of where it was going.
+EMSCRIPTEN_KEEPALIVE void geo_web_settle_camera() {
+    web.core->settleCamera();
+}
+
 /// How a focused item shows what it doesn't name (GeoFocusContext): 0 quiet, 1 glass, 2 hidden.
 EMSCRIPTEN_KEEPALIVE void geo_web_set_focus_context(u32 context) {
     web.core->setFocusContext(GeoFocusContext(context));

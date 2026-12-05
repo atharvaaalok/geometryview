@@ -115,6 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Files to open, and geometryview://show requests from AI apps' tools, in the order sent.
     func application(_ application: NSApplication, open urls: [URL]) {
+        Automation.report("open \(urls.map(\.lastPathComponent).joined(separator: " "))")
         let files = urls.filter(\.isFileURL)
         let shows = urls.compactMap(MainWindow.ShowRequest.init(url:))
         if let window {
@@ -126,19 +127,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Several files opened together are shown together.
+    /// Several files opened together are shown together; annotation layers show over them, or
+    /// over what is open.
     private func open(_ urls: [URL], in window: MainWindow) {
-        for (index, url) in urls.enumerated() {
+        for (index, url) in urls.filter({ !AnnotationLayers.isLayer($0) }).enumerated() {
             if index == 0 {
                 window.open(url)
             } else {
                 window.add(url)
             }
         }
+        urls.filter(AnnotationLayers.isLayer).forEach(window.showLayer)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        Automation.restoreSettings()
     }
 
     private func presentUnsupportedHardware() {

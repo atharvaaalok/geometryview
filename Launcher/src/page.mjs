@@ -115,7 +115,7 @@ export async function openInPage(path, { launch = true, waitMs = 30_000 } = {}) 
 export async function showInPage(path, show = {}, options = {}) {
   const description = await openInPage(path, options);
   if (show.isolate?.length > 0 || show.style !== undefined || show.colour !== undefined ||
-      show.triangles !== undefined) {
+      show.triangles !== undefined || show.annotations !== undefined) {
     return (await viewerServer()).bridge.request("show", show, { waitMs: options.waitMs });
   }
   return description;
@@ -150,5 +150,5 @@ export async function pageTree(path) {
 export async function pageRender(path, view) {
   await openInPage(path);
   const answer = await (await viewerServer()).bridge.request("render", view);
-  return Buffer.from(answer.png, "base64");
+  return { png: Buffer.from(answer.png, "base64"), annotations: answer.annotations };
 }

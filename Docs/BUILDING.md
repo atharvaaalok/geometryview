@@ -126,10 +126,14 @@ build/release/Tools/gcli import part.step part.geoblob build/release/Import/geom
 build/release/Tools/gcli stats part.geoblob
 build/release/Tools/gcli render build/release/shaders/default.metallib part.geoblob part.png \
     1600 1000 35 25 ortho 1 0 x0.5 plain   # size, view, projection, style, colour, section
+build/release/Tools/gcli render build/release/shaders/default.metallib part.geoblob part.png \
+    --size 1600x1000 --style metal --annotations part.annotations.json --focus n1 --context glass
 ```
 
-A section is `x0.5` or `x0.6,y-0.4` (a minus removes the low side), and `plain` leaves out the view
-cube and scale bar.
+A section is `x0.5` or `x0.6,y-0.4` (a minus removes the low side), or planes at any angle,
+`--plane px,py,pz,nx,ny,nz` up to six times, and `plain` leaves out the view cube and scale bar.
+`gcli render` with no arguments lists every flag; an annotation layer is described in
+[Docs/api/annotations-1.md](api/annotations-1.md).
 
 The app has switches for measuring and checking it:
 
@@ -165,8 +169,10 @@ python3 Tools/media/readme_media.py capture-gallery capture-phone capture-mac   
 python3 Tools/media/readme_media.py --out Docs/media                            # the pictures
 ```
 
-The captures need a release build and the browser engine (`wasm-webgpu`); `capture-mac` exports
-the app's settings first, imports them after, and takes the build off Launch Services. Without
+The captures need a release build and the browser engine (`wasm-webgpu`); `capture-mac` takes the
+build off Launch Services after. Every check or picture run of the app (`--snapshot`,
+`--chrome-check` and the rest) puts the app's settings back as it quits, so the person's Recent
+files, Library and look stay as they were. Without
 `--out` the pictures go to `build/media/readme`. Pictures come in light and dark twins of one
 size, at twice the README's 880 px column.
 

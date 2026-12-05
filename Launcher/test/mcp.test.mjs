@@ -147,6 +147,44 @@ test("it opens a model, lists its parts and pictures one alone", { skip: !exists
   });
   assert.equal(nothing.result.isError, true);
   assert.match(nothing.result.content[0].text, /No part's name contains/);
+
+  // A layer toning the magnets by their address, focused over the rest as glass: the answer says
+  // how its target resolved.
+  const address = JSON.parse(addressed.result.content[0].text.match(/magnets — part, 42 bodies — (\{.*\})/)[1]);
+  const layer = { schema: "geometryview.annotations/1", id: "check", title: "Check",
+                  items: [{ id: "magnets", title: "Magnets",
+                            emphasis: [{ target: address, tone: "caution" }] }] };
+  const focused = await call("tools/call", {
+    name: "render_view",
+    arguments: { path: model, width: 400, height: 300, annotations: layer, focus: "magnets",
+                 context: "glass" },
+  });
+  assert.notEqual(focused.result.isError, true, focused.result.content[0].text);
+  const said = focused.result.content.find((item) => item.type === "text").text;
+  assert.match(said, /focused on magnets \(the rest glass\)/);
+  assert.match(said, /"targets":\{"ok":1,"missing":0/);
+  assert.notEqual(pictureOf(focused), pictureOf(plain));
+
+  // Cut by a plane at any angle: not the picture uncut.
+  const cut = await call("tools/call", {
+    name: "render_view",
+    arguments: { path: model, isolate: ["rotor"], width: 400, height: 300,
+                 planes: [{ point: [0, 0, 0], normal: [1, 1, 0] }] },
+  });
+  assert.notEqual(cut.result.isError, true, cut.result.content[0].text);
+  assert.notEqual(pictureOf(cut), pictureOf(plain));
+
+  // A focus needs its layer, and an item the layer has.
+  const lone = await call("tools/call", {
+    name: "render_view", arguments: { path: model, focus: "magnets" },
+  });
+  assert.equal(lone.result.isError, true);
+  assert.match(lone.result.content[0].text, /pass the layer too/);
+  const unknown = await call("tools/call", {
+    name: "render_view", arguments: { path: model, annotations: layer, focus: "nothing" },
+  });
+  assert.equal(unknown.result.isError, true);
+  assert.match(unknown.result.content[0].text, /no item nothing/);
 });
 
 test("it pictures a folder on one sheet, with a numbered index", { skip: !existsSync(model) }, async () => {

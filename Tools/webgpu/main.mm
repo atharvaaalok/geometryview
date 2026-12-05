@@ -107,6 +107,13 @@ std::vector<std::shared_ptr<scene::Segment>> openBlob(const char* path, std::str
 }
 
 // Reads the options shared by both commands from `argv[first...]`.
+// The picture's section planes, kept in place as the bench's camera orbits.
+void copySection(const render::ViewState& from, render::ViewState& to) {
+    to.uniforms.sectionPlaneCount = from.uniforms.sectionPlaneCount;
+    std::copy(std::begin(from.uniforms.sectionPlanes), std::end(from.uniforms.sectionPlanes),
+              std::begin(to.uniforms.sectionPlanes));
+}
+
 GeoRenderOptions parseOptions(int argc, const char** argv, int first, u32& frames, u32& samples) {
     GeoRenderOptions options = geo_default_render_options();
     options.overlay = false;
@@ -133,6 +140,24 @@ GeoRenderOptions parseOptions(int argc, const char** argv, int first, u32& frame
             layer.assign(std::istreambuf_iterator<char>(in), {});
             options.annotations = layer.data();
             options.annotations_length = layer.size();
+        } else if (arg == "--focus" && i + 1 < argc) {
+            options.focus = argv[++i]; // an item of the layer, over the rest in its context
+        } else if (arg == "--context" && i + 1 < argc) {
+            const std::string_view context = argv[++i];
+            options.focus_context = context == "glass"    ? GeoFocusGlass
+                                    : context == "hidden" ? GeoFocusHidden
+                                                          : GeoFocusQuiet;
+        } else if (arg == "--plane" && i + 1 < argc) {
+            // px,py,pz,nx,ny,nz in millimetres; up to six.
+            static std::vector<GeoPlane> planes;
+            GeoPlane plane{};
+            if (std::sscanf(argv[++i], "%lf,%lf,%lf,%lf,%lf,%lf", &plane.point[0], &plane.point[1],
+                            &plane.point[2], &plane.normal[0], &plane.normal[1],
+                            &plane.normal[2]) == 6) {
+                planes.push_back(plane);
+                options.section_planes = planes.data();
+                options.section_plane_count = u32(planes.size());
+            }
         } else if (arg == "--frames" && i + 1 < argc) {
             frames = u32(std::atoi(argv[++i]));
         } else if (arg == "--samples" && i + 1 < argc) {
@@ -249,6 +274,7 @@ int benchMetal(const char* library, const char* blob, const GeoRenderOptions& op
         view.uniforms.edgeFloor = frame.view.uniforms.edgeFloor;
         view.uniforms.aoRadius = frame.view.uniforms.aoRadius;
         view.uniforms.aoSamples = frame.view.uniforms.aoSamples;
+        copySection(frame.view, view);
         (void)metal->renderOffscreen(view);
     }
     std::println("{{\"renderer\": \"metal\", \"frames\": {}, \"width\": {}, \"height\": {}, "
@@ -338,6 +364,7 @@ int benchCommand(int argc, const char** argv) {
         view.uniforms.edgeFloor = frame.view.uniforms.edgeFloor;
         view.uniforms.aoRadius = frame.view.uniforms.aoRadius;
         view.uniforms.aoSamples = frame.view.uniforms.aoSamples;
+        copySection(frame.view, view);
         const auto started = std::chrono::steady_clock::now();
         web->render(target, view);
         dawn.instance.WaitAny(

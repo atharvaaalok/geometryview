@@ -308,6 +308,41 @@ fn faceTone(state: State, face: u32) -> u32 {
 }
 
 // Where a point's shadow lands on the ground.
+// Whether the view enters the kept region through a section plane, rather than leaving through it:
+// the same for every pixel, since from the kept side of a plane a ray can only leave through it.
+fn sectionEnters(plane: vec4f) -> bool {
+    if (frame.perspective != 0u) {
+        return dot(plane.xyz, frame.eye) + plane.w > 0.0;
+    }
+    return dot(plane.xyz, frame.forward) < 0.0;
+}
+
+// Whether the view enters any section plane: only then can a cap show (render::sectionCapsShow).
+fn sectionEntered() -> bool {
+    for (var k = 0u; k < frame.sectionPlaneCount; k++) {
+        if (sectionEnters(frame.sectionPlanes[k])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether a placed part lies wholly on the cut side of some section plane, so that none of it is
+// kept: its box's reach along the normal, from its centre, is the normal in the part's own axes
+// against the box's half sizes.
+fn cutAway(d: Definition, o: Occurrence) -> bool {
+    let half = d.boundsScale * (65535.0 / 2.0);
+    let center = transformPoint(o, d.boundsMin + half);
+    for (var k = 0u; k < frame.sectionPlaneCount; k++) {
+        let plane = frame.sectionPlanes[k];
+        let local = plane.x * o.row0.xyz + plane.y * o.row1.xyz + plane.z * o.row2.xyz;
+        if (dot(plane.xyz, center) + plane.w > dot(abs(local), half)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 fn shadowOf(p: vec3f) -> vec3f {
     let height = p.z - frame.ground;
     return p + frame.lightTravel * (height / max(-frame.lightTravel.z, 1e-3));

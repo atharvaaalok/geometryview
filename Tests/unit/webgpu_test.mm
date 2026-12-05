@@ -217,6 +217,67 @@ TEST_CASE("the WebGPU renderer draws annotation tones as Metal does") {
     }
 }
 
+TEST_CASE("the WebGPU renderer draws a focus and sections at any plane as Metal does") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::string layer = test::driveFocus();
+        const std::vector<GeoPlane> oblique = test::driveObliqueCut();
+        const std::vector<GeoPlane> box = test::driveBoxCut();
+        Dawn dawn = makeDawn();
+        std::string error;
+        std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
+            dawn.instance, dawn.device, wgpu::TextureFormat::BGRA8Unorm, error);
+        REQUIRE_MESSAGE(web != nullptr, error);
+        std::unique_ptr<gpu::Renderer> metal =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(metal != nullptr);
+        const char* keep = std::getenv("GEOMETRYVIEW_WEBGPU_IMAGES");
+        // Glass in every style; then hidden, a face, an oblique cut, and a box of six, the last
+        // also in perspective, where which planes the view enters through is the eye's to say.
+        for (u32 shot = 0; shot < render::kStyleCount + 5; ++shot) {
+            GeoRenderOptions options = geo_default_render_options();
+            options.width = kWidth;
+            options.height = kHeight;
+            options.overlay = false;
+            options.look.color_mode = GeoColorParts;
+            const bool styled = shot < render::kStyleCount;
+            options.look.style = styled ? GeoStyle(shot) : GeoStyleIllustration;
+            options.look.cast_shadow = geo_style_casts_shadow(options.look.style);
+            const u32 extra = shot - render::kStyleCount;
+            if (styled || extra < 2) {
+                options.annotations = layer.data();
+                options.annotations_length = layer.size();
+                options.focus = styled || extra == 0 ? "core" : "front";
+                options.focus_context = styled || extra == 1 ? GeoFocusGlass : GeoFocusHidden;
+            } else {
+                const std::vector<GeoPlane>& planes = extra == 2 ? oblique : box;
+                options.section_planes = planes.data();
+                options.section_plane_count = u32(planes.size());
+                options.azimuth_degrees = extra == 2 ? 35.0 : 62.0;
+                options.elevation_degrees = extra == 2 ? 25.0 : 30.0;
+                options.perspective = extra == 4;
+            }
+            const std::string name = std::format("focus-{}", shot);
+            CAPTURE(name);
+            const std::vector<u8> expected = renderWith(*metal, blob, options);
+            const std::vector<u8> image = renderWith(*web, blob, options);
+            REQUIRE(image.size() == expected.size());
+            if (keep != nullptr) {
+                engine::writePng(std::format("{}/{}-metal.png", keep, name).c_str(), expected,
+                                 kWidth, kHeight);
+                engine::writePng(std::format("{}/{}-webgpu.png", keep, name).c_str(), image, kWidth,
+                                 kHeight);
+            }
+            const Difference d = compare(image, expected);
+            CAPTURE(d.mean);
+            CAPTURE(d.changed);
+            CHECK(d.mean < 1.0);
+            CHECK(d.changed < 0.005);
+        }
+        unlink(blob.c_str());
+    }
+}
+
 TEST_CASE("the WGSL uniforms are laid out as the C++ ones") {
     Dawn dawn = makeDawn();
     const std::string code = std::string(webgpu::wgsl::kCommon) + R"wgsl(

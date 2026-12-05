@@ -105,6 +105,18 @@ bool solve4(std::array<std::array<double, 4>, 4> a, std::array<double, 4> b,
 
 } // namespace
 
+bool sectionCapsShow(const FrameUniforms& uniforms) {
+    for (uint32_t k = 0; k < uniforms.sectionPlaneCount && k < kMaxSectionPlanes; ++k) {
+        const simd_float4 p = uniforms.sectionPlanes[k];
+        const simd_float3 normal = simd_make_float3(p.x, p.y, p.z);
+        if (uniforms.perspective != 0 ? simd_dot(normal, uniforms.eye) + p.w > 0.0f
+                                      : simd_dot(normal, uniforms.forward) < 0.0f) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void placeSectionDepths(FrameUniforms& uniforms) {
     // A plane through clip space, q, meets every clip-space point the view projection M makes of
     // the world plane p: q . (M x) = (M^T q) . x, so M^T q = p. Divided through by w, it is a plane

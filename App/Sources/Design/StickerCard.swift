@@ -129,6 +129,11 @@ final class StatusCard: StickerCard {
         show("That did not open", message, offerWaysIn: true)
     }
 
+    /// An annotation layer that did not show, over a model that did.
+    func showLayerFailure(_ message: String) {
+        show("That layer did not show", message)
+    }
+
     private func show(_ title: String, _ detail: String, offerWaysIn: Bool = false) {
         heading.stringValue = title
         body.stringValue = detail
