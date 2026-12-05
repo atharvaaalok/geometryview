@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -207,27 +208,399 @@ TEST_CASE("characters the atlas lacks are drawn as question marks and counted") 
     CHECK(layout.glyphs[0].cell == render::kLabelMissingCell);
 }
 
-TEST_CASE("the report lists the dimensions whose text has characters the labels can't draw") {
+TEST_CASE("the report lists the labels and values with characters the labels can't draw") {
+    // Item a's second value; item b's label, as far as its pin shows it: the forty characters it
+    // keeps hold one character the atlas lacks, the rest cut away hold two.
     const std::string text = R"({"schema": "geometryview.annotations/1", "id": "d", "title": "D",
-        "items": [{"id": "a", "title": "A", "shapes": [
+        "items": [{"id": "a", "title": "A", "label": "Fine", "shapes": [
             {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0], "text": "⌀ 12"},
-            {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0], "text": "中文 3"}]}]})";
+            {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0], "text": "中文 3"}]},
+          {"id": "b", "title": "B", "label": "中234567890123456789012345678901234567890中中",
+           "anchor": [0, 0, 0]}]})";
     Layer layer;
     std::string error;
     REQUIRE(readLayer(text, layer, error));
     const std::string report = reportJson(layer, 0, {});
     CAPTURE(report);
-    CHECK(report.find(R"("missingGlyphs":[{"item":"a","shape":1,"count":2}])") !=
-          std::string::npos);
-    REQUIRE(layer.items.size() == 1);
+    CHECK(report.find(R"("missingGlyphs":[{"item":"a","shape":1,"count":2},)"
+                      R"({"item":"b","label":true,"count":1}])") != std::string::npos);
+    REQUIRE(layer.items.size() == 2);
+    layer.items.pop_back();
     layer.items[0].shapes.pop_back();
     CHECK(reportJson(layer, 0, {}).find("missingGlyphs") == std::string::npos);
 }
 
+namespace {
+
+// A pinned item at `anchor`, with a label, in a tone.
+void pin(Marks& marks, Vec3 anchor, const char* label, Tone tone) {
+    const u32 mark = u32(marks.items.size());
+    marks.items.push_back({0, mark, std::nullopt});
+    marks.pins.push_back({anchor, render::codePoints(label), mark, tone});
+}
+
+// `count` pinned items scattered through a box `size` across round the origin, each labelled
+// "Check" and its number and a few letters more, the tones in turn.
+Marks scatter(u32 count, double size, u32 seed = 7) {
+    Marks marks;
+    u32 state = seed;
+    const auto next = [&] {
+        state = state * 1664525u + 1013904223u;
+        return double(state >> 8) / double(1u << 24) - 0.5;
+    };
+    for (u32 k = 0; k < count; ++k) {
+        const Vec3 p = at(next() * size, next() * size, next() * size * 0.3);
+        const std::string label = "Check " + std::to_string(k) + std::string("abcdefgh", k % 9);
+        pin(marks, p, label.c_str(), Tone(k % kToneCount));
+    }
+    return marks;
+}
+
+// Looking at the origin from `azimuth` and `elevation`, in degrees, orthographic, framing a box
+// `size` across.
+LabelView looking(double azimuth, double elevation, double size, u32 width, u32 height) {
+    LabelView view;
+    view.viewport = {double(width), double(height)};
+    view.pixelsPerPoint = 2.0f;
+    const double a = azimuth * 3.141592653589793 / 180.0, e = elevation * 3.141592653589793 / 180.0;
+    view.camera.lookAt(at(std::cos(e) * std::sin(a), -std::cos(e) * std::cos(a), std::sin(e)) *
+                           (size * 4.0),
+                       at(0, 0, 0), at(0, 0, 1));
+    view.camera.orthoHalfHeight = 0.6 * size * std::max(1.0, double(height) / double(width) * 1.0);
+    return view;
+}
+
+bool overlap(simd_float4 a, simd_float4 b) {
+    return a.x < b.z && b.x < a.z && a.y < b.w && b.y < a.w;
+}
+
+bool contains(simd_float4 r, simd_float2 p, float slack) {
+    return p.x >= r.x - slack && p.x <= r.z + slack && p.y >= r.y - slack && p.y <= r.w + slack;
+}
+
+// Whether the segment from a to b passes through the rectangle, by sampling it finely.
+bool crosses(simd_float2 a, simd_float2 b, simd_float4 r) {
+    for (int k = 1; k < 64; ++k) {
+        const simd_float2 p = a + (b - a) * (float(k) / 64.0f);
+        if (p.x > r.x && p.x < r.z && p.y > r.y && p.y < r.w) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool crosses(simd_float2 a, simd_float2 b, simd_float2 c, simd_float2 d) {
+    const auto side = [](simd_float2 p, simd_float2 q, simd_float2 r) {
+        return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    };
+    const float d1 = side(c, d, a), d2 = side(c, d, b), d3 = side(a, b, c), d4 = side(a, b, d);
+    return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+}
+
+// Checks a layout of pinned items: nothing over anything else, every label in the clear area, no
+// leader crossing another or anything but its own pin and label, and every pin on the view drawn
+// or counted.
+void checkClean(const Marks& marks, const LabelView& view, const LabelLayout& layout) {
+    const float x0 = float(view.insets.left), y0 = float(view.insets.top),
+                x1 = float(view.viewport.width - view.insets.right),
+                y1 = float(view.viewport.height - view.insets.bottom);
+    const std::vector<LabelHit>& hits = layout.hits;
+    u32 counted = 0;
+    for (usize i = 0; i < hits.size(); ++i) {
+        CAPTURE(i);
+        if (hits[i].label) {
+            CHECK(hits[i].rect.x >= x0);
+            CHECK(hits[i].rect.y >= y0);
+            CHECK(hits[i].rect.z <= x1);
+            CHECK(hits[i].rect.w <= y1);
+        } else {
+            counted += hits[i].count;
+            const simd_float2 centre = {(hits[i].rect.x + hits[i].rect.z) / 2,
+                                        (hits[i].rect.y + hits[i].rect.w) / 2};
+            CHECK(contains(simd_make_float4(x0, y0, x1, y1), centre, 0.0f));
+        }
+        for (usize j = 0; j < i; ++j) {
+            if (overlap(hits[i].rect, hits[j].rect)) {
+                CAPTURE(j);
+                FAIL_CHECK("two things laid out overlap");
+            }
+        }
+    }
+    // Every pin whose anchor is well inside the clear area is drawn, alone or in a count; none
+    // outside it is.
+    const float reach = kPinPoints * view.pixelsPerPoint;
+    u32 inside = 0, near = 0;
+    for (const MarkPin& p : marks.pins) {
+        const nav::NdcPoint ndc = view.camera.project(p.anchor, view.viewport);
+        const float px = float((ndc.x * 0.5 + 0.5) * view.viewport.width),
+                    py = float((0.5 - ndc.y * 0.5) * view.viewport.height);
+        const bool in = px >= x0 + reach + 1 && px <= x1 - reach - 1 && py >= y0 + reach + 1 &&
+                        py <= y1 - reach - 1;
+        const bool almost = px >= x0 + reach - 1 && px <= x1 - reach + 1 && py >= y0 + reach - 1 &&
+                            py <= y1 - reach + 1;
+        inside += in ? 1 : 0;
+        near += almost ? 1 : 0;
+    }
+    CHECK(counted >= inside);
+    CHECK(counted <= near);
+    // Leaders: from their pin's edge to their label's.
+    std::vector<std::pair<simd_float2, simd_float2>> leaders;
+    for (const LabelGlyph& g : layout.glyphs) {
+        if (g.cell == kLabelLine) {
+            leaders.push_back({g.origin, g.end});
+        }
+    }
+    for (usize i = 0; i < leaders.size(); ++i) {
+        const auto [a, b] = leaders[i];
+        for (usize j = 0; j < i; ++j) {
+            CHECK_FALSE(crosses(a, b, leaders[j].first, leaders[j].second));
+        }
+        for (const LabelHit& hit : hits) {
+            if (crosses(a, b, hit.rect)) {
+                // Only its own pin, which it leaves, and its own label, which it reaches.
+                CHECK((contains(hit.rect, a, 0.5f) || contains(hit.rect, b, 0.5f)));
+            }
+        }
+    }
+}
+
+} // namespace
+
+TEST_CASE("a pinned item's pin stands at its anchor in its tone's shape, its label to its right") {
+    Marks marks;
+    pin(marks, at(0, 0, 0), "Hole", Tone::Caution);
+    const LabelView view = flatView();
+    const LabelLayout layout = layoutLabels(marks, view);
+    REQUIRE(layout.glyphs.size() == 5);
+    const LabelGlyph& shape = layout.glyphs[0];
+    CHECK(shape.cell == u32(kLabelDiamond));
+    CHECK(shape.origin.x == doctest::Approx(100.0f));
+    CHECK(shape.origin.y == doctest::Approx(50.0f));
+    CHECK(shape.scale == doctest::Approx(9.0f)); // 4.5 points
+    const render::ToneTable& tones = render::toneTable(view.style);
+    CHECK(shape.ink == tones.swatches[usize(Tone::Caution)]);
+    CHECK((shape.bounds >> 24) == 255u); // an outline
+    // "Hole" beside it, to the right: its pen past the pin, its gap and its halo's room.
+    const float em = 22.0f;
+    CHECK(layout.glyphs[1].cell == *render::labelCell('H'));
+    const float pen = layout.glyphs[1].origin.x + render::kLabelCellPenX * layout.glyphs[1].scale;
+    CHECK(pen == doctest::Approx(100.0f + 9.0f + 3.0f + 6.0f + 0.15f * em));
+    CHECK(middleOf({layout.glyphs.begin() + 1, layout.glyphs.end()}).y ==
+          doctest::Approx(50.0f).epsilon(0.03));
+    // Its pin and its label can each be clicked.
+    REQUIRE(layout.hits.size() == 2);
+    CHECK_FALSE(layout.hits[0].label);
+    CHECK(layout.hits[1].label);
+    CHECK(layout.hitAt(100, 50) == &layout.hits[0]);
+    CHECK(layout.hitAt(140, 50) == &layout.hits[1]);
+    CHECK(layout.hitAt(20, 20) == nullptr);
+
+    // Where the right has no room, it goes left.
+    Marks edge;
+    pin(edge, at(0.6, 0, 0), "Hole", Tone::Caution); // at 160 across
+    const LabelLayout left = layoutLabels(edge, view);
+    REQUIRE(left.glyphs.size() == 5);
+    CHECK(left.glyphs[4].origin.x < 160.0f);
+}
+
+TEST_CASE("labels and pins keep out of the overlay's cube and scale bar") {
+    Marks marks;
+    pin(marks, at(0, 0, 0), "A", Tone::Note);      // at 100, 50
+    pin(marks, at(-0.6, 0.6, 0), "B", Tone::Note); // at 70, 20
+    LabelView view = flatView();
+    view.keepOut[0] = simd_make_float4(110, 0, 200, 100); // the view's right
+    view.keepOut[1] = simd_make_float4(50, 0, 90, 35);    // over B
+    const LabelLayout layout = layoutLabels(marks, view);
+    // A's pin, and its label on its left; B's pin left out, with its label.
+    REQUIRE(layout.hits.size() == 2);
+    CHECK(layout.hits[0].mark == 0);
+    CHECK(layout.hits[1].label);
+    CHECK(layout.hits[1].rect.z <= 100.0f);
+}
+
+TEST_CASE("pins that crowd become a count of them, in the strongest tone among them") {
+    Marks marks;
+    pin(marks, at(0, 0, 0), "Note", Tone::Note);
+    pin(marks, at(0.02, 0, 0), "Critical", Tone::Critical);
+    pin(marks, at(0, 0.03, 0), "Reference", Tone::Reference);
+    pin(marks, at(0.7, 0.3, 0), "Alone", Tone::Accent); // far off
+    LabelView view = flatView();
+    view.viewport = {400, 200}; // a unit is 100 pixels
+    const LabelLayout layout = layoutLabels(marks, view);
+    // The count's disc, in the critical tone, its "3"; the lone pin; its label.
+    const auto count = std::find_if(layout.glyphs.begin(), layout.glyphs.end(),
+                                    [](const LabelGlyph& g) { return g.cell == kLabelCircle; });
+    REQUIRE(count != layout.glyphs.end());
+    CHECK(count->ink == render::toneTable(view.style).swatches[usize(Tone::Critical)]);
+    CHECK(std::count_if(layout.glyphs.begin(), layout.glyphs.end(), [](const LabelGlyph& g) {
+              return g.cell == *render::labelCell('3');
+          }) == 1);
+    const auto counts = std::count_if(layout.hits.begin(), layout.hits.end(),
+                                      [](const LabelHit& h) { return h.count == 3; });
+    CHECK(counts == 1);
+    const LabelHit& hit = *std::find_if(layout.hits.begin(), layout.hits.end(),
+                                        [](const LabelHit& h) { return h.count == 3; });
+    CHECK(hit.anchors.min.x == doctest::Approx(0.0));
+    CHECK(hit.anchors.max.x == doctest::Approx(0.02));
+    CHECK(hit.anchors.max.y == doctest::Approx(0.03));
+    // Only the lone one is labelled.
+    CHECK(std::count_if(layout.hits.begin(), layout.hits.end(),
+                        [](const LabelHit& h) { return h.label; }) == 1);
+    checkClean(marks, view, layout);
+
+    // Focused, one stands alone with its label; the other two still crowd, stepped back.
+    view.markFocus = 1 + 1; // "Critical"
+    const LabelLayout focused = layoutLabels(marks, view);
+    CHECK(std::count_if(focused.hits.begin(), focused.hits.end(),
+                        [](const LabelHit& h) { return h.count == 2; }) == 1);
+    const auto labelled = std::find_if(focused.hits.begin(), focused.hits.end(),
+                                       [](const LabelHit& h) { return h.label && h.mark == 1; });
+    CHECK(labelled != focused.hits.end());
+    // The focused pin is drawn last of the shapes, over the rest, at full ink.
+    const auto lastShape =
+        std::find_if(focused.glyphs.rbegin(), focused.glyphs.rend(),
+                     [](const LabelGlyph& g) { return g.cell >= kLabelShapeBase; });
+    REQUIRE(lastShape != focused.glyphs.rend());
+    CHECK(lastShape->cell == u32(kLabelTriangle));
+    CHECK((lastShape->ink >> 24) == 255u);
+}
+
+TEST_CASE(
+    "500 pinned items at four sizes and three styles: none over another, all placed or counted") {
+    const Marks marks = scatter(500, 100.0);
+    struct Size {
+        u32 width, height;
+        nav::Insets insets;
+    };
+    const Size sizes[] = {{390, 844, {0, 60, 0, 90}},
+                          {960, 700, {0, 0, 0, 0}},
+                          {1440, 900, {318, 0, 0, 80}},
+                          {2880, 1800, {636, 0, 0, 160}}};
+    for (const Size& size : sizes) {
+        for (const render::StyleName style :
+             {render::StyleName::Illustration, render::StyleName::Blueprint,
+              render::StyleName::Technical}) {
+            CAPTURE(size.width);
+            CAPTURE(int(style));
+            LabelView view = looking(30, 35, 100.0, size.width, size.height);
+            view.pixelsPerPoint = size.width >= 2880 ? 2.0f : 1.0f + float(size.width >= 960);
+            view.style = style;
+            view.insets = size.insets;
+            const LabelLayout layout = layoutLabels(marks, view);
+            checkClean(marks, view, layout);
+            // Labels and counts, even on a phone, where most pins crowd.
+            CHECK(std::count_if(layout.hits.begin(), layout.hits.end(),
+                                [](const LabelHit& h) { return h.label; }) > 5);
+            CHECK(std::any_of(layout.hits.begin(), layout.hits.end(),
+                              [](const LabelHit& h) { return h.count > 1; }));
+        }
+    }
+    // Leaders, somewhere: at the largest size, labels farther off take them.
+    LabelView view = looking(30, 35, 100.0, 1440, 900);
+    const LabelLayout layout = layoutLabels(marks, view);
+    CHECK(std::any_of(layout.glyphs.begin(), layout.glyphs.end(),
+                      [](const LabelGlyph& g) { return g.cell == kLabelLine; }));
+}
+
+TEST_CASE("turning the view round, each label moves seldom, and never back and forth") {
+    const Marks marks = scatter(60, 100.0, 11);
+    LabelHistory history;
+    std::vector<std::vector<std::pair<u32, u8>>> sides(marks.items.size()); // (frame, side)
+    const auto labelled = [](const LabelLayout& layout) {
+        return usize(std::count_if(layout.hits.begin(), layout.hits.end(),
+                                   [](const LabelHit& h) { return h.label; }));
+    };
+    usize shown = 0, cold = 0;
+    for (u32 degree = 0; degree <= 360; ++degree) {
+        const LabelView view = looking(double(degree), 30, 100.0, 1280, 720);
+        const LabelLayout layout = layoutLabels(marks, view, &history);
+        if (degree % 45 == 0) {
+            checkClean(marks, view, layout);
+        }
+        // Labels hide a while rather than move again at once, but most still show.
+        shown += labelled(layout);
+        cold += labelled(layoutLabels(marks, view));
+        for (u32 m = 0; m < history.places.size(); ++m) {
+            const u8 side = history.places[m].side;
+            if (side != 0xFF && (sides[m].empty() || sides[m].back().second != side)) {
+                sides[m].push_back({history.frame, side});
+            }
+        }
+    }
+    u32 most = 0;
+    for (u32 m = 0; m < sides.size(); ++m) {
+        CAPTURE(m);
+        const auto& s = sides[m];
+        most = std::max(most, u32(s.empty() ? 0 : s.size() - 1));
+        CHECK(s.size() <= 5); // at most four moves
+        for (usize k = 2; k < s.size(); ++k) {
+            if (s[k].second == s[k - 2].second) {
+                CHECK(s[k].first - s[k - 1].first >= 10);
+            }
+        }
+    }
+    MESSAGE("the most a label moved in a turn: " << most << "; labels shown " << shown << " of "
+                                                 << cold << " in pictures");
+    CHECK(double(shown) >= 0.6 * double(cold));
+}
+
+TEST_CASE("a label that has just moved hides rather than move again, and comes in from a leader") {
+    Marks marks;
+    pin(marks, at(0, 0, 0), "A", Tone::Note); // at 100, 50
+    const LabelView view = flatView();
+    const auto side = [&](LabelHistory& history, const LabelView& v) {
+        const LabelLayout layout = layoutLabels(marks, v, &history);
+        const bool shown = std::any_of(layout.hits.begin(), layout.hits.end(),
+                                       [](const LabelHit& h) { return h.label; });
+        return shown ? int(history.places[0].side) : -1;
+    };
+    // Out on a leader to the right since its first frame: it comes in beside its pin at once.
+    LabelHistory history;
+    history.places.assign(1, {});
+    history.places[0].side = 8;
+    CHECK(side(history, view) == 0);
+
+    // Moved out there a frame ago: it stays out until it has rested, then comes in.
+    history.frame = 40;
+    history.places[0] = {.side = 8, .before = 0, .changed = 40, .head = 0};
+    CHECK(side(history, view) == 8);
+    history.frame = 40 + 89;
+    CHECK(side(history, view) == 0);
+
+    // Beside it, to the right, the clear area's edge comes over its place: having just moved, it
+    // hides; rested, it moves to the left.
+    LabelView narrow = view;
+    narrow.insets.right = 80; // the clear area ends at 120
+    history.frame = 200;
+    history.places[0] = {.side = 0, .before = 1, .changed = 199, .head = 0};
+    CHECK(side(history, narrow) == -1);
+    CHECK(history.places[0].side == 0);
+    history.frame = 199 + 90;
+    CHECK(side(history, narrow) == 1);
+    // And a picture, with no history, puts it on the left at once.
+    const LabelLayout cold = layoutLabels(marks, narrow);
+    CHECK(std::count_if(cold.hits.begin(), cold.hits.end(),
+                        [](const LabelHit& h) { return h.label; }) == 1);
+}
+
+TEST_CASE("a picture's layout, with no history, is the same each time") {
+    const Marks marks = scatter(200, 100.0);
+    const LabelView view = looking(20, 40, 100.0, 1280, 720);
+    const LabelLayout a = layoutLabels(marks, view), b = layoutLabels(marks, view);
+    CHECK(a == b);
+    REQUIRE(a.hits.size() == b.hits.size());
+    for (usize k = 0; k < a.hits.size(); ++k) {
+        CHECK(std::memcmp(&a.hits[k].rect, &b.hits[k].rect, sizeof(simd_float4)) == 0);
+    }
+    // A history makes the first layout the same as a cold one.
+    LabelHistory history;
+    CHECK(layoutLabels(marks, view, &history) == a);
+}
+
 TEST_CASE("a layout comes out the same, byte for byte, natively and in WebAssembly") {
-    // An oblique view in perspective, of values at many angles: their glyphs hashed, and the hash
-    // the same in either build. The camera is projected by the layout itself, as nav::Camera
-    // isn't built the same in both.
+    // An oblique view in perspective, of pins, labels, counts, leaders and values at many angles:
+    // their glyphs hashed, and the hash the same in either build. The camera is projected by the
+    // layout itself, as nav::Camera isn't built the same in both.
     LabelView view;
     view.viewport = {1280, 720};
     view.pixelsPerPoint = 2.0f;
@@ -235,7 +608,7 @@ TEST_CASE("a layout comes out the same, byte for byte, natively and in WebAssemb
     // A pose given exactly, not worked out, so the test's own arithmetic can't differ.
     view.camera.position = at(138, 40, 42); // about 150 from the origin, facing it
     view.camera.orientation = simd_quaternion(0.36, 0.48, 0.64, 0.48);
-    Marks marks;
+    Marks marks = scatter(120, 60.0, 3);
     for (u32 k = 0; k < 24; ++k) {
         const Vec3 from = at(double(k % 5) * 7 - 14, double(k / 5) * 9 - 18, double(k));
         const Vec3 to = from + at(13.0 - double(k), 2.0 * double(k) - 20, 5);
@@ -246,7 +619,11 @@ TEST_CASE("a layout comes out the same, byte for byte, natively and in WebAssemb
                                k, Tone(k % 6)});
     }
     const LabelLayout layout = layoutLabels(marks, view);
-    CHECK(layout.glyphs.size() > 200);
+    CHECK(layout.glyphs.size() > 250);
+    CHECK(std::any_of(layout.glyphs.begin(), layout.glyphs.end(),
+                      [](const LabelGlyph& g) { return g.cell == kLabelLine; }));
+    CHECK(std::any_of(layout.glyphs.begin(), layout.glyphs.end(),
+                      [](const LabelGlyph& g) { return g.cell == kLabelCircle; }));
     CHECK(layoutLabels(marks, view) == layout);
     u64 hash = 0xCBF29CE484222325ull;
     const auto* bytes = reinterpret_cast<const u8*>(layout.glyphs.data());
@@ -254,5 +631,5 @@ TEST_CASE("a layout comes out the same, byte for byte, natively and in WebAssemb
         hash = (hash ^ bytes[i]) * 0x100000001B3ull;
     }
     CAPTURE(layout.glyphs.size());
-    CHECK(hash == 0xD494DA99A88145BFull);
+    CHECK(hash == 0x693DF764A4AC5918ull);
 }

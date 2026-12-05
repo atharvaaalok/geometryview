@@ -1,9 +1,13 @@
 // Fuzzes annotation layers, which come from programs GeometryView does not control: any bytes must
-// read as a layer or be refused, and whatever reads must resolve against a model safely, and its
-// dimensions' text be set as glyphs.
+// read as a layer or be refused, and whatever reads must resolve against a model safely, its
+// dimensions' text be set as glyphs, and its pins, labels and values be laid out, for a view and as
+// that view turns.
 #include "annotate/layer.h"
+#include "annotate/layout.h"
+#include "annotate/marks.h"
 #include "render/labels.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string_view>
@@ -75,5 +79,43 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         }
     }
     sum += glyphs.size();
+
+    // Pins where items give anchors, with their labels, and dimensions' values, laid out for a view
+    // that turns a little each layout, and once as a picture.
+    const auto vec = [](const annotate::Point& p) { return simd_make_double3(p[0], p[1], p[2]); };
+    annotate::Marks marks;
+    for (u32 i = 0; i < layer.items.size(); ++i) {
+        const annotate::Item& item = layer.items[i];
+        marks.items.push_back({0, i, std::nullopt});
+        if (item.anchor) {
+            std::vector<u32> label = render::codePoints(item.label);
+            label.resize(std::min<usize>(label.size(), annotate::kPinLabelLength));
+            marks.pins.push_back({vec(*item.anchor), std::move(label), i, item.markTone()});
+        }
+        for (const annotate::Shape& shape : item.shapes) {
+            if (shape.kind == annotate::Shape::Kind::Dimension && shape.points.size() == 2) {
+                marks.texts.push_back({vec(shape.points[0]), vec(shape.points[1]),
+                                       render::codePoints(shape.text), i, item.markTone()});
+            }
+        }
+    }
+    annotate::LabelView view;
+    view.viewport = {640, 400};
+    view.pixelsPerPoint = 2.0f;
+    view.insets = {120, 0, 0, 40};
+    view.keepOut[0] = simd_make_float4(560, 0, 640, 80);
+    view.markFocus = layer.items.empty() ? 0 : 1;
+    annotate::LabelHistory history;
+    for (int turn = 0; turn < 3; ++turn) {
+        view.camera.perspective = turn == 1;
+        view.camera.position = simd_make_double3(300.0 - 40.0 * turn, -200.0, 150.0);
+        view.camera.orientation = simd_quaternion(0.36 + 0.01 * turn, 0.48, 0.64, 0.48);
+        const annotate::LabelLayout layout = annotate::layoutLabels(marks, view, &history);
+        sum += layout.glyphs.size() + layout.hits.size();
+        if (const annotate::LabelHit* hit = layout.hitAt(320, 200)) {
+            sum += hit->count;
+        }
+    }
+    sum += annotate::layoutLabels(marks, view).glyphs.size();
     return sum == usize(-1) ? 1 : 0;
 }

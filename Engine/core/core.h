@@ -189,6 +189,7 @@ private:
     scene::Scene drawnScene() const;
     void updateMarkFocus();
     void clickMark(u32 mark);
+    void clickLabel(const annotate::LabelHit& hit);
     void recompose();
     std::optional<annotate::Focus> findFocus() const;
     void endFocus();
@@ -260,6 +261,7 @@ private:
     u32 cubeHover_ = 0;   // face index plus one, or zero
     u32 cubePressed_ = 0; // the face a press began on, plus one
     u32 markPressed_ = 0; // the mark a press began on, plus one
+    std::optional<annotate::LabelHit> labelPressed_; // the pin, label or count a press began on
     nav::OrbitPolicy orbit_;
     nav::PointerController pointer_;
     render::DepthDecoder depthDecoder_;
@@ -324,6 +326,8 @@ private:
     std::vector<u8> meshRequest_; // the request drawn or packing
     u32 markFocus_ = 0; // the focused item's place among marks_.items, plus one; 0 for none
     annotate::LabelLayout labels_; // as the renderer has them
+    annotate::LabelHistory labelHistory_;
+    u32 markHover_ = 0; // the pin or label under the pointer: its item's mark plus one
     bool emphasisDirty_ = false;
     // The item focused, by ids, so a layer sent again keeps its focus; the view and section
     // there were before it; its own section, until you set one.

@@ -124,6 +124,31 @@ inline std::string driveDimensions() {
              "text": "\u230030 H7 \u0394=0.02 \u00b5m \u222045\u00b0"}]}]})";
 }
 
+// A layer of pinned items over the drive: one in each tone, on parts named and at points given;
+// four close together, which crowd into a count; and a dimension's value among them.
+inline std::string drivePins() {
+    return R"({"schema": "geometryview.annotations/1", "id": "pins", "title": "Pins",
+        "items": [
+          {"id": "wall", "title": "Wall", "label": "Wall 1.2", "tone": "critical",
+           "emphasis": [{"target": {"names": ["drive", "housing"]}, "tone": "critical"}]},
+          {"id": "draft", "title": "Draft", "label": "Draft?", "tone": "caution",
+           "emphasis": [{"target": {"names": ["drive", "winding"]}, "tone": "caution"}]},
+          {"id": "core", "title": "Core", "label": "Core", "tone": "accent",
+           "emphasis": [{"target": {"names": ["drive", "Stator_Core"]}, "tone": "accent"}]},
+          {"id": "magnet", "title": "Magnet", "label": "⌀8 h6", "tone": "note",
+           "emphasis": [{"target": {"names": ["drive", "Magnet 1"]}, "tone": "note"}]},
+          {"id": "mate", "title": "Mate", "label": "Mate", "tone": "partner", "anchor": [36, 8, 10]},
+          {"id": "datum", "title": "Datum", "label": "A", "tone": "reference", "anchor": [0, 30, 6]},
+          {"id": "h1", "title": "Hole 1", "label": "Hole 1", "tone": "caution", "anchor": [8, 22, 16]},
+          {"id": "h2", "title": "Hole 2", "label": "Hole 2", "tone": "note", "anchor": [8.5, 22, 16]},
+          {"id": "h3", "title": "Hole 3", "label": "Hole 3", "tone": "note", "anchor": [8, 22.5, 16]},
+          {"id": "h4", "title": "Hole 4", "label": "Hole 4", "tone": "reference",
+           "anchor": [8.5, 22.5, 16]},
+          {"id": "width", "title": "Width", "tone": "reference", "shapes": [
+            {"kind": "dimension", "from": [0, -5, 0], "to": [40, -5, 0], "role": "measure",
+             "text": "40"}]}]})";
+}
+
 // Packs an annotation layer's meshes for a picture, as gcli does: in this process, into a file
 // with no name (GeoRenderOptions.pack_meshes).
 inline int packMeshesHere(const uint8_t* request, size_t size, void*) {

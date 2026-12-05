@@ -55,7 +55,6 @@ LabelUniforms labelUniforms(u32 width, u32 height, u32 glyphs) {
     u.atlasSize = simd_make_float2(float(kLabelAtlasWidth), float(kLabelAtlasHeight));
     u.cellSize = simd_make_float2(float(kLabelCellWidth), float(kLabelCellHeight));
     u.range = kLabelAtlasRange;
-    u.haloWidth = kLabelHalo;
     u.columns = kLabelAtlasColumns;
     u.glyphCount = glyphs;
     return u;
@@ -74,8 +73,14 @@ u32 setLabelText(std::span<const u32> text, simd_float2 pen, float em, u32 ink, 
         }
         const simd_float2 at = {pen.x + float(k) * advance, pen.y};
         const u32 drawn = cell.value_or(kLabelMissingCell);
-        out.push_back({at - simd_make_float2(kLabelCellPenX, kLabelCellBaseline) * scale, scale,
-                       drawn, ink, halo, kLabelInkBounds[drawn], 0});
+        out.push_back({.origin = at - simd_make_float2(kLabelCellPenX, kLabelCellBaseline) * scale,
+                       .end = simd_make_float2(0.0f, 0.0f),
+                       .scale = scale,
+                       .haloWidth = kLabelHalo * scale,
+                       .cell = drawn,
+                       .ink = ink,
+                       .halo = halo,
+                       .bounds = kLabelInkBounds[drawn]});
     }
     return missing;
 }

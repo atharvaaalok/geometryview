@@ -333,6 +333,43 @@ It also shows what goes wrong when the work lives in one front end:
   frames that are drawn anyway, and is sent only when it changed
   (`Docs/measurements/extensions/e4.1.md`).
 
+**Settled in building it (2026-12-05, E4.2: pins, labels, leaders, counts):**
+- **Pins are shapes, not glyphs:** the text pass draws them from their exact distance, beside the
+  atlas's glyphs, so they stay sharp at any size and need no cells. One per tone: critical a
+  triangle, caution a diamond, accent a square, note a disc, partner a hexagon, reference a ring;
+  each in its tone's colour, outlined in the style's ink. A design choice, easy to change: the
+  shapes are a dozen lines of each shader. Leaders and counts' discs are the same kind of quad.
+- **Labels and leaders are in the style's ink,** not the tone: in the tone, a caution label on a
+  part toned caution, or a partner's pale pink on the paper, could hardly be read. The pin beside
+  each label carries its tone. Dimensions' values keep their tone, as their lines do.
+- **Which items:** those with a `label` or an `anchor`. The anchor, if none is given, is the centre
+  of the item's marks, else of every placement of what it names.
+- **The layout** (`annotate/layout.cpp`), in order: pins on the view, ranked by focus, hover, tone
+  and order; crowds, each pin joining the first pin ranked before it within 2 points edge to edge,
+  and counts whose discs would touch merging until none do; pins and discs take their room; then
+  values; then labels, each trying eight places beside its pin and the same eight farther off on a
+  leader. One grid holds every box and leader taken. A leader may not cross another nor pass
+  through anything but its own pin's box.
+- **Stability, in place of a margin:** the margin of the decision moved labels back to better
+  places, and an orbit moved some twenty times a turn. Instead, a label stays where it is while it
+  fits, and the labels that can stay are laid out before those that must move, so a label that
+  moves takes only room no other was in. One that has just moved hides, rather than move again,
+  for 90 frames; one on a leader comes back beside its pin after them. Over a turn in 1° steps of
+  60 crowded pins, no label moves more than 4 times, none goes back within 10 frames, and the view
+  shows 69% of the labels a picture of each frame would. A pin that was in a count stays in it
+  until 1.3 times as far.
+- **Hits:** the layout lists what a click can land on, from the bottom up: discs, pins, labels.
+  A pin or label focuses its item. A count brings the view nearer, the same way, by as much as
+  spreads its pins four crowds' widths apart, from 1.5 to 8 times a click; framing the count's
+  anchors instead flew a part-centred count into a view 0.5 mm across. A count whose pins lie
+  within a pixel of one another focuses its first item. Under a label or pin the pointer lights
+  nothing on the model.
+- **The overlay's cube and scale bar** are kept clear, as the cards are, wherever they are drawn
+  (`render::overlayAreas`); a pin under them is left out.
+- **Pictures** lay out with no history: the first layout of the live view is the same.
+- **Cost** (`Docs/measurements/extensions/e4.2.md`): 500 labelled pins lay out in 0.17 ms natively
+  and 0.29 ms in WebAssembly; 5,000 crowding in 0.91 ms and 1.75 ms.
+
 **8. Focus and the camera.**
 - **Focusing an item:**
   - frames its box, or its targets' and shapes' box, in the clear area;

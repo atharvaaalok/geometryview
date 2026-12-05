@@ -5,18 +5,42 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <string>
+#include <tuple>
 
 namespace geo::annotate {
 namespace {
 
-constexpr float kGapPoints = 3.0f;   // between a value and its line
-constexpr float kCapHeight = 0.698f; // Plex Mono's, in ems: digits stand this high
-constexpr float kSteppedBack = 0.3f; // the alpha of other items' values while one is focused
-constexpr float kEdgeRoom = 0.15f;   // ems kept clear of the view's edges, for the halo
-constexpr float kDescent = 0.4f;     // ems below the digits' middle to the descenders' foot
+// Sizes, in points unless they say ems.
+constexpr float kGapPoints = 3.0f;    // between a value and its line, a label and its pin
+constexpr float kCrowdPoints = 2.0f;  // pins closer than this, edge to edge, crowd into a count
+constexpr float kCrowdLeave = 1.3f;   // a pin in a count leaves it only this much farther apart
+constexpr float kLeaderEms = 1.6f;    // a leader's length, beyond the label's gap
+constexpr float kLeaderPoints = 0.4f; // half a leader's width
+constexpr float kHaloPoints = 1.0f;   // the halo round a shape
+constexpr float kCountEms = 0.82f;    // a count's digits, to the labels' text
+constexpr float kCapHeight = 0.698f;  // Plex Mono's, in ems: digits stand this high
+constexpr float kSteppedBack = 0.3f;  // the alpha of other items' labels while one is focused
+constexpr float kEdgeRoom = 0.15f;    // ems kept clear round text, for the halo
+constexpr float kDescent = 0.4f;      // ems below the digits' middle to the descenders' foot
+constexpr float kLeaderInk = 0.7f;    // a leader's alpha, to its label's
 // The side a value takes: the one facing this way, up the screen and a little to the left, so a
 // line standing upright has its value on its left.
 constexpr double kPreferX = -0.2, kPreferY = -0.98;
+
+// Where a label may go round its pin, in the order tried: beside it to the right, the left, the
+// four diagonals, above, below; then the same again farther off, on a leader.
+constexpr u32 kDirections = 8, kCandidates = 2 * kDirections;
+constexpr float kRoot = 0.70710678f;
+constexpr simd_float2 kDirection[kDirections] = {
+    {1, 0},           {-1, 0},         {kRoot, -kRoot}, {kRoot, kRoot},
+    {-kRoot, -kRoot}, {-kRoot, kRoot}, {0, -1},         {0, 1}};
+// A label stays where it was while it fits there. Once moved, it rests this many frames: where its
+// place is taken meanwhile, it hides rather than move again. One out on a leader comes in beside
+// its pin, where it can, once it has rested; and none goes back where it was before within
+// kSettleFrames.
+constexpr u32 kRestFrames = 90, kSettleFrames = 10;
+constexpr u8 kNowhere = 0xFF;
 
 // tan(x) for |x| below a right angle, from the series of sine and cosine: only additions,
 // multiplications and divisions, which give the same bits everywhere, where a library's tangent
@@ -71,6 +95,8 @@ public:
                 depth};
     }
 
+    bool behind(const Point& p) const { return perspective_ && p.depth <= 0.0; }
+
 private:
     Vec3 position_, right_, up_, forward_;
     nav::Viewport viewport_;
@@ -92,6 +118,237 @@ u32 withAlpha(u32 color, float alpha) {
     return (color & 0x00FFFFFFu) | (a << 24);
 }
 
+// A rectangle in pixels: left, top, right, bottom.
+struct Rect {
+    float x0, y0, x1, y1;
+
+    bool overlaps(const Rect& b) const { return x0 < b.x1 && b.x0 < x1 && y0 < b.y1 && b.y0 < y1; }
+    bool inside(const Rect& b) const {
+        return x0 >= b.x0 && y0 >= b.y0 && x1 <= b.x1 && y1 <= b.y1;
+    }
+    bool holds(simd_float2 p) const { return p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1; }
+    simd_float4 rect() const { return {x0, y0, x1, y1}; }
+};
+
+Rect around(simd_float2 centre, float reach) {
+    return {centre.x - reach, centre.y - reach, centre.x + reach, centre.y + reach};
+}
+
+// Whether the segment from a to b passes through the box, by clipping it to the box's slabs.
+bool crosses(simd_float2 a, simd_float2 b, const Rect& box) {
+    float t0 = 0.0f, t1 = 1.0f;
+    const float d[2] = {b.x - a.x, b.y - a.y}, p[2] = {a.x, a.y}, lo[2] = {box.x0, box.y0},
+                hi[2] = {box.x1, box.y1};
+    for (int k = 0; k < 2; ++k) {
+        if (d[k] == 0.0f) {
+            if (p[k] <= lo[k] || p[k] >= hi[k]) {
+                return false;
+            }
+            continue;
+        }
+        float enter = (lo[k] - p[k]) / d[k], leave = (hi[k] - p[k]) / d[k];
+        if (enter > leave) {
+            std::swap(enter, leave);
+        }
+        t0 = std::max(t0, enter);
+        t1 = std::min(t1, leave);
+        if (t0 >= t1) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Whether the segments ab and cd cross, strictly.
+bool crosses(simd_float2 a, simd_float2 b, simd_float2 c, simd_float2 d) {
+    const auto side = [](simd_float2 p, simd_float2 q, simd_float2 r) {
+        return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    };
+    const float d1 = side(c, d, a), d2 = side(c, d, b), d3 = side(a, b, c), d4 = side(a, b, d);
+    return ((d1 > 0.0f && d2 < 0.0f) || (d1 < 0.0f && d2 > 0.0f)) &&
+           ((d3 > 0.0f && d4 < 0.0f) || (d3 < 0.0f && d4 > 0.0f));
+}
+
+// Things kept by the cells of a grid over the view, each cell a list through `entries`.
+class Grid {
+public:
+    Grid(const Rect& area, float cell)
+        : x0_(area.x0), y0_(area.y0), cell_(cell),
+          columns_(std::max(1, int(std::ceil((area.x1 - area.x0) / cell)))),
+          rows_(std::max(1, int(std::ceil((area.y1 - area.y0) / cell)))),
+          first_(usize(columns_) * usize(rows_), -1) {}
+
+    // Files `value` under every cell the box touches.
+    void add(const Rect& box, u32 value) {
+        visit(box, [&](usize cell) {
+            entries_.push_back({value, first_[cell]});
+            first_[cell] = int(entries_.size() - 1);
+            return false;
+        });
+    }
+
+    // Calls `f` with each value filed under a cell the box touches, until it returns true; a value
+    // under several cells comes once a cell.
+    template <typename F>
+    bool any(const Rect& box, F&& f) const {
+        return visit(box, [&](usize cell) {
+            for (int e = first_[cell]; e >= 0; e = entries_[usize(e)].next) {
+                if (f(entries_[usize(e)].value)) {
+                    return true;
+                }
+            }
+            return false;
+        });
+    }
+
+private:
+    struct Entry {
+        u32 value;
+        int next;
+    };
+
+    template <typename F>
+    bool visit(const Rect& box, F&& f) const {
+        const int c0 = std::clamp(int(std::floor((box.x0 - x0_) / cell_)), 0, columns_ - 1),
+                  c1 = std::clamp(int(std::floor((box.x1 - x0_) / cell_)), 0, columns_ - 1),
+                  r0 = std::clamp(int(std::floor((box.y0 - y0_) / cell_)), 0, rows_ - 1),
+                  r1 = std::clamp(int(std::floor((box.y1 - y0_) / cell_)), 0, rows_ - 1);
+        for (int r = r0; r <= r1; ++r) {
+            for (int c = c0; c <= c1; ++c) {
+                if (f(usize(r) * usize(columns_) + usize(c))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    float x0_, y0_, cell_;
+    int columns_, rows_;
+    std::vector<int> first_;
+    std::vector<Entry> entries_;
+};
+
+// What is laid out so far: boxes nothing may overlap, and leaders nothing may cross.
+class Taken {
+public:
+    Taken(const Rect& area, float cell) : grid_(area, cell) {}
+
+    // Returns its number, for a leader to pass out of its own pin.
+    u32 add(const Rect& box) {
+        const u32 index = u32(boxes_.size());
+        boxes_.push_back(box);
+        grid_.add(box, index << 1);
+        return index;
+    }
+
+    void addLeader(simd_float2 a, simd_float2 b) {
+        grid_.add(span(a, b), u32(leaders_.size()) << 1 | 1);
+        leaders_.push_back({a, b});
+    }
+
+    // Whether the box overlaps anything, or a leader crosses it.
+    bool blocks(const Rect& box) const {
+        return grid_.any(box, [&](u32 value) {
+            return (value & 1) != 0 ? crosses(leaders_[value >> 1].a, leaders_[value >> 1].b, box)
+                                    : boxes_[value >> 1].overlaps(box);
+        });
+    }
+
+    // Whether a leader from a to b would pass through anything but box `own`, or cross a leader.
+    bool blocks(simd_float2 a, simd_float2 b, u32 own) const {
+        return grid_.any(span(a, b), [&](u32 value) {
+            return (value & 1) != 0 ? crosses(a, b, leaders_[value >> 1].a, leaders_[value >> 1].b)
+                                    : (value >> 1) != own && crosses(a, b, boxes_[value >> 1]);
+        });
+    }
+
+private:
+    struct Leader {
+        simd_float2 a, b;
+    };
+
+    static Rect span(simd_float2 a, simd_float2 b) {
+        return {std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x), std::max(a.y, b.y)};
+    }
+
+    Grid grid_;
+    std::vector<Rect> boxes_;
+    std::vector<Leader> leaders_;
+};
+
+// A pin on the view, and the count it heads or is in.
+struct Spot {
+    simd_float2 at;
+    u32 pin;  // in Marks::pins
+    u32 head; // the spot, in rank order, heading its count: itself if it heads one
+    u32 members;
+    bool focused;
+    Aabb anchors;
+    simd_float2 low, high; // a count's: the pixels its pins span
+};
+
+// The sizes, in pixels, of what is laid out, at the view's scale.
+struct Sizes {
+    float em, gap, pin, crowd, leader, line, halo;
+    float capHalf; // half the digits' height
+
+    explicit Sizes(float pixelsPerPoint)
+        : em(kLabelPoints * pixelsPerPoint), gap(kGapPoints * pixelsPerPoint),
+          pin(kPinPoints * pixelsPerPoint), crowd(kCrowdPoints * pixelsPerPoint),
+          leader(kLeaderEms * kLabelPoints * pixelsPerPoint), line(kLeaderPoints * pixelsPerPoint),
+          halo(kHaloPoints * pixelsPerPoint),
+          capHalf(0.5f * kCapHeight * kLabelPoints * pixelsPerPoint) {}
+
+    // The width of text of `count` characters, halo and all.
+    float width(usize count) const {
+        return float(count) * render::kLabelAdvance * em + 2.0f * kEdgeRoom * em;
+    }
+    float height() const { return 2.0f * capHalf + (kEdgeRoom + kDescent) * em; }
+
+    // The box text of `count` characters takes, centred at `centre` (the middle of its digits),
+    // halo and descenders too.
+    Rect text(simd_float2 centre, usize count) const {
+        const float half = 0.5f * width(count);
+        return {centre.x - half, centre.y - capHalf - kEdgeRoom * em, centre.x + half,
+                centre.y + capHalf + kDescent * em};
+    }
+};
+
+// The middle of the digits of text `count` characters long set against the point `at`, toward
+// `direction`: its box's near edge on the point across each axis the direction leans along, and
+// centred on it across the other.
+simd_float2 against(simd_float2 at, simd_float2 direction, usize count, const Sizes& s) {
+    const float width = s.width(count), height = s.height();
+    const float above = s.capHalf + kEdgeRoom * s.em; // from the box's top to the digits' middle
+    const float left = direction.x > 0.3f    ? at.x
+                       : direction.x < -0.3f ? at.x - width
+                                             : at.x - 0.5f * width;
+    const float top = direction.y > 0.3f    ? at.y
+                      : direction.y < -0.3f ? at.y - height
+                                            : at.y - above;
+    return {left + 0.5f * width, top + above};
+}
+
+// Colours: a tone's swatch, and the sheet's colour where a halo lies.
+struct Inks {
+    const render::Style& style;
+    const render::ToneTable& tones;
+    float height;
+
+    u32 tone(Tone tone, float alpha) const { return withAlpha(tones.swatches[usize(tone)], alpha); }
+    // The style's own ink: pins' and counts' outlines, labels and leaders.
+    u32 outline(float alpha) const {
+        const render::Rgb c = style.ink.color;
+        return render::packColor(c.x, c.y, c.z, alpha);
+    }
+    u32 sheet(float y, float alpha) const {
+        const float down = std::clamp(y / height, 0.0f, 1.0f);
+        const render::Rgb c = style.sheet.top + (style.sheet.bottom - style.sheet.top) * down;
+        return render::packColor(c.x, c.y, c.z, alpha);
+    }
+};
+
 } // namespace
 
 bool LabelLayout::operator==(const LabelLayout& other) const {
@@ -100,29 +357,213 @@ bool LabelLayout::operator==(const LabelLayout& other) const {
                                           glyphs.size() * sizeof(LabelGlyph)) == 0);
 }
 
-LabelLayout layoutLabels(const Marks& marks, const LabelView& view) {
+const LabelHit* LabelLayout::hitAt(float x, float y) const {
+    for (usize k = hits.size(); k-- > 0;) {
+        const simd_float4 r = hits[k].rect;
+        if (x >= r.x && x <= r.z && y >= r.y && y <= r.w) {
+            return &hits[k];
+        }
+    }
+    return nullptr;
+}
+
+LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory* history) {
     LabelLayout out;
-    if (marks.texts.empty()) {
+    if (marks.texts.empty() && marks.pins.empty()) {
         return out;
     }
-    const render::Style& style = render::styleNamed(view.style);
-    const render::ToneTable& tones = render::toneTable(view.style);
-    const float em = kLabelPoints * view.pixelsPerPoint;
-    const float gap = kGapPoints * view.pixelsPerPoint;
-    const float halfHeight = 0.5f * kCapHeight * em;
+    const Sizes s(view.pixelsPerPoint);
+    const float width = float(view.viewport.width), height = float(view.viewport.height);
+    const Rect clear{float(view.insets.left), float(view.insets.top),
+                     width - float(view.insets.right), height - float(view.insets.bottom)};
+    if (!(clear.x1 > clear.x0 && clear.y1 > clear.y0)) {
+        return out;
+    }
+    const Inks inks{render::styleNamed(view.style), render::toneTable(view.style), height};
     const Projection project(view.camera, view.viewport);
+    if (history != nullptr) {
+        history->places.resize(marks.items.size());
+        ++history->frame;
+    }
+    const auto alphaOf = [&](u32 mark) {
+        return view.markFocus != 0 && view.markFocus != mark + 1 ? kSteppedBack : 1.0f;
+    };
+    Taken taken(clear, std::max(4.0f * s.em, 32.0f));
+    std::vector<Rect> kept; // the areas kept out of, with their pins
+    for (const simd_float4& r : view.keepOut) {
+        if (r.z > r.x && r.w > r.y) {
+            taken.add({r.x, r.y, r.z, r.w});
+            kept.push_back({r.x - s.pin, r.y - s.pin, r.z + s.pin, r.w + s.pin});
+        }
+    }
+
+    // Pins on the view, in rank: the focused item's, the hovered one's, then by tone, strongest
+    // first, then in order.
+    std::vector<Spot> spots;
+    const Rect pinArea{clear.x0 + s.pin, clear.y0 + s.pin, clear.x1 - s.pin, clear.y1 - s.pin};
+    for (u32 p = 0; p < marks.pins.size(); ++p) {
+        const MarkPin& pin = marks.pins[p];
+        if (cut(pin.anchor, view.sectionPlanes)) {
+            continue;
+        }
+        const Projection::Point at = project(pin.anchor);
+        if (project.behind(at) || !pinArea.holds(at.pixel) ||
+            std::any_of(kept.begin(), kept.end(),
+                        [&](const Rect& r) { return r.holds(at.pixel); })) {
+            continue;
+        }
+        spots.push_back({at.pixel, p, 0, 1, view.markFocus == pin.mark + 1,
+                         Aabb{pin.anchor, pin.anchor}, at.pixel, at.pixel});
+    }
+    const auto rank = [&](const Spot& spot) {
+        const MarkPin& pin = marks.pins[spot.pin];
+        const u32 lead = spot.focused ? 0 : view.markHover == pin.mark + 1 ? 1 : 2;
+        return std::tuple{lead, u32(pin.tone), spot.pin};
+    };
+    std::sort(spots.begin(), spots.end(),
+              [&](const Spot& a, const Spot& b) { return rank(a) < rank(b); });
+
+    // Crowds: each pin joins the count of the first pin before it that it comes too close to, or
+    // heads its own. One that was in a count stays in it a little farther apart. A focused pin
+    // stands alone.
+    const float join = 2.0f * s.pin + s.crowd, leave = join * kCrowdLeave;
+    {
+        Grid heads(clear, leave);
+        for (u32 k = 0; k < spots.size(); ++k) {
+            Spot& spot = spots[k];
+            spot.head = k;
+            if (spot.focused) {
+                continue;
+            }
+            const LabelHistory::Place* place =
+                history != nullptr ? &history->places[marks.pins[spot.pin].mark] : nullptr;
+            u32 found = k;
+            heads.any(around(spot.at, leave), [&](u32 h) {
+                if (h < found) {
+                    const simd_float2 d = spots[h].at - spot.at;
+                    const float reach =
+                        place != nullptr && place->head == marks.pins[spots[h].pin].mark + 1 ? leave
+                                                                                             : join;
+                    if (d.x * d.x + d.y * d.y < reach * reach) {
+                        found = h;
+                    }
+                }
+                return false;
+            });
+            if (found != k) {
+                spot.head = found;
+            } else {
+                heads.add(around(spot.at, 0.0f), k);
+            }
+        }
+    }
+    // The spot heading a spot's count, following merged heads.
+    const auto headOf = [&](u32 k) {
+        while (spots[k].head != k) {
+            k = spots[k].head;
+        }
+        return k;
+    };
+    const auto radiusOf = [&](u32 members) {
+        if (members <= 1) {
+            return s.pin;
+        }
+        float digits = 1.0f;
+        for (u32 m = members; m >= 10; m /= 10) {
+            digits += 1.0f;
+        }
+        return std::max(1.5f * s.pin,
+                        (0.5f * digits * render::kLabelAdvance + 0.3f) * kCountEms * s.em);
+    };
+    // Each count's disc is wider than a pin, and may reach a pin or disc that was too far to join
+    // it: in rank, a disc that would overlap one already placed joins that one's count, until none
+    // does. The focused pin stays alone, drawn over the rest.
+    std::vector<u32> members(spots.size(), 0);
+    for (u32 pass = 0; pass < 8; ++pass) {
+        std::fill(members.begin(), members.end(), 0u);
+        for (u32 k = 0; k < spots.size(); ++k) {
+            ++members[headOf(k)];
+        }
+        Grid discs(clear, std::max(4.0f * s.em, 32.0f)); // the heads placed, by their discs
+        bool merged = false;
+        for (u32 k = 0; k < spots.size(); ++k) {
+            if (spots[k].head != k || spots[k].focused) {
+                continue;
+            }
+            const Rect box = around(spots[k].at, radiusOf(members[k]) + 0.5f * s.gap);
+            u32 into = k; // the first, in rank, of those it overlaps
+            discs.any(box, [&](u32 h) {
+                if (h < into &&
+                    around(spots[h].at, radiusOf(members[h]) + 0.5f * s.gap).overlaps(box)) {
+                    into = h;
+                }
+                return false;
+            });
+            if (into != k) {
+                spots[k].head = into;
+                merged = true;
+            } else {
+                discs.add(box, k);
+            }
+        }
+        if (!merged) {
+            break;
+        }
+    }
+    for (u32 k = 0; k < spots.size(); ++k) {
+        const u32 h = headOf(k);
+        spots[k].head = h;
+        if (h != k) {
+            ++spots[h].members;
+            spots[h].anchors = {simd_min(spots[h].anchors.min, spots[k].anchors.min),
+                                simd_max(spots[h].anchors.max, spots[k].anchors.max)};
+            const simd_float2 at = spots[k].at, low = spots[h].low, high = spots[h].high;
+            spots[h].low = {std::min(low.x, at.x), std::min(low.y, at.y)};
+            spots[h].high = {std::max(high.x, at.x), std::max(high.y, at.y)};
+        }
+        if (history != nullptr) {
+            history->places[marks.pins[spots[k].pin].mark].head =
+                h == k ? 0 : marks.pins[spots[h].pin].mark + 1;
+        }
+    }
+
+    // Pins and counts take their room first.
+    struct Drawn {
+        u32 spot;
+        u32 box;      // in `taken`
+        float radius; // a count's disc's, else the pin's
+    };
+    std::vector<Drawn> drawn;
+    for (u32 k = 0; k < spots.size(); ++k) {
+        if (spots[k].head == k) {
+            const float radius = radiusOf(spots[k].members);
+            drawn.push_back({k, taken.add(around(spots[k].at, radius + 0.5f * s.gap)), radius});
+        }
+    }
+
+    // Dimensions' values: beside their line's middle on the side preferred, else the other, else
+    // slid in from the edge; left out where none of those is free.
+    struct Text {
+        std::vector<u32> codes;
+        simd_float2 centre; // the middle of its digits
+        float em;
+        u32 ink, halo;
+    };
+    std::vector<Text> texts;
     for (const MarkText& text : marks.texts) {
         const Vec3 middle = (text.from + text.to) * 0.5;
         if (cut(middle, view.sectionPlanes)) {
             continue;
         }
         const Projection::Point a = project(text.from), b = project(text.to), m = project(middle);
-        if (view.camera.perspective && (m.depth <= 0.0 || a.depth <= 0.0 || b.depth <= 0.0)) {
+        if (project.behind(m) || project.behind(a) || project.behind(b)) {
             continue; // behind the eye
         }
+        if (!clear.holds(m.pixel)) {
+            continue; // its line's middle is off the view, or nowhere (a degenerate camera)
+        }
         // Across the line on screen, toward the side preferred; straight up if seen end on.
-        const simd_float2 pa = a.pixel, pb = b.pixel;
-        double nx = -(double(pb.y) - pa.y), ny = double(pb.x) - pa.x;
+        double nx = -(double(b.pixel.y) - a.pixel.y), ny = double(b.pixel.x) - a.pixel.x;
         const double length = std::sqrt(nx * nx + ny * ny);
         if (length < 1e-3) {
             nx = 0.0;
@@ -135,39 +576,190 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view) {
                 ny = -ny;
             }
         }
-        const float width = float(view.viewport.width), height = float(view.viewport.height);
-        if (!(m.pixel.x >= 0.0f && m.pixel.x <= width && m.pixel.y >= 0.0f &&
-              m.pixel.y <= height)) {
-            continue; // its line's middle is off the view, or nowhere (a degenerate camera)
-        }
-        const float halfWidth = 0.5f * float(text.text.size()) * render::kLabelAdvance * em;
-        const float reach = float(std::abs(nx)) * halfWidth + float(std::abs(ny)) * halfHeight;
-        const simd_float2 across = simd_make_float2(float(nx), float(ny)) * (reach + gap);
-        // Whole on the view, halo and descenders too: on the side preferred, else the other;
-        // else slid in from the edge, where it fits.
-        const float side = halfWidth + kEdgeRoom * em, above = halfHeight + kEdgeRoom * em,
-                    below = halfHeight + kDescent * em;
-        const auto whole = [&](simd_float2 c) {
-            return c.x >= side && c.x <= width - side && c.y >= above && c.y <= height - below;
+        const float halfWidth = 0.5f * float(text.text.size()) * render::kLabelAdvance * s.em;
+        const float reach = float(std::abs(nx)) * halfWidth + float(std::abs(ny)) * s.capHalf;
+        const simd_float2 across = simd_make_float2(float(nx), float(ny)) * (reach + s.gap);
+        const auto slid = [&](simd_float2 c) {
+            const Rect box = s.text(c, text.text.size());
+            if (box.x1 - box.x0 <= clear.x1 - clear.x0) {
+                c.x += std::max(clear.x0 - box.x0, 0.0f) - std::max(box.x1 - clear.x1, 0.0f);
+            }
+            if (box.y1 - box.y0 <= clear.y1 - clear.y0) {
+                c.y += std::max(clear.y0 - box.y0, 0.0f) - std::max(box.y1 - clear.y1, 0.0f);
+            }
+            return c;
         };
-        simd_float2 centre = m.pixel + across;
-        if (!whole(centre) && whole(m.pixel - across)) {
-            centre = m.pixel - across;
+        const simd_float2 tries[4] = {m.pixel + across, m.pixel - across, slid(m.pixel + across),
+                                      slid(m.pixel - across)};
+        for (const simd_float2 c : tries) {
+            const Rect box = s.text(c, text.text.size());
+            if (box.inside(clear) && !taken.blocks(box)) {
+                taken.add(box);
+                const float alpha = alphaOf(text.mark);
+                texts.push_back(
+                    {text.text, c, s.em, inks.tone(text.tone, alpha), inks.sheet(c.y, alpha)});
+                break;
+            }
         }
-        if (2.0f * side <= width) {
-            centre.x = std::clamp(centre.x, side, width - side);
+    }
+
+    // Labels: each beside its pin where it fits, else farther off on a leader, else left out, its
+    // pin still there. In the live view a label stays where it was while it fits: the focused and
+    // hovered ones are laid out first, then those that can stay, then the rest, each group in
+    // rank, so one that has to move takes only room no other is in. A picture lays out in rank.
+    struct Leader {
+        simd_float2 a, b;
+        u32 ink, halo;
+    };
+    std::vector<Leader> leaders;
+    std::vector<LabelHit> labelHits;
+    // Lays out the label of drawn[i]: anywhere, or with `stay` only where it was. Whether it did.
+    const auto label = [&](const Drawn& d, bool stay) {
+        const Spot& spot = spots[d.spot];
+        const MarkPin& pin = marks.pins[spot.pin];
+        LabelHistory::Place* place = history != nullptr ? &history->places[pin.mark] : nullptr;
+        const bool held = place != nullptr && place->side != kNowhere;
+        const bool rested =
+            held && (place->changed == 0 || history->frame - place->changed >= kRestFrames);
+        const bool comeIn = rested && place->side >= kDirections;
+        if (stay && comeIn) {
+            return false; // laid out with those that move, so it may come in
         }
-        if (above + below <= height) {
-            centre.y = std::clamp(centre.y, above, height - below);
+        u8 best = kNowhere;
+        u32 bestScore = ~0u;
+        simd_float2 bestCentre{}, bestFoot{}, bestEnd{};
+        for (u8 c = 0; c < kCandidates; ++c) {
+            // In order, two apart: where it was ahead of all, or once it may come in, just behind
+            // the places beside its pin; where it was before, after all, for a while.
+            u32 score = 2 * (c + 1);
+            if (held && c == place->side) {
+                score = comeIn ? 2 * kDirections + 1 : 0;
+            } else if (stay) {
+                continue;
+            } else if (held && c == place->before &&
+                       history->frame - place->changed < kSettleFrames) {
+                score += 4 * kCandidates;
+            }
+            if (score >= bestScore) {
+                continue;
+            }
+            const simd_float2 direction = kDirection[c % kDirections];
+            const bool far = c >= kDirections;
+            const simd_float2 foot = spot.at + direction * (d.radius + 0.5f * s.gap);
+            const simd_float2 end = foot + direction * (s.gap + (far ? s.leader : 0.0f));
+            const simd_float2 centre = against(end, direction, pin.label.size(), s);
+            const Rect box = s.text(centre, pin.label.size());
+            if (!box.inside(clear) || taken.blocks(box) ||
+                (far && taken.blocks(foot, end, d.box))) {
+                continue;
+            }
+            best = c;
+            bestScore = score;
+            bestCentre = centre;
+            bestFoot = foot;
+            bestEnd = end;
         }
-        const float alpha =
-            view.markFocus != 0 && view.markFocus != text.mark + 1 ? kSteppedBack : 1.0f;
-        const u32 ink = withAlpha(tones.swatches[usize(text.tone)], alpha);
-        const float down = std::clamp(centre.y / float(view.viewport.height), 0.0f, 1.0f);
-        const render::Rgb sheet = style.sheet.top + (style.sheet.bottom - style.sheet.top) * down;
-        const u32 halo = render::packColor(sheet.x, sheet.y, sheet.z, alpha);
-        out.missing += render::setLabelText(
-            text.text, {centre.x - halfWidth, centre.y + halfHeight}, em, ink, halo, out.glyphs);
+        if (best == kNowhere) {
+            return false;
+        }
+        if (place != nullptr && best != place->side) {
+            // Its first place is no move: it may move from there at once.
+            place->changed = place->side == kNowhere ? 0 : history->frame;
+            place->before = place->side;
+            place->side = best;
+        }
+        const float alpha = alphaOf(pin.mark);
+        const Rect box = s.text(bestCentre, pin.label.size());
+        taken.add(box);
+        if (best >= kDirections) {
+            taken.addLeader(bestFoot, bestEnd);
+            leaders.push_back({bestFoot, bestEnd, inks.outline(alpha * kLeaderInk),
+                               inks.sheet(bestFoot.y, alpha)});
+        }
+        // In the style's ink, which reads on any part and on the sheet; the pin shows the tone.
+        texts.push_back(
+            {pin.label, bestCentre, s.em, inks.outline(alpha), inks.sheet(bestCentre.y, alpha)});
+        labelHits.push_back({box.rect(), pin.mark, 1, spot.anchors, true});
+        return true;
+    };
+    std::vector<u8> tried(drawn.size(), 0);
+    for (usize i = 0; i < drawn.size(); ++i) {
+        const Spot& spot = spots[drawn[i].spot];
+        const MarkPin& pin = marks.pins[spot.pin];
+        tried[i] = spot.members > 1 || pin.label.empty() ? 1 : 0;
+        if (tried[i] == 0 && (spot.focused || view.markHover == pin.mark + 1)) {
+            label(drawn[i], false);
+            tried[i] = 1;
+        }
+    }
+    if (history != nullptr) {
+        for (usize i = 0; i < drawn.size(); ++i) {
+            if (tried[i] == 0 && label(drawn[i], true)) {
+                tried[i] = 1;
+            }
+        }
+    }
+    for (usize i = 0; i < drawn.size(); ++i) {
+        if (tried[i] == 0) {
+            // One that can't stay moves, unless it has only just moved.
+            const LabelHistory::Place* place =
+                history != nullptr ? &history->places[marks.pins[spots[drawn[i].spot].pin].mark]
+                                   : nullptr;
+            const bool resting = place != nullptr && place->side != kNowhere &&
+                                 place->changed != 0 &&
+                                 history->frame - place->changed < kRestFrames;
+            if (!resting) {
+                label(drawn[i], false);
+            }
+        }
+    }
+
+    // Drawn from the bottom: leaders, then pins and counts' discs, the focused one last, then text.
+    for (const Leader& leader : leaders) {
+        out.glyphs.push_back({.origin = leader.a,
+                              .end = leader.b,
+                              .scale = s.line,
+                              .haloWidth = s.halo,
+                              .cell = kLabelLine,
+                              .ink = leader.ink,
+                              .halo = leader.halo,
+                              .bounds = 0});
+    }
+    std::stable_partition(drawn.begin(), drawn.end(),
+                          [&](const Drawn& d) { return !spots[d.spot].focused; });
+    for (const Drawn& d : drawn) {
+        const Spot& spot = spots[d.spot];
+        const MarkPin& pin = marks.pins[spot.pin];
+        const float alpha = alphaOf(pin.mark);
+        const bool count = spot.members > 1;
+        out.glyphs.push_back({.origin = spot.at,
+                              .end = simd_make_float2(0.0f, 0.0f),
+                              .scale = d.radius,
+                              .haloWidth = s.halo,
+                              .cell = count ? u32(kLabelCircle) : kLabelShapeBase + u32(pin.tone),
+                              .ink = inks.tone(pin.tone, alpha),
+                              .halo = inks.sheet(spot.at.y, alpha),
+                              .bounds = inks.outline(alpha)});
+        // Nearer by as much as spreads its pins four crowds' widths across.
+        const simd_float2 span = spot.high - spot.low;
+        const float spread = std::max(span.x, span.y);
+        const float zoom =
+            count && spread >= 1.0f ? std::clamp(4.0f * join / spread, 1.5f, kCountZoom) : 0.0f;
+        out.hits.push_back({around(spot.at, d.radius + s.halo).rect(), pin.mark, spot.members,
+                            spot.anchors, false, zoom});
+        if (count) {
+            const std::string digits = std::to_string(spot.members);
+            texts.push_back({std::vector<u32>(digits.begin(), digits.end()), spot.at,
+                             kCountEms * s.em, inks.sheet(spot.at.y, alpha), 0});
+        }
+    }
+    out.hits.insert(out.hits.end(), labelHits.begin(), labelHits.end());
+    for (const Text& text : texts) {
+        const float halfWidth = 0.5f * float(text.codes.size()) * render::kLabelAdvance * text.em;
+        const float capHalf = 0.5f * kCapHeight * text.em;
+        out.missing +=
+            render::setLabelText(text.codes, {text.centre.x - halfWidth, text.centre.y + capHalf},
+                                 text.em, text.ink, text.halo, out.glyphs);
         if (out.glyphs.size() > kMaxLabelGlyphs) {
             out.glyphs.resize(kMaxLabelGlyphs);
             break;

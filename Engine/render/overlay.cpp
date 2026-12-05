@@ -37,6 +37,23 @@ ScaleChoice chooseScale(double pixelsPerUnit, double targetPixels) {
     return choice;
 }
 
+std::array<simd_float4, 2> overlayAreas(const nav::Viewport& viewport, float pixelsPerPoint,
+                                        const OverlayLayout& layout) {
+    const float scale = pixelsPerPoint;
+    const float width = float(viewport.width), height = float(viewport.height);
+    // The cube's corners, turned any way, lie within √3 of its half edge of its centre.
+    const simd_float2 cube = {width - (layout.cubeRight + layout.cubeSize * 0.5f) * scale,
+                              (layout.cubeTop + layout.cubeSize * 0.5f) * scale};
+    const float reach = (1.75f * layout.cubeHalfEdge + 4.0f) * scale;
+    const float right = width - layout.scaleRight * scale;
+    const float baseline = height - layout.scaleBottom * scale;
+    const float top =
+        baseline - (kTickHeight + kLabelGap) * scale - float(kAtlasGlyphHeight) * (scale / 2.0f);
+    return {simd_make_float4(cube.x - reach, cube.y - reach, cube.x + reach, cube.y + reach),
+            simd_make_float4(right - layout.scaleTargetWidth * scale, top, right,
+                             baseline + 2.0f * scale)};
+}
+
 Overlay makeOverlay(const nav::Camera& camera, const nav::Viewport& viewport,
                     const simd_float3x3& viewRotation, float pixelsPerPoint, float glyphAdvance,
                     u32 cubeHover, const OverlayLayout& layout) {

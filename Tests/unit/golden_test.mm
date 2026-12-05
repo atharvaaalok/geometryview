@@ -332,6 +332,35 @@ TEST_CASE("dimensions' values match their golden images") {
     }
 }
 
+// Pins at two pixels a point: one in each tone's shape, labels beside them or out on leaders, a
+// count where four crowd, and a value among them; in a light style and a dark, then one focused,
+// the rest stepping back.
+TEST_CASE("pins and their labels match their golden images") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::string layer = test::drivePins();
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = kWidth;
+        options.height = kHeight;
+        options.overlay = false;
+        options.pixels_per_point = 2.0f;
+        options.look.color_mode = GeoColorParts;
+        options.annotations = layer.data();
+        options.annotations_length = layer.size();
+        for (const auto& [style, name] : {std::pair{GeoStyleIllustration, "illustration"},
+                                          std::pair{GeoStyleBlueprint, "blueprint"}}) {
+            options.look.style = style;
+            options.look.cast_shadow = geo_style_casts_shadow(style);
+            checkGolden(blob, std::format("pins-{}.png", name), options);
+        }
+        options.look.style = GeoStyleTechnical;
+        options.look.cast_shadow = false;
+        options.focus = "h2";
+        checkGolden(blob, "pins-focus.png", options);
+        unlink(blob.c_str());
+    }
+}
+
 // Meshes drawn as parts are, in three styles; focused, in glass; and cut through the ball, which,
 // closed, is capped.
 TEST_CASE("annotation meshes match their golden images") {

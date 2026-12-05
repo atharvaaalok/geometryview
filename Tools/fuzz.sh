@@ -21,7 +21,8 @@ build fuzz_stl $root/Import/stl/stl_reader.cpp
 build fuzz_blob $root/Import/format/blob.cpp $root/Engine/annotate/address.cpp
 build fuzz_stream $root/Engine/scene/segment.cpp $root/Import/format/blob.cpp
 build fuzz_annotations $root/Engine/annotate/layer.cpp $root/Engine/annotate/address.cpp \
-    $root/Engine/render/labels.cpp
+    $root/Engine/render/labels.cpp $root/Engine/annotate/layout.cpp $root/Engine/render/style.cpp \
+    $root/Engine/render/looks.cpp $root/Engine/scene/scene.cpp
 build fuzz_mesh_request $root/Import/format/mesh_request.cpp
 for name in fuzz_part21 fuzz_stl fuzz_blob fuzz_stream fuzz_annotations fuzz_mesh_request; do
     mkdir -p $out/corpus/$name

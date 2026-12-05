@@ -1078,12 +1078,12 @@ TEST_CASE("the WebGPU renderer draws marks as Metal does") {
     }
 }
 
-// Dimensions' values over the drive, at two pixels a point, in a light style and a dark one: where
-// Metal's labels change the picture, Dawn's draw the same.
+// Dimensions' values, and pins with their labels, leaders and a count, over the drive, at two
+// pixels a point, in a light style and a dark one: where Metal's labels change the picture, Dawn's
+// draw the same.
 TEST_CASE("the WebGPU renderer draws labels as Metal does") {
     @autoreleasepool {
         const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
-        const std::string layer = test::driveDimensions();
         Dawn dawn = makeDawn();
         std::string error;
         std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
@@ -1094,7 +1094,15 @@ TEST_CASE("the WebGPU renderer draws labels as Metal does") {
             gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
         REQUIRE(metal != nullptr);
         const char* keep = std::getenv("GEOMETRYVIEW_WEBGPU_IMAGES");
-        for (const GeoStyle style : {GeoStyleIllustration, GeoStyleBlueprint}) {
+        const std::string dimensions = test::driveDimensions(), pins = test::drivePins();
+        const std::pair<const std::string*, GeoStyle> cases[] = {
+            {&dimensions, GeoStyleIllustration},
+            {&dimensions, GeoStyleBlueprint},
+            {&pins, GeoStyleIllustration},
+            {&pins, GeoStyleBlueprint}};
+        for (usize which = 0; which < std::size(cases); ++which) {
+            const std::string& layer = *cases[which].first;
+            const GeoStyle style = cases[which].second;
             GeoRenderOptions options = geo_default_render_options();
             options.width = kWidth;
             options.height = kHeight;
@@ -1104,6 +1112,7 @@ TEST_CASE("the WebGPU renderer draws labels as Metal does") {
             options.look.cast_shadow = false;
             options.annotations = layer.data();
             options.annotations_length = layer.size();
+            CAPTURE(which);
             CAPTURE(int(style));
             // Each picture with its labels, and again without them, for where they are.
             const auto both = [&](render::Backend& backend) {
@@ -1119,10 +1128,12 @@ TEST_CASE("the WebGPU renderer draws labels as Metal does") {
             const auto [image, imageBare] = both(*web);
             REQUIRE(image.size() == expected.size());
             if (keep != nullptr) {
-                engine::writePng(std::format("{}/labels-{}-metal.png", keep, int(style)).c_str(),
-                                 expected, kWidth, kHeight);
-                engine::writePng(std::format("{}/labels-{}-webgpu.png", keep, int(style)).c_str(),
-                                 image, kWidth, kHeight);
+                engine::writePng(
+                    std::format("{}/labels-{}-{}-metal.png", keep, which, int(style)).c_str(),
+                    expected, kWidth, kHeight);
+                engine::writePng(
+                    std::format("{}/labels-{}-{}-webgpu.png", keep, which, int(style)).c_str(),
+                    image, kWidth, kHeight);
             }
             usize labelled = 0, off = 0;
             u64 total = 0;

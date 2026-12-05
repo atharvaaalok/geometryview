@@ -266,23 +266,41 @@ struct OverlayUniforms {
     uint32_t quadCount;
 };
 
-// Labels, drawn after the composite from the labels' glyph atlas (render/label_glyphs.h): each
-// glyph a quad of its atlas cell, in pixels from the view's top left. Halos draw first, every
-// glyph's, then ink, so no glyph's halo covers its neighbour's ink.
+// Labels, drawn after the composite, in pixels from the view's top left: glyphs from the labels'
+// glyph atlas (render/label_glyphs.h), each a quad of its cell, and shapes drawn exactly, from
+// their distance: pins, counts' discs and leaders. Halos draw first, every one's, then ink, so no
+// halo covers its neighbour's ink.
 enum LabelBufferIndex : unsigned {
     kLabelUniforms = 0,
     kLabelGlyphs = 1,
     kMaxLabelGlyphs = 65536, // drawn in a frame; a layout leaves the rest out
 };
 
+// What a quad whose cell is kLabelShapeBase or more draws, in place of a glyph. The first six are
+// the tones' pins, in the order of the tones, strongest first: a tone shows by its shape as well
+// as its colour.
+enum LabelShape : uint32_t {
+    kLabelShapeBase = 0x10000,
+    kLabelTriangle = kLabelShapeBase, // its point up
+    kLabelDiamond,
+    kLabelSquare,
+    kLabelCircle, // a count's disc too
+    kLabelHexagon,
+    kLabelRing,
+    kLabelLine, // a leader, from `origin` to `end`
+};
+
 struct LabelGlyph {
-    simd_float2 origin; // the cell's top left, pixels
-    float scale;        // pixels to an atlas pixel
-    uint32_t cell;      // its place in the atlas, in code point order
+    simd_float2 origin; // a glyph: its cell's top left; a shape: its centre; a line: its start
+    simd_float2 end;    // a line: its end
+    float scale;        // a glyph: pixels to its atlas's; a shape: its radius; a line: half-width
+    float haloWidth;    // pixels round its ink that its halo reaches
+    uint32_t cell;      // a glyph: its place in the atlas, in code point order; else a LabelShape
     uint32_t ink;       // RGBA8, red in the low byte, not premultiplied
     uint32_t halo;      // the ring round it, the same, or 0 for none
-    uint32_t bounds;    // its ink's bounds in the cell: kLabelInkBounds (render/label_glyphs.h)
-    uint32_t pad;
+    // A glyph: its ink's bounds in the cell, kLabelInkBounds (label_glyphs.h). A shape: the colour
+    // of its outline, half its halo's width inside its edge; 0 for none.
+    uint32_t bounds;
 };
 
 struct LabelUniforms {
@@ -290,11 +308,11 @@ struct LabelUniforms {
     simd_float2 atlasSize; // atlas pixels
     simd_float2 cellSize;  // atlas pixels
     float range;           // atlas pixels the field holds either side of an edge, where it is 0, 1
-    float haloWidth;       // atlas pixels, so it scales with the text
     uint32_t columns;      // cells to an atlas row
     uint32_t glyphCount;
     uint32_t pad0;
     uint32_t pad1;
+    uint32_t pad2;
 };
 
 // How ghosts draw: bit 0 a faint skin, bit 1 dashed edges.

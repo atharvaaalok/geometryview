@@ -262,6 +262,53 @@ no pattern for them. They are the layer's, not the model's:
   line does.
 - **At every placement** of a dimension in a part's frame.
 
+## Pins and labels
+
+**An item with a `label` or an `anchor` has a pin:** at its anchor, else the centre of its shapes,
+else the centre of what it names, every placement of it. Its label goes beside the pin.
+
+**A pin shows its tone by its shape** as well as its colour, so tones read apart without colour too:
+
+| Tone | Pin |
+|---|---|
+| `critical` | ▲ a triangle |
+| `caution` | ◆ a diamond |
+| `accent` | ■ a square |
+| `note` | ● a disc |
+| `partner` | ⬢ a hexagon |
+| `reference` | ◎ a ring |
+
+It is drawn in its tone's colour, outlined in the style's ink, with a halo in the sheet's colour,
+4.5 points from its centre to its side. **Its label is set in the style's ink,** with the same halo,
+so it reads on any part and on the sheet; the pin beside it carries the tone. Pins and labels draw
+over everything, as values do: the model never covers them. A pin whose anchor is cut away by a
+section, off the view or, in perspective, behind the eye is left out, with its label.
+
+**Labels never cover one another,** nor a pin, a count or a value, and stay in the part of the view
+the cards leave clear, out of the view cube's and the scale bar's way:
+- **Beside its pin,** to its right; where that is taken, to its left, on a diagonal, above or below;
+  then farther off, on a thin leader. Leaders never cross, nor pass over anything but their own pin
+  and label.
+- **Where there's no room,** the label is left out; its pin stays.
+- **Who goes first:** the item focused, then the one under the pointer, then by tone, strongest
+  first, then in the order of the layers and their items.
+- **Longer than 40 characters,** a label is cut to 39 and ends in `…`.
+
+**Pins that crowd become a count:** pins nearer one another than 2 points, edge to edge, are drawn
+as one disc in the strongest tone among them, with their number, and no labels. Choosing a count
+brings the view nearer, looking the same way, by as much as parts its pins, at most 8 times a
+click. Choosing a count of items on one spot, which no nearer view parts, focuses its first item,
+and `]` steps through the rest.
+
+**Choosing a pin or its label** focuses its item, as choosing it in the list does; choosing it again
+leaves it. While an item is focused its pin stands alone, out of any count, and is drawn over the
+rest; the others step back to a third of their ink.
+
+**While the view moves,** a label stays where it is as long as it fits there. When its place is
+taken it moves, but one that has just moved hides for a moment instead of moving again (90 frames,
+1.5 seconds at 60 frames a second); one out on a leader comes back beside its pin once it may.
+Pictures lay out afresh each time: the same model, view and layer give the same picture.
+
 ## Text
 
 Labels are set in IBM Plex Mono Medium, 11 points, every character the same width, from one set
@@ -378,9 +425,10 @@ finished opening.
   those faces' records: neither found nor missing. The page, which keeps them only on the GPU,
   reads them again from the model's cache file before it reports, so this shows only where that
   file is gone or has changed.
-- **`missingGlyphs`**, where present, lists each dimension whose `text` has characters the labels
-  can't draw (see [Text](#text)), with how many (`count`); they are drawn as `?`. After 1,000,
-  `moreMissingGlyphs` gives how many more.
+- **`missingGlyphs`**, where present, lists the text with characters the labels can't draw (see
+  [Text](#text)), with how many (`count`); they are drawn as `?`. An item's label, as far as its pin
+  shows it, is `{"item": id, "label": true, "count": n}`; a dimension's value is
+  `{"item": id, "shape": n, "count": n}`. After 1,000, `moreMissingGlyphs` gives how many more.
 - **`skipped`** lists what was skipped as the document was read, and why. After 1,000,
   `moreSkipped` gives how many more.
 - **A document refused whole** gets `{"layer": id, "refused": why}` instead; `layer` is there only if

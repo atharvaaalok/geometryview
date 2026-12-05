@@ -273,19 +273,25 @@ bool prepareOffscreen(render::Backend& backend,
     }
     // Across the whole file, as the live view places it, whatever is isolated.
     render::applySection(section, *sceneBounds, out.view.uniforms);
-    // Laid out cold, from this view alone, so the same picture asked twice comes out the same.
-    const annotate::LabelLayout labels = annotate::layoutLabels(
-        marks, {camera,
-                viewport,
-                pixelsPerPoint,
-                {out.view.uniforms.sectionPlanes, out.view.uniforms.sectionPlaneCount},
-                markFocus,
-                looks.settings().style});
-    backend.syncLabels(labels.glyphs); // none takes away a picture before's
     render::OverlayLayout layout;
     if (geo_style_on_dark(options.look.style)) {
         layout.ink = render::kOverlayInkOnDark;
     }
+    // Laid out cold, with no history: the same model, view and layer give the same picture. A
+    // picture has no cards; its labels keep out of the cube and scale bar where it shows them.
+    const annotate::LabelLayout labels = annotate::layoutLabels(
+        marks,
+        {.camera = camera,
+         .viewport = viewport,
+         .pixelsPerPoint = pixelsPerPoint,
+         .sectionPlanes = {out.view.uniforms.sectionPlanes, out.view.uniforms.sectionPlaneCount},
+         .markFocus = markFocus,
+         .markHover = 0,
+         .style = looks.settings().style,
+         .insets = {},
+         .keepOut = options.overlay ? render::overlayAreas(viewport, pixelsPerPoint, layout)
+                                    : std::array<simd_float4, 2>{}});
+    backend.syncLabels(labels.glyphs); // none takes away a picture before's
     out.overlay = render::makeOverlay(camera, viewport, out.view.uniforms.viewRotation,
                                       pixelsPerPoint, backend.glyphAdvance(), 0, layout);
     return true;
