@@ -11,6 +11,7 @@
 #include "core/host.h"
 #include "core/look_state.h"
 #include "engine.h"
+#include "gallery/display.h"
 #include "math/geometry.h"
 #include "model/interaction.h"
 #include "nav/camera.h"
@@ -50,11 +51,18 @@ public:
 
     void resize(u32 width, u32 height, float pixelsPerPoint);
     void setInsets(const nav::Insets& points);
+    /// The detail card's content width, in points, and what the card covers while an item is
+    /// focused: added to the insets then, so the item is framed and labelled clear of it. With a
+    /// width, the card is laid out and published whenever it changes (GeoEventDetailChanged); 0,
+    /// as at first, lays nothing out.
+    void setDetail(float width, const nav::Insets& points);
     /// Whether the view cube and scale bar are drawn. Left out, the cube takes no hover or click.
     void setOverlayShown(bool shown);
     void pointer(const GeoPointerEvent& event);
     /// After a batch of pointer events: what is under the pointer is checked once, not per event.
     void pointerSettled();
+    /// Whether the pointer is pressed and, released now, would click: what is under it is picked.
+    bool pointerClicking() const { return pointer_.clicking(); }
     void perform(GeoAction action);
     void setSelectionMode(GeoSelectionMode mode);
     void setTool(GeoTool tool);
@@ -105,6 +113,9 @@ public:
     void settleCamera();
     /// The layer and item focused, if any.
     std::optional<std::pair<std::string, std::string>> focused() const;
+    /// The focused item's detail card, `width` points wide: its display list, and its height in
+    /// `height`. Null while nothing is focused; valid until the next call.
+    const gallery::Display* detail(float width, float& height);
     /// Which occurrences see-through fades, one flag each in global order; empty until it has been
     /// asked for. For tests and tools.
     const std::vector<u8>& shells() const { return look_.shells(); }
@@ -175,6 +186,7 @@ private:
     void emitReports(const std::vector<annotate::LayerSet::Reported>& reports);
     void emitLayers();
     void emitFocus();
+    void publishDetail();
     void emphasisChanged();
     void refreshMarks();
     void requestMeshes();
@@ -249,6 +261,11 @@ private:
     nav::Viewport viewport_;
     float pixelsPerPoint_ = 2.0f;
     nav::Insets insetPoints_; // as the app gives them
+    nav::Insets detailPoints_; // the detail card's, added while an item is focused
+    float detailWidth_ = 0.0f;
+    gallery::Display detail_; // the focused item's card, as last laid out
+    // As last published: the items' bytes and text, and its height; none while nothing is focused.
+    std::optional<std::pair<std::string, float>> publishedDetail_;
     nav::Insets insets_;      // in pixels
     LookState look_;
     render::Section section_;

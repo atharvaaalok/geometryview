@@ -259,20 +259,29 @@ test("the Annotations card lists the layers, focuses, hides and steps through th
                      [false, false, false, true]);
 
     // ] focuses the first item, } frames each place it names in turn, and a click on it leaves it.
+    // The focused item's card follows, and goes with the focus.
     const selected = `document.querySelector(".tree.notes .row.selected")?.querySelector(".name").textContent`;
     const count = `document.querySelector(".tree.notes .row.selected .count")?.textContent`;
+    const card = `(() => { const c = document.querySelector(".card.detail"); return c.hidden ? "" : [...c.querySelectorAll(".detail-content .g-text")].map((n) => n.textContent).join("|"); })()`;
+    assert.equal(await page.evaluate(card), "");
     await page.key("]", "BracketRight");
     assert.equal(await page.until(`${selected} === "Two parts"`), true);
+    assert.equal(await page.until(`${card}.startsWith("1 OF 3|CAUTION \u00b7 CARD|Two parts|TONES|")`), true);
     await page.key("}", "BracketRight");
     assert.equal(await page.until(`${count} === "1 of 2"`), true);
+    assert.equal(await page.until(`${card}.includes("|Placement 1 of 2|")`), true);
     await page.key("}", "BracketRight");
     assert.equal(await page.until(`${count} === "2 of 2"`), true);
     await page.key("{", "BracketLeft");
     assert.equal(await page.until(`${count} === "1 of 2"`), true);
     await page.key("]", "BracketRight");
     assert.equal(await page.until(`${selected} === "One part"`), true);
+    assert.equal(await page.until(`${card}.startsWith("2 OF 3|CRITICAL \u00b7 CARD|One part|")`), true);
+    // Within the card's width, at the selection card's place.
+    assert.deepEqual(await page.evaluate(`(() => { const c = document.querySelector(".card.detail").getBoundingClientRect(); return [Math.round(c.width), Math.round(innerWidth - c.right)]; })()`), [286, 18]);
     await page.evaluate(`document.querySelector(".tree.notes .row.selected").click()`);
     assert.equal(await page.until(`!document.querySelector(".tree.notes .row.selected")`), true);
+    assert.equal(await page.until(`${card} === ""`), true);
     await page.evaluate(`${rows}[1].click()`);
     assert.equal(await page.until(`${selected} === "Two parts"`), true);
 

@@ -102,6 +102,11 @@ struct Web {
     bool settled = true;
     u32 settleStep = 0; // of the still view's four samples
     bool pointerMoved = false;
+    bool probing = false; // a probe copied for the pointer is on its way (Renderer::refreshProbe)
+    i32 pointerX = -1, pointerY = -1;
+    // A click released before the probe under it came back, held until it has (releaseHeld).
+    std::optional<GeoPointerEvent> held;
+    double heldSince = 0.0;
     u64 framesDrawn = 0, settledFrames = 0;
 
     int refineTimer = 0;
@@ -141,6 +146,11 @@ struct Web {
     std::vector<u32> swatches, swatchBases;
     std::vector<std::vector<model::NodeVisibility>> nodeStates;
     engine::Summary summary;
+    // The detail card as published.
+    bool detailShown = false;
+    std::vector<GeoGalleryItem> detailItems;
+    std::string detailText;
+    float detailHeight = 0.0f;
     std::vector<u8> staging;
     std::string lastError; // the first GPU errors, for diagnosing
     u32 errors = 0;
@@ -286,6 +296,12 @@ public:
         web.nodeStates = std::move(states);
     }
     void publishSummary(const engine::Summary& summary) override { web.summary = summary; }
+    void publishDetail(const gallery::Display* detail, float height) override {
+        web.detailShown = detail != nullptr;
+        web.detailItems = detail != nullptr ? detail->items() : std::vector<GeoGalleryItem>{};
+        web.detailText = detail != nullptr ? detail->textBuffer() : std::string();
+        web.detailHeight = height;
+    }
 };
 
 void configureSurface() {
@@ -312,6 +328,22 @@ void draw(const engine::Frame& frame, std::optional<u32> step = std::nullopt) {
     }
 }
 
+// A click released before the probe under it came back is held until it has, a quarter second at
+// most, so it picks what is under it however quickly it was made; anything else the pointer does
+// releases it first, in order.
+void releaseHeld(bool now) {
+    if (!web.held) {
+        return;
+    }
+    const GeoPointerEvent up = *web.held;
+    if (!now && !web.renderer->probeCovers(i32(up.x), i32(up.y)) &&
+        nowSeconds() - web.heldSince < 0.25) {
+        return;
+    }
+    web.held.reset();
+    web.core->pointer(up);
+}
+
 // One display refresh. The core decides whether anything changed; once the view has been still a
 // moment, its four samples are drawn, one a frame, and then nothing is submitted until something
 // changes again.
@@ -325,6 +357,7 @@ bool tick(double, void*) {
         web.pointerMoved = false;
         web.core->pointerSettled();
     }
+    releaseHeld(false);
     const double now = nowSeconds();
     if (std::optional<engine::Frame> frame = web.core->frame()) {
         web.renderer->setSamples(1);
@@ -340,8 +373,17 @@ bool tick(double, void*) {
             web.settled = true;
             ++web.settledFrames;
         }
+    } else if (web.settled) {
+        // Nothing moves, so no frame takes a probe where the pointer went: one is copied out of
+        // the frame already drawn, and hover reads it once it is back.
+        const bool waiting = web.renderer->refreshProbe(web.pointerX, web.pointerY);
+        if (web.probing && !waiting) {
+            releaseHeld(false);
+            web.core->pointerSettled();
+        }
+        web.probing = waiting;
     }
-    web.looping = web.coreWantsFrames || !web.settled;
+    web.looping = web.coreWantsFrames || !web.settled || web.probing || web.held.has_value();
     if (!web.looping) {
         jsRunFrames(0);
     }
@@ -474,14 +516,43 @@ EMSCRIPTEN_KEEPALIVE void geo_web_set_insets(float left, float top, float right,
     web.core->setInsets({left, top, right, bottom});
 }
 
+/// The detail card's content width and what it covers while focused, as geo_engine_set_detail.
+EMSCRIPTEN_KEEPALIVE void geo_web_set_detail(float width, float left, float top, float right,
+                                             float bottom) {
+    web.core->setDetail(width, {left, top, right, bottom});
+}
+
+/// The detail card as last laid out, as geo_engine_detail: its items, their count, its text and
+/// the text's length into `out`, its height into `height`. 0 while nothing is focused.
+EMSCRIPTEN_KEEPALIVE int geo_web_detail(u32* out, float* height) {
+    out[0] = u32(reinterpret_cast<uintptr_t>(web.detailItems.data()));
+    out[1] = u32(web.detailItems.size());
+    out[2] = u32(reinterpret_cast<uintptr_t>(web.detailText.data()));
+    out[3] = u32(web.detailText.size());
+    *height = web.detailHeight;
+    return web.detailShown ? 1 : 0;
+}
+
 EMSCRIPTEN_KEEPALIVE void geo_web_set_overlay_shown(u32 shown) {
     web.core->setOverlayShown(shown != 0);
 }
 
 EMSCRIPTEN_KEEPALIVE void geo_web_pointer(u32 kind, u32 button, float x, float y, float delta,
                                           u32 modifiers, double timestamp) {
-    web.core->pointer(
-        {GeoPointerKind(kind), GeoPointerButton(button), x, y, delta, modifiers, timestamp});
+    const GeoPointerEvent event{
+        GeoPointerKind(kind), GeoPointerButton(button), x, y, delta, modifiers, timestamp};
+    releaseHeld(true);
+    if (event.kind != GeoPointerLeave) {
+        web.pointerX = i32(x);
+        web.pointerY = i32(y);
+    }
+    if (event.kind == GeoPointerUp && web.core->pointerClicking() &&
+        !web.renderer->probeCovers(i32(x), i32(y))) {
+        web.held = event;
+        web.heldSince = nowSeconds();
+    } else {
+        web.core->pointer(event);
+    }
     web.pointerMoved = true;
     startLoop();
 }

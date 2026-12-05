@@ -26,6 +26,8 @@ enum EngineEvent: Sendable {
     /// The annotation layers shown and their items, as JSON (GeoEventAnnotationLayers), for the
     /// Annotations list.
     case annotationLayers(list: String)
+    /// The detail card's content changed, or there is none: read it with `detail()`.
+    case detailChanged
 }
 
 /// The annotation item focused: its layer's id and its own, and while the view frames one place it
@@ -218,6 +220,24 @@ final class EngineHandle {
         geo_engine_set_view_insets(engine, Float(left), Float(top), Float(right), Float(bottom))
     }
 
+    /// The detail card's content width, and what the card covers while an item is focused.
+    func setDetail(width: CGFloat, right: CGFloat) {
+        geo_engine_set_detail(engine, Float(width), 0, 0, Float(right), 0)
+    }
+
+    /// The focused item's detail card as last laid out, or nil while nothing is focused.
+    func detail() -> DisplayPanel? {
+        var panel = GeoPanel()
+        guard geo_engine_detail(engine, &panel) else {
+            return nil
+        }
+        let items =
+            panel.items.map { Array(UnsafeBufferPointer(start: $0, count: Int(panel.count))) }
+            ?? []
+        let text = panel.text.map { Data(bytes: $0, count: Int(panel.text_length)) } ?? Data()
+        return DisplayPanel(items: items, text: text, height: CGFloat(panel.height))
+    }
+
     func writeSnapshot(to path: String) {
         geo_engine_write_snapshot(engine, path)
     }
@@ -354,6 +374,7 @@ private func receiveEngineEvent(context: UnsafeMutableRawPointer?, event: Unsafe
             translated = .focusChanged(nil)
         }
     case GeoEventAnnotationLayers: translated = .annotationLayers(list: message)
+    case GeoEventDetailChanged: translated = .detailChanged
     default: translated = nil
     }
     if let translated {

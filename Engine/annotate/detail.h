@@ -1,0 +1,44 @@
+// The detail card of a focused annotation item (ADR 0020, decision 7): what the item says and what
+// it tones, laid out by the core as the gallery's display list, for the Mac's and the browser's
+// painters to draw alike inside a card of their own.
+#pragma once
+
+#include "annotate/layer.h"
+#include "gallery/display.h"
+#include "render/style.h"
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace geo::annotate {
+
+/// The width of the detail card's content, as wide as the selection card's: 286 less its border and
+/// padding.
+inline constexpr float kDetailWidth = 258.0f;
+/// How many of what an item tones the card lists; the rest are counted.
+inline constexpr u32 kDetailNames = 8;
+
+/// One emphasis of the item: its tone, and what it names, or why it names nothing.
+struct DetailName {
+    Tone tone = Tone::Note;
+    std::string text;
+    bool problem = false; // `text` says what was asked for and why it was not found
+};
+
+struct Detail {
+    Tone tone = Tone::Note;
+    std::string_view layer;   // its layer's title
+    u32 index = 0, count = 0; // its place among the shown layers' items, from 1
+    std::string_view title, body;
+    u32 placement = 0, placements = 0; // the placement framed, from 1, once stepped through
+    std::vector<DetailName> names;     // kDetailNames at most
+    u32 moreNames = 0;
+};
+
+/// Lays the card's content out `width` points wide onto `out`, in its own points from its top
+/// left; returns its height. Tones take their colours from `style`.
+float layoutDetail(const Detail& detail, render::StyleName style, float width,
+                   gallery::Display& out);
+
+} // namespace geo::annotate

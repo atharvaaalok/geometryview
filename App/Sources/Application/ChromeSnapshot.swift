@@ -65,7 +65,17 @@ enum ChromeSnapshot {
         }
         let output = FileManager.default.temporaryDirectory.appendingPathComponent("chrome.png")
         let representation = NSBitmapImageRep(cgImage: image)
-        try? representation.representation(using: .png, properties: [:])?.write(to: output)
+        let png = representation.representation(using: .png, properties: [:])
+        try? png?.write(to: output)
         print("snapshot: \(output.path)")
+        // With GEOMETRYVIEW_SNAPSHOT_STDOUT set, the picture also goes to standard output, in base64
+        // between marker lines, for `open --stdout`: macOS keeps other programs out of the app's
+        // container.
+        if let png, ProcessInfo.processInfo.environment["GEOMETRYVIEW_SNAPSHOT_STDOUT"] != nil {
+            print("snapshot-png-begin")
+            print(png.base64EncodedString(options: .lineLength76Characters))
+            print("snapshot-png-end")
+        }
+        fflush(stdout)
     }
 }

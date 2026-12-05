@@ -9,6 +9,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "gallery.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -206,6 +208,9 @@ typedef enum GeoEventKind {
     // "shown", "resolved", "items": [{"id", "title", "tone", "problem"}]}]}, for a list of them;
     // after any layer is set, cleared, shown or hidden, or resolves
     GeoEventAnnotationLayers = 11,
+    // The detail card's content changed, or there is none once nothing is focused: read it with
+    // geo_engine_detail. Only once geo_engine_set_detail has given the card a width.
+    GeoEventDetailChanged = 12,
 } GeoEventKind;
 
 #define GEO_NO_NODE UINT32_MAX
@@ -331,6 +336,27 @@ void geo_engine_focus_step(GeoEngine* engine, int32_t step);
 
 /// How a focused item shows what it doesn't name. Quiet unless set.
 void geo_engine_set_focus_context(GeoEngine* engine, GeoFocusContext context);
+
+/// The detail card's content width in points, and what the card covers while an item is focused,
+/// in points from each edge: the focused item is framed and labelled clear of it. With a width the
+/// focused item's card is laid out whenever it changes, announced by GeoEventDetailChanged; 0, as
+/// at first, lays nothing out.
+void geo_engine_set_detail(GeoEngine* engine, float width, float left, float top, float right,
+                           float bottom);
+
+/// A panel's content as display-list items (gallery.h), in points from the panel's top left.
+typedef struct GeoPanel {
+    const GeoGalleryItem* items;
+    uint32_t count;
+    const char* text; // the items' text, UTF-8, each at its item's `text`, `text_length`
+    uint32_t text_length;
+    float height;
+} GeoPanel;
+
+/// The focused item's detail card, as last laid out: its tone, layer and place among the items,
+/// title, body, and what it tones. False while nothing is focused. What it points to stays until
+/// the next call.
+bool geo_engine_detail(GeoEngine* engine, GeoPanel* panel);
 
 /// Shows or hides the annotation layer `id`. Hidden, it tones nothing and its items can't be
 /// focused; it keeps its place and its report. Announced by GeoEventAnnotationLayers.

@@ -2,6 +2,8 @@
 // folder in view, and its display list, the same the Mac paints. Engine/browser/web_gallery.cpp
 // carries it across; this reads the items from the module's memory.
 
+import { kItemSize, readItems } from "./display-list.js";
+
 export const Kinds = Object.freeze({ Rect: 0, Text: 1, Picture: 2, Line: 3 });
 export const Flags = Object.freeze({ Dashed: 1, Hatched: 2, Sticker: 4, Fading: 8, Fixed: 16, Sheet: 32, Stale: 64, Lost: 128,
                                      Ruler: 256, Turn: 512, Detail: 1024 });
@@ -16,7 +18,6 @@ export const Sorts = Object.freeze({ Name: 0, Size: 1 });
 export const Transitions = Object.freeze({ None: 0, Switch: 1, Into: 2, Out: 3 });
 export const TrackKinds = Object.freeze({ Fly: 0, FadeIn: 1 });
 
-const kItemSize = 116; // GeoGalleryItem: 29 four-byte fields
 const kNone = 0xffffffff;
 
 /** A colour from the core: straight sRGB, red in the low byte, as CSS. */
@@ -188,25 +189,10 @@ export class GalleryCore {
     if (this.#items) return this.#items;
     const m = this.#m;
     const n = m._gv_gallery_item_count(this.#g);
-    const base = m._gv_gallery_items(this.#g);
-    const view = new DataView(m.HEAPU8.buffer, base, n * kItemSize);
+    const items = readItems(m.HEAPU8, m._gv_gallery_items(this.#g), n);
     const text = m._gv_gallery_text(this.#g);
-    const items = new Array(n);
     let end = 0;
-    for (let i = 0; i < n; i++) {
-      const o = i * kItemSize;
-      const u = (k) => view.getUint32(o + k * 4, true);
-      const f = (k) => view.getFloat32(o + k * 4, true);
-      items[i] = {
-        kind: u(0), flags: u(1), x: f(2), y: f(3), width: f(4), height: f(5),
-        fill: u(6), stroke: u(7), shadow: u(8), lineWidth: f(9), radius: f(10),
-        text: u(11), textLength: u(12), fontSize: f(13), tracking: f(14), weight: u(15), align: u(16),
-        baseline: f(17), file: u(18), targetKind: u(19), target: u(20), key: u(21),
-        group: u(22), line: f(23), column: u(24), columnLine: f(25),
-        stickyTop: f(26), stickyUntil: f(27), lane: u(28),
-      };
-      end = Math.max(end, items[i].text + items[i].textLength);
-    }
+    for (const item of items) end = Math.max(end, item.text + item.textLength);
     this.#textBytes = m.HEAPU8.slice(text, text + end);
     this.#items = items;
     return items;

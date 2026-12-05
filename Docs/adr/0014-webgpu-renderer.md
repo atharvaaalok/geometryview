@@ -80,6 +80,13 @@ setup pass) was not built. It is worth trying only if edges become the bottlenec
 - It goes through a ring of three readback buffers.
 - Callbacks hold a `weak_ptr` token, so a renderer destroyed mid-readback is safe.
 - On the Mac's browsers and the iPhone, every probe came back. On the iPhone's pack, every pick hit.
+- **Over a still view** (settled 2026-12-05), no frame is drawn to take a probe where the pointer
+  goes. A pointer that left the newest probe's window found nothing: hover stayed dark, and a click
+  selected nothing, or cleared the selection. Now, when nothing is drawn and the pointer has left
+  the window, a probe is copied out of the frame already drawn (`Renderer::refreshProbe`, a copy
+  and no drawing), and hover is read again once it is back. A click released before the probe
+  under it is back is held until it is, a quarter second at most, so a quick click or tap still
+  picks what is under it. Nothing is done while the pointer is still.
 - The blocking calls are native only, and the browser build leaves them out:
   - `readPixel`, from the newest probe;
   - `renderOccurrenceIds`, for shell classification.

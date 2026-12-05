@@ -69,6 +69,8 @@ public:
 
     bool isDragging() const { return active_ != Gesture::None; }
     bool isPressed() const { return pressed_ != Button::None; }
+    /// A press that, released now, would be a click: the left button, not yet dragged.
+    bool clicking() const { return pressed_ == Button::Left && active_ == Gesture::None; }
 
     PointerResponse press(Button button, u32 modifiers, double x, double y);
     PointerResponse move(double x, double y);

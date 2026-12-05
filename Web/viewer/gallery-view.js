@@ -9,9 +9,9 @@
 // The core says what a layout plays against the one before (gallery-core.js, transition and
 // tracks); this plays it with Web Animations, the old view a copy fading out beneath the new.
 
+import { ascentOf, kAscent, placeText, setBox } from "./display-list.js";
 import { Actions, cssColour, Flags, Kinds, Targets, TrackKinds, Transitions, Views } from "./gallery-core.js";
 
-const kAscent = 1.025, kLine = 1.3; // IBM Plex Mono, in ems, as the core reckons
 const kFaded = 0.22; // what a search did not find
 const kStale = 0.45; // a picture being drawn again
 const kLost = 0.35; // a folder that can no longer be read, as last seen
@@ -476,38 +476,15 @@ export class GalleryView {
     }
   }
 
-  // Where the browser sets a line's baseline below its top, for a size and weight: measured once,
-  // since browsers round a font's ascent to the pixel at some sizes, where the core reckons 1.025 em.
+  // Where the browser sets a line's baseline below its top, for a size and weight (display-list.js).
   #ascents = new Map();
   #ascent(size, weight) {
-    const key = `${size}/${weight}`;
-    let ascent = this.#ascents.get(key);
-    if (ascent === undefined) {
-      const line = el("div", "g-text");
-      Object.assign(line.style, { position: "absolute", visibility: "hidden", left: "0", top: "0",
-                                  fontSize: `${size}px`, fontWeight: String(weight), height: `${kLine * size}px` });
-      const probe = el("span", "g-probe");
-      line.append("M", probe);
-      this.#content.append(line);
-      ascent = probe.getBoundingClientRect().bottom - line.getBoundingClientRect().top;
-      line.remove();
-      if (!(ascent > 0)) ascent = kAscent * size;
-      // Kept only once the font is in, or it would keep a fallback's.
-      if (document.fonts?.status === "loaded") this.#ascents.set(key, ascent);
-    }
-    return ascent;
+    return ascentOf(this.#content, this.#ascents, size, weight);
   }
 
   #paintText(node, item) {
-    const size = item.fontSize;
     // The line's box starts its ascent above the baseline, as this browser sets it.
-    setBox(node, item.x, item.baseline - this.#ascent(size, item.weight), item.width + 1, kLine * size);
-    const s = node.style;
-    s.fontSize = `${size}px`;
-    s.fontWeight = String(item.weight);
-    s.letterSpacing = `${item.tracking}px`;
-    s.color = cssColour(item.fill);
-    s.textAlign = item.align === 1 ? "center" : item.align === 2 ? "right" : "left";
+    placeText(node, item, this.#ascent(item.fontSize, item.weight), cssColour(item.fill));
     const text = this.#core.text(item);
     if (this.#probes) {
       // A mark on the baseline, which the checks measure as the browser set the text.
@@ -1046,12 +1023,4 @@ function el(tag, className) {
   const node = document.createElement(tag);
   node.className = className;
   return node;
-}
-
-function setBox(node, x, y, w, h) {
-  const s = node.style;
-  s.left = `${x}px`;
-  s.top = `${y}px`;
-  s.width = `${w}px`;
-  s.height = `${h}px`;
 }

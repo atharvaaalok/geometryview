@@ -443,6 +443,21 @@ body.phone .tree.notes .row.layer .actions ~ .count, body.phone .tree.notes .row
 .selection .actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .selection .pill { width: 100%; justify-content: flex-start; }
 
+/* ---- The detail card: a focused item's, in the selection card's place ---------------------- */
+
+.detail {
+  right: 18px;
+  top: 172px;
+  width: 286px;
+  padding: 10.5px 12.5px 12.5px;
+  /* Short of the toolbar: past that it scrolls. */
+  max-height: calc(100% - 172px - 96px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.detail-content { position: relative; width: 100%; }
+.detail-content > * { position: absolute; box-sizing: border-box; margin: 0; padding: 0; pointer-events: none; }
+
 /* ---- The toolbar and its cards ---------------------------------------------------------- */
 
 .toolbar {
@@ -583,6 +598,7 @@ body.phone .desktop-only { display: none !important; }
 
 body.phone .structure { left: 8px; right: 8px; top: auto; bottom: calc(76px + env(safe-area-inset-bottom)); width: auto; height: 45%; }
 body.phone .selection { right: 8px; left: 8px; top: calc(56px + env(safe-area-inset-top)); width: auto; }
+body.phone .detail { right: 8px; left: 8px; top: calc(56px + env(safe-area-inset-top)); width: auto; max-height: 34%; }
 body.phone .toolbar { left: 50%; bottom: calc(10px + env(safe-area-inset-bottom)); max-width: calc(100% - 16px); }
 body.phone .popover, body.phone .hint { left: 50%; bottom: calc(70px + env(safe-area-inset-bottom)); }
 body.phone .masthead { top: calc(10px + env(safe-area-inset-top)); left: 16px; max-width: 70%; }

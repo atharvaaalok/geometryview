@@ -5,6 +5,7 @@
 
 #include "base/types.h"
 #include "engine.h"
+#include "gallery/display.h"
 #include "model/visibility.h"
 #include "scene/segment.h"
 
@@ -97,6 +98,12 @@ public:
     /// Each tree node's state, per document.
     virtual void publishNodeStates(std::vector<std::vector<model::NodeVisibility>> states) = 0;
     virtual void publishSummary(const Summary& summary) = 0;
+    /// The focused item's detail card as laid out, its height in points; null once nothing is
+    /// focused. Copy what you keep: it changes with the next layout. Optional.
+    virtual void publishDetail(const gallery::Display* detail, float height) {
+        (void)detail;
+        (void)height;
+    }
 
     /// Notes memory use at a moment worth knowing, when tracing. Optional.
     virtual void traceMemory(const char* label) { (void)label; }

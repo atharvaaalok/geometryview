@@ -91,6 +91,11 @@ struct FocusCommand {
     char* item;
 };
 
+struct DetailCommand {
+    float width;
+    nav::Insets insets;
+};
+
 struct ShowLayerCommand {
     char* id; // owned, released by the engine thread
     bool shown;
@@ -127,6 +132,7 @@ struct Command {
         FocusStep,
         SetFocusContext,
         ShowAnnotations,
+        SetDetail,
         Stop
     };
     Kind kind;
@@ -138,6 +144,7 @@ struct Command {
         TextCommand text;
         PlanesCommand planes;
         FocusCommand focus;
+        DetailCommand detail;
         ShowLayerCommand showLayer;
         i32 step;
         GeoFocusContext context;
@@ -208,6 +215,14 @@ struct GeoEngine final : engine::Host {
     std::vector<u32> swatchBases;
     std::mutex nodeStateMutex;
     std::vector<std::vector<model::NodeVisibility>> publishedNodeStates;
+    // The detail card as published, and the copy the app's thread last read.
+    std::mutex detailMutex;
+    bool detailShown = false;
+    std::vector<GeoGalleryItem> detailItems;
+    std::string detailText;
+    float detailHeight = 0.0f;
+    std::vector<GeoGalleryItem> readDetailItems;
+    std::string readDetailText;
 
     void post(const Command& command) {
         if (commands.tryPush(command)) {
@@ -426,6 +441,14 @@ struct GeoEngine final : engine::Host {
         publishedNodeStates = std::move(states);
     }
 
+    void publishDetail(const gallery::Display* detail, float height) override {
+        std::lock_guard lock(detailMutex);
+        detailShown = detail != nullptr;
+        detailItems = detail != nullptr ? detail->items() : std::vector<GeoGalleryItem>{};
+        detailText = detail != nullptr ? detail->textBuffer() : std::string();
+        detailHeight = height;
+    }
+
     void publishSummary(const engine::Summary& counts) override {
         selectedCount.store(counts.selectedOccurrences, std::memory_order_relaxed);
         hiddenCount.store(counts.hiddenOccurrences, std::memory_order_relaxed);
@@ -518,6 +541,9 @@ struct GeoEngine final : engine::Host {
                 break;
             case Command::Kind::SetInsets:
                 core->setInsets(command->insets);
+                break;
+            case Command::Kind::SetDetail:
+                core->setDetail(command->detail.width, command->detail.insets);
                 break;
             case Command::Kind::SetOverlay:
                 core->setOverlayShown(command->shown);
@@ -928,6 +954,24 @@ void geo_engine_set_view_insets(GeoEngine* engine, float left, float top, float 
     command.kind = Command::Kind::SetInsets;
     command.insets = {left, top, right, bottom};
     engine->post(command);
+}
+
+void geo_engine_set_detail(GeoEngine* engine, float width, float left, float top, float right,
+                           float bottom) {
+    Command command{};
+    command.kind = Command::Kind::SetDetail;
+    command.detail = {width, {left, top, right, bottom}};
+    engine->post(command);
+}
+
+bool geo_engine_detail(GeoEngine* engine, GeoPanel* panel) {
+    std::lock_guard lock(engine->detailMutex);
+    engine->readDetailItems = engine->detailItems;
+    engine->readDetailText = engine->detailText;
+    *panel = {engine->readDetailItems.data(), u32(engine->readDetailItems.size()),
+              engine->readDetailText.data(), u32(engine->readDetailText.size()),
+              engine->detailHeight};
+    return engine->detailShown;
 }
 
 void geo_engine_set_overlay_shown(GeoEngine* engine, bool shown) {

@@ -2000,6 +2000,40 @@ struct Renderer::State {
             });
     }
 
+    // Whether the newest probe answers at a point. A point off the view always does: there is
+    // nothing there to read.
+    bool probeCovers(i32 x, i32 y) const {
+        if (x < 0 || y < 0 || u32(x) >= width || u32(y) >= height) {
+            return true;
+        }
+        const Probe& p = probe;
+        return !p.ids.empty() && x >= p.x0 && y >= p.y0 && x < p.x0 + i32(p.width) &&
+               y < p.y0 + i32(p.height);
+    }
+
+    // A probe at the pointer copied out of the frame already drawn, for a pointer that has moved
+    // past the newest one while nothing moves, when no frame will take one. True while one is on
+    // its way.
+    bool refreshProbe(i32 x, i32 y) {
+        probeX = x;
+        probeY = y;
+        if (!pendingProbes.empty()) {
+            return true;
+        }
+        if (!ids || probeCovers(x, y)) {
+            return false;
+        }
+        const wgpu::CommandEncoder encoder = device.CreateCommandEncoder();
+        Readback* readback = encodeProbe(encoder);
+        if (readback == nullptr) {
+            return false;
+        }
+        const wgpu::CommandBuffer commands = encoder.Finish();
+        queue.Submit(1, &commands);
+        mapProbe(*readback);
+        return true;
+    }
+
     void mapTiming(Readback& readback) {
         readback.buffer.MapAsync(
             wgpu::MapMode::Read, 0, 32, kCallbacks,
@@ -2528,6 +2562,12 @@ std::array<u64, 2> Renderer::memoryBytes() const {
         }
     }
     return {buffers, targets};
+}
+bool Renderer::probeCovers(int x, int y) const {
+    return state_->probeCovers(x, y);
+}
+bool Renderer::refreshProbe(int x, int y) {
+    return state_->refreshProbe(x, y);
 }
 std::array<u64, 2> Renderer::probeCounts() const {
     return {state_->probesArrived, state_->probesFailed};

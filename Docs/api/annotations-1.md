@@ -113,7 +113,7 @@ An item is one thing to a person: listed, hovered, focused and stepped through.
 | `id` | required | Unique in the layer |
 | `title` | required | Its line in the list, 120 characters at most |
 | `label` | | Shown beside its pin on the model. 256 characters at most; a few words read best. |
-| `body` | | Plain text for the detail panel, 4,096 characters at most. Line breaks are kept; nothing else is interpreted. |
+| `body` | | Plain text for the detail card (see The detail card), 4,096 characters at most. Line breaks are kept; nothing else is interpreted. |
 | `tone` | | The tone of its pin and of its mark in the list. If absent, the strongest tone of its emphasis, else `note`. |
 | `anchor` | | Where its pin stands, a point. If absent, the centre of its shapes, else of its targets. |
 | `emphasis` | | `[{target, tone}]`: parts and faces to tone |
@@ -356,6 +356,31 @@ Leaving brings back the camera and the section the person had.
 
 **The person's own** hide, ghost, selection, undo, look and section are never changed by a layer or
 a focus.
+
+## The detail card
+
+**While an item is focused, a card shows what it says,** at the top right, where the selection
+card stands; the selection card moves below it while both show. On a phone it spans the top of the
+view, under the file's name. The item is framed in the part of the view the card leaves clear.
+
+From the top:
+- **Its tone and layer,** after a dot in the tone's colour (`CAUTION · REVIEW`), and its place among
+  the shown layers' items (`2 OF 13`).
+- **Its `title`,** up to three lines; a longer one is cut and ends in `…`.
+- **Which place is framed** (`Placement 2 of 4`), once `}` or `{` has stepped to one.
+- **Its `body`,** below a rule: wrapped between words, its line breaks kept, nothing else read into
+  it.
+- **What it tones,** below a rule, each emphasis after a dot in its tone's colour:
+  - what it named: the part's name, `× 3` for three placements of one part, `and 2 more` for
+    several parts; then `· face #41`, or `· 3 faces`;
+  - or, in grey, what it asked for in the file's own terms (`#21 › #45`, `demo_drive › lid`,
+    `part #7`) and why nothing answered: `not found`, `3 match`, `not found in this version of the
+    file`, `this file keeps no such ids`.
+
+  Eight at most; the rest are counted (`and 4 more`).
+
+A card taller than the window leaves room scrolls. The card is the viewer's own, as the selection
+card is: pictures (`gcli`, MCP) show the view without it.
 
 ## Rules beyond the schema
 

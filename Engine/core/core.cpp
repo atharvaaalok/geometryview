@@ -1,5 +1,6 @@
 #include "core/core.h"
 
+#include "annotate/detail.h"
 #include "annotate/focus.h"
 #include "base/fmt.h"
 #include "base/for_size.h"
@@ -593,6 +594,7 @@ void Core::hoverNode(u32 document, u32 node) {
 void Core::setLook(const GeoLook& look) {
     look_.set(lookSettings(look));
     requestFrame();
+    publishDetail(); // its tones' colours
 }
 
 void Core::setTriangleLines(bool shown) {
@@ -699,9 +701,43 @@ void Core::setInsets(const nav::Insets& points) {
     applyInsets();
 }
 
+void Core::setDetail(float width, const nav::Insets& points) {
+    detailPoints_ = points;
+    applyInsets();
+    detailWidth_ = width;
+    publishDetail();
+}
+
+// Lays out the focused item's card again and publishes it if it changed, or that there is none.
+void Core::publishDetail() {
+    if (detailWidth_ <= 0.0f) {
+        return;
+    }
+    float height = 0.0f;
+    const gallery::Display* d = detail(detailWidth_, height);
+    std::optional<std::pair<std::string, float>> now;
+    if (d != nullptr) {
+        const std::vector<GeoGalleryItem>& items = d->items();
+        std::string bytes(reinterpret_cast<const char*>(items.data()),
+                          items.size() * sizeof(GeoGalleryItem));
+        bytes += d->textBuffer();
+        now = std::pair{std::move(bytes), height};
+    }
+    if (now == publishedDetail_) {
+        return;
+    }
+    publishedDetail_ = std::move(now);
+    host_.publishDetail(d, height);
+    emit(GeoEventDetailChanged);
+}
+
+// The cards' insets in pixels, with the detail card's while an item is focused.
 void Core::applyInsets() {
-    insets_ = {insetPoints_.left * pixelsPerPoint_, insetPoints_.top * pixelsPerPoint_,
-               insetPoints_.right * pixelsPerPoint_, insetPoints_.bottom * pixelsPerPoint_};
+    const nav::Insets d = focused_ ? detailPoints_ : nav::Insets{};
+    insets_ = {(insetPoints_.left + d.left) * pixelsPerPoint_,
+               (insetPoints_.top + d.top) * pixelsPerPoint_,
+               (insetPoints_.right + d.right) * pixelsPerPoint_,
+               (insetPoints_.bottom + d.bottom) * pixelsPerPoint_};
 }
 
 std::optional<u32> Core::documentOf(u64 token) const {
@@ -1147,6 +1183,161 @@ std::optional<std::pair<std::string, std::string>> Core::focused() const {
     return std::pair{focused_->layer, focused_->item};
 }
 
+namespace {
+
+// A node's name, or its nearest named parent's: a body goes by its part's.
+std::string_view nameOfNode(const format::SegmentView& model, u32 node) {
+    while (model.nodes[node].nameLength == 0 && model.nodes[node].parent != format::kNoParent) {
+        node = model.nodes[node].parent;
+    }
+    const format::NodeRecord& n = model.nodes[node];
+    return {model.strings.data() + n.nameOffset, n.nameLength};
+}
+
+// Face ids as the file writes them: "#41", "#41, #42 and 3 more".
+std::string faceIds(std::span<const u32> ids) {
+    std::string out;
+    for (usize i = 0; i < ids.size() && i < 3; ++i) {
+        out += fmt("{}#{}", i == 0 ? "" : ", ", ids[i]);
+    }
+    if (ids.size() > 3) {
+        out += fmt(" and {} more", ids.size() - 3);
+    }
+    return out;
+}
+
+// What a target asks for, as its address writes it.
+std::string addressOf(const annotate::Target& target) {
+    std::string out;
+    switch (target.form) {
+    case annotate::Target::Form::Occurrence:
+        for (usize i = 0; i < target.path.size(); ++i) {
+            out += fmt("{}#{}", i == 0 ? "" : " › ", target.path[i]);
+        }
+        break;
+    case annotate::Target::Form::Names:
+        for (usize i = 0; i < target.names.size(); ++i) {
+            const annotate::NameStep& step = target.names[i];
+            out += i == 0 ? "" : " › ";
+            out += step.name;
+            if (step.instance != annotate::NameStep::kOnly) {
+                out += fmt("[{}]", step.instance);
+            }
+        }
+        break;
+    case annotate::Target::Form::Part:
+        out = fmt("part #{}", target.part);
+        break;
+    }
+    return out;
+}
+
+// One emphasis as the detail card lists it: what it names, or what it asked for and why nothing
+// answered.
+annotate::DetailName detailName(const annotate::Emphasis& emphasis,
+                                const annotate::Resolution& resolution,
+                                const scene::Document& document) {
+    annotate::DetailName name{.tone = emphasis.tone, .text = {}, .problem = false};
+    const annotate::Target& target = emphasis.target;
+    const std::string faces = target.faces.size() == 1 ? fmt(" · face #{}", target.faces[0])
+                              : target.faces.empty()   ? std::string()
+                                                       : fmt(" · {} faces", target.faces.size());
+    if (resolution.status == annotate::Status::Ok && !resolution.nodes.empty() &&
+        document.hasModel()) {
+        const format::SegmentView& model = document.model();
+        const std::string_view first = nameOfNode(model, resolution.nodes[0]);
+        const bool alike = std::all_of(resolution.nodes.begin(), resolution.nodes.end(),
+                                       [&](u32 n) { return nameOfNode(model, n) == first; });
+        const usize n = resolution.nodes.size();
+        name.text = std::string(first.empty() ? std::string_view("Unnamed") : first);
+        if (n > 1) {
+            name.text += alike ? fmt(" × {}", n) : fmt(" and {} more", n - 1);
+        }
+        name.text += faces;
+        if (!resolution.missingFaces.empty()) {
+            name.text += fmt("; {} not found", faceIds(resolution.missingFaces));
+            name.problem = true;
+        }
+        return name;
+    }
+    name.problem = true;
+    const std::string asked = addressOf(target) + faces;
+    switch (resolution.status) {
+    case annotate::Status::Ok:
+        name.text = asked;
+        break;
+    case annotate::Status::Missing:
+        name.text = resolution.missingFaces.empty()
+                        ? asked + ": not found"
+                        : fmt("{}: {} not found", asked, faceIds(resolution.missingFaces));
+        break;
+    case annotate::Status::Ambiguous:
+        name.text = fmt("{}: {} match", asked, resolution.count);
+        break;
+    case annotate::Status::Stale:
+        name.text = asked + ": not found in this version of the file";
+        break;
+    case annotate::Status::Unsupported:
+        name.text = asked + ": this file keeps no such ids";
+        break;
+    }
+    return name;
+}
+
+} // namespace
+
+// The focused item's card: its tone, layer and place among the items as `]` steps through them,
+// title, body, and what it tones.
+const gallery::Display* Core::detail(float width, float& height) {
+    const std::optional<annotate::Focus> at = findFocus();
+    if (!at) {
+        return nullptr;
+    }
+    const std::vector<annotate::LayerSet::Shown>& shown = layers_.layers();
+    const annotate::LayerSet::Shown& layer = shown[at->layer];
+    const annotate::Item& item = layer.layer.items[at->item];
+    annotate::Detail d{
+        .tone = item.markTone(),
+        .layer = layer.layer.title.empty() ? layer.layer.id : layer.layer.title,
+        .index = 0,
+        .count = 0,
+        .title = item.title,
+        .body = item.body,
+        .placement = 0,
+        .placements = 0,
+        .names = {},
+        .moreNames = 0,
+    };
+    for (usize l = 0; l < shown.size(); ++l) {
+        if (!shown[l].report || shown[l].hidden) {
+            continue;
+        }
+        if (l == at->layer) {
+            d.index = d.count + at->item + 1;
+        }
+        d.count += u32(shown[l].layer.items.size());
+    }
+    if (placement_ >= 0) {
+        d.placement = u32(placement_) + 1;
+        d.placements = placements_;
+    }
+    const scene::Document& document = scene_.document(layer.document);
+    for (const annotate::Outcome& outcome : layer.report->outcomes) {
+        if (outcome.item != at->item) {
+            continue;
+        }
+        if (d.names.size() == annotate::kDetailNames) {
+            ++d.moreNames;
+            continue;
+        }
+        d.names.push_back(
+            detailName(item.emphasis[outcome.emphasis], outcome.resolution, document));
+    }
+    detail_.clear();
+    height = annotate::layoutDetail(d, look_.settings().style, width, detail_);
+    return &detail_;
+}
+
 // The bounds of what the focused item names, as composed.
 void Core::focus(std::string_view layer, std::string_view item) {
     if (item.empty()) {
@@ -1162,6 +1353,7 @@ void Core::focus(std::string_view layer, std::string_view item) {
     }
     const annotate::Item& it = layers_.layers()[found->layer].layer.items[found->item];
     recompose();
+    applyInsets(); // clear of the detail card
     if (!cameraBeforeFocus_) {
         cameraBeforeFocus_ = flight_.active() ? flight_.destination() : camera_;
     }
@@ -1201,6 +1393,7 @@ void Core::emitFocus() {
     }
     message += "}";
     emit(GeoEventFocusChanged, message.c_str());
+    publishDetail();
 }
 
 void Core::focusPlacement(i32 step) {
@@ -1251,6 +1444,7 @@ GEO_FOR_SIZE void Core::showAnnotations(std::string_view id, bool shown) {
 // The card's list of layers and items, after any change to it.
 void Core::emitLayers() {
     emit(GeoEventAnnotationLayers, layers_.listJson().c_str());
+    publishDetail(); // its place among the items, and what it tones, as resolved
 }
 
 // Ends the focus: the view and section there were before it come back.
@@ -1259,6 +1453,7 @@ void Core::endFocus() {
         return;
     }
     focused_.reset();
+    applyInsets();
     focusSection_ = {};
     if (cameraBeforeFocus_) {
         flyTo(*cameraBeforeFocus_);
@@ -1269,6 +1464,7 @@ void Core::endFocus() {
     placement_ = -1;
     placements_ = 0;
     emit(GeoEventFocusChanged);
+    publishDetail();
 }
 
 void Core::leaveFocus() {

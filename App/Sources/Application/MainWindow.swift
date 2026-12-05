@@ -14,6 +14,10 @@ final class MainWindow: NSWindow {
     private let masthead = Masthead()
     private let structure: StructureCard
     private let selection = SelectionCard()
+    private let detail = DetailCard()
+    // The selection card stands where it always has, or below the detail card while it shows.
+    private var selectionAtTop: NSLayoutConstraint?
+    private var selectionBelowDetail: NSLayoutConstraint?
     private let toolBar = Toolbar()
     private let status = StatusCard()
     private let holdHint = HoldHint()
@@ -198,7 +202,8 @@ final class MainWindow: NSWindow {
         gallery.isHidden = true
         galleryToolbar.isHidden = true
         let views: [NSView] = [
-            viewport, gallery, dragArea, masthead, structure, libraryCard, selection, toolBar,
+            viewport, gallery, dragArea, masthead, structure, libraryCard, selection, detail,
+            toolBar,
             galleryToolbar, lookCard,
             sectionCard,
             holdHint,
@@ -260,8 +265,16 @@ final class MainWindow: NSWindow {
             libraryCard.widthAnchor.constraint(equalTo: structure.widthAnchor),
 
             selection.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -Self.edge),
-            selection.topAnchor.constraint(equalTo: root.topAnchor, constant: Self.selectionTop),
             selection.widthAnchor.constraint(equalToConstant: Self.selectionWidth),
+            detail.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -Self.edge),
+            detail.topAnchor.constraint(equalTo: root.topAnchor, constant: Self.selectionTop),
+            detail.widthAnchor.constraint(equalToConstant: Self.selectionWidth),
+            // The detail card scrolls rather than run past the toolbar, or push the selection
+            // card past it.
+            detail.bottomAnchor.constraint(
+                lessThanOrEqualTo: root.bottomAnchor,
+                constant: -Self.cardBottom
+            ),
 
             free.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             toolBar.centerXAnchor.constraint(equalTo: free.centerXAnchor),
@@ -300,6 +313,22 @@ final class MainWindow: NSWindow {
             shortcuts.topAnchor.constraint(equalTo: root.topAnchor),
             shortcuts.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
+        let atTop = selection.topAnchor.constraint(
+            equalTo: root.topAnchor,
+            constant: Self.selectionTop
+        )
+        atTop.isActive = true
+        selectionAtTop = atTop
+        selectionBelowDetail = selection.topAnchor.constraint(
+            equalTo: detail.bottomAnchor,
+            constant: 12
+        )
+        let keepIn = selection.bottomAnchor.constraint(
+            lessThanOrEqualTo: root.bottomAnchor,
+            constant: -Self.cardBottom
+        )
+        keepIn.priority = .defaultHigh + 1  // over the detail card's own height
+        keepIn.isActive = true
         hoverChip.isHidden = true
         lookCard.isHidden = true
         sectionCard.isHidden = true
@@ -1238,6 +1267,7 @@ final class MainWindow: NSWindow {
         galleryToolbar.isHidden = false
         refreshGalleryToolbar()
         selection.isHidden = true
+        detail.isHidden = true
         hoverChip.isHidden = true
         showLibrary(true)
         refreshGallerySearch()
@@ -1483,6 +1513,7 @@ final class MainWindow: NSWindow {
         engine.setCovered(false)
         toolBar.isHidden = false
         galleryToolbar.isHidden = true
+        showDetail()
         libraryCard.showSearch(false)
         if names.isEmpty {
             showEmpty()
@@ -1633,7 +1664,17 @@ final class MainWindow: NSWindow {
             if structure.layersChanged(list), showingLibrary {
                 showLibrary(false)
             }
+        case .detailChanged:
+            showDetail()
         }
+    }
+
+    /// The focused item's card, in the selection card's place, which moves below it.
+    private func showDetail() {
+        let panel = inGallery ? nil : engine.detail()
+        detail.show(panel)
+        selectionAtTop?.isActive = panel == nil
+        selectionBelowDetail?.isActive = panel != nil
     }
 
     private func refreshSelection() {
@@ -1703,6 +1744,8 @@ final class MainWindow: NSWindow {
             right: 0,
             bottom: Self.cardBottom - 16
         )
+        // While an item is focused its card covers the right.
+        engine.setDetail(width: DetailCard.contentWidth, right: Self.selectionWidth + Self.edge)
     }
 
     /// Nothing open: the invitation, with the Library beside it.
@@ -1728,7 +1771,17 @@ final class MainWindow: NSWindow {
 
     private func startAutomation() {
         if ChromeLayout.isRequested {
-            ChromeLayout.write(self)
+            // GEOMETRYVIEW_SNAPSHOT_FOCUS="layer item" focuses an item first, as for a snapshot, so
+            // its detail card is reported once the view has framed it.
+            let focusing = ProcessInfo.processInfo.environment["GEOMETRYVIEW_SNAPSHOT_FOCUS"].map {
+                $0.split(separator: " ").map(String.init)
+            }
+            if let focusing, focusing.count == 2 {
+                engine.focus(layer: focusing[0], item: focusing[1])
+                ChromeLayout.write(self, after: 2.5)
+            } else {
+                ChromeLayout.write(self)
+            }
         }
         if ChromeSnapshot.isRequested {
             // With GEOMETRYVIEW_SNAPSHOT_SELECT set, the first part is selected, to show its card.
