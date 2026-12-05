@@ -159,6 +159,9 @@ bool geo_thumbnailer_render(GeoThumbnailer* thumbnailer, const char* blob_path,
         if (options->annotations != nullptr) {
             out->annotation_report = strdup(frame.annotationReport.c_str());
         }
+        if (!frame.layoutReport.empty()) {
+            out->layout_report = strdup(frame.layoutReport.c_str());
+        }
     }
     return true;
 }
@@ -192,6 +195,7 @@ bool geo_thumbnail_write_png(const GeoThumbnail* thumbnail, const char* path) {
 void geo_thumbnail_free(GeoThumbnail* thumbnail) {
     std::free(thumbnail->bgra);
     std::free(thumbnail->annotation_report);
+    std::free(thumbnail->layout_report);
     *thumbnail = {};
 }
 

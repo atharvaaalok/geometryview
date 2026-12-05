@@ -40,6 +40,17 @@ std::optional<Aabb> focusBox(const Item& item, const scene::Scene& scene, const 
     } else if (marks) {
         box = marks;
     }
+    // A point, or a mark much smaller than the file, is framed with what is round it: at least a
+    // tenth of the file across, so the view doesn't fly in until there is nothing to see.
+    const std::optional<Aabb> file = scene.bounds();
+    if (box && file) {
+        const Vec3 size = file->max - file->min;
+        const double least = kFocusLeast * std::max({size.x, size.y, size.z});
+        const Vec3 half =
+            simd_max(box->max - box->min, simd_make_double3(least, least, least)) * 0.5;
+        const Vec3 centre = box->center();
+        box = Aabb{centre - half, centre + half};
+    }
     return box;
 }
 

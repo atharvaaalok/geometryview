@@ -28,10 +28,26 @@ if(GEO_TARGET STREQUAL "wasm")
     return()
 endif()
 
-add_executable(gcli gcli/main.cpp gcli/library_command.cpp gcli/picture_file.cpp gcli/render_command.cpp
+add_executable(gcli gcli/main.cpp gcli/annotate_check.mm gcli/library_command.cpp gcli/picture_file.cpp gcli/render_command.cpp
     gcli/sheet.mm)
 target_include_directories(gcli PRIVATE "${CMAKE_SOURCE_DIR}/Engine")
 target_link_libraries(gcli PRIVATE engine import_core geo_warnings)
+
+# The author kit's check, run on layers as the two example programs write them: every target
+# resolved, no label over another, steady while the view turns, each focus seen, and each layout as
+# approved (Docs/api/authoring.md). The layouts alone are kept: the pictures, with the paper's
+# grain, are large, and golden_test holds GeometryView's own pictures.
+if(TARGET geometryview-occt-worker)
+    foreach(layer review measure)
+        add_test(NAME annotate_check_${layer}
+                 COMMAND gcli annotate-check
+                     "${CMAKE_SOURCE_DIR}/Tests/data/annotate/${layer}.annotations.json"
+                     "${CMAKE_SOURCE_DIR}/Tests/data/groove_block.step"
+                     --golden "${CMAKE_SOURCE_DIR}/Tests/golden/annotate-check/${layer}"
+                     --layouts-only --focus all
+                     --out "${CMAKE_BINARY_DIR}/annotate-check/${layer}")
+    endforeach()
+endif()
 
 # The WebGPU renderer on Dawn, compared with Metal and timed.
 if(GEO_WEBGPU)

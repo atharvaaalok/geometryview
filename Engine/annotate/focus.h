@@ -14,9 +14,12 @@ namespace geo::annotate {
 /// What `composed` names: its toned parts, and the parts of its toned faces.
 std::optional<Aabb> namedBounds(const scene::Scene& scene, const Composed& composed);
 
+/// The least a focus frames, across, of the file's largest side.
+inline constexpr double kFocusLeast = 0.1;
+
 /// The box a focus on `item` fits in view: its view's frame, else what it names (`composed`, as
-/// composed for it) and its marks (`marks`, their box, if it has any). None if it has no frame and
-/// neither names nor marks anything.
+/// composed for it) and its marks (`marks`, their box, if it has any), each side at least
+/// kFocusLeast of the file's largest. None if it has no frame and neither names nor marks anything.
 std::optional<Aabb> focusBox(const Item& item, const scene::Scene& scene, const Composed& composed,
                              const std::optional<Aabb>& marks = std::nullopt);
 

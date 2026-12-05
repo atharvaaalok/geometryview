@@ -13,7 +13,6 @@ namespace {
 
 // Sizes, in points unless they say ems.
 constexpr float kGapPoints = 3.0f;    // between a value and its line, a label and its pin
-constexpr float kCrowdPoints = 2.0f;  // pins closer than this, edge to edge, crowd into a count
 constexpr float kCrowdLeave = 1.3f;   // a pin in a count leaves it only this much farther apart
 constexpr float kLeaderEms = 1.6f;    // a leader's length, beyond the label's gap
 constexpr float kLeaderPoints = 0.4f; // half a leader's width
@@ -425,8 +424,17 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
 
     // Crowds: each pin joins the count of the first pin before it that it comes too close to, or
     // heads its own. One that was in a count stays in it a little farther apart. A focused pin
-    // stands alone.
+    // stands alone, and those that would crowd with it are left out while it is focused: it is
+    // drawn over them, and a count of them, wider than a pin, would show round it and take the
+    // places its label turns between.
     const float join = 2.0f * s.pin + s.crowd, leave = join * kCrowdLeave;
+    if (!spots.empty() && spots.front().focused) { // in rank, the focused pin comes first
+        const simd_float2 focus = spots.front().at;
+        std::erase_if(spots, [&](const Spot& spot) {
+            const simd_float2 d = spot.at - focus;
+            return !spot.focused && d.x * d.x + d.y * d.y < join * join;
+        });
+    }
     {
         Grid heads(clear, leave);
         for (u32 k = 0; k < spots.size(); ++k) {

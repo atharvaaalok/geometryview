@@ -1,0 +1,28 @@
+{
+  "schema": "geometryview.annotations/1",
+  "id": "measure",
+  "title": "Measurements",
+  "model": { "name": "groove_block.step" },
+  "items": [
+    {
+      "id": "m1",
+      "title": "Distance 1: 120.00 mm",
+      "tone": "reference",
+      "shapes": [
+        { "kind": "dimension", "from": [-60, -30, 0], "to": [60, -30, 0], "text": "120.00 mm", "role": "measure" },
+        { "kind": "point", "at": [-60, -30, 0], "role": "measure" },
+        { "kind": "point", "at": [60, -30, 0], "role": "measure" }
+      ]
+    },
+    {
+      "id": "m2",
+      "title": "Distance 2: 30.00 mm",
+      "tone": "reference",
+      "shapes": [
+        { "kind": "dimension", "from": [60, -30, 0], "to": [60, -30, -30], "text": "30.00 mm", "role": "measure" },
+        { "kind": "point", "at": [60, -30, 0], "role": "measure" },
+        { "kind": "point", "at": [60, -30, -30], "role": "measure" }
+      ]
+    }
+  ]
+}

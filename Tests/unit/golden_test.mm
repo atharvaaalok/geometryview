@@ -3,6 +3,7 @@
 // the new images by eye. Needs the OCCT worker, since the assembly is STEP.
 //
 // Also the gallery's pictures: small, with light lines, on a clear background.
+#include "base/json.h"
 #include "core/offscreen_view.h"
 #include "drive_fixture.h"
 #include "engine.h"
@@ -85,10 +86,46 @@ Difference compare(const std::vector<u8>& a, const std::vector<u8>& b, usize cha
     return d;
 }
 
-// Renders `options` and compares it with the golden image `name`, or replaces the golden.
+// What `gcli annotate-check` holds a layer to, held here to GeometryView's own: in the picture
+// `options` draws, labels laid out with nothing over another or off the view, no leader crossing,
+// every pin drawn or counted, a focus seen, and turning round once, none going back and forth.
+void checkLayout(const std::string& blob, GeoRenderOptions options) {
+    GeoThumbnailer* thumbnailer = geo_thumbnailer_create(GEO_TEST_SHADER_LIBRARY);
+    REQUIRE(thumbnailer != nullptr);
+    options.check_layout = GeoLayoutCheckSteadiness;
+    GeoThumbnail picture{};
+    char error[256] = {};
+    REQUIRE(geo_thumbnailer_render(thumbnailer, blob.c_str(), &options, &picture, error,
+                                   sizeof(error)));
+    REQUIRE(picture.layout_report != nullptr);
+    const std::string report = picture.layout_report;
+    CAPTURE(report);
+    json::Value l;
+    std::string why;
+    REQUIRE(json::parse(report, l, why));
+    for (const char* wrong : {"overlaps", "outside", "crossings", "missing", "stray"}) {
+        CAPTURE(wrong);
+        CHECK(l[wrong].asNumber() == 0.0);
+    }
+    CHECK(l["steadiness"]["frames"].asNumber() == 360.0);
+    CHECK(l["steadiness"]["backAndForth"].asNumber() == 0.0);
+    CHECK(l["steadiness"]["mostMoves"].asNumber() <= 4.0);
+    CHECK(l["steadiness"]["unclean"].asNumber() == 0.0);
+    if (options.focus != nullptr) {
+        CHECK(l["focus"]["seen"].asBool());
+    }
+    geo_thumbnail_free(&picture);
+    geo_thumbnailer_destroy(thumbnailer);
+}
+
+// Renders `options` and compares it with the golden image `name`, or replaces the golden. A picture
+// of a layer has its labels checked too.
 void checkGolden(const std::string& blob, const std::string& name,
                  const GeoRenderOptions& options) {
     CAPTURE(name);
+    if (options.annotations != nullptr) {
+        checkLayout(blob, options);
+    }
     const fs::path goldens = GEO_TEST_GOLDEN_DIR;
     const std::string rendered = (fs::temp_directory_path() / name).string();
     REQUIRE(

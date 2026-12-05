@@ -172,3 +172,27 @@ test("the limits are the same in the schema, the reference, the ADR and the repo
   }
   assert.match(adr, /100,000/);
 });
+
+test("the client's types (client/index.d.mts) name what the schema and the protocol do", async () => {
+  const types = read("Launcher/client/index.d.mts");
+  const { welcome } = await import("../src/clients.mjs");
+  const union = (name) => {
+    const found = new RegExp(`export type ${name} =([^;]+);`).exec(types);
+    assert.ok(found, name);
+    return [...found[1].matchAll(/"([a-z]+)"/g)].map((m) => m[1]);
+  };
+  assert.deepEqual(union("Tone"), layerSchema.$defs.tone.enum);
+  assert.deepEqual(union("Role"), layerSchema.$defs.role.enum);
+  const kinds = layerSchema.$defs.shape.oneOf.map((shape) => shape.properties.kind.const);
+  assert.deepEqual([...types.matchAll(/\{ kind: "([a-z]+)"; /g)].map((m) => m[1]).filter((k) => kinds.includes(k)), kinds);
+  for (const form of Object.keys(layerSchema.$defs.target.properties)) assert.match(types, new RegExp(`\\b${form}\\??: `), form);
+  for (const field of Object.keys(layerSchema.$defs.item.properties)) assert.match(types, new RegExp(`^  ${field}\\??: `, "m"), field);
+  // Every method the launcher answers, and every event it sends.
+  const methods = [...types.slice(types.indexOf("export interface Methods"), types.indexOf("/** Each event's params. */"))
+    .matchAll(/^  "?([a-z.]+)"?: \[/gm)].map((m) => m[1]);
+  const report = welcome("0.8.0");
+  assert.deepEqual(methods.toSorted(), report.methods.filter((m) => m !== "hello").toSorted());
+  const events = [...types.slice(types.indexOf("export interface Events"), types.indexOf("export type EventName"))
+    .matchAll(/^  ([a-z]+): /gm)].map((m) => m[1]);
+  assert.deepEqual(events.toSorted(), report.events.toSorted());
+});

@@ -1,0 +1,40 @@
+{
+  "schema": "geometryview.annotations/1",
+  "id": "review",
+  "title": "Review pins",
+  "model": { "name": "groove_block.step" },
+  "items": [
+    {
+      "id": "pin-1",
+      "title": "Pin 1: COMPOUND",
+      "label": "1 Groove depth?",
+      "tone": "caution",
+      "body": "Groove depth?",
+      "emphasis": [{ "target": { "occurrence": ["#5"] }, "tone": "caution" }],
+      "shapes": [{ "kind": "point", "at": [0, 0, 0] }]
+    },
+    {
+      "id": "pin-2",
+      "title": "Pin 2: COMPOUND",
+      "label": "2 Break this edge",
+      "tone": "note",
+      "body": "Break this edge",
+      "shapes": [{ "kind": "point", "at": [60, 30, 0] }]
+    },
+    {
+      "id": "pin-3",
+      "title": "Pin 3: COMPOUND",
+      "label": "3 Sharp corner",
+      "tone": "critical",
+      "body": "Sharp corner",
+      "shapes": [{ "kind": "point", "at": [-60, -30, -30] }]
+    },
+    {
+      "id": "pin-4",
+      "title": "Pin 4: COMPOUND",
+      "label": "4",
+      "tone": "note",
+      "shapes": [{ "kind": "point", "at": [-58, -28, 0] }]
+    }
+  ]
+}

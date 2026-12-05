@@ -10,8 +10,13 @@ against it.
 - **Node** 20 or later: `Launcher/client/index.mjs`, in the npm package as
   `geometryview/client/index.mjs`. No dependencies.
 - **Python** 3.9 or later: `Launcher/client/python/geometryview_client.py`. Standard library only.
-- **Examples:** `Launcher/client/examples/`. `mark-picks.mjs` and `mark_picks.py` turn each part
-  you click into an item of a layer.
+- **Types:** `Launcher/client/index.d.mts`: every method's params and result, every event, layers,
+  commands and panels.
+- **Examples:** `Launcher/client/examples/`:
+  - `review-pins.mjs` pins questions where you click and keeps them beside the model;
+  - `measure.mjs` measures between two clicks;
+  - `mark-picks.mjs` and `mark_picks.py` turn each part you click into an item of a layer.
+- **The guide**, and checking a layer with `annotate-check`: [authoring.md](authoring.md).
 
 ## Who may connect
 
