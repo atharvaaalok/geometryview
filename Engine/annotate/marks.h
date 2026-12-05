@@ -22,12 +22,26 @@ namespace geo::annotate {
 /// Circles are drawn as this many straight strokes.
 inline constexpr u32 kCircleStrokes = 96;
 
-/// An item with marks: its layer's place among those shown, its own in the layer, and the box of
-/// its marks, in world units.
+/// An item with marks or a pin: its layer's place among those shown, its own in the layer, and the
+/// box of its marks, in world units, if it has any.
 struct MarkItem {
     u32 layer = 0;
     u32 item = 0;
-    Aabb bounds;
+    std::optional<Aabb> bounds;
+};
+
+/// Labels longer than this many characters are cut short, ending in an ellipsis.
+inline constexpr u32 kPinLabelLength = 40;
+
+/// The code points of an item's label as its pin shows it: cut short where it is too long.
+std::vector<u32> shownLabel(std::string_view label);
+
+/// Where an item with a label or an anchor stands on the model, for the labels to draw its pin.
+struct MarkPin {
+    Vec3 anchor;            // its anchor, else the centre of its marks, else of what it tones
+    std::vector<u32> label; // its label's code points, cut short; none for a pin alone
+    u32 mark = 0;           // its item's place among the items
+    Tone tone = Tone::Note;
 };
 
 /// A dimension's value, set by the labels at its line's middle: one a placement of its dimension.
@@ -51,6 +65,7 @@ struct Marks {
     std::vector<MarkItem> items; // in the order of the layers and their items
     std::vector<MarkMesh> meshes;
     std::vector<MarkText> texts; // dimensions' values, in the order of their lines
+    std::vector<MarkPin> pins;   // in the order of the items
     /// The meshes for an importer to pack (format/mesh_request.h); empty if there are none.
     std::vector<u8> meshRequest;
 

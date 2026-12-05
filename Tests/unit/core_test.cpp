@@ -1676,10 +1676,10 @@ TEST_CASE("marks go to the renderer only while some layer draws them, and a clic
 
 TEST_CASE("dimensions' values are laid out for the view, and sent only while there are any") {
     Rig rig;
-    rig.core.resize(800, 600, 2.0f);
     int bolt = 0;
     const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
     openBlob(rig, blob, "/models/row.step");
+    rig.core.resize(800, 600, 2.0f);
     // Marks without values: nothing laid out, nothing sent.
     rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "row",
         "title": "Row", "items": [{"id": "line", "title": "Line", "shapes": [
@@ -1723,6 +1723,85 @@ TEST_CASE("dimensions' values are laid out for the view, and sent only while the
     rig.core.requestFrame();
     REQUIRE(rig.core.frame().has_value());
     CHECK(rig.renderer.labelSyncs == 3);
+    unlink(blob.c_str());
+}
+
+TEST_CASE("pins are laid out, a click on a pin or its label focuses, on a count comes nearer") {
+    Rig rig;
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    rig.core.resize(800, 600, 2.0f);
+    // The plate's pin at the middle of what it names, in the caution tone's shape.
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "row",
+        "title": "Row", "items": [{"id": "plate", "title": "Plate", "label": "Plate",
+          "emphasis": [{"target": {"names": ["row", "plate"]}, "tone": "caution"}]}]})");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.labelSyncs == 1);
+    const auto shape = [&] {
+        return std::find_if(rig.renderer.labels.begin(), rig.renderer.labels.end(),
+                            [](const LabelGlyph& g) { return g.cell >= kLabelShapeBase; });
+    };
+    REQUIRE(shape() != rig.renderer.labels.end());
+    CHECK(shape()->cell == u32(kLabelDiamond));
+    const simd_float2 pin = shape()->origin;
+    REQUIRE(rig.renderer.labels.size() == 1 + 5); // the pin, "Plate"
+
+    const usize selections =
+        std::count(rig.host.events.begin(), rig.host.events.end(), GeoEventSelectionChanged);
+    const auto click = [&](simd_float2 at, double time) {
+        rig.core.pointer({GeoPointerDown, GeoButtonLeft, at.x, at.y, 0, 0, time});
+        rig.core.pointer({GeoPointerUp, GeoButtonLeft, at.x, at.y, 0, 0, time + 0.05});
+        REQUIRE(rig.core.frame().has_value());
+    };
+    // The pin focuses the plate, and pixels under it are no surface to select; its label, once
+    // the view has framed the plate, leaves the focus.
+    click(pin, 10.0);
+    REQUIRE_FALSE(focusEvents(rig.host).empty());
+    CHECK(focusEvents(rig.host).back() == R"({"layer": "row", "item": "plate"})");
+    rig.core.requestFrame();
+    REQUIRE(rig.core.frame().has_value());
+    const LabelGlyph& framed = rig.renderer.labels[3];
+    click(framed.origin + simd_make_float2(10.0f, 25.0f) * framed.scale, 11.0);
+    CHECK(focusEvents(rig.host).back().empty());
+    CHECK(usize(std::count(rig.host.events.begin(), rig.host.events.end(),
+                           GeoEventSelectionChanged)) == selections);
+
+    // Pins of two items too close to tell apart become a count, a disc where a critical item's pin
+    // is a triangle; a click on it brings the view nearer, until they stand apart, each with its
+    // label, focusing nothing.
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "row",
+        "title": "Row", "items": [
+          {"id": "a", "title": "A", "label": "A", "tone": "critical", "anchor": [20, 2, 6]},
+          {"id": "b", "title": "B", "label": "B", "tone": "critical", "anchor": [20.5, 2, 6]}]})");
+    REQUIRE(rig.core.frame().has_value());
+    const auto disc = [&] {
+        return std::find_if(rig.renderer.labels.begin(), rig.renderer.labels.end(),
+                            [](const LabelGlyph& g) { return g.cell == kLabelCircle; });
+    };
+    const usize focuses = focusEvents(rig.host).size();
+    int clicks = 0;
+    for (; disc() != rig.renderer.labels.end() && clicks < 4; ++clicks) {
+        click(disc()->origin, 12.0 + clicks);
+        rig.core.requestFrame();
+        REQUIRE(rig.core.frame().has_value());
+    }
+    CHECK(clicks >= 1);
+    CHECK(clicks <= 3);
+    CHECK(disc() == rig.renderer.labels.end());
+    CHECK(std::count_if(rig.renderer.labels.begin(), rig.renderer.labels.end(),
+                        [](const LabelGlyph& g) { return g.cell == u32(kLabelTriangle); }) == 2);
+    CHECK(focusEvents(rig.host).size() == focuses);
+
+    // Items on one spot stay a count however near the view comes: a click focuses the first.
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "row",
+        "title": "Row", "items": [
+          {"id": "a", "title": "A", "label": "A", "tone": "critical", "anchor": [20, 2, 6]},
+          {"id": "b", "title": "B", "label": "B", "tone": "critical", "anchor": [20, 2, 6]}]})");
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(disc() != rig.renderer.labels.end());
+    click(disc()->origin, 20.0);
+    CHECK(focusEvents(rig.host).back() == R"({"layer": "row", "item": "a"})");
     unlink(blob.c_str());
 }
 

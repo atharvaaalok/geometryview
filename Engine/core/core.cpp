@@ -211,11 +211,18 @@ void Core::updateHover() {
     }
     u32 id = 0;
     u32 cube = 0;
+    u32 label = 0;
     if (cursorInside_) {
         cube = cubeFaceAt(cursorX_, cursorY_);
-        if (const std::optional<nav::SurfaceHit> hit = pickAt(cursorX_, cursorY_)) {
+        if (const annotate::LabelHit* over = labels_.hitAt(float(cursorX_), float(cursorY_))) {
+            label = over->count == 1 ? over->mark + 1 : 0; // a label is no surface to light up
+        } else if (const std::optional<nav::SurfaceHit> hit = pickAt(cursorX_, cursorY_)) {
             id = hit->id;
         }
+    }
+    if (label != markHover_) {
+        markHover_ = label;
+        requestFrame();
     }
     if (cube != cubeHover_) {
         cubeHover_ = cube;
@@ -410,8 +417,15 @@ void Core::pointer(const GeoPointerEvent& event) {
         host_.runFrames(true);
         flight_.cancel();
         cubePressed_ = event.button == GeoButtonLeft ? cubeFaceAt(event.x, event.y) : 0;
-        markPressed_ =
-            event.button == GeoButtonLeft && cubePressed_ == 0 ? markAt(event.x, event.y) : 0;
+        labelPressed_.reset();
+        if (event.button == GeoButtonLeft && cubePressed_ == 0) {
+            if (const annotate::LabelHit* hit = labels_.hitAt(float(event.x), float(event.y))) {
+                labelPressed_ = *hit;
+            }
+        }
+        markPressed_ = event.button == GeoButtonLeft && cubePressed_ == 0 && !labelPressed_
+                           ? markAt(event.x, event.y)
+                           : 0;
         response = pointer_.press(toButton(event.button), event.modifiers, event.x, event.y);
         break;
     case GeoPointerUp:
@@ -434,6 +448,8 @@ void Core::pointer(const GeoPointerEvent& event) {
     }
     if (response.clicked && cubePressed_ != 0) {
         flyTo(nav::StandardView(cubePressed_ - 1));
+    } else if (response.clicked && labelPressed_) {
+        clickLabel(*labelPressed_);
     } else if (response.clicked && markPressed_ != 0) {
         clickMark(markPressed_ - 1);
     } else if (response.clicked) {
@@ -819,6 +835,8 @@ void Core::refreshMarks() {
     marksDirty_ = false;
     const bool had = !marks_.empty();
     marks_ = layers_.empty() ? annotate::Marks{} : annotate::buildMarks(layers_, scene_);
+    labelHistory_ = {}; // the items' places have changed
+    markHover_ = 0;
     if (had || !marks_.empty()) {
         renderer_.syncMarks(marks_.segments);
     }
@@ -831,7 +849,7 @@ void Core::refreshMarks() {
 }
 
 void Core::syncLabels(const render::ViewState& view) {
-    if (marks_.texts.empty() && labels_.glyphs.empty()) {
+    if (marks_.texts.empty() && marks_.pins.empty() && labels_.glyphs.empty()) {
         return;
     }
     const annotate::LabelView labelView{
@@ -840,9 +858,13 @@ void Core::syncLabels(const render::ViewState& view) {
         .pixelsPerPoint = pixelsPerPoint_,
         .sectionPlanes = {view.uniforms.sectionPlanes, view.uniforms.sectionPlaneCount},
         .markFocus = markFocus_,
+        .markHover = markHover_,
         .style = look_.settings().style,
+        .insets = insets_,
+        .keepOut = overlayShown_ ? render::overlayAreas(viewport_, pixelsPerPoint_, overlayLayout())
+                                 : std::array<simd_float4, 2>{},
     };
-    annotate::LabelLayout next = annotate::layoutLabels(marks_, labelView);
+    annotate::LabelLayout next = annotate::layoutLabels(marks_, labelView, &labelHistory_);
     if (next == labels_) {
         return;
     }
@@ -995,6 +1017,35 @@ void Core::updateMarkFocus() {
 }
 
 // Clicking an item's mark focuses the item, and clicking the focused item's leaves it.
+// A click on a pin or its label focuses its item, as one on its marks does; one on a count frames
+// its items' pins, which part as the view comes closer.
+void Core::clickLabel(const annotate::LabelHit& hit) {
+    if (hit.count <= 1) {
+        clickMark(hit.mark);
+        return;
+    }
+    // A count brings the view nearer its items, looking the same way, by as much as parts them;
+    // one of items on one spot, which no nearer view parts, focuses the first of them, and the
+    // keys step through the rest.
+    if (hit.zoom <= 0.0f) {
+        clickMark(hit.mark);
+        return;
+    }
+    const Vec3 middle = hit.anchors.center();
+    const Vec3 forward = camera_.forward(), right = camera_.right(), up = camera_.up();
+    const double depth = std::max(simd_dot(middle - camera_.position, forward), 1e-6);
+    const double halfHeight = camera_.halfHeightAt(depth) / double(hit.zoom);
+    nav::Camera target = camera_;
+    target.orthoHalfHeight = halfHeight;
+    target.focusDistance = camera_.perspective ? depth / double(hit.zoom) : depth;
+    // Its middle in the middle of the clear area, as a fit puts it.
+    const double worldPerPixel = 2.0 * halfHeight / viewport_.height;
+    const double shiftRight = (insets_.left - insets_.right) * 0.5 * worldPerPixel;
+    const double shiftUp = (insets_.bottom - insets_.top) * 0.5 * worldPerPixel;
+    target.position = middle - forward * target.focusDistance - right * shiftRight - up * shiftUp;
+    flyTo(target);
+}
+
 void Core::clickMark(u32 mark) {
     if (mark >= marks_.items.size()) {
         return;

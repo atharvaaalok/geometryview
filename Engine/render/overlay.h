@@ -31,6 +31,11 @@ struct OverlayLayout {
     simd_float4 ink = {0x23 / 255.0f, 0x1E / 255.0f, 0x16 / 255.0f, 1.0f}; // the scale bar's
 };
 
+/// Where the overlay draws, in pixels (left, top, right, bottom): the cube as it turns, and the
+/// scale bar at its longest with its label. Labels keep out of them.
+std::array<simd_float4, 2> overlayAreas(const nav::Viewport& viewport, float pixelsPerPoint,
+                                        const OverlayLayout& layout = {});
+
 /// The overlay drawn straight on the sheet turns light on Blueprint's dark blue.
 inline constexpr simd_float4 kOverlayInkOnDark = {0xEE / 255.0f, 0xF4 / 255.0f, 1.0f, 1.0f};
 

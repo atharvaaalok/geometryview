@@ -1,15 +1,17 @@
-// Labels laid out on screen for a view (ADR 0020, decision 7). In this first part, the values of
-// dimensions: each set level, beside its line's middle, on the side facing up the screen. Laid out
-// again whenever the view moves, the same natively and in WebAssembly, and drawn by the renderers
-// over the finished frame from the labels' atlas (render/labels.h).
+// Labels laid out on screen for a view (ADR 0020, decision 7): items' pins and their labels, counts
+// where pins crowd, and dimensions' values, none over another and all in the part of the view the
+// cards leave clear. Laid out again whenever the view moves, the same natively and in WebAssembly,
+// and drawn by the renderers over the finished frame (render/labels.h).
 #pragma once
 
 #include "annotate/marks.h"
 #include "base/types.h"
+#include "math/geometry.h"
 #include "nav/camera.h"
 #include "render/style.h"
 #include "shaders/shared/gpu_types.h"
 
+#include <array>
 #include <span>
 #include <vector>
 
@@ -17,26 +19,68 @@ namespace geo::annotate {
 
 /// Labels' text size, in points.
 inline constexpr float kLabelPoints = 11.0f;
+/// A pin's radius, in points.
+inline constexpr float kPinPoints = 4.5f;
+
+/// Where each pin's label went the frames before, so a label stays where it is while it fits and
+/// doesn't swing back and forth as the view turns. The live view keeps one; a picture lays out
+/// without, the same each time.
+struct LabelHistory {
+    struct Place {
+        u8 side = 0xFF;   // where its label was last shown; 0xFF for never
+        u8 before = 0xFF; // where it was shown before that
+        u32 changed = 0;  // the frame it last moved
+        u32 head = 0;     // the mark plus one of the pin whose count it was in; 0 for none
+    };
+    std::vector<Place> places; // by mark
+    u32 frame = 0;
+};
 
 /// What labels are laid out for.
 struct LabelView {
     nav::Camera camera;
     nav::Viewport viewport; // pixels
     float pixelsPerPoint = 2.0f;
-    /// Where dot(xyz, p) + w > 0 is cut away; a value whose line's middle is cut is left out.
+    /// Where dot(xyz, p) + w > 0 is cut away; a pin or value there is left out.
     std::span<const simd_float4> sectionPlanes;
     u32 markFocus = 0; // FrameUniforms.markFocus: while an item is focused, others step back
+    u32 markHover = 0; // the mark plus one of the pin or label under the pointer, laid out next
     render::StyleName style = render::StyleName::Illustration;
+    nav::Insets insets; // pixels the cards cover at each edge
+    /// Where else nothing goes, as the overlay's cube and scale bar: left, top, right, bottom,
+    /// pixels; empty ones are none.
+    std::array<simd_float4, 2> keepOut{};
 };
+
+/// Something laid out that a click can land on: a pin, its label, or a count.
+struct LabelHit {
+    simd_float4 rect;   // left, top, right, bottom, pixels
+    u32 mark = 0;       // the item's place among the marks' items; a count's: its first item's
+    u32 count = 1;      // more than one for a count
+    Aabb anchors;       // a count's: the box of its items' anchors
+    bool label = false; // a label, not its pin
+    /// A count's: how many times nearer the view must come for its pins to stand apart, at most
+    /// kCountZoom; 0 where they lie on one spot, which no nearer view parts.
+    float zoom = 0.0f;
+};
+
+/// The most a click on a count brings the view nearer.
+inline constexpr float kCountZoom = 8.0f;
 
 struct LabelLayout {
     std::vector<LabelGlyph> glyphs;
-    u32 missing = 0; // characters the atlas lacks, drawn as question marks
+    u32 missing = 0;            // characters the atlas lacks, drawn as question marks
+    std::vector<LabelHit> hits; // from the bottom: a later one is drawn over an earlier one
 
+    /// The same glyphs: what the renderer would draw.
     bool operator==(const LabelLayout& other) const;
+    /// What is under a pixel, the top one; none if nothing is.
+    const LabelHit* hitAt(float x, float y) const;
 };
 
-/// The labels of `marks` for a view. Nothing for marks with no text.
-LabelLayout layoutLabels(const Marks& marks, const LabelView& view);
+/// The labels of `marks` for a view. Nothing for marks with no pins or text. With `history`, each
+/// label keeps its place while it can, and the history moves on a frame.
+LabelLayout layoutLabels(const Marks& marks, const LabelView& view,
+                         LabelHistory* history = nullptr);
 
 } // namespace geo::annotate

@@ -1,6 +1,7 @@
 #include "annotate/marks.h"
 
 #include "format/mesh_request.h"
+#include "model/visibility.h"
 #include "render/labels.h"
 
 #include <algorithm>
@@ -228,6 +229,40 @@ void emit(const Shape& shape, Emitter& e) {
     }
 }
 
+// The box of what the item `item` names, its outcomes from `first` in `outcomes`: every occurrence
+// under a node it names, and every one with a face it names. None if those have no known bounds.
+std::optional<Aabb> namedBox(const scene::Document& document, const std::vector<Outcome>& outcomes,
+                             usize first, u32 item) {
+    const format::SegmentView& model = document.model();
+    std::optional<Aabb> box;
+    const auto take = [&](u32 o) {
+        if (o >= model.occurrences.size()) {
+            return;
+        }
+        if (const std::optional<Aabb> part = model::occurrenceBox(document, model.occurrences[o])) {
+            box = box ? Aabb{simd_min(box->min, part->min), simd_max(box->max, part->max)} : *part;
+        }
+    };
+    for (usize k = first; k < outcomes.size() && outcomes[k].item == item; ++k) {
+        const Resolution& resolution = outcomes[k].resolution;
+        if (resolution.status != Status::Ok) {
+            continue;
+        }
+        for (const u32 node : resolution.nodes) {
+            if (node < model.nodes.size()) {
+                for (u32 o = model.nodes[node].firstOccurrence; o < model.nodes[node].occurrenceEnd;
+                     ++o) {
+                    take(o);
+                }
+            }
+        }
+        for (const FaceRef& face : resolution.faces) {
+            take(face.occurrence);
+        }
+    }
+    return box;
+}
+
 } // namespace
 
 std::optional<u32> Marks::find(u32 layer, u32 item) const {
@@ -253,6 +288,15 @@ Aabb Marks::reach(const Aabb& bounds) const {
     return {simd_min(bounds.min, lo), simd_max(bounds.max, hi)};
 }
 
+std::vector<u32> shownLabel(std::string_view label) {
+    std::vector<u32> codes = render::codePoints(label);
+    if (codes.size() > kPinLabelLength) {
+        codes.resize(kPinLabelLength - 1);
+        codes.push_back(0x2026); // …
+    }
+    return codes;
+}
+
 Marks buildMarks(const LayerSet& layers, const scene::Scene& scene) {
     Marks out;
     MeshRequestWriter request;
@@ -266,9 +310,12 @@ Marks buildMarks(const LayerSet& layers, const scene::Scene& scene) {
         const format::SegmentView& model = scene.document(s.document).model();
         const std::vector<ShapeOutcome>& frames = s.report->shapes;
         usize nextFrame = 0;
+        const std::vector<Outcome>& outcomes = s.report->outcomes;
+        usize nextOutcome = 0;
         for (u32 i = 0; i < s.layer.items.size(); ++i) {
             const Item& item = s.layer.items[i];
-            if (item.shapes.empty()) {
+            const bool pinned = !item.label.empty() || item.anchor;
+            if (item.shapes.empty() && !pinned) {
                 continue;
             }
             const u32 mark = u32(out.items.size());
@@ -331,11 +378,33 @@ Marks buildMarks(const LayerSet& layers, const scene::Scene& scene) {
                     emit(shape, e);
                 }
             }
+            // Its pin: at its anchor, else amid its marks, else amid what it names.
+            std::optional<Vec3> anchor;
+            if (pinned) {
+                while (nextOutcome < outcomes.size() && outcomes[nextOutcome].item < i) {
+                    ++nextOutcome;
+                }
+                if (item.anchor) {
+                    anchor =
+                        simd_make_double3((*item.anchor)[0], (*item.anchor)[1], (*item.anchor)[2]);
+                } else if (any) {
+                    anchor = bounds.center();
+                } else if (const std::optional<Aabb> named =
+                               namedBox(scene.document(s.document), outcomes, nextOutcome, i)) {
+                    anchor = named->center();
+                }
+            }
+            if (!any && !anchor) {
+                continue;
+            }
+            out.items.push_back({l, i, any ? std::optional<Aabb>(bounds) : std::nullopt});
             if (any) {
-                out.items.push_back({l, i, bounds});
                 out.extent_ = out.extent_ ? Aabb{simd_min(out.extent_->min, bounds.min),
                                                  simd_max(out.extent_->max, bounds.max)}
                                           : bounds;
+            }
+            if (anchor) {
+                out.pins.push_back({*anchor, shownLabel(item.label), mark, item.markTone()});
             }
         }
     }

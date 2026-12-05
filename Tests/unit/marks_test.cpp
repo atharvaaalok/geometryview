@@ -194,7 +194,7 @@ TEST_CASE("each kind of shape draws its strokes, in its tone and role") {
     }
 
     // The box of its marks, for framing a focus on it.
-    const Aabb& box = marks.items[0].bounds;
+    const Aabb box = marks.items[0].bounds.value();
     CHECK(box.min.z == doctest::Approx(-1.0));
     CHECK(box.max.x == doctest::Approx(10.0));
 }
@@ -281,8 +281,8 @@ TEST_CASE("a shape in a part's frame is drawn at every placement of the part") {
     CHECK(xs[1] == doctest::Approx(22.0));
     CHECK(xs[2] == doctest::Approx(42.0));
     // The box of all of them, for framing.
-    CHECK(marks.items[0].bounds.min.x == doctest::Approx(0.0));
-    CHECK(marks.items[0].bounds.max.x == doctest::Approx(44.0));
+    CHECK(marks.items[0].bounds->min.x == doctest::Approx(0.0));
+    CHECK(marks.items[0].bounds->max.x == doctest::Approx(44.0));
 }
 
 TEST_CASE("an assembly whose parts lie apart is no frame: the report says so, and nothing draws") {
@@ -449,9 +449,9 @@ TEST_CASE("meshes become a request, packed as parts placed where their frames sa
     CHECK(marks.meshes[1].placements == 3);
     // An item of a mesh alone is framed by it at every placement.
     REQUIRE(marks.items.size() == 2);
-    CHECK(marks.items[1].bounds.min.x == doctest::Approx(0.0));
-    CHECK(marks.items[1].bounds.max.x == doctest::Approx(41.0));
-    CHECK(marks.items[1].bounds.max.z == doctest::Approx(1.0));
+    CHECK(marks.items[1].bounds->min.x == doctest::Approx(0.0));
+    CHECK(marks.items[1].bounds->max.x == doctest::Approx(41.0));
+    CHECK(marks.items[1].bounds->max.z == doctest::Approx(1.0));
     // Packed: a part a mesh, placed in turn, each placement at its bolt.
     const scene::Document document = packed(marks.meshRequest);
     REQUIRE(document.hasModel());

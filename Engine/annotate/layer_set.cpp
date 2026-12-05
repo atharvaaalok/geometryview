@@ -1,5 +1,7 @@
 #include "annotate/layer_set.h"
 
+#include "annotate/marks.h"
+
 #include "base/json.h"
 #include "render/labels.h"
 
@@ -259,29 +261,40 @@ std::string reportJson(const Layer& layer, u32 document, const Report& report) {
     if (report.overlaps.size() > kMaxListed) {
         out.key("moreOverlaps").number(report.overlaps.size() - kMaxListed);
     }
-    // Text the labels can't draw all of: characters their atlas lacks, drawn as question marks.
+    // Text the labels can't draw all of: characters their atlas lacks, drawn as question marks. An
+    // item's label, as far as its pin shows it, then its dimensions' values.
     usize lacking = 0;
+    const auto lacks = [](const std::vector<u32>& codes) {
+        u32 count = 0;
+        for (const u32 c : codes) {
+            count += render::labelCell(c) ? 0 : 1;
+        }
+        return count;
+    };
+    const auto list = [&](u32 item, std::optional<u32> shape, u32 count) {
+        if (count == 0) {
+            return;
+        }
+        if (lacking++ == 0) {
+            out.key("missingGlyphs").open('[');
+        }
+        if (lacking <= kMaxListed) {
+            out.item().open('{');
+            out.key("item").text(layer.items[item].id);
+            if (shape) {
+                out.key("shape").number(*shape);
+            } else {
+                out.key("label").flag(true);
+            }
+            out.key("count").number(count);
+            out.close('}');
+        }
+    };
     for (u32 i = 0; i < layer.items.size(); ++i) {
+        list(i, std::nullopt, lacks(shownLabel(layer.items[i].label)));
         for (const Shape& shape : layer.items[i].shapes) {
-            if (shape.kind != Shape::Kind::Dimension) {
-                continue;
-            }
-            u32 count = 0;
-            for (const u32 c : render::codePoints(shape.text)) {
-                count += render::labelCell(c) ? 0 : 1;
-            }
-            if (count == 0) {
-                continue;
-            }
-            if (lacking++ == 0) {
-                out.key("missingGlyphs").open('[');
-            }
-            if (lacking <= kMaxListed) {
-                out.item().open('{');
-                out.key("item").text(layer.items[i].id);
-                out.key("shape").number(shape.index);
-                out.key("count").number(count);
-                out.close('}');
+            if (shape.kind == Shape::Kind::Dimension) {
+                list(i, shape.index, lacks(render::codePoints(shape.text)));
             }
         }
     }
