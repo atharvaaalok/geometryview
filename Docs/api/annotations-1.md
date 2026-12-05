@@ -295,8 +295,10 @@ finished opening.
 - **`overlaps`** lists each target that tones a part or face an earlier target already tones: one
   before it in this layer, or in a layer shown before it on the same file. The stronger tone shows.
   After 1,000, `moreOverlaps` gives how many more.
-- **`unreadFaces`**, where present, counts face ids not checked yet, because the viewer doesn't
-  hold those faces in memory: neither found nor missing.
+- **`unreadFaces`**, where present, counts face ids not checked, because the viewer couldn't read
+  those faces' records: neither found nor missing. The page, which keeps them only on the GPU,
+  reads them again from the model's cache file before it reports, so this shows only where that
+  file is gone or has changed.
 - **`skipped`** lists what was skipped as the document was read, and why. After 1,000,
   `moreSkipped` gives how many more.
 - **A document refused whole** gets `{"layer": id, "refused": why}` instead; `layer` is there only if

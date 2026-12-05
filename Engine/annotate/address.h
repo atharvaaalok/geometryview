@@ -67,6 +67,8 @@ struct Resolution {
     /// The face ids not found because some body's face records are not in memory: its geometry has
     /// not arrived, or lives only on the GPU. Neither found nor missing.
     std::vector<u32> unreadFaces;
+    /// The definitions whose face records those need, sorted.
+    std::vector<u32> unreadDefinitions;
 };
 
 /// A definition's face records, as its geometry gives them; empty if it has not arrived.

@@ -310,6 +310,7 @@ void Addresses::resolveFaces(std::span<const u32> faceIds, const FaceRecords& fa
                 const u32 face = faceOf(o, wanted[w], faceRecords);
                 if (face == kUnread) {
                     found[w] |= 2;
+                    out.unreadDefinitions.push_back(model_.occurrences[o].definition);
                 } else if (face != kNone) {
                     out.faces.push_back({o, face});
                     found[w] |= 1;
@@ -317,6 +318,9 @@ void Addresses::resolveFaces(std::span<const u32> faceIds, const FaceRecords& fa
             }
         }
     }
+    std::vector<u32>& unread = out.unreadDefinitions;
+    std::sort(unread.begin(), unread.end());
+    unread.erase(std::unique(unread.begin(), unread.end()), unread.end());
     for (usize w = 0; w < wanted.size(); ++w) {
         if (found[w] == 2) {
             out.unreadFaces.push_back(wanted[w]);

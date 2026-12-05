@@ -93,6 +93,9 @@ export class Engine {
           }
         },
         cancelRefinement: () => this.#handlers.cancelRefinement?.(),
+        // An open file's cache file again, for the face records an annotation layer names, which
+        // the GPU alone keeps here: answered through geo_web_faces_*, later, never at once.
+        readFaces: (read, path) => { this.#readFaces(read, path); },
         snapshot: (pointer, width, height, bgra) => this.#snapshotArrived(pointer, width, height, bgra),
       };
     });
@@ -324,6 +327,57 @@ export class Engine {
     this.#module._geo_web_refine_end(token, ok ? 1 : 0);
   }
 
+  // Where the import of `token` kept its cache file, to read again: `kept` resolves to it, as a
+  // Blob, or to null.
+  keepImported(token, kept) {
+    for (const source of this.#sources.values()) {
+      if (source?.importing && source.token === token) source.kept = kept;
+    }
+  }
+
+  // Streams the cache file of the open file at `path` again, for its face records: the file or URL
+  // it opened from, or for an import the cache file kept for it.
+  async #readFaces(read, path) {
+    const module = this.#module;
+    let ok = false;
+    try {
+      await null; // never within the engine's call
+      let source = this.#sources.get(path);
+      if (source?.importing) source = await source.kept?.();
+      let body = null, size = 0;
+      if (typeof source === "string") {
+        const response = await fetch(source);
+        if (!response.ok) throw new Error(`${response.status}`);
+        body = response.body;
+        size = Number(response.headers.get("content-length") ?? response.headers.get("geometryview-size") ?? 0);
+      } else if (source instanceof Blob) {
+        body = source.stream();
+        size = source.size;
+      }
+      if (body) {
+        if (size > 0) module._geo_web_faces_size(read, size);
+        const reader = body.getReader();
+        ok = true;
+        reading: for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          for (let at = 0; at < value.length; at += kStage) {
+            const piece = value.subarray(at, Math.min(value.length, at + kStage));
+            module.HEAPU8.set(piece, this.#stage);
+            if (module._geo_web_faces_chunk(read, this.#stage, piece.length) <= 0) {
+              reader.cancel();
+              ok = false;
+              break reading;
+            }
+          }
+        }
+      }
+    } catch {
+      ok = false;
+    }
+    module._geo_web_faces_end(read, ok ? 1 : 0);
+  }
+
   // Ends the import of `token`: every segment handed over, or failed, as `message` says.
   finishImport(token, message = null) {
     if (message === null) this.#module._geo_web_import_end(token, 0);
@@ -333,6 +387,7 @@ export class Engine {
   async #startImport(token, path) {
     const source = this.#sources.get(path);
     if (source?.importing) {
+      source.token = token;
       source.importing(token);
       return;
     }

@@ -66,6 +66,16 @@ public:
     virtual void cancelRefinement() = 0;
     /// Trims the cache to its budget, sparing the files open now.
     virtual void evictCache(std::vector<std::string> keep) = 0;
+    /// Reads the face records of `definitions` from the cache file of the open file at `path`
+    /// again, where the geometry keeps none in memory, as in the page, ending in the core's
+    /// `facesRead` with `read`. Returns false where they can't be read; a host whose geometry keeps
+    /// its face records in memory is never asked.
+    virtual bool readFaces(u64 read, const std::string& path, std::vector<u32> definitions) {
+        (void)read;
+        (void)path;
+        (void)definitions;
+        return false;
+    }
 
     /// Tells the app something happened.
     virtual void emit(const GeoEvent& event) = 0;

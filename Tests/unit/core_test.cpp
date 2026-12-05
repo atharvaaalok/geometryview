@@ -115,6 +115,10 @@ public:
     void cancelImport(u64 token) override { cancelled.push_back(token); }
     void cancelRefinement() override {}
     void evictCache(std::vector<std::string> keep) override { evictions.push_back(keep); }
+    bool readFaces(u64 read, const std::string& path, std::vector<u32> definitions) override {
+        faceReads.push_back({read, path, std::move(definitions)});
+        return canReadFaces;
+    }
     void emit(const GeoEvent& event) override {
         events.push_back(event.kind);
         messages.push_back(event.message);
@@ -143,6 +147,13 @@ public:
     std::vector<std::pair<u64, u32>> refinements;
     std::vector<u64> cancelled;
     std::vector<std::vector<std::string>> evictions;
+    struct FaceRead {
+        u64 read;
+        std::string path;
+        std::vector<u32> definitions;
+    };
+    std::vector<FaceRead> faceReads; // every ask, read or not
+    bool canReadFaces = false;
     std::vector<GeoEventKind> events;
     std::vector<std::string> messages;
     std::vector<std::shared_ptr<scene::Segment>> models;
@@ -589,6 +600,176 @@ std::string openDrive(Rig& rig) {
     return blob;
 }
 
+// Keeps nothing of what it places, as the page's renderer keeps geometry only on the GPU.
+struct GpuOnly final : scene::SegmentSink {
+    std::shared_ptr<scene::Placement> place(u64) override {
+        return std::make_shared<scene::Placement>();
+    }
+    void write(scene::Placement&, u64, std::span<const u8>) override {}
+};
+
+std::vector<u8> fileBytes(const std::string& path) {
+    const int fd = open(path.c_str(), O_RDONLY);
+    REQUIRE(fd >= 0);
+    std::vector<u8> bytes(usize(lseek(fd, 0, SEEK_END)));
+    REQUIRE(pread(fd, bytes.data(), bytes.size(), 0) == ssize_t(bytes.size()));
+    close(fd);
+    return bytes;
+}
+
+// Opens the drive as the page does: its cache file streamed, its geometry placed on the GPU, so
+// memory keeps no face records. Returns the cache file's path.
+std::string streamDrive(Rig& rig) {
+    rig.core.resize(64, 48, 1.0f);
+    const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+    rig.core.openFile("/models/drive.step", false);
+    const u64 token = rig.host.imports.back().first;
+    GpuOnly gpu;
+    scene::CacheStream stream(&gpu, [&](std::shared_ptr<scene::Segment> segment) {
+        rig.core.addSegment(token, segment);
+    });
+    std::string error;
+    REQUIRE_MESSAGE(stream.append(fileBytes(blob), error), error);
+    REQUIRE_MESSAGE(stream.finish(error), error);
+    engine::ImportResult result{true, true, "", ""};
+    result.sourceHash = stream.sourceHash();
+    rig.core.importFinished(token, result);
+    REQUIRE(rig.core.frame().has_value());
+    return blob;
+}
+
+// What a host reads again of `blob` for `definitions`, as the page's does.
+annotate::ReadFaces readFacesOf(const std::string& blob, const std::vector<u32>& definitions) {
+    annotate::ReadFaces faces{definitions,
+                              std::vector<std::vector<format::FaceRecord>>(definitions.size())};
+    scene::CacheStream stream(nullptr, [&](std::shared_ptr<scene::Segment> segment) {
+        const format::SegmentView& view = segment->view();
+        for (const format::DefinitionRecord& record : view.definitions) {
+            const auto at =
+                std::lower_bound(definitions.begin(), definitions.end(), record.definition);
+            if (at != definitions.end() && *at == record.definition) {
+                const auto first = view.faces.begin() + record.firstFace;
+                faces.faces[usize(at - definitions.begin())].assign(first,
+                                                                    first + record.faceCount);
+            }
+        }
+    });
+    std::string error;
+    REQUIRE_MESSAGE(stream.append(fileBytes(blob), error), error);
+    REQUIRE_MESSAGE(stream.finish(error), error);
+    return faces;
+}
+
+TEST_CASE("faces the geometry keeps only on the GPU are read again, and the layer reports then") {
+    Rig rig;
+    rig.host.canReadFaces = true;
+    const std::string blob = streamDrive(rig);
+    const auto toneBits = [&] {
+        return std::count_if(rig.renderer.faceBytes.begin(), rig.renderer.faceBytes.end(),
+                             [](u8 byte) { return (byte >> kFaceToneShift) != 0; });
+    };
+
+    // The parts tone at once; the report waits for the faces, asked for once, of the housing.
+    rig.core.setAnnotations(test::driveTones());
+    CHECK(annotationReports(rig.host).empty());
+    REQUIRE(rig.host.faceReads.size() == 1);
+    const FakeHost::FaceRead asked = rig.host.faceReads[0];
+    CHECK(asked.path == "/models/drive.step");
+    CHECK(asked.definitions.size() == 1);
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(toneBits() == 0);
+
+    rig.core.facesRead(asked.read, std::nullopt, readFacesOf(blob, asked.definitions));
+    std::vector<json::Value> reports = annotationReports(rig.host);
+    REQUIRE(reports.size() == 1);
+    CHECK(reports[0]["targets"]["ok"].asNumber() == 7);
+    CHECK(reports[0]["unreadFaces"].isNull());
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(toneBits() == 2);
+    // Read once: nothing more is asked, and a late answer changes nothing.
+    rig.core.facesRead(asked.read, std::nullopt, readFacesOf(blob, asked.definitions));
+    CHECK(rig.host.faceReads.size() == 1);
+    CHECK(annotationReports(rig.host).size() == 1);
+
+    // Sent again, the layer finds the faces it read already.
+    rig.core.setAnnotations(test::driveTones());
+    CHECK(rig.host.faceReads.size() == 1);
+    reports = annotationReports(rig.host);
+    REQUIRE(reports.size() == 2);
+    CHECK(reports[1]["targets"]["ok"].asNumber() == 7);
+    unlink(blob.c_str());
+}
+
+TEST_CASE("faces that can't be read again are reported unread, never guessed") {
+    SUBCASE("no host reads them") {
+        Rig rig;
+        const std::string blob = streamDrive(rig);
+        rig.core.setAnnotations(test::driveTones());
+        CHECK(rig.host.faceReads.size() == 1);
+        const std::vector<json::Value> reports = annotationReports(rig.host);
+        REQUIRE(reports.size() == 1);
+        CHECK(reports[0]["unreadFaces"].asNumber() == 2);
+        unlink(blob.c_str());
+    }
+    SUBCASE("the file read is another version") {
+        Rig rig;
+        rig.host.canReadFaces = true;
+        const std::string blob = streamDrive(rig);
+        rig.core.setAnnotations(test::driveTones());
+        REQUIRE(rig.host.faceReads.size() == 1);
+        const FakeHost::FaceRead asked = rig.host.faceReads[0];
+        std::array<u8, 16> other{};
+        other.fill(7);
+        rig.core.facesRead(asked.read, other, readFacesOf(blob, asked.definitions));
+        const std::vector<json::Value> reports = annotationReports(rig.host);
+        REQUIRE(reports.size() == 1);
+        CHECK(reports[0]["unreadFaces"].asNumber() == 2);
+        CHECK(rig.host.faceReads.size() == 1); // and not asked again
+        unlink(blob.c_str());
+    }
+    SUBCASE("the read finds nothing") {
+        Rig rig;
+        rig.host.canReadFaces = true;
+        const std::string blob = streamDrive(rig);
+        rig.core.setAnnotations(test::driveTones());
+        rig.core.facesRead(rig.host.faceReads[0].read, std::nullopt, {});
+        const std::vector<json::Value> reports = annotationReports(rig.host);
+        REQUIRE(reports.size() == 1);
+        CHECK(reports[0]["unreadFaces"].asNumber() == 2);
+        unlink(blob.c_str());
+    }
+    SUBCASE("the layer is replaced while it waits") {
+        Rig rig;
+        rig.host.canReadFaces = true;
+        const std::string blob = streamDrive(rig);
+        rig.core.setAnnotations(test::driveTones());
+        rig.core.setAnnotations(test::driveTones());
+        REQUIRE(rig.host.faceReads.size() == 2);
+        const annotate::ReadFaces faces = readFacesOf(blob, rig.host.faceReads[0].definitions);
+        rig.core.facesRead(rig.host.faceReads[0].read, std::nullopt, faces);
+        CHECK(annotationReports(rig.host).empty()); // the layer that waited on it is gone
+        rig.core.facesRead(rig.host.faceReads[1].read, std::nullopt, faces);
+        CHECK(annotationReports(rig.host).size() == 1);
+        // Another layer finds the housing's faces read already.
+        rig.core.setAnnotations(test::driveFocus());
+        CHECK(rig.host.faceReads.size() == 2);
+        CHECK(annotationReports(rig.host).size() == 2);
+        unlink(blob.c_str());
+    }
+    SUBCASE("everything closes while it waits") {
+        Rig rig;
+        rig.host.canReadFaces = true;
+        const std::string blob = streamDrive(rig);
+        rig.core.setAnnotations(test::driveTones());
+        REQUIRE(rig.host.faceReads.size() == 1);
+        const FakeHost::FaceRead asked = rig.host.faceReads[0];
+        rig.core.close();
+        rig.core.facesRead(asked.read, std::nullopt, readFacesOf(blob, asked.definitions));
+        CHECK(annotationReports(rig.host).empty());
+        unlink(blob.c_str());
+    }
+}
+
 TEST_CASE("a layer's tones reach the renderer over your state, and leave nothing behind") {
     Rig rig;
     const std::string blob = openDrive(rig);
@@ -604,6 +785,7 @@ TEST_CASE("a layer's tones reach the renderer over your state, and leave nothing
     rig.core.setAnnotations(test::driveTones());
     const json::Value report = annotationReports(rig.host).back();
     CHECK(report["targets"]["ok"].asNumber() == 7);
+    CHECK(rig.host.faceReads.empty()); // mapped, its face records are in memory
     REQUIRE(rig.core.frame().has_value());
     // The palette gains the tones' looks and the quiet one, after the scene's own.
     CHECK(rig.renderer.paletteTexels == plainTexels + 7 * 3);

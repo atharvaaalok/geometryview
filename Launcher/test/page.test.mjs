@@ -5,7 +5,7 @@
 // GEOMETRYVIEW_E2E_PICTURE saves the picture drawn.
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -81,6 +81,27 @@ test("the page opens a STEP file, lists it and pictures it", { skip: !enabled },
   assert.equal(report.problems[0].emphasis, 1);
   const refused = await viewer.bridge.request("annotations", { text: "{}" });
   assert.match(refused.refused, /no schema|not a layer/);
+
+  // Two faces of a body, as its solid's shell lists them in the file. The page keeps face records
+  // only on the GPU, so it reads them again from the cache file the import kept, and reports then.
+  const step = readFileSync(model, "latin1");
+  const body = nodes.findIndex((node) => node.kind === "body");
+  const solid = new RegExp(`#${nodes[body].sourceId} *= *MANIFOLD_SOLID_BREP\\('[^']*', *#(\\d+)\\)`).exec(step);
+  const shell = new RegExp(`#${solid[1]} *= *CLOSED_SHELL\\('[^']*', *\\(([^)]*)\\)`).exec(step);
+  const faces = shell[1].split(",").map((face) => face.trim()).slice(0, 2);
+  const bodyPath = [];
+  for (let n = body; n >= 0 && n < nodes.length; n = nodes[n].parent) bodyPath.unshift(`#${nodes[n].sourceId}`);
+  const faceReport = await viewer.bridge.request("annotations", { text: JSON.stringify({
+    schema: "geometryview.annotations/1", id: "faces", title: "Faces",
+    items: [{ id: "f", title: "Two faces", emphasis: [
+      { target: { occurrence: bodyPath, faces }, tone: "critical" },
+      { target: { occurrence: bodyPath, faces: ["#999999999"] }, tone: "note" },
+    ] }],
+  }) });
+  assert.deepEqual(faceReport.targets, { ok: 1, missing: 1, ambiguous: 0, stale: 0, unsupported: 0 },
+                   JSON.stringify(faceReport));
+  assert.equal(faceReport.unreadFaces, undefined);
+  assert.deepEqual(faceReport.problems[0].faces, ["#999999999"]);
 
   const picture = await viewer.bridge.request("render", {
     azimuth: 0, elevation: 0, style: 1, width: 400, height: 300,

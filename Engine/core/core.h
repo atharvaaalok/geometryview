@@ -109,6 +109,10 @@ public:
     void importProgress(u64 token, u32 done, u32 total);
     void importFinished(u64 token, const ImportResult& result);
     void refinementFinished(u64 token, bool ok, u32 definitions, u32 level, double started);
+    /// The face records `Host::readFaces` was asked for as `read`: those found, and the hash of the
+    /// file they came from, from its header. Nothing found leaves the faces unread.
+    void facesRead(u64 read, const std::optional<std::array<u8, 16>>& sourceHash,
+                   const annotate::ReadFaces& faces);
     /// The view has been still long enough: draw in full again, and ask for finer geometry.
     void refinementDue();
 
@@ -274,6 +278,8 @@ private:
     // Annotation layers, attached to the open files, and what they tone, composed: all of them, or
     // while an item is focused, what it names.
     annotate::LayerSet layers_;
+    std::vector<std::pair<u64, u64>> faceReads_; // reads of face records, with the file's token
+    u64 nextRead_ = 1;
     annotate::Composed composed_;
     bool emphasisDirty_ = false;
     // The item focused, by ids, so a layer sent again keeps its focus; the view and section
