@@ -284,6 +284,72 @@ LayerSet::set(std::string_view text, std::span<const OpenFile> files, const scen
     return resolve(placed, files, scene);
 }
 
+std::span<const format::FaceRecord> ReadFaces::of(u32 definition) const {
+    const auto found = std::lower_bound(definitions.begin(), definitions.end(), definition);
+    const usize at = usize(found - definitions.begin());
+    return found != definitions.end() && *found == definition && at < faces.size()
+               ? std::span<const format::FaceRecord>(faces[at])
+               : std::span<const format::FaceRecord>();
+}
+
+std::vector<FaceRequest> LayerSet::askForFaces() {
+    std::vector<FaceRequest> requests;
+    for (u32 l = 0; l < layers_.size(); ++l) {
+        Shown& shown = layers_[l];
+        if (!shown.report || shown.askedForFaces) {
+            continue;
+        }
+        std::vector<u32> unread;
+        for (const Outcome& outcome : shown.report->outcomes) {
+            const std::vector<u32>& definitions = outcome.resolution.unreadDefinitions;
+            unread.insert(unread.end(), definitions.begin(), definitions.end());
+        }
+        if (unread.empty()) {
+            continue;
+        }
+        shown.askedForFaces = true;
+        // Few layers are shown, so their files are found by looking.
+        auto request = std::find_if(requests.begin(), requests.end(), [&](const FaceRequest& r) {
+            return r.document == shown.document;
+        });
+        if (request == requests.end()) {
+            request = requests.insert(requests.end(), FaceRequest{shown.document, {}, {}});
+        }
+        request->definitions.insert(request->definitions.end(), unread.begin(), unread.end());
+        request->layers.push_back(l);
+    }
+    for (FaceRequest& request : requests) {
+        std::vector<u32>& definitions = request.definitions;
+        std::sort(definitions.begin(), definitions.end());
+        definitions.erase(std::unique(definitions.begin(), definitions.end()), definitions.end());
+    }
+    return requests;
+}
+
+std::vector<std::string> LayerSet::awaitFaces(const FaceRequest& request, u64 read) {
+    std::vector<std::string> waiting;
+    for (const u32 l : request.layers) {
+        if (l < layers_.size()) {
+            layers_[l].readingFaces = read;
+            waiting.push_back(layers_[l].layer.id);
+        }
+    }
+    return waiting;
+}
+
+std::vector<LayerSet::Reported> LayerSet::facesRead(u64 read, const ReadFaces& faces,
+                                                    std::span<const OpenFile> files,
+                                                    const scene::Scene& scene) {
+    std::vector<Reported> reports;
+    for (Shown& shown : layers_) {
+        if (read != 0 && shown.readingFaces == read) {
+            shown.readingFaces = 0;
+            reports.push_back(resolve(shown, files, scene, &faces));
+        }
+    }
+    return reports;
+}
+
 bool LayerSet::clear(std::string_view id) {
     const usize before = layers_.size();
     std::erase_if(layers_, [&](const Shown& s) { return id.empty() || s.layer.id == id; });
@@ -307,7 +373,7 @@ void LayerSet::closeAll() {
 }
 
 LayerSet::Reported LayerSet::resolve(Shown& shown, std::span<const OpenFile> files,
-                                     const scene::Scene& scene) {
+                                     const scene::Scene& scene, const ReadFaces* read) {
     const u32 d = shown.document;
     const scene::Document& document = scene.document(d);
     if (addresses_.size() <= d) {
@@ -316,19 +382,18 @@ LayerSet::Reported LayerSet::resolve(Shown& shown, std::span<const OpenFile> fil
     if (!addresses_[d]) {
         addresses_[d] = std::make_unique<Addresses>(document.model());
     }
-    // Face records are read where the geometry keeps them in memory.
-    const FaceRecords records = [&document](u32 definition) {
+    // Face records are read where the geometry keeps them in memory, else from what was read of
+    // the file again.
+    const FaceRecords records = [&document, read](u32 definition) {
         const format::DefinitionRecord* geometry = document.geometry(definition);
         const scene::Segment* segment = document.geometrySegment(definition);
-        if (geometry == nullptr || segment == nullptr) {
-            return std::span<const format::FaceRecord>();
+        const std::span<const format::FaceRecord> faces =
+            segment != nullptr ? segment->view().faces : std::span<const format::FaceRecord>();
+        if (geometry != nullptr && geometry->firstFace <= faces.size() &&
+            geometry->faceCount <= faces.size() - geometry->firstFace) {
+            return faces.subspan(geometry->firstFace, geometry->faceCount);
         }
-        const std::span<const format::FaceRecord> faces = segment->view().faces;
-        if (geometry->firstFace > faces.size() ||
-            geometry->faceCount > faces.size() - geometry->firstFace) {
-            return std::span<const format::FaceRecord>();
-        }
-        return faces.subspan(geometry->firstFace, geometry->faceCount);
+        return read != nullptr ? read->of(definition) : std::span<const format::FaceRecord>();
     };
     const bool stale = madeForAnother(shown.layer, files[d].facts);
     shown.report = resolveLayer(shown.layer, *addresses_[d], stale, records);

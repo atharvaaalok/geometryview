@@ -642,6 +642,7 @@ void Core::closeAll() {
     refining_ = false;
     classifying_.reset();
     layers_.closeAll(); // holds views of the documents' models
+    faceReads_.clear();
     if (focused_) {
         focused_.reset();
         emit(GeoEventFocusChanged);
@@ -689,11 +690,43 @@ std::vector<annotate::OpenFile> Core::openFiles() const {
     return files;
 }
 
-void Core::emitReports(const std::vector<annotate::LayerSet::Reported>& reports) {
+GEO_FOR_SIZE void Core::emitReports(const std::vector<annotate::LayerSet::Reported>& reports) {
+    // A layer naming faces the geometry keeps no records of in memory, as in the page, reports
+    // once they have been read again from the cache file.
+    std::vector<std::string> waiting;
+    for (const annotate::FaceRequest& request : layers_.askForFaces()) {
+        const u64 read = nextRead_++;
+        if (request.document < documents_.size() &&
+            host_.readFaces(read, documents_[request.document].path, request.definitions)) {
+            faceReads_.emplace_back(read, documents_[request.document].token);
+            for (std::string& id : layers_.awaitFaces(request, read)) {
+                waiting.push_back(std::move(id));
+            }
+        }
+    }
     for (const annotate::LayerSet::Reported& report : reports) {
-        emit(GeoEventAnnotations, report.json.c_str());
+        if (std::find(waiting.begin(), waiting.end(), report.id) == waiting.end()) {
+            emit(GeoEventAnnotations, report.json.c_str());
+        }
     }
     emphasisChanged();
+}
+
+GEO_FOR_SIZE void Core::facesRead(u64 read, const std::optional<std::array<u8, 16>>& sourceHash,
+                                  const annotate::ReadFaces& faces) {
+    const auto found = std::find_if(faceReads_.begin(), faceReads_.end(),
+                                    [read](const auto& r) { return r.first == read; });
+    if (found == faceReads_.end()) {
+        return; // its file closed
+    }
+    const u64 token = found->second;
+    faceReads_.erase(found);
+    const auto document = std::find_if(documents_.begin(), documents_.end(),
+                                       [token](const OpenDocument& d) { return d.token == token; });
+    // Records from another version of the file name other faces: its faces stay unread.
+    const bool same = document != documents_.end() &&
+                      !(sourceHash && document->sourceHash && *sourceHash != *document->sourceHash);
+    emitReports(layers_.facesRead(read, same ? faces : annotate::ReadFaces{}, openFiles(), scene_));
 }
 
 void Core::emphasisChanged() {

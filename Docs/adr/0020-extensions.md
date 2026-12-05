@@ -146,6 +146,14 @@ It also shows what goes wrong when the work lives in one front end:
 - **Triangle ranges are reserved:** an STL file's triangles are welded, grouped and re-sorted on
   import. An extension that knows its triangles can draw them as a mesh.
 
+**Settled in building it (2026-12-04, after E2.4):**
+- **In the page, a layer that names faces reports once they are read.** The page keeps face
+  records only on the GPU. The engine asks the page to stream the file's cache file again: the file
+  or URL it opened from, or for an import the cache file the library kept. The engine copies out
+  the records of the bodies the layer names, one segment at a time.
+- **Each layer asks once.** A file whose header names another source file, or that can't be read,
+  leaves the faces unread, and the layer reports them so. Records read once serve later layers.
+
 **5. Emphasis is a presentation over the person's state, never written into it.**
 - **A layer's emphasis lives in arrays of its own:**
   - a tone per occurrence;

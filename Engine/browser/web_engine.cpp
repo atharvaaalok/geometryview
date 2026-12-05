@@ -8,6 +8,8 @@
 //   geoHost.startImport(token, path) / cancelImport(token)      stream a file in, or stop
 //   geoHost.startRefinement(token, path, level, definitions) / cancelRefinement()
 //                                                      import definitions again, finer, or stop
+//   geoHost.readFaces(read, path)                      stream an open file's cache file again,
+//                                                      for the face records a layer names
 //
 // A file arrives as a cache file's bytes, streamed through geo_web_stream_*: its segments go
 // straight to GPU buffers as they arrive, and memory keeps only what the CPU reads.
@@ -57,6 +59,8 @@ EM_JS(void, jsStartRefinement,
                                          HEAPU32.slice(definitions >> 2, (definitions >> 2) + count));
       });
 EM_JS(void, jsCancelRefinement, (), { Module.geoHost.cancelRefinement(); });
+EM_JS(void, jsReadFaces, (double read, const char* path),
+      { Module.geoHost.readFaces(read, UTF8ToString(path)); });
 EM_JS(void, jsSnapshot, (const u8* pixels, u32 width, u32 height, int bgra),
       { Module.geoHost.snapshot(pixels, width, height, bgra != 0); });
 // clang-format on
@@ -104,6 +108,23 @@ struct Web {
         std::unique_ptr<scene::CacheStream> reader;
     };
     std::optional<Refinement> refinement;
+    // Cache files read again for the face records of `wanted` definitions, which resident
+    // geometry keeps only on the GPU. Each segment is held only until they are copied out.
+    struct FaceRead {
+        u64 read = 0;
+        std::unique_ptr<scene::CacheStream> reader;
+        annotate::ReadFaces faces; // its definitions those wanted
+    };
+    std::vector<std::unique_ptr<FaceRead>> faceReads; // one or two at a time
+
+    FaceRead* faceRead(u64 read) {
+        for (const std::unique_ptr<FaceRead>& r : faceReads) {
+            if (r->read == read) {
+                return r.get();
+            }
+        }
+        return nullptr;
+    }
 
     // What the page reads back after the events that announce it.
     std::vector<std::shared_ptr<scene::Segment>> models;
@@ -186,6 +207,45 @@ public:
         }
     }
     void evictCache(std::vector<std::string>) override {}
+
+    // The page streams the file's cache file through geo_web_faces_*.
+    GEO_FOR_SIZE bool readFaces(u64 read, const std::string& path,
+                                std::vector<u32> definitions) override {
+        Web::FaceRead& r = *web.faceReads.emplace_back(std::make_unique<Web::FaceRead>());
+        r.read = read;
+        r.faces.faces.resize(definitions.size());
+        r.faces.definitions = std::move(definitions);
+        r.reader = std::make_unique<scene::CacheStream>(
+            nullptr,
+            [read](std::shared_ptr<scene::Segment> segment) { takeFaces(read, *segment); });
+        jsReadFaces(double(read), path.c_str());
+        return true;
+    }
+
+    // Copies the face records of the definitions wanted out of one segment read again, the first
+    // found of each.
+    GEO_FOR_SIZE static void takeFaces(u64 read, const scene::Segment& segment) {
+        Web::FaceRead* r = web.faceRead(read);
+        if (r == nullptr) {
+            return;
+        }
+        annotate::ReadFaces& faces = r->faces;
+        const format::SegmentView& view = segment.view();
+        for (const format::DefinitionRecord& record : view.definitions) {
+            const auto at = std::lower_bound(faces.definitions.begin(), faces.definitions.end(),
+                                             record.definition);
+            std::vector<format::FaceRecord>* into =
+                at != faces.definitions.end() && *at == record.definition
+                    ? &faces.faces[usize(at - faces.definitions.begin())]
+                    : nullptr;
+            if (into == nullptr || !into->empty() || record.firstFace > view.faces.size() ||
+                record.faceCount > view.faces.size() - record.firstFace) {
+                continue;
+            }
+            const auto first = view.faces.begin() + record.firstFace;
+            into->assign(first, first + record.faceCount);
+        }
+    }
 
     void emit(const GeoEvent& event) override {
         jsEvent(u32(event.kind), event.document, event.node, event.done, event.total,
@@ -652,6 +712,52 @@ EMSCRIPTEN_KEEPALIVE void geo_web_stream_end(double token, const char* message) 
     result.sourceHash = found->second.reader->sourceHash();
     web.streams.erase(found);
     web.core->importFinished(u64(token), result);
+}
+
+/// The size of the cache file being read again for `read`, where the page knows it.
+EMSCRIPTEN_KEEPALIVE void geo_web_faces_size(double read, double size) {
+    if (Web::FaceRead* r = web.faceRead(u64(read))) {
+        r->reader->expectSize(u64(size));
+    }
+}
+
+namespace {
+// Ends the read `read`, with the face records it found if the whole file was valid.
+GEO_FOR_SIZE void endFaceRead(u64 read, bool whole) {
+    const auto found = std::find_if(web.faceReads.begin(), web.faceReads.end(),
+                                    [read](const auto& r) { return r->read == read; });
+    if (found == web.faceReads.end()) {
+        return;
+    }
+    const std::unique_ptr<Web::FaceRead> r = std::move(*found);
+    web.faceReads.erase(found);
+    web.core->facesRead(read, r->reader->sourceHash(), whole ? r->faces : annotate::ReadFaces{});
+}
+} // namespace
+
+/// The next `size` bytes of the cache file being read again for `read`, at `bytes`. Returns 1 to
+/// go on, 0 if the read has ended, -1 if the file proved invalid, which ends it.
+EMSCRIPTEN_KEEPALIVE int geo_web_faces_chunk(double read, const u8* bytes, u32 size) {
+    Web::FaceRead* r = web.faceRead(u64(read));
+    if (r == nullptr) {
+        return 0;
+    }
+    std::string error;
+    if (!r->reader->append({bytes, size}, error)) {
+        endFaceRead(u64(read), false);
+        return -1;
+    }
+    return 1;
+}
+
+/// The cache file read again for `read` has all arrived, if `ok`, or could not be read.
+EMSCRIPTEN_KEEPALIVE void geo_web_faces_end(double read, int ok) {
+    Web::FaceRead* r = web.faceRead(u64(read));
+    if (r == nullptr) {
+        return;
+    }
+    std::string error;
+    endFaceRead(u64(read), ok != 0 && r->reader->finish(error));
 }
 
 /// Draws the current view with all its samples into a texture and reads it back, with the view

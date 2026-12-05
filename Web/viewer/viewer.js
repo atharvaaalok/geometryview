@@ -67,6 +67,27 @@ const waitFor = (kind) => new Promise((resolve) => {
   listeners.add(listener);
 });
 
+// The report of the annotation layer `id`, or of a document refused before its id was read: another
+// layer's may come first, one whose faces were being read.
+const waitForReport = (id) => new Promise((resolve) => {
+  const listener = (event) => {
+    let ours = event.kind === Events.Failed;
+    if (event.kind === Events.Annotations) {
+      try {
+        const { layer } = JSON.parse(event.message);
+        ours = layer === id || layer === undefined;
+      } catch {
+        return;
+      }
+    }
+    if (ours) {
+      listeners.delete(listener);
+      resolve(event);
+    }
+  };
+  listeners.add(listener);
+});
+
 // ---- The engine and the chrome ----------------------------------------------------------------
 
 // Where the Library's folders and recent files come from.
@@ -1214,8 +1235,13 @@ function importFile(file, add) {
       else status.showFailure(result.message);
       return result;
     }
-    if (token !== null) engine.finishImport(token);
-    else openCache((await keptImport(key))?.blob, file.name, add);
+    if (token !== null) {
+      engine.finishImport(token);
+      // Read again for the faces an annotation layer names.
+      engine.keepImported(token, async () => (await keptImport(key))?.blob ?? null);
+    } else {
+      openCache((await keptImport(key))?.blob, file.name, add);
+    }
     evictKept();
     return result;
   });
@@ -1493,7 +1519,13 @@ function bridgeHandlers() {
   // Shows a layer, given as its text, and answers with its report once it is resolved.
   const showLayer = async (text) => {
     if (typeof text !== "string") throw new Error("An annotation layer is sent as its text.");
-    const reported = waitFor(Events.Annotations);
+    let id;
+    try {
+      id = JSON.parse(text)?.id;
+    } catch {
+      // refused, without an id
+    }
+    const reported = waitForReport(id);
     engine.setAnnotations(text);
     const event = await reported;
     if (event.kind === Events.Failed) throw new Error(event.message);
