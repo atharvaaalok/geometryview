@@ -105,6 +105,13 @@ public:
         (void)height;
     }
 
+    /// The Programs view as laid out, its height in points; null while no program declares
+    /// anything. Copy what you keep. Optional.
+    virtual void publishPrograms(const gallery::Display* programs, float height) {
+        (void)programs;
+        (void)height;
+    }
+
     /// Notes memory use at a moment worth knowing, when tracing. Optional.
     virtual void traceMemory(const char* label) { (void)label; }
 };

@@ -460,8 +460,12 @@ body.phone .tree.notes .row.layer .actions ~ .count, body.phone .tree.notes .row
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.detail-content { position: relative; width: 100%; }
-.detail-content > * { position: absolute; box-sizing: border-box; margin: 0; padding: 0; pointer-events: none; }
+.detail-content, .panel-content { position: relative; width: 100%; }
+.detail-content > *, .panel-content > * { position: absolute; box-sizing: border-box; margin: 0; padding: 0; pointer-events: none; }
+/* What programs declare, in the Structure card: its controls take clicks. */
+.programs-view { flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 2px 0 8px; }
+.programs-view[hidden] { display: none; }
+.panel-content > [data-target] { pointer-events: auto; cursor: pointer; }
 
 /* ---- The toolbar and its cards ---------------------------------------------------------- */
 
@@ -585,6 +589,8 @@ body.phone .tree.notes .row.layer .actions ~ .count, body.phone .tree.notes .row
 .sheet h2 { font-size: var(--text-l); font-weight: 600; color: var(--ink); margin-bottom: 12px; letter-spacing: 0; }
 .sheet .grid { display: grid; grid-template-columns: auto auto; gap: 8px 12px; align-items: center; font-size: var(--text-s); }
 .sheet .keys { display: flex; gap: 4px; justify-content: flex-end; }
+/* A program's name over the keys its commands were given. */
+.sheet .grid .program { grid-column: 1 / -1; margin: 6px 0 0; font-size: var(--text-m); font-weight: 600; color: var(--ink); }
 .sheet .cite { margin-top: 16px; padding-top: 12px; border-top: var(--line) solid var(--ink); font-size: var(--text-s); }
 .sheet .cite h2 { margin-bottom: 6px; }
 .sheet .cite .buttons { display: flex; gap: 8px; margin-top: 10px; }

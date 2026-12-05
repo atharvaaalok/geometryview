@@ -151,6 +151,11 @@ struct Command {
         SetDetail,
         Ask,
         SetReports,
+        SetPrograms,
+        SetTakenKeys,
+        SetProgramsWidth,
+        UseProgram,
+        ProgramKey,
         SetCamera,
         FrameBox,
         Stop
@@ -170,6 +175,8 @@ struct Command {
         CameraCommand camera;
         FrameCommand frame;
         u32 reports;
+        u32 target;
+        float width;
         i32 step;
         GeoFocusContext context;
         GeoAction action;
@@ -247,6 +254,12 @@ struct GeoEngine final : engine::Host {
     float detailHeight = 0.0f;
     std::vector<GeoGalleryItem> readDetailItems;
     std::string readDetailText;
+    // The Programs view as published, and the copy the app's thread last read.
+    std::mutex programsMutex;
+    bool programsShown = false;
+    std::vector<GeoGalleryItem> programsItems, readProgramsItems;
+    std::string programsText, readProgramsText;
+    float programsHeight = 0.0f;
 
     void post(const Command& command) {
         if (commands.tryPush(command)) {
@@ -261,9 +274,12 @@ struct GeoEngine final : engine::Host {
         case Command::Kind::Snapshot:
         case Command::Kind::Picture:
         case Command::Kind::ClearAnnotations:
+        case Command::Kind::SetTakenKeys:
+        case Command::Kind::ProgramKey:
             std::free(command.path);
             break;
         case Command::Kind::SetAnnotations:
+        case Command::Kind::SetPrograms:
             std::free(command.text.bytes);
             break;
         case Command::Kind::SetSectionPlanes:
@@ -465,6 +481,14 @@ struct GeoEngine final : engine::Host {
         publishedNodeStates = std::move(states);
     }
 
+    void publishPrograms(const gallery::Display* programs, float height) override {
+        std::lock_guard lock(programsMutex);
+        programsShown = programs != nullptr;
+        programsItems = programs != nullptr ? programs->items() : std::vector<GeoGalleryItem>{};
+        programsText = programs != nullptr ? programs->textBuffer() : std::string();
+        programsHeight = height;
+    }
+
     void publishDetail(const gallery::Display* detail, float height) override {
         std::lock_guard lock(detailMutex);
         detailShown = detail != nullptr;
@@ -571,6 +595,24 @@ struct GeoEngine final : engine::Host {
                 break;
             case Command::Kind::Ask:
                 core->ask(command->ask.ask, command->ask.question, command->ask.x, command->ask.y);
+                break;
+            case Command::Kind::SetPrograms:
+                core->setPrograms({command->text.bytes, command->text.length});
+                std::free(command->text.bytes);
+                break;
+            case Command::Kind::SetTakenKeys:
+                core->setTakenKeys(command->path);
+                std::free(command->path);
+                break;
+            case Command::Kind::SetProgramsWidth:
+                core->setProgramsWidth(command->width);
+                break;
+            case Command::Kind::UseProgram:
+                core->useProgram(command->target);
+                break;
+            case Command::Kind::ProgramKey:
+                core->programKey(command->path);
+                std::free(command->path);
                 break;
             case Command::Kind::SetReports:
                 core->setReports(command->reports);
@@ -1109,6 +1151,61 @@ void geo_engine_ask(GeoEngine* engine, uint32_t ask, GeoQuestion question, doubl
     Command command{};
     command.kind = Command::Kind::Ask;
     command.ask = {ask, question, x, y};
+    engine->post(command);
+}
+
+void geo_engine_set_programs(GeoEngine* engine, const char* json, size_t length) {
+    Command command{};
+    command.kind = Command::Kind::SetPrograms;
+    command.text.bytes = static_cast<char*>(std::malloc(std::max<size_t>(length, 1)));
+    if (command.text.bytes == nullptr) {
+        return;
+    }
+    if (length != 0) {
+        std::memcpy(command.text.bytes, json, length);
+    }
+    command.text.length = length;
+    engine->post(command);
+}
+
+void geo_engine_set_taken_keys(GeoEngine* engine, const char* keys) {
+    Command command{};
+    command.kind = Command::Kind::SetTakenKeys;
+    command.path = strdup(keys != nullptr ? keys : "");
+    engine->post(command);
+}
+
+void geo_engine_set_programs_width(GeoEngine* engine, float width) {
+    Command command{};
+    command.kind = Command::Kind::SetProgramsWidth;
+    command.width = width;
+    engine->post(command);
+}
+
+bool geo_engine_programs(GeoEngine* engine, GeoPanel* panel) {
+    std::lock_guard lock(engine->programsMutex);
+    engine->readProgramsItems = engine->programsItems;
+    engine->readProgramsText = engine->programsText;
+    *panel = {engine->readProgramsItems.data(), u32(engine->readProgramsItems.size()),
+              engine->readProgramsText.data(), u32(engine->readProgramsText.size()),
+              engine->programsHeight};
+    return engine->programsShown;
+}
+
+void geo_engine_use_program(GeoEngine* engine, uint32_t target) {
+    Command command{};
+    command.kind = Command::Kind::UseProgram;
+    command.target = target;
+    engine->post(command);
+}
+
+void geo_engine_program_key(GeoEngine* engine, const char* key) {
+    if (key == nullptr) {
+        return;
+    }
+    Command command{};
+    command.kind = Command::Kind::ProgramKey;
+    command.path = strdup(key);
     engine->post(command);
 }
 

@@ -16,6 +16,18 @@ const kKeys = {
   "?": { command: "shortcuts" },
 };
 
+/** The page's own keys, as programs' commands name keys ("f shift+h 1"): none of theirs may be. */
+export function takenKeys() {
+  return Object.keys(kKeys).filter((key) => /^[a-z0-9]$/i.test(key))
+    .map((key) => (/[A-Z]/.test(key) ? `shift+${key.toLowerCase()}` : key)).join(" ");
+}
+
+// A key as programs' commands name it, or null: a letter or a digit, or shift+ and a letter.
+function programKeyOf(e) {
+  if (!/^[a-z0-9]$/i.test(e.key) || (e.shiftKey && /[0-9]/.test(e.key))) return null;
+  return /[A-Z]/.test(e.key) ? `shift+${e.key.toLowerCase()}` : e.key.toLowerCase();
+}
+
 export class ViewportInput {
   #engine;
   #canvas;
@@ -228,7 +240,12 @@ export class ViewportInput {
     }
     if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
     const binding = kKeys[e.key];
-    if (!binding) return;
+    if (!binding) {
+      // Not the page's: a program's command may have it.
+      const key = programKeyOf(e);
+      if (key && this.#engine.programKey(key)) e.preventDefault();
+      return;
+    }
     e.preventDefault();
     if (binding.hold !== undefined) {
       this.#heldKey = e.code;

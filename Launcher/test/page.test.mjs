@@ -230,7 +230,9 @@ async function devtools() {
                                                clickCount: 1 });
     }
   };
-  return { evaluate, until, key, click, close: () => socket.close() };
+  // The pointer moved to (x, y), with no button down.
+  const move = (x, y) => send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, buttons: 0 });
+  return { evaluate, until, key, click, move, close: () => socket.close() };
 }
 
 test("the Annotations card lists the layers, focuses, hides and steps through them", { skip: !enabled }, async () => {
@@ -442,5 +444,89 @@ test("a program drives the page over the protocol, and hears what the person doe
   } finally {
     page.close();
     client.close();
+  }
+});
+
+test("a program's commands and panel show in the Structure card; the person's clicks and keys reach it alone", { skip: !enabled }, async () => {
+  const checker = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "checker", version: "1.0" } });
+  const page = await devtools();
+  const heard = [];
+  checker.on("command", (params) => heard.push(params));
+  const waitFor = async (check, ms = 5000) => {
+    for (const end = Date.now() + ms; Date.now() < end;) {
+      if (check()) return true;
+      await new Promise((done) => setTimeout(done, 5));
+    }
+    return check();
+  };
+  try {
+    const commands = await checker.request("commands.set", { commands: [
+      { id: "next", title: "Next finding", key: "n" },
+      { id: "fit", title: "Fit the finding", key: "f" },
+    ] });
+    assert.deepEqual(commands.commands, [{ id: "next", key: "n" }, { id: "fit", refused: "GeometryView uses this key" }]);
+    const sent = performance.now();
+    const panel = await checker.request("panels.set", { id: "checks", title: "Checks", rows: [
+      { kind: "heading", text: "Thin walls" },
+      { kind: "value", key: "Findings", value: 3 },
+      { kind: "toggle", id: "thin", label: "Show thin walls", on: false },
+      { kind: "choice", id: "level", label: "Show", options: ["errors", "all"], value: "all" },
+      { kind: "button", id: "export", label: "Export the report" },
+    ] });
+    assert.equal(panel.shown, true);
+    assert.deepEqual(panel.problems, []);
+    assert.ok(await page.until(`!document.querySelector(".structure .programs-view").hidden`), "the Programs view shows");
+    const shownMs = performance.now() - sent;
+    assert.equal(await page.evaluate(`document.querySelector(".structure .modes").textContent`), "PartsPrograms");
+
+    // The controls, in order: the two commands, the toggle, the choice's two options, the button.
+    const controls = await page.evaluate(`(() => {
+      const seen = new Map();
+      for (const node of document.querySelectorAll(".structure .panel-content > [data-target]")) {
+        if (seen.has(node.dataset.target) || node.classList.contains("g-text")) continue;
+        const r = node.getBoundingClientRect();
+        seen.set(node.dataset.target, { x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width });
+      }
+      return [...seen.values()];
+    })()`);
+    assert.equal(controls.length, 6, JSON.stringify(controls));
+    const toggle = controls[2];
+
+    // A click on the toggle draws no frame of the model: only the card changes. The pointer comes
+    // to rest on the card first, since leaving the model clears what it hovered, which is drawn.
+    await page.move(toggle.x, toggle.y);
+    await new Promise((done) => setTimeout(done, 800));
+    await page.evaluate(`(() => {
+      window.__submits = 0;
+      const submit = GPUQueue.prototype.submit;
+      GPUQueue.prototype.submit = function (...args) { window.__submits++; return submit.apply(this, args); };
+    })()`);
+    await new Promise((done) => setTimeout(done, 500));
+    const still = await page.evaluate("window.__submits");
+    await page.click(toggle.x, toggle.y);
+    assert.ok(await waitFor(() => heard.length === 1));
+    assert.deepEqual(heard[0], { command: "thin", panel: "checks", value: true });
+    await new Promise((done) => setTimeout(done, 500));
+    const submits = (await page.evaluate("window.__submits")) - still;
+    assert.equal(still, 0, "nothing drawn while still");
+
+    // The key it was given, and the shortcuts sheet that lists it under its name.
+    await page.key("n", "KeyN");
+    assert.ok(await waitFor(() => heard.length === 2));
+    assert.deepEqual(heard[1], { command: "next" });
+    const sheet = await page.evaluate(`document.querySelector(".sheet .grid").textContent`);
+    assert.match(sheet, /This sheetcheckerNNext finding$/);
+
+    // Gone with its program: the card is the parts' again, and the sheet lists none.
+    checker.close();
+    assert.ok(await page.until(`document.querySelector(".structure .programs-view").hidden`), "the Programs view goes");
+    assert.equal(await page.evaluate(`document.querySelectorAll(".sheet .grid .program").length`), 0);
+    process.stdout.write(`# programs: panel shown ${shownMs.toFixed(0)} ms after panels.set; ` +
+                         `${submits} GPU submits after a toggle\n`);
+    assert.equal(submits, 0, "a panel's change draws no frame");
+  } finally {
+    await page.evaluate("delete window.__submits").catch(() => {});
+    page.close();
+    checker.close();
   }
 });

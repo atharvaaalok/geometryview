@@ -21,6 +21,7 @@ inline constexpr u32 kInkSoft = hex(0x3A342A);
 inline constexpr u32 kMuted = hex(0x6F685C);
 inline constexpr u32 kFaint = hex(0x9A9284);
 inline constexpr u32 kRule = hex(0xDDD6C8);
+inline constexpr u32 kPaper = hex(0xF2EFE7);
 } // namespace chrome
 
 /// The interface's type, as its cards set it.

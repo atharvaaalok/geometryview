@@ -24,9 +24,16 @@ const kLayerIdLength = 64;
 const kCoalesced = new Set(["camera", "hover"]);
 
 export const kEvents = ["model", "selection", "hover", "pick", "camera", "style", "focus"];
+// Sent to the program whose command or control the person used, asked for or not.
+const kOwnEvents = ["command"];
 const kMethods = ["open", "describe", "structure", "layers.set", "layers.patch", "layers.clear",
                   "layers.list", "focus", "camera.get", "camera.set", "camera.frame", "section",
-                  "picture", "pick", "subscribe"];
+                  "picture", "pick", "subscribe", "commands.set", "commands.list", "commands.run",
+                  "panels.set", "panels.clear"];
+// A program's commands and panels, all together: sixteen programs' fit the core's limit
+// (annotate/programs.h), which it shows the first of.
+const kDeclaredBytes = 32 << 10;
+const kMostDeclaring = 16;
 
 export const Codes = Object.freeze({
   Parse: -32700, InvalidRequest: -32600, NoMethod: -32601, InvalidParams: -32602, Internal: -32603,
@@ -56,7 +63,7 @@ export function welcome(version, surface = "browser") {
       contexts: ["quiet", "glass", "hidden"],
     },
     methods: kMethods,
-    events: kEvents,
+    events: [...kEvents, ...kOwnEvents],
     limits: { messageBytes: kMessageBytes, documentBytes: kMessageBytes, items: 100000,
               vertices: 1000000, labels: 10000, sectionPlanes: 6 },
   };
@@ -99,6 +106,8 @@ export class Clients {
   #renderNative;
   #opened;
   #sessions = new Set();
+  #declarations = 1; // counts sessions as they first declare commands or panels
+  #keys = new Map(); // "<session> <command>" to the key the viewer granted
   #next = 1;
   #subscribed = ""; // the events the page was last asked to send, joined
 
@@ -124,6 +133,7 @@ export class Clients {
       this.#subscribed = "";
       this.#subscribe();
       if (this.sessions.length > 0) this.#listSessions();
+      if (this.#declaring().length > 0) this.#declare().catch(() => {});
     };
   }
 
@@ -135,6 +145,7 @@ export class Clients {
   /// Takes a client's connection, from acceptWebSocket.
   attach(connection) {
     const session = { id: this.#next++, connection, client: null, events: new Set(), layers: new Map(),
+                      commands: [], panels: new Map(), declared: 0,
                       window: [], outstanding: 0, waiting: [], pending: new Map() };
     this.#sessions.add(session);
     connection.onmessage = (text) => this.#message(session, text);
@@ -143,6 +154,8 @@ export class Clients {
       this.#sessions.delete(session);
       this.#subscribe();
       if (session.client) this.#listSessions();
+      // Its commands and panels go with it: nothing would answer them.
+      if (session.declared > 0) this.#declare().catch(() => {});
     };
   }
 
@@ -457,8 +470,54 @@ export class Clients {
       case "pick":
         return this.#ownIds(session, await this.#page("pick", { x: params.x, y: params.y }));
 
+      case "commands.set": {
+        if (!Array.isArray(params.commands)) throw new ProtocolError(Codes.InvalidParams, "commands is an array.");
+        this.#fits(params.commands, session.panels);
+        session.commands = params.commands;
+        return this.#ownReport(session, await this.#declared(session));
+      }
+
+      case "panels.set": {
+        if (typeof params.id !== "string" || !Array.isArray(params.rows)) {
+          throw new ProtocolError(Codes.InvalidParams, "A panel is { id, title, rows }.");
+        }
+        const panels = new Map(session.panels).set(params.id, { id: params.id, title: params.title, rows: params.rows });
+        this.#fits(session.commands, panels);
+        session.panels = panels;
+        return this.#ownReport(session, await this.#declared(session));
+      }
+
+      case "panels.clear": {
+        const ids = params.id === undefined ? [...session.panels.keys()] : [params.id];
+        for (const id of ids) {
+          if (!session.panels.has(id)) throw new ProtocolError(Codes.NotYours, `This session has no panel ${id}.`);
+          session.panels.delete(id);
+        }
+        await this.#declared(session);
+        return {};
+      }
+
+      // Every program's commands, as the person sees them, for MCP's run_command.
+      case "commands.list":
+        return {
+          commands: this.#declaring().flatMap((s) => s.commands.map((command) => ({
+            client: { id: s.id, ...s.client }, id: command?.id, title: command?.title,
+            key: this.#keys.get(`${s.id} ${command?.id}`) ?? null,
+          }))),
+        };
+
+      // Uses a program's command as the person would.
+      case "commands.run": {
+        const owner = [...this.#sessions].find((s) => s.id === params.client && s.client);
+        if (!owner || !owner.commands.some((command) => command?.id === params.command)) {
+          throw new ProtocolError(Codes.InvalidParams, `No program has the command ${params.command}.`);
+        }
+        this.#deliver(owner, "command", { method: "command", params: { command: params.command } });
+        return {};
+      }
+
       case "subscribe": {
-        const events = Array.isArray(params.events) ? params.events : [];
+        const events = (Array.isArray(params.events) ? params.events : []).filter((e) => !kOwnEvents.includes(e));
         const unknown = events.filter((event) => !kEvents.includes(event));
         if (unknown.length > 0) {
           throw new ProtocolError(Codes.NotOffered, `Not offered: ${unknown.join(", ")}.`, { events: kEvents });
@@ -487,6 +546,63 @@ export class Clients {
     }
   }
 
+  // A program's commands and panels must fit their limit, or none of the change is kept.
+  #fits(commands, panels) {
+    if (Buffer.byteLength(JSON.stringify({ commands, panels: [...panels.values()] })) > kDeclaredBytes) {
+      throw new ProtocolError(Codes.OverLimit, `A program's commands and panels are ${kDeclaredBytes} bytes at most.`);
+    }
+  }
+
+  // The sessions that declared commands or panels, in the order they first did: the first to ask
+  // for a key has it.
+  #declaring() {
+    return [...this.#sessions].filter((s) => s.client && s.declared > 0 && (s.commands.length > 0 || s.panels.size > 0))
+      .sort((a, b) => a.declared - b.declared);
+  }
+
+  // A session's declarations changed: within its limit, every program's go to the viewer, which
+  // answers with what they came to. Without a viewer, they wait for one.
+  async #declared(session) {
+    if (session.declared === 0) session.declared = this.#declarations++;
+    try {
+      const report = await this.#declare();
+      if (report?.error) throw new ProtocolError(Codes.InvalidParams, report.error);
+      return report;
+    } catch (error) {
+      // Refused whole: its declarations are taken back, so the others' still show.
+      if (!(error instanceof ProtocolError)) throw error;
+      session.commands = [];
+      session.panels.clear();
+      await this.#declare().catch(() => {});
+      throw error;
+    }
+  }
+
+  async #declare() {
+    if (!this.#bridge.connected) return null;
+    const programs = this.#declaring().map((s) => ({
+      client: s.id, name: s.client.name, version: s.client.version ?? "",
+      commands: s.commands, panels: [...s.panels.values()],
+    }));
+    const report = await this.#bridge.request("programs", { programs }, { waitMs: 0, timeoutMs: 10_000 });
+    this.#keys.clear();
+    for (const entry of report?.programs ?? []) {
+      for (const command of entry.commands ?? []) if (command.key) this.#keys.set(`${entry.client} ${command.id}`, command.key);
+    }
+    return report;
+  }
+
+  // What a session's own declarations came to: its commands' keys, and its problems. Not shown
+  // without a viewer, or past the sixteenth program to declare any.
+  #ownReport(session, report) {
+    const own = (report?.programs ?? []).find((entry) => entry.client === session.id);
+    if (!own) {
+      return { shown: false, commands: [], problems: report === null ? [] :
+               [`The first ${kMostDeclaring} programs' commands and panels are shown.`] };
+    }
+    return { shown: true, commands: own.commands ?? [], problems: own.problems ?? [] };
+  }
+
   // Tells the page who is connected, for the person to see and disconnect.
   #listSessions() {
     if (!this.#bridge.connected) return;
@@ -499,18 +615,29 @@ export class Clients {
       for (const session of this.#sessions) if (session.id === params?.id) session.connection.close(1000);
       return;
     }
+    // The person used a program's command or control: that program alone is told.
+    if (event === "command") {
+      const owner = [...this.#sessions].find((s) => s.id === params?.client && s.client);
+      const { client, ...rest } = params ?? {};
+      if (owner) this.#deliver(owner, event, { method: "command", params: rest });
+      return;
+    }
     for (const session of this.#sessions) {
       if (!session.client || !session.events.has(event)) continue;
-      const message = { method: event, params: this.#ownIds(session, params) };
-      if (session.connection.buffered < kBufferedBytes && session.waiting.length === 0) {
-        this.#send(session, message);
-      } else if (kCoalesced.has(event)) {
-        session.pending.set(event, message);
-      } else if (session.waiting.length < kQueuedEvents) {
-        session.waiting.push(message);
-      } else {
-        session.connection.close(1008); // it stopped reading
-      }
+      this.#deliver(session, event, { method: event, params: this.#ownIds(session, params) });
+    }
+  }
+
+  // An event to a session: at once, or after what waits for it if it is behind.
+  #deliver(session, event, message) {
+    if (session.connection.buffered < kBufferedBytes && session.waiting.length === 0) {
+      this.#send(session, message);
+    } else if (kCoalesced.has(event)) {
+      session.pending.set(event, message);
+    } else if (session.waiting.length < kQueuedEvents) {
+      session.waiting.push(message);
+    } else {
+      session.connection.close(1008); // it stopped reading
     }
   }
 

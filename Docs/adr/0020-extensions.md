@@ -591,6 +591,37 @@ It also shows what goes wrong when the work lives in one front end:
   therefore reach every surface, the Mac app included, with no code of anyone else's running in
   GeometryView.
 
+**Settled in building it (2026-12-05, E6: commands and panels):**
+- **Where they show:** a third view of the Structure card, Programs, beside Parts and Annotations.
+  It shows when the first program declares anything, in place of the Library if that was showing,
+  and with no file open too. Each program is listed under its name: its commands as buttons, each
+  with its key, then its panels.
+- **Not done, and reversible:**
+  - **Icons and places.** Decision 12 gives a command one of GeometryView's icons and a place, such
+    as the toolbar. Commands are buttons in the Programs view alone, and take no icon. A field for
+    either can be added without breaking a program.
+  - **Text input,** as decided.
+- **Keys:** a letter or a digit, or `shift+` and a letter. Shift with a digit types a sign, which
+  keyboards differ on, so it is refused. GeometryView's keys are those the person has bound (the
+  Mac's key map, which they can change), and the first program to declare wins between programs.
+- **The core does all of it** (`Engine/annotate/programs.*`, `core_programs.cpp`): reads the
+  declarations within limits, grants keys, lays the view out as a display list 258 points wide
+  (the detail card's), and says which program to tell. The Mac and the page paint it with the detail
+  card's painter, so the two agree as the detail card's do (E4.3). Native and wasm layouts are
+  byte-equal (`-ffp-contract=off`, as for all of `annotate`).
+- **The launcher holds each session's declarations,** and sends every program's to the viewer
+  together, in the order they first declared, when any change, when a viewer connects, and when a
+  session closes. The viewer answers with what they came to; each program hears its own part.
+- **A toggle flips and a choice is taken at once,** and the program is told. A program that
+  changes a value itself sends its panel again.
+- **`command` events are sent to the owning program whether it subscribed or not:** a program
+  that declares a command means to hear it.
+- **Any program may list and run another's commands** (`commands.list`, `commands.run`), as MCP's
+  `run_command` does. A client is trusted as the person is (decision 10): it could press the key.
+- **Cost:** nothing until a program declares. A change to a panel draws no frame of the model,
+  measured on the page as 0 GPU submits after a toggle. The page's engine grows by 2.3%
+  (`Docs/measurements/extensions/e6.md`).
+
 **13. Not in version 1.**
 - **Code in the page.**
   - When it comes, a module runs in a Worker, with no DOM. It speaks the same JSON-RPC over

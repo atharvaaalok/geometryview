@@ -218,6 +218,14 @@ typedef enum GeoEventKind {
     GeoEventCameraMoved = 14,
     // With GeoReportPicks: the person clicked in the view; message, as GeoAskPick's answer.
     GeoEventPicked = 15,
+    // Programs' commands and panels were read: message, the report (annotate/programs.h).
+    GeoEventPrograms = 16,
+    // The Programs view changed, or is empty: read it with geo_engine_programs. Only once
+    // geo_engine_set_programs_width has given it a width.
+    GeoEventProgramsChanged = 17,
+    // The person used a program's command or control: message, what to tell the program,
+    // {client, command, panel, value}.
+    GeoEventProgramCommand = 18,
 } GeoEventKind;
 
 #define GEO_NO_NODE UINT32_MAX
@@ -411,6 +419,26 @@ typedef enum GeoReport {
 
 /// Which reports are made, as GeoReport bits; none, as at first, makes none.
 void geo_engine_set_reports(GeoEngine* engine, uint32_t reports);
+
+// ---- What programs declare for the person to use (ADR 0020, decision 12) -----------------------
+
+/// Every connected program's commands and panels, as the launcher sends them: JSON,
+/// `[{client, name, version, commands, panels}]` (Docs/api/protocol-1.md). Answered by
+/// GeoEventPrograms, with which keys were granted. Draws no frame.
+void geo_engine_set_programs(GeoEngine* engine, const char* json, size_t length);
+/// The app's own keys, space-separated ("f shift+f h"), which no program's command may take.
+void geo_engine_set_taken_keys(GeoEngine* engine, const char* keys);
+/// The Programs view's content width in points; 0, as at first, lays nothing out.
+void geo_engine_set_programs_width(GeoEngine* engine, float width);
+/// The Programs view as last laid out: every program's commands and panels, its controls targets
+/// of kind GeoTargetProgram. False while no program declares anything. What it points to stays
+/// until the next call.
+bool geo_engine_programs(GeoEngine* engine, GeoPanel* panel);
+/// The person used the control an item of the Programs view targets: GeoEventProgramCommand.
+void geo_engine_use_program(GeoEngine* engine, uint32_t target);
+/// A key the app's own shortcuts didn't take, as "m" or "shift+m": the command granted it, if any,
+/// is used (GeoEventProgramCommand).
+void geo_engine_program_key(GeoEngine* engine, const char* key);
 
 /// A camera, in millimetres in the files' frame. Setting it, `fields` says which are given
 /// (GeoCameraField bits); the rest stay as they are.

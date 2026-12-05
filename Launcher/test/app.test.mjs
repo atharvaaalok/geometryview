@@ -196,6 +196,33 @@ test("a program drives the Mac app through the launcher, and hears what happens 
   // The program went: the app lists none.
   assert.ok(await until(() => said().trimEnd().endsWith("programs listed:"), 5000), said().slice(-400));
 
+  // A program's command and panel show in the Structure card: the person's click on its toggle,
+  // and the key its command was given, reach it alone.
+  const checker = await connect({ home, client: { name: "checker", version: "1.0" } });
+  const used = [];
+  checker.on("command", (params) => used.push(params));
+  try {
+    const commands = await checker.request("commands.set", { commands: [
+      { id: "next", title: "Next finding", key: "n" },
+      { id: "fit", title: "Fit the finding", key: "f" },
+    ] });
+    assert.deepEqual(commands.commands, [{ id: "next", key: "n" }, { id: "fit", refused: "GeometryView uses this key" }]);
+    const panel = await checker.request("panels.set", { id: "checks", title: "Checks", rows: [
+      { kind: "heading", text: "Thin walls" },
+      { kind: "value", key: "Findings", value: 3 },
+      { kind: "toggle", id: "thin", label: "Show thin walls", on: false },
+      { kind: "choice", id: "level", label: "Show", options: ["errors", "all"], value: "all" },
+      { kind: "button", id: "export", label: "Export the report" },
+    ] });
+    assert.equal(panel.shown, true);
+    assert.ok(await until(() => said().includes("programs view: 6 controls"), 5000), said().slice(-400));
+    assert.ok(await until(() => used.length === 2, 5000), JSON.stringify(used) + said().slice(-400));
+    assert.deepEqual(used, [{ command: "thin", panel: "checks", value: true }, { command: "next" }]);
+    assert.match(said(), /programs' keys: checker n/);
+  } finally {
+    checker.close();
+  }
+
   // The person presses Disconnect beside a program in the masthead: the launcher lets it go.
   const pressed = await connect({ home, client: { name: "press-me", version: "1.0.0" } });
   const gone = new Promise((done) => { pressed.onclose = done; });

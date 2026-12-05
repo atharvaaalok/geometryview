@@ -151,6 +151,11 @@ struct Web {
     std::vector<GeoGalleryItem> detailItems;
     std::string detailText;
     float detailHeight = 0.0f;
+    // The Programs view as published.
+    bool programsShown = false;
+    std::vector<GeoGalleryItem> programsItems;
+    std::string programsText;
+    float programsHeight = 0.0f;
     std::vector<u8> staging;
     std::string lastError; // the first GPU errors, for diagnosing
     u32 errors = 0;
@@ -296,6 +301,12 @@ public:
         web.nodeStates = std::move(states);
     }
     void publishSummary(const engine::Summary& summary) override { web.summary = summary; }
+    void publishPrograms(const gallery::Display* programs, float height) override {
+        web.programsShown = programs != nullptr;
+        web.programsItems = programs != nullptr ? programs->items() : std::vector<GeoGalleryItem>{};
+        web.programsText = programs != nullptr ? programs->textBuffer() : std::string();
+        web.programsHeight = height;
+    }
     void publishDetail(const gallery::Display* detail, float height) override {
         web.detailShown = detail != nullptr;
         web.detailItems = detail != nullptr ? detail->items() : std::vector<GeoGalleryItem>{};
@@ -723,6 +734,45 @@ EMSCRIPTEN_KEEPALIVE void geo_web_set_reports(u32 reports) {
     if (web.core) {
         web.core->setReports(reports);
     }
+}
+
+// What programs declare for the person to use, as geo_engine_set_programs and the rest.
+EMSCRIPTEN_KEEPALIVE void geo_web_set_programs(const char* json, u32 length) {
+    if (web.core) {
+        web.core->setPrograms({json, length});
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE void geo_web_set_taken_keys(const char* keys) {
+    if (web.core) {
+        web.core->setTakenKeys(keys);
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE void geo_web_set_programs_width(float width) {
+    if (web.core) {
+        web.core->setProgramsWidth(width);
+    }
+}
+
+/// The Programs view as last laid out, as geo_web_detail gives the detail card.
+EMSCRIPTEN_KEEPALIVE int geo_web_programs(u32* out, float* height) {
+    out[0] = u32(reinterpret_cast<uintptr_t>(web.programsItems.data()));
+    out[1] = u32(web.programsItems.size());
+    out[2] = u32(reinterpret_cast<uintptr_t>(web.programsText.data()));
+    out[3] = u32(web.programsText.size());
+    *height = web.programsHeight;
+    return web.programsShown ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE void geo_web_use_program(u32 target) {
+    if (web.core) {
+        web.core->useProgram(target);
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE int geo_web_program_key(const char* key) {
+    return web.core && web.core->programKey(key) ? 1 : 0;
 }
 
 // values: eye, target, up, then height and the field of view in degrees.

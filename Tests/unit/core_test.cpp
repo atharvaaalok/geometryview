@@ -183,9 +183,28 @@ public:
         }
     }
 
+    void publishPrograms(const gallery::Display* programs, float height) override {
+        ++programsPublishes;
+        programsHeight = programs != nullptr ? height : 0.0f;
+        programsItems = programs != nullptr ? programs->items() : std::vector<GeoGalleryItem>{};
+    }
+
     bool saw(GeoEventKind kind) const {
         return std::find(events.begin(), events.end(), kind) != events.end();
     }
+    // The message of the newest event of a kind.
+    std::string last(GeoEventKind kind) const {
+        for (usize i = events.size(); i-- > 0;) {
+            if (events[i] == kind) {
+                return messages[i];
+            }
+        }
+        return {};
+    }
+
+    u32 programsPublishes = 0;
+    float programsHeight = 0.0f;
+    std::vector<GeoGalleryItem> programsItems;
 
     double time = 100.0;
     bool framesRunning = false;
@@ -2144,4 +2163,53 @@ TEST_CASE("reports cost nothing until asked for: the camera once a frame it move
     click(50.0);
     CHECK(messagesOf(rig.host, GeoEventCameraMoved).size() == 2);
     CHECK(messagesOf(rig.host, GeoEventPicked).size() == 1);
+}
+
+TEST_CASE("programs' commands and panels are chrome: published, used and keyed, with no frame") {
+    Rig rig;
+    rig.core.resize(800, 600, 2.0f);
+    rig.open();
+    while (rig.core.frame()) {
+    }
+    rig.core.setTakenKeys("f h shift+f");
+    rig.core.setPrograms(R"([{"client": 2, "name": "glint",
+        "commands": [{"id": "next", "title": "Next", "key": "n"}, {"id": "fit", "title": "Fit", "key": "F"}],
+        "panels": [{"id": "p", "rows": [{"kind": "toggle", "id": "thin", "label": "Thin", "on": false}]}]}])");
+    CHECK(
+        rig.host.last(GeoEventPrograms) ==
+        R"({"programs": [{"client": 2, "commands": [{"id": "next", "key": "n"}, {"id": "fit", "refused": "GeometryView uses this key"}], "problems": []}]})");
+    // Nothing laid out until the view has a width; then once, and again only when it changes.
+    CHECK(rig.host.programsPublishes == 0);
+    rig.core.setProgramsWidth(annotate::kProgramsWidth);
+    CHECK(rig.host.programsPublishes == 1);
+    CHECK(rig.host.saw(GeoEventProgramsChanged));
+    CHECK(rig.host.programsHeight > 0.0f);
+    rig.core.setProgramsWidth(annotate::kProgramsWidth);
+    CHECK(rig.host.programsPublishes == 2); // a width given again lays it out again
+
+    // The toggle, used: its program is told, and the view shows it flipped.
+    u32 toggle = 0;
+    for (const GeoGalleryItem& item : rig.host.programsItems) {
+        if (item.target_kind == GeoTargetProgram) {
+            toggle = item.target; // the last control: the toggle
+        }
+    }
+    rig.core.useProgram(toggle);
+    CHECK(rig.host.last(GeoEventProgramCommand) ==
+          R"({"client": 2, "command": "thin", "panel": "p", "value": true})");
+    CHECK(rig.host.programsPublishes == 3);
+    CHECK(rig.core.programKey("N"));
+    CHECK(rig.host.last(GeoEventProgramCommand) == R"({"client": 2, "command": "next"})");
+    CHECK_FALSE(rig.core.programKey("f"));
+
+    // None of it draws a frame.
+    CHECK_FALSE(rig.core.frame().has_value());
+
+    // Declarations that can't be read are refused whole; none, and the view is emptied.
+    rig.core.setPrograms("{");
+    CHECK(rig.host.last(GeoEventPrograms).starts_with(R"({"error": )"));
+    rig.core.setPrograms("[]");
+    CHECK(rig.host.programsItems.empty());
+    CHECK(rig.host.programsPublishes == 4);
+    CHECK_FALSE(rig.core.frame().has_value());
 }

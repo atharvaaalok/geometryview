@@ -7,6 +7,7 @@
 #include "annotate/layer_set.h"
 #include "annotate/layout.h"
 #include "annotate/marks.h"
+#include "annotate/programs.h"
 #include "base/types.h"
 #include "core/host.h"
 #include "core/look_state.h"
@@ -120,6 +121,19 @@ public:
     std::optional<std::pair<double, double>> pendingPick() const;
     /// Which reports are made (GeoReport bits); none, as at first, makes none.
     void setReports(u32 reports);
+
+    // ---- What programs declare for the person to use (annotate/programs.h, core_programs.cpp)
+    /// Every connected program's commands and panels at once, as the launcher sends them;
+    /// answered by GeoEventPrograms. Draws no frame.
+    void setPrograms(std::string_view json);
+    /// The host's own keys, space-separated, which no program's command may take.
+    void setTakenKeys(std::string_view keys);
+    /// The Programs view's width in points; 0, as at first, lays nothing out.
+    void setProgramsWidth(float width);
+    /// The person used a program's control: an item's GeoTargetProgram target.
+    void useProgram(u32 target);
+    /// A key none of the host's own took: true if a program's command has it.
+    bool programKey(std::string_view key);
     /// Sets the camera's fields that `camera.fields` names; flies there if `fly`.
     void setCamera(const GeoCamera& camera, bool fly);
     /// Frames `box` in the clear area, looking from `from` (toward the eye) if given.
@@ -209,6 +223,7 @@ private:
     void answerPicks();
     void reportCamera();
     void publishDetail();
+    void publishPrograms();
     void emphasisChanged();
     void refreshMarks();
     void requestMeshes();
@@ -286,6 +301,11 @@ private:
     nav::Insets detailPoints_; // the detail card's, added while an item is focused
     float detailWidth_ = 0.0f;
     gallery::Display detail_; // the focused item's card, as last laid out
+    std::vector<annotate::Program> programs_;
+    std::vector<std::string> takenKeys_;
+    float programsWidth_ = 0.0f;
+    gallery::Display programsDisplay_;
+    std::string publishedPrograms_; // the Programs view's items and text, as last published
     // As last published: the items' bytes and text, and its height; none while nothing is focused.
     std::optional<std::pair<std::string, float>> publishedDetail_;
     // For programs that drive the viewer: the reports asked for, the camera as last reported, and

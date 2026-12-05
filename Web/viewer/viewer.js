@@ -6,7 +6,7 @@
 // viewer/?test=idle&label=...    runs a scripted check and posts its report (see runTest)
 
 import { Actions, Engine, Events, NodeKinds, Questions, Reports, Tools } from "./engine.js";
-import { ViewportInput } from "./input.js";
+import { takenKeys, ViewportInput } from "./input.js";
 import { StructureCard } from "./structure.js";
 import { LibraryCard, cachedImport, forgetKept, keptFile, keptSource, libraryEntries,
          setCacheVersion } from "./library.js";
@@ -215,7 +215,8 @@ const structure = new StructureCard(engine, {
   onSwitch: (show) => showLibrary(show),
   onHide: () => setPanelOpen(false),
   // A layer's arrival shows its items, in place of the Library.
-  onLayersArrived: () => { if (showingLibrary) showLibrary(false); },
+  // A layer's arrival, or the first program's commands and panels, show them in place of the Library.
+  onArrived: () => { if (showingLibrary) showLibrary(false); },
   onContext: (index) => {
     engine.setFocusContext(kFocusContexts[index]);
     try { localStorage.setItem(kFocusContext, kFocusContexts[index]); } catch { /* this visit only */ }
@@ -292,6 +293,10 @@ document.body.append(masthead.element, structure.element, library.element, selec
                      hoverChip.element, dropZone.element, shortcuts.element, picker);
 
 new ResizeObserver(() => engine.resize()).observe(canvas);
+// What programs declare: laid out as wide as the detail card's content, and given no key the page
+// uses.
+engine.setTakenKeys(takenKeys());
+engine.setProgramsWidth(DetailCard.contentWidth);
 new ViewportInput(engine, canvas, {
   onCommand: run,
   onTool: (tool) => {
@@ -441,6 +446,9 @@ function handle(kind, document, node, done, total, message) {
       break;
     case Events.DetailChanged:
       showDetail();
+      break;
+    case Events.ProgramsChanged:
+      structure.programsChanged(engine.programs());
       break;
   }
   for (const listener of [...listeners]) listener(event);
@@ -1823,7 +1831,40 @@ function bridgeHandlers() {
       }
     });
 
+    // The person used a program's command or control: its program is told, asked or not.
+    let declared = [];
+    listeners.add((event) => {
+      if (event.kind === Events.ProgramCommand) sendProtocolEvent("command", JSON.parse(event.message));
+    });
+
     return {
+      // Every program's commands and panels: what they came to, and the keys given, for the
+      // shortcuts sheet.
+      async programs({ programs = [] }) {
+        if (programs.length === 0 && declared.length === 0) return { programs: [] };
+        declared = programs;
+        const answered = new Promise((resolve) => {
+          const listener = (event) => {
+            if (event.kind !== Events.Programs) return;
+            listeners.delete(listener);
+            resolve(JSON.parse(event.message));
+          };
+          listeners.add(listener);
+        });
+        engine.setPrograms(JSON.stringify(programs));
+        const report = await answered;
+        shortcuts.setPrograms((report.programs ?? []).map((entry) => {
+          const program = declared.find((p) => p.client === entry.client);
+          return {
+            name: program?.name ?? "client",
+            commands: entry.commands.filter((c) => c.key).map((c) => ({
+              key: c.key, title: program?.commands.find((d) => d?.id === c.id)?.title ?? c.id,
+            })),
+          };
+        }));
+        return report;
+      },
+
       // The programs connected, for the masthead to list with a way to disconnect each.
       async clients({ sessions = [] }) {
         masthead.setPrograms(sessions, (id) => sendProtocolEvent("client.disconnect", { id }));

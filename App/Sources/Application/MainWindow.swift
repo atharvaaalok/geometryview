@@ -109,6 +109,17 @@ final class MainWindow: NSWindow {
         )
 
         programs.host = self
+        // What programs declare: laid out as wide as the detail card's content, and given no key
+        // the app uses, as the person binds them.
+        engine.setTakenKeys(KeyMap.shared.takenByApp)
+        engine.setProgramsWidth(DetailCard.contentWidth)
+        NotificationCenter.default.addObserver(
+            forName: KeyMap.changed,
+            object: nil,
+            queue: .main
+        ) { [weak engine] _ in
+            MainActor.assumeIsolated { engine?.setTakenKeys(KeyMap.shared.takenByApp) }
+        }
         title = "GeometryView"
         titlebarAppearsTransparent = true
         titleVisibility = .hidden
@@ -1684,7 +1695,13 @@ final class MainWindow: NSWindow {
             }
         case .detailChanged:
             showDetail()
-        case .answer, .cameraMoved, .picked:
+        case .programsChanged:
+            // The first program's commands and panels show, in place of the Library.
+            if structure.programsChanged(engine.programs()), showingLibrary {
+                showLibrary(false)
+            }
+            Automation.usePrograms(structure.programsView, in: self, viewport: viewport)
+        case .answer, .cameraMoved, .picked, .programs, .programCommand:
             break  // for programs, above
         }
     }
@@ -1954,6 +1971,16 @@ extension MainWindow: ProgramsHost {
         refreshMasthead()
         Automation.report("programs listed: \(list.map(\.name).joined(separator: ", "))")
         Automation.pressDisconnect(of: list, in: self, at: masthead.disconnectPoint)
+    }
+
+    func programKeys(_ list: [ProgramKeys]) {
+        viewport.programKeys = Set(list.flatMap { $0.commands.map(\.key) })
+        shortcuts.setPrograms(list)
+        Automation.report(
+            "programs' keys: "
+                + list.map { "\($0.name) \($0.commands.map(\.key).joined(separator: " "))" }
+                .joined(separator: ", ")
+        )
     }
 }
 
