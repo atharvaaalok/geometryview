@@ -26,6 +26,18 @@ final class MainWindow: NSWindow {
     private let library = LibraryStore()
     private lazy var libraryCard = LibraryCard(store: library)
     private lazy var watcher = DirectoryWatcher { [weak self] paths in self?.filesChanged(paths) }
+    /// The annotation layers shown over the open files.
+    private lazy var layers: AnnotationLayers = {
+        let layers = AnnotationLayers(engine: engine)
+        layers.onFailure = { [weak self] message in self?.status.showLayerFailure(message) }
+        return layers
+    }()
+    /// The annotation item focused, by its layer's id and its own.
+    private var focused: (layer: String, item: String)?
+    /// The layers whose targets have resolved, by id, so a focus asked for waits for its layer.
+    private var resolvedLayers = Set<String>()
+    /// An item an AI app's tool asked to focus, once its layer has resolved.
+    private var requestedFocus: (layer: String, item: String)?
     private var openURLs: [URL] = []
     private let sectionCard = SectionCard()
     private lazy var galleryController = GalleryController(views: GalleryCheck.views)
@@ -450,7 +462,16 @@ final class MainWindow: NSWindow {
         structure.reset()
         selection.isHidden = true
         clearSection()
+        forgetLayers()
         add(url, replacing: true)
+    }
+
+    /// The layers go with the files they were on.
+    private func forgetLayers() {
+        layers.reset()
+        resolvedLayers = []
+        requestedFocus = nil
+        focused = nil
     }
 
     /// The next file starts without a cut, as the engine does: the card's cuts go off, keeping
@@ -475,6 +496,7 @@ final class MainWindow: NSWindow {
         libraryCard.openPaths = []
         names = []
         progress = [:]
+        forgetLayers()
         watchFiles()
         structure.reset()
         selection.isHidden = true
@@ -526,6 +548,9 @@ final class MainWindow: NSWindow {
         } else {
             engine.add(path: url.path)
         }
+        // The layer beside it, if there is one, shows once its model is in.
+        layers.showBeside(url)
+        watchFiles()
         if !walking {
             if replacing {
                 navigation.visit(.files(openURLs))
@@ -539,6 +564,7 @@ final class MainWindow: NSWindow {
     /// Dropped or handed over: folders connect, and open in the Library; STEP and STL files open.
     func receive(_ urls: [URL], adding: Bool) {
         var files: [URL] = []
+        var layerFiles: [URL] = []
         var connected = false
         for url in urls {
             if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
@@ -546,6 +572,8 @@ final class MainWindow: NSWindow {
                 connected = true
             } else if FileNode.extensions.contains(url.pathExtension.lowercased()) {
                 files.append(url)
+            } else if AnnotationLayers.isLayer(url) {
+                layerFiles.append(url)
             } else {
                 status.showFailure("\(url.lastPathComponent) is not a STEP or STL file.")
             }
@@ -557,6 +585,8 @@ final class MainWindow: NSWindow {
                 open(url)
             }
         }
+        // Over the files open, or those just opened with them.
+        layerFiles.forEach(showLayer)
         if connected, files.isEmpty {
             showLibrary(true)
         }
@@ -575,20 +605,15 @@ final class MainWindow: NSWindow {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = ["stl", "step", "stp"].compactMap {
+        // Annotation layers too, which show over what is open.
+        panel.allowedContentTypes = ["stl", "step", "stp", "json"].compactMap {
             UTType(filenameExtension: $0)
         }
         panel.beginSheetModal(for: self) { [weak self] response in
             guard response == .OK else {
                 return
             }
-            for (index, url) in panel.urls.enumerated() {
-                if adding || index > 0 {
-                    self?.add(url)
-                } else {
-                    self?.open(url)
-                }
-            }
+            self?.receive(panel.urls, adding: adding)
         }
     }
 
@@ -630,6 +655,10 @@ final class MainWindow: NSWindow {
         var colour: Look.Colour?
         /// Each triangle's sides shown, if asked: `triangles=1`.
         var triangles: Bool?
+        /// An item to focus, by its layer's id and its own (`layer=…&focus=…`), once the layer,
+        /// sent as a file just before, has resolved; and how it shows the rest (`context=glass`).
+        var focus: (layer: String, item: String)?
+        var context: GeoFocusContext?
 
         init?(url: URL) {
             guard url.scheme == "geometryview", url.host == "show",
@@ -644,6 +673,13 @@ final class MainWindow: NSWindow {
             style = value("style").flatMap { name in Look.Style.allCases.first { $0.title.lowercased() == name } }
             colour = value("colour").flatMap { name in Look.Colour.allCases.first { $0.title.lowercased() == name } }
             triangles = value("triangles").map { $0 == "1" || $0 == "true" }
+            let raw = { (name: String) in items.first { $0.name == name }?.value }
+            if let layer = raw("layer"), let item = raw("focus"), !layer.isEmpty, !item.isEmpty {
+                focus = (layer: layer, item: item)
+            }
+            context = value("context").flatMap { name in
+                ["quiet": GeoFocusQuiet, "glass": GeoFocusGlass, "hidden": GeoFocusHidden][name]
+            }
         }
     }
 
@@ -663,8 +699,15 @@ final class MainWindow: NSWindow {
         if let triangles = request.triangles {
             setTriangles(triangles)
         }
+        if let context = request.context {
+            engine.setFocusContext(context)
+        }
         requestedShow = request.isolate.isEmpty ? nil : request
         showAsRequested()
+        if let focus = request.focus {
+            requestedFocus = focus
+            focusAsRequested()
+        }
     }
 
     /// Shows the requested parts alone, once the file's model is in and the scene is complete.
@@ -766,7 +809,50 @@ final class MainWindow: NSWindow {
 
     /// Watches the connected folders, and the open files wherever they are, so an edit reloads.
     private func watchFiles() {
-        watcher.watch(library.roots.map(\.url.path) + openURLs.map(\.path))
+        let files = openURLs + layers.urls
+        watcher.watch(library.roots.map(\.url.path) + files.map(\.path))
+    }
+
+    // MARK: Annotation layers
+
+    /// Shows an annotation layer file over the files open: opened, dropped or sent by an AI app's
+    /// tool.
+    func showLayer(_ url: URL) {
+        guard !names.isEmpty else {
+            status.showLayerFailure("Open a model first, then its annotation layer.")
+            return
+        }
+        layers.show(url)
+        watchFiles()
+    }
+
+    /// A layer's report: a refusal is said, and a focus asked for of it follows.
+    private func layerReported(_ report: String) {
+        Automation.report("annotations \(report)")
+        guard let object = try? JSONSerialization.jsonObject(with: Data(report.utf8)),
+            let fields = object as? [String: Any]
+        else {
+            return
+        }
+        let id = fields["layer"] as? String
+        if let refused = fields["refused"] as? String {
+            status.showLayerFailure(id.map { "The layer \($0) was refused: \(refused)" } ?? refused)
+            return
+        }
+        guard let id else {
+            return
+        }
+        resolvedLayers.insert(id)
+        focusAsRequested()
+    }
+
+    /// Focuses the item an AI app's tool asked for, once its layer has resolved.
+    private func focusAsRequested() {
+        guard let request = requestedFocus, resolvedLayers.contains(request.layer) else {
+            return
+        }
+        requestedFocus = nil
+        engine.focus(layer: request.layer, item: request.item)
     }
 
     @objc func connectFolder(_ sender: Any?) {
@@ -794,6 +880,9 @@ final class MainWindow: NSWindow {
             folders.insert((path as NSString).deletingLastPathComponent)
             folders.insert(path)
             reload = reload || openURLs.contains { $0.path == path }
+            if !reload {
+                _ = layers.changed(path)
+            }
         }
         for folder in folders {
             for root in library.roots {
@@ -803,11 +892,16 @@ final class MainWindow: NSWindow {
             }
         }
         if reload {
-            // An edited file has a new cache key, so opening it again imports what changed.
+            // An edited file has a new cache key, so opening it again imports what changed. The
+            // layers shown on it show again.
             let urls = openURLs
+            let shownLayers = layers.urls
             if let first = urls.first {
                 open(first)
                 urls.dropFirst().forEach { add($0) }
+                for layer in shownLayers {
+                    layers.show(layer)
+                }
             }
         }
     }
@@ -969,6 +1063,10 @@ final class MainWindow: NSWindow {
     /// behind.
     private func escapeFromViewer() -> Bool {
         if dismissCard() {
+            return true
+        }
+        if focused != nil {
+            engine.perform(GeoActionLeaveFocus)
             return true
         }
         if !inGallery, case .folder = navigation.behind?.place {
@@ -1508,6 +1606,11 @@ final class MainWindow: NSWindow {
             structure.looksChanged()
         case .visibilityChanged(let hidden, let ghosted):
             structure.visibilityChanged(hidden: hidden, ghosted: ghosted)
+        case .annotations(let report):
+            layerReported(report)
+        case .focusChanged(let layer, let item):
+            focused = layer.flatMap { layer in item.map { (layer: layer, item: $0) } }
+            Automation.report("focus \(layer ?? "") \(item ?? "")")
         }
     }
 
@@ -1614,8 +1717,21 @@ final class MainWindow: NSWindow {
             // GEOMETRYVIEW_SNAPSHOT_ISOLATE isolates the first part, and waits for the view to
             // frame it.
             let isolating = environment["GEOMETRYVIEW_SNAPSHOT_ISOLATE"] != nil
-            // Isolating frames the view, and a folder is listed off the main thread: both take a moment.
-            let settling = isolating || environment["GEOMETRYVIEW_SNAPSHOT_LIBRARY"] != nil
+            // GEOMETRYVIEW_SNAPSHOT_FOCUS="layer item" focuses an item of a layer shown, as glass
+            // with GEOMETRYVIEW_SNAPSHOT_GLASS set, and waits for the view to frame it.
+            let focusing = environment["GEOMETRYVIEW_SNAPSHOT_FOCUS"].map {
+                $0.split(separator: " ").map(String.init)
+            }
+            if let focusing, focusing.count == 2 {
+                if environment["GEOMETRYVIEW_SNAPSHOT_GLASS"] != nil {
+                    engine.setFocusContext(GeoFocusGlass)
+                }
+                engine.focus(layer: focusing[0], item: focusing[1])
+            }
+            // Isolating and focusing frame the view, and a folder is listed off the main thread:
+            // each takes a moment.
+            let listing = environment["GEOMETRYVIEW_SNAPSHOT_LIBRARY"] != nil
+            let settling = isolating || focusing != nil || listing
             if isolating {
                 engine.selectNode(document: 0, node: 1, extend: false)
                 engine.perform(GeoActionIsolate)

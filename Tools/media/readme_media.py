@@ -216,13 +216,12 @@ def capture_phone():
 
 
 def capture_mac():
-    """The Mac app's window: the turbofan cut, its structure card open. The app's settings are
-    exported first and imported after, and the build is unregistered from Launch Services when done,
-    so only the installed app is offered to open files."""
-    prefs = CONTAINER / "Library/Preferences/com.aalok.geometryview"
+    """The Mac app's window: the turbofan cut, its structure card open. A --snapshot run puts the
+    app's settings back as it quits (Automation.swift); exporting and importing them from here is
+    not done, since macOS may keep the app's container from this script, and an empty export
+    imported would wipe them. The build is unregistered from Launch Services when done, so only the
+    installed app is offered to open files."""
     picture = CONTAINER / "tmp/chrome.png"
-    saved = WORK / "prefs-backup.plist"
-    subprocess.run(["defaults", "export", str(prefs), str(saved)], check=True)
     try:
         for theme, style in (("light", 0), ("dark", 5)):
             if picture.exists():
@@ -243,7 +242,6 @@ def capture_mac():
             Image.open(picture).save(WORK / f"mac-{theme}.png")
             print(f"  mac-{theme}.png")
     finally:
-        subprocess.run(["defaults", "import", str(prefs), str(saved)], check=True)
         subprocess.run([LSREGISTER, "-u", str(APP)])
 
 

@@ -1,0 +1,75 @@
+import AppKit
+import CryptoKit
+
+/// A run that checks or pictures the app (`--snapshot`, `--chrome-check` and the like) leaves the
+/// person's settings as it found them: their Recent files, their Library, their look and their
+/// keys. The app's defaults are kept as it starts and put back as it quits, whether it quits by
+/// itself or is ended with SIGTERM, as the picture scripts end it. Exporting and importing them
+/// from outside can't be relied on: macOS keeps an app's container private from other programs.
+@MainActor
+enum Automation {
+    static let isRunning: Bool = {
+        let flags: Set<String> = [
+            "--snapshot", "--chrome-check", "--chrome-layout", "--exercise", "--gallery-check",
+            "--gallery-layout", "--gallery-walk",
+        ]
+        return CommandLine.arguments.contains(where: flags.contains)
+    }()
+
+    private static var kept: [String: Any]?
+    private static var termination: DispatchSourceSignal?
+
+    /// Keeps the settings as they are; called before anything can change them.
+    static func keepSettings() {
+        guard isRunning, let domain = Bundle.main.bundleIdentifier else {
+            return
+        }
+        // Nothing read, nothing put back: an empty domain written back would wipe them.
+        kept = UserDefaults.standard.persistentDomain(forName: domain)
+        report("settings \(fingerprint(kept))")
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler {
+            MainActor.assumeIsolated {
+                restoreSettings()
+            }
+            exit(0)
+        }
+        source.resume()
+        termination = source
+    }
+
+    /// Puts the settings back as they were kept, every key the run added or changed included.
+    static func restoreSettings() {
+        guard let kept, let domain = Bundle.main.bundleIdentifier else {
+            return
+        }
+        UserDefaults.standard.setPersistentDomain(kept, forName: domain)
+        CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
+    }
+
+    /// The settings' count of keys and a hash of them, so that runs can be checked to leave them as
+    /// they were without showing what they are.
+    private static func fingerprint(_ settings: [String: Any]?) -> String {
+        guard let settings,
+            let data = try? PropertyListSerialization.data(
+                fromPropertyList: settings,
+                format: .xml,
+                options: 0
+            )
+        else {
+            return "none"
+        }
+        let digest = SHA256.hash(data: data).prefix(6).map { String(format: "%02x", $0) }.joined()
+        return "\(settings.count) keys \(digest)"
+    }
+
+    /// Says what a run did that a picture can't show, on standard output, which `open --stdout`
+    /// gives to a file.
+    static func report(_ line: String) {
+        if isRunning {
+            print(line)
+            fflush(stdout)
+        }
+    }
+}
