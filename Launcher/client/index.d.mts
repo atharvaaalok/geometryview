@@ -1,7 +1,7 @@
 // Types for the GeometryView protocol's client (index.mjs) and the documents it sends: the
 // annotation layer (Docs/api/annotations-1.md), the protocol's methods and events
 // (Docs/api/protocol-1.md), and commands and panels. They describe what version 1 reads; a viewer
-// skips and reports what it doesn't know. Docs/api/authoring.md is the guide.
+// skips and reports what it doesn't know. Docs/EXTENDING.md is the guide.
 
 // ---------------------------------------------------------------------------------------------
 // Annotation layers: geometryview.annotations/1

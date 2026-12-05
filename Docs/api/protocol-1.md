@@ -16,7 +16,7 @@ against it.
   - `review-pins.mjs` pins questions where you click and keeps them beside the model;
   - `measure.mjs` measures between two clicks;
   - `mark-picks.mjs` and `mark_picks.py` turn each part you click into an item of a layer.
-- **The guide**, and checking a layer with `annotate-check`: [authoring.md](authoring.md).
+- **The guide**, and checking a layer with `annotate-check`: [EXTENDING.md](../EXTENDING.md).
 
 ## Who may connect
 

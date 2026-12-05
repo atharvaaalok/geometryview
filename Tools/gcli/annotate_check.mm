@@ -1,5 +1,5 @@
 // gcli annotate-check: an annotation layer held, in every picture its users might see it in, to
-// what GeometryView holds its own layers to (Docs/api/authoring.md):
+// what GeometryView holds its own layers to (Docs/EXTENDING.md):
 //
 //   - every target resolves, nothing is skipped, and every label's characters can be drawn;
 //   - in each picture, no pin, label or count lies over another or over the view cube or scale

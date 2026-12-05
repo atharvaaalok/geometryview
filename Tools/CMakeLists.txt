@@ -35,7 +35,7 @@ target_link_libraries(gcli PRIVATE engine import_core geo_warnings)
 
 # The author kit's check, run on layers as the two example programs write them: every target
 # resolved, no label over another, steady while the view turns, each focus seen, and each layout as
-# approved (Docs/api/authoring.md). The layouts alone are kept: the pictures, with the paper's
+# approved (Docs/EXTENDING.md). The layouts alone are kept: the pictures, with the paper's
 # grain, are large, and golden_test holds GeometryView's own pictures.
 if(TARGET geometryview-occt-worker)
     foreach(layer review measure)

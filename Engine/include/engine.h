@@ -615,7 +615,7 @@ void geo_engine_report_latency(GeoEngine* engine);
 /// Prints current and peak memory footprint to stderr when GEOMETRYVIEW_TRACE is set.
 void geo_trace_memory(const char* label);
 
-/// What a picture measures of its labels (`gcli annotate-check`, Docs/api/authoring.md).
+/// What a picture measures of its labels (`gcli annotate-check`, Docs/EXTENDING.md).
 typedef enum GeoLayoutCheck {
     GeoLayoutCheckNone = 0,
     GeoLayoutCheckLayout = 1, // the picture's own layout
@@ -707,7 +707,7 @@ typedef struct GeoThumbnail {
     // The report on the annotation layer shown, as JSON (Docs/api/annotations-1.md), or null if
     // none was asked for.
     char* annotation_report;
-    // What GeoRenderOptions.check_layout measured, as JSON (Docs/api/authoring.md), or null.
+    // What GeoRenderOptions.check_layout measured, as JSON (Docs/EXTENDING.md), or null.
     char* layout_report;
 } GeoThumbnail;
 

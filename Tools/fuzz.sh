@@ -26,7 +26,10 @@ build fuzz_annotations $root/Engine/annotate/layer.cpp $root/Engine/annotate/add
     $root/Engine/render/looks.cpp $root/Engine/scene/scene.cpp $root/Engine/annotate/detail.cpp \
     $root/Engine/gallery/panel.cpp $root/Engine/gallery/display.cpp $root/Engine/gallery/text.cpp
 build fuzz_mesh_request $root/Import/format/mesh_request.cpp
-for name in fuzz_part21 fuzz_stl fuzz_blob fuzz_stream fuzz_annotations fuzz_mesh_request; do
+build fuzz_programs $root/Engine/annotate/programs.cpp $root/Engine/gallery/panel.cpp \
+    $root/Engine/render/style.cpp $root/Engine/render/looks.cpp $root/Engine/scene/scene.cpp \
+    $root/Engine/gallery/display.cpp $root/Engine/gallery/text.cpp
+for name in fuzz_part21 fuzz_stl fuzz_blob fuzz_stream fuzz_annotations fuzz_mesh_request fuzz_programs; do
     mkdir -p $out/corpus/$name
     # Valid inputs to start from, where a target has them: a fuzzer seldom finds its way past a
     # format's header from nothing.

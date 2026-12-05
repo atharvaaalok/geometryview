@@ -55,13 +55,24 @@ hard file. It is deferred until a fixture that needs it is at hand.
 The plan's 24 hours per target were not run; ten minutes each is what this session afforded. The
 script takes a time in seconds for longer runs.
 
+**Updated 2026-12-05:** `Tools/fuzz.sh` now builds seven targets. Besides the three above:
+- `fuzz_stream`, the cache's segments as the browser streams them;
+- `fuzz_annotations`, annotation layers: read, resolved, laid out (ADR 0020);
+- `fuzz_mesh_request`, the meshes a layer asks the importer to pack;
+- `fuzz_programs`, what programs declare: commands, keys and panels.
+
+Each new target's runs are written up with the milestone that added it, in
+`Docs/measurements/extensions`. The protocol's framing and dispatch are fuzzed in `npm test`
+(`protocol-fuzz.test.mjs`).
+
 ## Sandbox review
 
 | Binary | Entitlements | What it reaches |
 |---|---|---|
-| GeometryView.app | sandbox, user-selected files read-only, app-scoped bookmarks | Files and folders the user chose, through security-scoped URLs. Connected folders through bookmarks. Its own container, which holds the cache |
+| GeometryView.app | sandbox, user-selected files read-write (since 8e20fa5, to save pictures where the person chooses), app-scoped bookmarks | Files and folders the user chose, through security-scoped URLs. Connected folders through bookmarks. Its own container, which holds the cache |
 | geometryview-import | sandbox, inherit | Nothing by path. The source file arrives as an open descriptor and the cache file is written to a descriptor, so the helper that parses untrusted files names no file itself |
 | geometryview-occt-worker | sandbox, inherit | Requests and slices over fixed descriptors 3, 4 and 5, so OCCT writing to stdout cannot corrupt the protocol |
+| GeometryViewNetwork.xpc (0.8 and later) | sandbox, network client, `~/.geometryview` read-only (a temporary exception) | The launcher on 127.0.0.1 alone, with the token in its `run.json`; it relays the protocol to the app over XPC. It is the only GeometryView process on the Mac with network access, and it parses no model file, so the app and the helpers that do stay offline (ADR 0020, decision 11) |
 
 The viewer treats every cache file as untrusted, since a compromised helper could write one:
 - sections are validated on read;

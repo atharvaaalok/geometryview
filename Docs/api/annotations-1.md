@@ -3,18 +3,9 @@
 `geometryview.annotations/1`: a document that says what to show on a model, never how to draw it.
 The schema is `annotations-1.schema.json`. The decisions behind it are in ADR 0020.
 
-**Status: preview.** The format is fixed here first, and viewers learn it a milestone at a time:
-
-| Milestone | What viewers learn |
-|---|---|
-| E1 | Addresses |
-| E2 | Emphasis, focus and views |
-| E3 | Shapes drawn as lines |
-| E3.2 | Meshes drawn as solids |
-| E4.1 | Dimensions' values |
-| E4 | Labels |
-
-It stays a preview, open to change, until the first outside extension has been built on it.
+**Status: preview.** GeometryView 0.8 and later show all of it, on every surface: the Mac app, the
+browser, the iPhone, `gcli`, and the pictures AI apps get. It stays a preview, open to change, until
+the first outside extension has been built on it. To start, read [EXTENDING.md](../EXTENDING.md).
 
 ## A first layer
 
@@ -68,7 +59,7 @@ A design-review note on a gearbox: two parts toned, a point marked, and a view t
 **To check a layer** in every picture its users might see it in, `gcli annotate-check` (or
 `geometryview annotate-check`) holds it to the rules here: every target resolved, no label over
 another, steady while the view turns, each focus seen, each picture as approved. See
-[authoring.md](authoring.md).
+[EXTENDING.md](../EXTENDING.md).
 
 A layer goes on the open file its `model` names, else the first, and shows once that file's model is
 in. A layer with the same `id` as one shown replaces it. A file closed takes its layers with it.

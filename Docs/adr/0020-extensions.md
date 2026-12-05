@@ -649,7 +649,7 @@ It also shows what goes wrong when the work lives in one front end:
     is held to never going back and forth, and the others to at most four moves a turn.
 - **Two examples,** each one file: review pins kept beside the model, and a measuring tool built on
   picks. **Types** for the client, the protocol and layers (`client/index.d.mts`), tested against
-  the schema and the launcher. **The guide:** `Docs/api/authoring.md`.
+  the schema and the launcher. **The guide:** `Docs/EXTENDING.md`.
 
 **13. Not in version 1.**
 - **Code in the page.**
