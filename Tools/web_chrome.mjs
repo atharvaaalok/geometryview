@@ -7,7 +7,8 @@
 // Writes <out-prefix>.json (each named element's box in CSS pixels from the page's top left) and
 // <out-prefix>.png. Waits for the scene to be ready, or for the empty state if no model is asked
 // for. Chrome is GEOMETRYVIEW_CHROME, or Google Chrome's usual place on a Mac. GEOMETRYVIEW_LAYER
-// names an annotation layer file to show over the model, as the Mac app shows one opened with it.
+// names an annotation layer file to show over the model, as the Mac app shows one opened with it,
+// and GEOMETRYVIEW_SNAPSHOT_FOCUS="layer item" focuses one of its items, as the Mac app's does.
 
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -62,6 +63,7 @@ const kElements = {
   "status.heading": ".card.status:not([hidden]) h2",
   "status.body": ".card.status:not([hidden]) p",
   "status.button": [".card.status:not([hidden]) button"],
+  "detail.card": ".card.detail:not([hidden])",
 };
 
 function measure(elements) {
@@ -136,6 +138,11 @@ try {
     for (let i = 0; i < 100; ++i) {
       await sleep(100);
       if (await evaluate(`!!document.querySelector(".tree.notes:not([hidden]) .row")`)) break;
+    }
+    const focusing = process.env.GEOMETRYVIEW_SNAPSHOT_FOCUS?.split(" ");
+    if (focusing?.length === 2) {
+      await evaluate(`geometryView.focus(${JSON.stringify(focusing[0])}, ${JSON.stringify(focusing[1])})`);
+      await sleep(1500); // the view flies to the item
     }
   }
   await sleep(1500); // the view settles, and fonts are in

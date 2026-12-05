@@ -1,7 +1,8 @@
 // Fuzzes annotation layers, which come from programs GeometryView does not control: any bytes must
 // read as a layer or be refused, and whatever reads must resolve against a model safely, its
-// dimensions' text be set as glyphs, and its pins, labels and values be laid out, for a view and as
-// that view turns.
+// dimensions' text be set as glyphs, its pins, labels and values be laid out, for a view and as
+// that view turns, and each item's detail card be laid out inside its width.
+#include "annotate/detail.h"
 #include "annotate/layer.h"
 #include "annotate/layout.h"
 #include "annotate/marks.h"
@@ -117,5 +118,30 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         }
     }
     sum += annotate::layoutLabels(marks, view).glyphs.size();
+
+    // Each item's detail card, as its focus shows it, its label standing for what it names: every
+    // line inside the card, whatever bytes its text holds.
+    gallery::Display card;
+    for (u32 i = 0; i < std::min<usize>(layer.items.size(), 64); ++i) {
+        const annotate::Item& item = layer.items[i];
+        annotate::Detail detail{.tone = item.markTone(),
+                                .layer = layer.title,
+                                .index = i + 1,
+                                .count = u32(layer.items.size()),
+                                .title = item.title,
+                                .body = item.body,
+                                .placement = i % 3,
+                                .placements = 2,
+                                .names = {{item.markTone(), item.label, i % 2 == 1}},
+                                .moreNames = i % 4};
+        card.clear();
+        sum += usize(annotate::layoutDetail(detail, render::StyleName::Blueprint,
+                                            annotate::kDetailWidth, card));
+        for (const GeoGalleryItem& line : card.items()) {
+            if (!(line.x >= 0.0f && line.x + line.width <= annotate::kDetailWidth + 0.01f)) {
+                __builtin_trap();
+            }
+        }
+    }
     return sum == usize(-1) ? 1 : 0;
 }

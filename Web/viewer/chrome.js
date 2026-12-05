@@ -2,6 +2,7 @@
 // toolbar, the look, section and selection cards, the status card, the hold hint, the hover chip,
 // the drop zone and the shortcuts sheet.
 
+import { ascentOf, placeText, setBox } from "./display-list.js";
 import { Actions, Tools } from "./engine.js";
 import { iconNode, icons } from "./icons.js";
 import { foldPlan, ruleShows } from "./toolbar-fold.js";
@@ -219,6 +220,56 @@ export class SelectionCard {
     this.#faces.textContent = formatNumber(summary.faces);
     this.#bodies.textContent = formatNumber(summary.occurrences);
     this.element.hidden = false;
+  }
+}
+
+// ---- The detail card --------------------------------------------------------------------------
+
+// A colour as the display list gives it, red in the low byte, as CSS.
+const cssOf = (rgba) => `rgba(${rgba & 255}, ${(rgba >>> 8) & 255}, ${(rgba >>> 16) & 255}, ${(rgba >>> 24) / 255})`;
+
+// The focused annotation item's card, in the selection card's place: what the engine lays out for it
+// (annotate/detail.h), painted as the gallery paints its display list, so the Mac and the page set
+// the same lines in the same places. As tall as its content, unless the room is shorter: then it
+// scrolls.
+export class DetailCard {
+  static contentWidth = 258; // the card's 286 less its border and padding
+  #content = el("div.detail-content");
+  #ascents = new Map();
+
+  constructor() {
+    this.element = el("section.card.detail", { hidden: true, "aria-label": "Detail" }, [this.#content]);
+  }
+
+  /** The panel to show, from its top, or none: the card hides. */
+  show(panel) {
+    this.element.hidden = !panel;
+    if (!panel) return;
+    const nodes = [];
+    for (const item of panel.items) {
+      const node = document.createElement("div");
+      if (item.kind === 0) {
+        setBox(node, item.x, item.y, item.width, item.height);
+        Object.assign(node.style, {
+          background: item.fill ? cssOf(item.fill) : "transparent",
+          border: item.stroke ? `${item.lineWidth}px solid ${cssOf(item.stroke)}` : "none",
+          borderRadius: `${item.radius}px`,
+        });
+      } else if (item.kind === 1) {
+        node.className = "g-text";
+        node.textContent = panel.text(item);
+      } else {
+        continue; // a panel has no pictures or lines
+      }
+      nodes.push([node, item]);
+    }
+    this.#content.replaceChildren(...nodes.map(([node]) => node));
+    // Measured once the card is in the page, as the gallery measures its own.
+    for (const [node, item] of nodes) {
+      if (item.kind === 1) placeText(node, item, ascentOf(this.#content, this.#ascents, item.fontSize, item.weight), cssOf(item.fill));
+    }
+    this.#content.style.height = `${Math.ceil(panel.height)}px`;
+    this.element.scrollTop = 0;
   }
 }
 

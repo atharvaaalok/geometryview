@@ -370,6 +370,31 @@ It also shows what goes wrong when the work lives in one front end:
 - **Cost** (`Docs/measurements/extensions/e4.2.md`): 500 labelled pins lay out in 0.17 ms natively
   and 0.29 ms in WebAssembly; 5,000 crowding in 0.91 ms and 1.75 ms.
 
+**Settled in building it (2026-12-05, E4.3: the detail card):**
+- **The core lays the card out as a display list,** the gallery's own items (ADR 0018), through a
+  small panel builder (`gallery/panel.*`: blocks, rules, a kind line with an aside, wrapped text,
+  tone dots) that E6's declared panels will reuse. The Mac paints it with Core Animation layers and
+  the page with positioned nodes, each setting text as its gallery does, so the two draw the same
+  lines in the same places: the card's box agrees within a point at 1440 × 900, and the Mac's
+  snapshot and the page show the same wrapping, line for line.
+- **What it shows:** the tone and layer with the item's place among the shown items, the title (three
+  lines at most), the placement framed once stepped to, the body, and what each emphasis named,
+  or, muted, what it asked for and why nothing answered. Eight names at most, the rest counted.
+- **Where:** in the selection card's place, 286 wide, with the selection card below it while both
+  show; on a phone, across the top under the masthead, a third of the view at most. A taller card
+  scrolls. While an item is focused, the clear area loses the card's width (or, on a phone, its
+  height), so the item is framed beside it. A design choice, easy to change: the place and the
+  insets are each a few lines in each front end.
+- **When:** laid out when the focus, the look or the layers change, never per frame, and sent only
+  when its bytes change (`GeoEventDetailChanged`, `geo_engine_detail`, `geo_web_detail`). With
+  nothing focused nothing is laid out.
+- **Text:** wrapped by code points at the single advance, between words, a word longer than a line
+  broken; control characters dropped. Characters Plex Mono lacks are drawn from each toolkit's
+  fallback font, still counted as one advance. The card is chrome: pictures don't show it.
+- **Cost** (`Docs/measurements/extensions/e4.3.md`): a typical card lays out in 2.3 µs natively and
+  3.1 µs in WebAssembly; the heaviest a layer allows (a 4 KB body, a title cut at three lines,
+  eight names) in 37 µs and 49 µs.
+
 **8. Focus and the camera.**
 - **Focusing an item:**
   - frames its box, or its targets' and shapes' box, in the clear area;

@@ -1,5 +1,6 @@
 // The engine core driven as a platform drives it, through a fake renderer and a fake host that
 // record what they are asked. Runs natively and as WebAssembly, since the core is portable.
+#include "annotate/detail.h"
 #include "base/json.h"
 #include "cache/blob_writer.h"
 #include "core/core.h"
@@ -163,6 +164,18 @@ public:
         nodeStates = std::move(states);
     }
     void publishSummary(const engine::Summary& counts) override { summary = counts; }
+    void publishDetail(const gallery::Display* detail, float height) override {
+        ++detailPublishes;
+        detailShown = detail != nullptr;
+        detailHeight = height;
+        detailTexts.clear();
+        for (const GeoGalleryItem& item :
+             detail != nullptr ? detail->items() : std::vector<GeoGalleryItem>{}) {
+            if (item.kind == GeoItemText) {
+                detailTexts.push_back(detail->textBuffer().substr(item.text, item.text_length));
+            }
+        }
+    }
 
     bool saw(GeoEventKind kind) const {
         return std::find(events.begin(), events.end(), kind) != events.end();
@@ -190,6 +203,10 @@ public:
     std::vector<std::vector<model::NodeVisibility>> nodeStates;
     engine::Summary summary;
     u32 swatchCount = 0;
+    u32 detailPublishes = 0;
+    bool detailShown = false;
+    float detailHeight = 0.0f;
+    std::vector<std::string> detailTexts;
 };
 
 format::NodeRecord node(u32 parent, u32 end, u32 first, u32 last, NodeKind kind) {
@@ -1723,6 +1740,79 @@ TEST_CASE("dimensions' values are laid out for the view, and sent only while the
     rig.core.requestFrame();
     REQUIRE(rig.core.frame().has_value());
     CHECK(rig.renderer.labelSyncs == 3);
+    unlink(blob.c_str());
+}
+
+TEST_CASE("the detail card follows the focus, and the focused item is framed clear of it") {
+    Rig rig;
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    rig.core.resize(800, 600, 2.0f);
+    rig.core.setAnnotations(std::format(R"({{"schema": "geometryview.annotations/1", "id": "row",
+        "title": "Row", "items": [
+          {{"id": "plate", "title": "Plate", "label": "Plate", "body": "Too thin\nat the edge.",
+            "emphasis": [{{"target": {{"names": ["row", "plate"]}}, "tone": "caution"}},
+                         {{"target": {{"names": ["row", "lid"]}}, "tone": "note"}}]}},
+          {{"id": "bolts", "title": "Bolts",
+            "emphasis": [{{"target": {{"part": "#{}"}}, "tone": "accent"}}]}}]}})",
+                                        bolt));
+    REQUIRE(rig.core.frame().has_value());
+
+    // Until the app gives the card a width, nothing is laid out or announced.
+    rig.core.focus("row", "plate");
+    rig.core.focus("row", "");
+    CHECK(rig.host.detailPublishes == 0);
+    CHECK_FALSE(rig.host.saw(GeoEventDetailChanged));
+    rig.core.setDetail(annotate::kDetailWidth, {0, 0, 100, 0});
+    CHECK(rig.host.detailPublishes == 0); // none, as before
+
+    // A focus lays out its item's card: its tone, layer and place, title, body and what it tones,
+    // a target that names nothing among them, with what it asked for.
+    rig.core.focus("row", "plate");
+    REQUIRE(rig.host.detailShown);
+    CHECK(rig.host.saw(GeoEventDetailChanged));
+    const auto has = [&](std::string_view text) {
+        return std::find(rig.host.detailTexts.begin(), rig.host.detailTexts.end(), text) !=
+               rig.host.detailTexts.end();
+    };
+    CHECK(has("1 OF 2"));
+    CHECK(has("CAUTION \xC2\xB7 ROW"));
+    CHECK(has("Plate"));
+    CHECK(has("Too thin"));
+    CHECK(has("at the edge."));
+    CHECK(has("plate"));
+    CHECK(has("row \xE2\x80\xBA lid: not found"));
+    CHECK(rig.host.detailHeight > 100.0f);
+
+    // Framed in the view the card leaves clear: the plate's pin stands in the middle of the 600
+    // pixels left of the card's 100 points, not of the view's 800.
+    rig.core.settleCamera();
+    rig.core.requestFrame();
+    REQUIRE(rig.core.frame().has_value());
+    const auto pin = std::find_if(rig.renderer.labels.begin(), rig.renderer.labels.end(),
+                                  [](const LabelGlyph& g) { return g.cell >= kLabelShapeBase; });
+    REQUIRE(pin != rig.renderer.labels.end());
+    CHECK(pin->origin.x == doctest::Approx(300.0).epsilon(0.08));
+
+    // The next item; a part placed three times; its placements stepped through.
+    const u32 published = rig.host.detailPublishes;
+    rig.core.focusStep(1);
+    CHECK(rig.host.detailPublishes == published + 1);
+    CHECK(has("2 OF 2"));
+    CHECK(has("Bolts"));
+    CHECK(has("bolt \xC3\x97 3"));
+    rig.core.focusPlacement(1);
+    CHECK(has("Placement 1 of 3"));
+
+    // A style that colours the tones alike changes nothing; leaving the focus takes the card away.
+    const u32 before = rig.host.detailPublishes;
+    rig.core.requestFrame();
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.host.detailPublishes == before);
+    rig.core.focus("row", "");
+    CHECK(rig.host.detailPublishes == before + 1);
+    CHECK_FALSE(rig.host.detailShown);
     unlink(blob.c_str());
 }
 

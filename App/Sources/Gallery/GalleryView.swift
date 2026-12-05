@@ -739,10 +739,20 @@ final class GalleryView: NSView {
     }
 
     private func paintText(_ layer: CATextLayer, _ item: GeoGalleryItem, scale: CGFloat) {
+        Self.setText(layer, item, gallery.text(of: item), scale: scale)
+    }
+
+    /// A display list's line of text in `layer`, as the core placed it: its font, colour and
+    /// tracking, and its box starting its ascent above the baseline. Panels' text is set so too.
+    static func setText(
+        _ layer: CATextLayer,
+        _ item: GeoGalleryItem,
+        _ text: String,
+        scale: CGFloat
+    ) {
         let weight: Typography.Weight =
             item.weight >= 600 ? .semibold : item.weight >= 500 ? .medium : .regular
         let font = Typography.font(CGFloat(item.font_size), weight)
-        let text = gallery.text(of: item)
         layer.string = NSAttributedString(
             string: text,
             attributes: [

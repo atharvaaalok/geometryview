@@ -97,6 +97,7 @@ enum ChromeLayout {
         case is TreeRowView: return "tree.row"
         case is Toolbar: return "toolbar.card"
         case is StatusCard: return "status.card"
+        case is DetailCard: return "detail.card"
         default: break
         }
         if view is SegmentedPill, view.superview is StructureCard {

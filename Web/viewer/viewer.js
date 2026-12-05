@@ -20,7 +20,7 @@ import { GalleryToolbar } from "./gallery-toolbar.js";
 import { kContentInsets as kGalleryInsets } from "./gallery-view.js";
 import { evict as evictImports, forget as forgetKeptKey, forgetNamed, keptImport, keptSource as keptSourceOf,
          keyOf as keptKeyOf, persistOnce } from "./kept.js";
-import { DropZone, HoldHint, HoverChip, Look, LookCard, Masthead, SectionCard, SelectionCard,
+import { DetailCard, DropZone, HoldHint, HoverChip, Look, LookCard, Masthead, SectionCard, SelectionCard,
          ShortcutsSheet, StatusCard, Styles, Toolbar } from "./chrome.js";
 import { el } from "./ui.js";
 
@@ -232,6 +232,7 @@ const library = new LibraryCard(libraryStore, {
   hide: () => setPanelOpen(false),
 });
 const selection = new SelectionCard((action) => engine.perform(action));
+const detail = new DetailCard();
 const lookCard = new LookCard(look, (next) => applyLook(next));
 const sectionCard = new SectionCard((cuts) => engine.setSection(cuts));
 const toolbar = new Toolbar({
@@ -279,7 +280,7 @@ picker.addEventListener("change", () => {
   openFiles([...picker.files], picker.dataset.adding === "1");
   picker.value = "";
 });
-document.body.append(masthead.element, structure.element, library.element, selection.element,
+document.body.append(masthead.element, structure.element, library.element, selection.element, detail.element,
                      lookCard.element, sectionCard.element, toolbar.element, toolbar.viewsMenu, toolbar.moreMenu,
                      toolbar.pictureMenu,
                      galleryToolbar.element, galleryToolbar.posterBar,
@@ -360,6 +361,7 @@ canvas.addEventListener("pointerdown", () => {
 // once the fonts its labels are measured in are in. Its room is what viewer.css gives it.
 const fitToolbar = () => toolbar.fit(phone || innerWidth <= 900 || !panelOpen ? innerWidth - 16 : innerWidth - 336);
 addEventListener("resize", fitToolbar);
+addEventListener("resize", () => { updateInsets(); placeRightCards(); });
 document.fonts.ready.then(fitToolbar);
 fitToolbar();
 chromeReady = true;
@@ -432,6 +434,9 @@ function handle(kind, document, node, done, total, message) {
     case Events.AnnotationLayers:
       structure.layersChanged(JSON.parse(message));
       break;
+    case Events.DetailChanged:
+      showDetail();
+      break;
   }
   for (const listener of [...listeners]) listener(event);
 }
@@ -440,6 +445,29 @@ function refreshSelection() {
   const summary = engine.summary();
   selection.show(summary, structure.tree);
   toolbar.update({ hasSelection: summary.occurrences > 0, hasModel: names.length > 0 });
+  placeRightCards();
+}
+
+// The focused item's card, in the selection card's place; never over the gallery.
+function showDetail() {
+  detail.show(galleryShown ? null : engine.detail());
+  placeRightCards();
+}
+
+// The selection card stands below the detail card while both show, and the detail card scrolls
+// rather than push it past the toolbar.
+function placeRightCards() {
+  const d = detail.element, s = selection.element;
+  if (d.hidden || s.hidden) {
+    s.style.top = "";
+    d.style.maxHeight = "";
+    return;
+  }
+  d.style.maxHeight = "";
+  const top = d.offsetTop;
+  const room = innerHeight - top - (phone ? innerHeight * 0.4 : kCardBottom) - s.offsetHeight - 12;
+  d.style.maxHeight = `${Math.max(80, Math.min(d.offsetHeight, room))}px`;
+  s.style.top = `${top + d.offsetHeight + 12}px`;
 }
 
 function refreshMasthead() {
@@ -638,6 +666,7 @@ function enterGallery() {
   galleryToolbar.show(gallery.state);
   library.showSearch(true, gallery.core.search, gallery.core.matches);
   selection.element.hidden = true;
+  detail.show(null);
   if (!phone) showLibrary(true);
   gallery.view.reload();
   refreshMasthead();
@@ -652,6 +681,7 @@ function leaveGallery() {
   toolbar.element.hidden = false;
   galleryToolbar.element.hidden = true;
   library.showSearch(false);
+  showDetail();
   if (names.length === 0) showEmpty();
   refreshMasthead();
 }
@@ -955,6 +985,9 @@ function updateInsets() {
   const covered = !phone && (!structure.element.hidden || !library.element.hidden);
   insets = { left: covered ? kEdge + kCardWidth : 0, top: kCardTop - 16, right: 0, bottom: kCardBottom - 16 };
   engine.setInsets(insets.left, insets.top, insets.right, insets.bottom);
+  // While an item is focused its card covers the right; on a phone, the top third.
+  if (phone) engine.setDetail(innerWidth - 16 - 28, { top: 56 + innerHeight * 0.34 });
+  else engine.setDetail(DetailCard.contentWidth, { right: 286 + kEdge });
 }
 
 // Nothing open: the invitation, and on a desktop the Library beside it.

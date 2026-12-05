@@ -3,12 +3,13 @@
 // on the main thread, as the engine does.
 
 import createGeometryView from "./build/geometryview-web.mjs";
+import { readItems } from "./display-list.js";
 
 // GeoEventKind, as engine.h numbers them.
 export const Events = Object.freeze({
   Loading: 0, SceneReady: 1, Failed: 2, Progress: 3, ModelReady: 4, SelectionChanged: 5,
   HoverChanged: 6, LooksChanged: 7, VisibilityChanged: 8, Annotations: 9, FocusChanged: 10,
-  AnnotationLayers: 11,
+  AnnotationLayers: 11, DetailChanged: 12,
 });
 export const Actions = Object.freeze({
   Fit: 0, ClearSelection: 1, ToggleProjection: 2, ShowAll: 3, UnghostAll: 4, Isolate: 5,
@@ -296,6 +297,32 @@ export class Engine {
   // Focuses the next annotation item (1) or the one before (-1).
   focusStep(step) {
     this.#module._geo_web_focus_step(step);
+  }
+
+  // The detail card's content width, and what the card covers while an item is focused, in points:
+  // the focused item is framed and labelled clear of it. Its content comes with DetailChanged.
+  setDetail(width, { left = 0, top = 0, right = 0, bottom = 0 } = {}) {
+    this.#module._geo_web_set_detail(width, left, top, right, bottom);
+  }
+
+  // The focused item's detail card as last laid out: { items, height, text(item) }, the items a
+  // display list's (display-list.js); null while nothing is focused.
+  detail() {
+    const m = this.#module;
+    const out = m._malloc(5 * 4);
+    try {
+      const shown = m._geo_web_detail(out, out + 4 * 4) !== 0;
+      const words = new Uint32Array(m.HEAPU8.buffer, out, 4);
+      const [base, count, textBase, textLength] = words;
+      const height = new Float32Array(m.HEAPU8.buffer, out + 16, 1)[0];
+      if (!shown) return null;
+      const items = readItems(m.HEAPU8, base, count);
+      const bytes = m.HEAPU8.slice(textBase, textBase + textLength);
+      const decoder = new TextDecoder();
+      return { items, height, text: (item) => decoder.decode(bytes.subarray(item.text, item.text + item.textLength)) };
+    } finally {
+      m._free(out);
+    }
   }
 
   // Shows or hides the annotation layer `id`; an AnnotationLayers event lists them again.

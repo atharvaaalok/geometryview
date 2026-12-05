@@ -146,6 +146,11 @@ struct Web {
     std::vector<u32> swatches, swatchBases;
     std::vector<std::vector<model::NodeVisibility>> nodeStates;
     engine::Summary summary;
+    // The detail card as published.
+    bool detailShown = false;
+    std::vector<GeoGalleryItem> detailItems;
+    std::string detailText;
+    float detailHeight = 0.0f;
     std::vector<u8> staging;
     std::string lastError; // the first GPU errors, for diagnosing
     u32 errors = 0;
@@ -291,6 +296,12 @@ public:
         web.nodeStates = std::move(states);
     }
     void publishSummary(const engine::Summary& summary) override { web.summary = summary; }
+    void publishDetail(const gallery::Display* detail, float height) override {
+        web.detailShown = detail != nullptr;
+        web.detailItems = detail != nullptr ? detail->items() : std::vector<GeoGalleryItem>{};
+        web.detailText = detail != nullptr ? detail->textBuffer() : std::string();
+        web.detailHeight = height;
+    }
 };
 
 void configureSurface() {
@@ -503,6 +514,23 @@ EMSCRIPTEN_KEEPALIVE void geo_web_resize(u32 width, u32 height, float scale) {
 
 EMSCRIPTEN_KEEPALIVE void geo_web_set_insets(float left, float top, float right, float bottom) {
     web.core->setInsets({left, top, right, bottom});
+}
+
+/// The detail card's content width and what it covers while focused, as geo_engine_set_detail.
+EMSCRIPTEN_KEEPALIVE void geo_web_set_detail(float width, float left, float top, float right,
+                                             float bottom) {
+    web.core->setDetail(width, {left, top, right, bottom});
+}
+
+/// The detail card as last laid out, as geo_engine_detail: its items, their count, its text and
+/// the text's length into `out`, its height into `height`. 0 while nothing is focused.
+EMSCRIPTEN_KEEPALIVE int geo_web_detail(u32* out, float* height) {
+    out[0] = u32(reinterpret_cast<uintptr_t>(web.detailItems.data()));
+    out[1] = u32(web.detailItems.size());
+    out[2] = u32(reinterpret_cast<uintptr_t>(web.detailText.data()));
+    out[3] = u32(web.detailText.size());
+    *height = web.detailHeight;
+    return web.detailShown ? 1 : 0;
 }
 
 EMSCRIPTEN_KEEPALIVE void geo_web_set_overlay_shown(u32 shown) {
