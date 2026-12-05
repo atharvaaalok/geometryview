@@ -117,12 +117,25 @@ u32 Core::cubeFaceAt(double x, double y) const {
     return pixel && pixel->id >= kCubeIdBase ? pixel->id - kCubeIdBase + 1 : 0;
 }
 
-// The model's surface under a pixel. The view cube is not a surface: it is no pivot to turn about,
-// and clicking it is handled on its own.
+// The annotation mark under a pixel, as its place among the marks' items plus one, or zero.
+u32 Core::markAt(double x, double y) const {
+    if (marks_.empty()) {
+        return 0;
+    }
+    const std::optional<render::PixelHit> pixel =
+        renderer_.readPixel(int(x), int(y), depthDecoder_);
+    return pixel && pixel->id >= kMarkIdBase && pixel->id < kCubeIdBase &&
+                   pixel->id - kMarkIdBase < marks_.items.size()
+               ? pixel->id - kMarkIdBase + 1
+               : 0;
+}
+
+// The model's surface under a pixel. The view cube and the marks are not surfaces: they are no
+// pivot to turn about, and clicking them is handled on its own.
 std::optional<nav::SurfaceHit> Core::pickAt(double x, double y) {
     const std::optional<render::PixelHit> pixel =
         renderer_.readPixel(int(x), int(y), depthDecoder_);
-    if (!pixel || pixel->id >= kCubeIdBase) {
+    if (!pixel || pixel->id >= kMarkIdBase) {
         return std::nullopt;
     }
     const double ndcX = 2.0 * x / viewport_.width - 1.0;
@@ -361,6 +374,8 @@ void Core::pointer(const GeoPointerEvent& event) {
         host_.runFrames(true);
         flight_.cancel();
         cubePressed_ = event.button == GeoButtonLeft ? cubeFaceAt(event.x, event.y) : 0;
+        markPressed_ =
+            event.button == GeoButtonLeft && cubePressed_ == 0 ? markAt(event.x, event.y) : 0;
         response = pointer_.press(toButton(event.button), event.modifiers, event.x, event.y);
         break;
     case GeoPointerUp:
@@ -383,6 +398,8 @@ void Core::pointer(const GeoPointerEvent& event) {
     }
     if (response.clicked && cubePressed_ != 0) {
         flyTo(nav::StandardView(cubePressed_ - 1));
+    } else if (response.clicked && markPressed_ != 0) {
+        clickMark(markPressed_ - 1);
     } else if (response.clicked) {
         const bool extend = (event.modifiers & (nav::kModifierShift | nav::kModifierCommand)) != 0;
         interaction_.click(response.clickedId.value_or(0), toTool(tool_), extend);
@@ -390,6 +407,7 @@ void Core::pointer(const GeoPointerEvent& event) {
     }
     if (event.kind == GeoPointerUp) {
         cubePressed_ = 0;
+        markPressed_ = 0;
     }
 }
 
@@ -652,6 +670,13 @@ void Core::closeAll() {
     classifying_.reset();
     const bool hadLayers = !layers_.empty();
     layers_.closeAll(); // holds views of the documents' models
+    if (!marks_.empty()) {
+        marks_ = {};
+        renderer_.syncMarks({});
+    }
+    marksDirty_ = false;
+    markFocus_ = 0;
+    markPressed_ = 0;
     faceReads_.clear();
     if (hadLayers) {
         emitLayers();
@@ -745,7 +770,55 @@ GEO_FOR_SIZE void Core::facesRead(u64 read, const std::optional<std::array<u8, 1
 
 void Core::emphasisChanged() {
     emphasisDirty_ = true;
+    marksDirty_ = true;
     requestFrame();
+}
+
+// Lays the marks out again after the layers changed: what they draw, and where each item's are.
+void Core::refreshMarks() {
+    if (!marksDirty_) {
+        return;
+    }
+    marksDirty_ = false;
+    const bool had = !marks_.empty();
+    marks_ = layers_.empty() ? annotate::Marks{} : annotate::buildMarks(layers_, scene_);
+    if (had || !marks_.empty()) {
+        renderer_.syncMarks(marks_.segments);
+    }
+    updateMarkFocus();
+}
+
+// While an item is focused, the marks of the others step back.
+void Core::updateMarkFocus() {
+    u32 next = 0;
+    if (const std::optional<annotate::Focus> focus = findFocus()) {
+        if (const std::optional<u32> mark = marks_.find(u32(focus->layer), focus->item)) {
+            next = *mark + 1;
+        }
+    }
+    if (next != markFocus_) {
+        markFocus_ = next;
+        requestFrame();
+    }
+}
+
+// Clicking an item's mark focuses the item, and clicking the focused item's leaves it.
+void Core::clickMark(u32 mark) {
+    if (mark >= marks_.items.size()) {
+        return;
+    }
+    const annotate::MarkItem& m = marks_.items[mark];
+    const std::vector<annotate::LayerSet::Shown>& shown = layers_.layers();
+    if (m.layer >= shown.size() || m.item >= shown[m.layer].layer.items.size()) {
+        return;
+    }
+    const std::string& layer = shown[m.layer].layer.id;
+    const std::string& item = shown[m.layer].layer.items[m.item].id;
+    if (focused_ && focused_->layer == layer && focused_->item == item) {
+        leaveFocus();
+    } else {
+        focus(std::string(layer), std::string(item));
+    }
 }
 
 // The item focused, as places in the shown layers, if its layer is shown and resolved and has it.
@@ -785,12 +858,14 @@ void Core::recompose() {
         look_.setTones(composed_.tones);
     }
     ++presentation_;
+    updateMarkFocus();
 }
 
 // The person's state and looks for the renderer, with what the layers tone, or the focus shows,
 // over them: recomposed when the layers or the focus change, or the scene does while something is
 // toned; the copy made again when either it or your state changes.
 void Core::syncStateAndLooks() {
+    refreshMarks();
     const model::FaceState& own = interaction_.state();
     if (emphasisDirty_ ||
         (!composed_.empty() && composed_.tones.size() != scene_.occurrenceCount())) {
@@ -844,7 +919,12 @@ void Core::focus(std::string_view layer, std::string_view item) {
     }
     focusSection_ = annotate::focusSection(it);
     // Framed in the clear part of the view, from its direction if it has one.
-    const std::optional<Aabb> box = annotate::focusBox(it, scene_, composed_);
+    refreshMarks();
+    std::optional<Aabb> marked;
+    if (const std::optional<u32> mark = marks_.find(u32(found->layer), found->item)) {
+        marked = marks_.items[*mark].bounds;
+    }
+    const std::optional<Aabb> box = annotate::focusBox(it, scene_, composed_, marked);
     if (box && scene_.hasGeometry()) {
         nav::Camera target = flight_.active() ? flight_.destination() : camera_;
         annotate::lookFrom(it, *box, target);
@@ -1563,8 +1643,9 @@ render::OverlayLayout Core::overlayLayout() const {
 }
 
 render::ViewState Core::frameView() const {
-    render::ViewState view = render::makeView(camera_, viewport_, bounds_);
+    render::ViewState view = render::makeView(camera_, viewport_, marks_.reach(bounds_));
     view.uniforms.hoverFirst = hover_.first;
+    view.uniforms.markFocus = markFocus_;
     view.uniforms.hoverEnd = hover_.second;
     view.uniforms.ghostPickable = tool_ == GeoToolGhost ? 1 : 0;
     view.uniforms.hoverHides = tool_ == GeoToolHide ? 1 : 0;

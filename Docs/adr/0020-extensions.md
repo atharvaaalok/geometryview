@@ -213,6 +213,34 @@ It also shows what goes wrong when the work lives in one front end:
 - **Picking:** marks write pick ids in a reserved range, so picking and hovering one take the
   existing path.
 
+**Settled in building it (2026-12-05, E3):**
+- **Laid out when layers change, not per frame.** `annotate/marks` turns the shown layers' shapes
+  into strokes in world units, at every placement their `in` names: one instance each, a strip of
+  four corners. Nothing is built, sent or drawn while no layer has shapes.
+- **The pattern constants** sit side by side in `annotate.metal` and `annotate.wgsl`, the only
+  shaders that use them; the stroke's flags are in `gpu_types.h`.
+- **The two passes:** where hidden, thinner, at half ink (about a third for limits and measures),
+  writing neither pick ids nor ink, so the model's lines print over it; where seen, erasing ink
+  and writing the item's pick id, but not the depth copy, so no outline or fold is drawn along a
+  mark.
+- **Joints:** a stroke is carried half its half width past an end to fill a corner, but not where
+  it runs on smoothly (under 12 degrees) into the next, as round a circle. Carried there, joints
+  were drawn twice, which cost about a third of a circle's fill and stretched its pattern.
+- **Picking and hovering:** a click on a mark focuses its item, and again leaves it; nothing is
+  selected. Hovering a mark shows nothing yet.
+- **A frame (`in`) is a part's or a body's:** every place the target names must share one transform,
+  or the shape is reported `unsupported`.
+- **The view's depth range takes in the marks,** as far as a hundred times the model's radius;
+  further, a mark is cut off rather than thinning the model's depth.
+- **A focused item of shapes alone** shows the rest of the model in the context, and frames its
+  marks.
+- **Meshes come in E3.2.** They are read and checked now, and reported `unsupported`.
+- **Cost:** with 101,000 strokes at 2880×1800, Dawn draws them in 0.1–0.25 ms, inside its budget.
+  Metal takes 0.4–1.3 ms, against a budget of 0.3: nearly all of it is fill at four samples a pixel,
+  in both passes. Orbiting PLE120 with 1,000 items holds the display's rate as often as with none.
+  A single pass on Metal, reading the depth copy for where a mark is hidden, is the way to more if
+  it is needed (`Docs/measurements/extensions/e3.md`).
+
 **7. Labels: GeometryView lays them out, and the engine draws them.**
 - **What is laid out:**
   - pins, whose tone shows by shape as well as colour;

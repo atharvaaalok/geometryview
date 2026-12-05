@@ -5,6 +5,7 @@
 
 #include "annotate/emphasis.h"
 #include "annotate/layer_set.h"
+#include "annotate/marks.h"
 #include "base/types.h"
 #include "core/host.h"
 #include "core/look_state.h"
@@ -152,6 +153,7 @@ private:
     void emit(GeoEventKind kind, const char* message = "", u32 document = 0, u32 node = GEO_NO_NODE,
               u32 done = 0, u32 total = 0);
     u32 cubeFaceAt(double x, double y) const;
+    u32 markAt(double x, double y) const;
     std::optional<nav::SurfaceHit> pickAt(double x, double y);
     void refreshHover();
     void updateHover();
@@ -173,6 +175,9 @@ private:
     void emitLayers();
     void emitFocus();
     void emphasisChanged();
+    void refreshMarks();
+    void updateMarkFocus();
+    void clickMark(u32 mark);
     void recompose();
     std::optional<annotate::Focus> findFocus() const;
     void endFocus();
@@ -243,6 +248,7 @@ private:
     bool overlayShown_ = true;
     u32 cubeHover_ = 0;   // face index plus one, or zero
     u32 cubePressed_ = 0; // the face a press began on, plus one
+    u32 markPressed_ = 0; // the mark a press began on, plus one
     nav::OrbitPolicy orbit_;
     nav::PointerController pointer_;
     render::DepthDecoder depthDecoder_;
@@ -289,6 +295,10 @@ private:
     std::vector<std::pair<u64, u64>> faceReads_; // reads of face records, with the file's token
     u64 nextRead_ = 1;
     annotate::Composed composed_;
+    // The lines the shown layers' shapes draw, made again when the layers change.
+    annotate::Marks marks_;
+    bool marksDirty_ = false;
+    u32 markFocus_ = 0; // the focused item's place among marks_.items, plus one; 0 for none
     bool emphasisDirty_ = false;
     // The item focused, by ids, so a layer sent again keeps its focus; the view and section
     // there were before it; its own section, until you set one.

@@ -9,7 +9,7 @@ The schema is `annotations-1.schema.json`. The decisions behind it are in ADR 00
 |---|---|
 | E1 | Addresses |
 | E2 | Emphasis, focus and views |
-| E3 | Shapes |
+| E3 | Shapes drawn as lines; meshes in E3.2 |
 | E4 | Labels |
 
 It stays a preview, open to change, until the first outside extension has been built on it.
@@ -191,10 +191,13 @@ and reordered on import. To show particular triangles, draw them as a `mesh` sha
 - **a `role`** (below; `feature` if absent);
 - **an optional `tone`** (the item's if absent);
 - **an optional `in`:** a target whose frame the coordinates are in. A shape in a part's frame is
-  drawn at every placement of that part.
+  drawn at every placement of that part. A frame is a part's or a body's: every place the target
+  names must have one. An assembly whose parts lie apart, or a part whose bodies are placed apart,
+  has none, and the report gives the shape `unsupported`. A target's faces are no frame.
 
 **Coordinates** are millimetres, in the file's frame unless `in` says otherwise. Every number must
-be finite.
+be finite and at most 1e9 from 0 (a thousand kilometres), and so must a radius. A mark more than a
+hundred times the model's size from its middle may fall outside what the view draws.
 
 | Kind | Fields | Drawn as |
 |---|---|---|
@@ -203,20 +206,32 @@ be finite.
 | `circle` | `center`, `normal`, `radius` | A circle in the plane through `center`, square to `normal` |
 | `axis` | `from`, `to` | A centre line, carried a little past both ends. Seen end-on, a centre cross. |
 | `box` | `min`, `max` | The twelve edges of a box, aligned with its frame |
-| `mesh` | `positions` (x, y, z, …), `triangles` (indices, three a triangle) | A solid: lit, edged, outlined, cut and capped like a part, in its tone |
-| `dimension` | `from`, `to`, `text` | A dimension line with arrows between the two points, and `text` as its value (64 characters at most). GeometryView places the line and its value clear of other marks. |
+| `mesh` | `positions` (x, y, z, …), `triangles` (indices, three a triangle) | A solid: lit, edged, outlined, cut and capped like a part, in its tone. Read and checked now, drawn from E3.2; until then the report lists each as `unsupported`. |
+| `dimension` | `from`, `to`, `text` | A dimension line between the two points, with an arrow at each end. `text` is its value (64 characters at most), drawn with the labels (E4). |
 
 **Roles** pick the line pattern a drawing would use:
 
-| Role | Line where seen | Line where hidden |
-|---|---|---|
-| `feature` | Continuous | Dashed (hidden line) |
-| `limit` | Phantom (long, short, short) | Faint phantom |
-| `measure` | Thin continuous, with arrows | Faint |
-| `result` | Heavy continuous | Dashed |
+| Role | Width | Line where seen | Line where hidden |
+|---|---|---|---|
+| `feature` | The style's | Continuous | Dashed (hidden line), half ink |
+| `limit` | 0.7 | Phantom (long, short, short) | Phantom, faint |
+| `measure` | 0.6 | Thin continuous, with arrows | Continuous, faint |
+| `result` | 1.6 | Heavy continuous | Dashed, half ink |
 
-- **Width, wobble and ink come from the style in use,** as the model's own lines do.
-- **Hidden parts are dashed or faint where the model covers them,** as on a drawing.
+- **Patterns are in points,** so they look alike at any zoom: a dash is 5 on and 3 off; a phantom
+  14 on, 2 off, 2 on, 2 off, 2 on, 2 off; a centre line 13 on, 2 off, 2 on, 3 off. A pattern runs on
+  along a polyline or circle from one stroke to the next.
+- **An axis** is a centre line carried 6 points past both ends; seen end on, a cross reaching 8
+  points each way. **A point** is a diagonal cross reaching 5 points each way.
+- **Width, wobble and ink come from the style in use,** as the model's own lines do: a mark's
+  width is the style's highlight width times its role's.
+- **Where the model covers a mark,** it is drawn thinner, in its hidden pattern, at half ink, or about a
+  third for a limit or a measure; the model's own lines print over it. **Where it is seen,** it
+  covers the model's lines beneath it, as the view aids do.
+- **Sections cut marks** as they cut the model.
+- **While an item is focused,** other items' marks step back to a third of their ink.
+- **Clicking a mark** focuses its item, and clicking it again leaves the focus. A mark is never
+  selected, and the part under it is not picked.
 
 ## Views
 
@@ -229,7 +244,8 @@ The `view` of an item says how to see it when it is focused:
 | `section` | Up to six planes `{point, normal}` that cut the model. Each removes the side its normal points to. Six make a box. |
 
 **Focusing an item:**
-- flies to fit its box in the clear part of the view, looking from its direction if it has one, else
+- flies to fit its box in the clear part of the view (an item of shapes alone, the box of its
+  marks), looking from its direction if it has one, else
   from where the person looks now;
 - cuts its section. If the person sets a section of their own meanwhile, theirs replaces it;
 - tones only what the item names, so other items' and other layers' tones step back;
@@ -262,6 +278,7 @@ A viewer checks these too, and skips and reports what breaks them:
   - `positions` holds a multiple of three numbers, and `triangles` a multiple of three indices;
   - every index is less than the number of points.
 - **Boxes:** a `box`'s or a frame's `min` is no greater than its `max` on any axis.
+- **Coordinates:** every coordinate, and a radius, is at most 1e9 from 0.
 - **Directions:** `normal`s and `from` are not zero; an `axis`'s ends differ.
 - **Limits:**
 
@@ -292,7 +309,8 @@ finished opening.
   "problems": [
     {"item": "gap-3", "emphasis": 0, "status": "missing", "step": 2},
     {"item": "bolt", "emphasis": 1, "status": "ambiguous", "step": 1, "count": 4},
-    {"item": "fillet", "emphasis": 0, "status": "missing", "faces": ["#8812"]}
+    {"item": "fillet", "emphasis": 0, "status": "missing", "faces": ["#8812"]},
+    {"item": "datum", "shape": 1, "status": "unsupported"}
   ],
   "overlaps": [{"item": "bolt", "emphasis": 0}],
   "skipped": ["Item probe, emphasis[2]: its target's form, triangles, is not one this viewer knows."]
@@ -303,9 +321,11 @@ finished opening.
   first open.
 - **`stale`**: the layer was made for another version of the file. Its `model` and the file differ
   in name, size or hash, of those the viewer knows.
-- **`targets`** counts every emphasis's target by status.
+- **`targets`** counts every emphasis's target, and every shape's `in`, by status.
 - **`problems`** lists each target that didn't resolve:
-  - `emphasis` is its place in the item's list, from 0;
+  - `emphasis` is its place in the item's list, from 0; or, for a shape's `in`, `shape` is the
+    shape's place in its list;
+  - a mesh shape is listed as `unsupported` until meshes are drawn (E3.2);
   - `step` is where a path failed, from 0;
   - `count` is how many matched, for `ambiguous`;
   - `faces` are the face ids not found.

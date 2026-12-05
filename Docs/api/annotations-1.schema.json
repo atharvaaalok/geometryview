@@ -31,9 +31,10 @@
   "$defs": {
     "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$" },
     "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "coordinate": { "type": "number", "minimum": -1e9, "maximum": 1e9 },
     "point": {
       "type": "array",
-      "items": { "type": "number" },
+      "items": { "$ref": "#/$defs/coordinate" },
       "minItems": 3,
       "maxItems": 3
     },
@@ -143,7 +144,7 @@
             "kind": { "const": "circle" },
             "center": { "$ref": "#/$defs/point" },
             "normal": { "$ref": "#/$defs/point" },
-            "radius": { "type": "number", "exclusiveMinimum": 0 }
+            "radius": { "type": "number", "exclusiveMinimum": 0, "maximum": 1e9 }
           }
         },
         {
@@ -170,7 +171,7 @@
               "type": "array",
               "minItems": 9,
               "maxItems": 3000000,
-              "items": { "type": "number" }
+              "items": { "$ref": "#/$defs/coordinate" }
             },
             "triangles": {
               "type": "array",

@@ -20,6 +20,7 @@ enum FunctionConstant : NSUInteger {
     kConstantHoldsForLines = 9,
     kConstantTriangleLines = 10,
     kConstantCapPass = 11,
+    kConstantMarkHidden = 12,
 };
 
 struct Pipelines {
@@ -47,6 +48,8 @@ struct Pipelines {
     // Feature edges into the ink attachment: creases and highlights, or ghosts' dashed lines.
     id<MTLRenderPipelineState> edges[2][2];
     id<MTLRenderPipelineState> cube, quad;
+    // Annotation marks, by whether the pass draws where they are hidden, then section planes.
+    id<MTLRenderPipelineState> marks[2][2];
     // Inks the colour, then copies sample 0 of ids, depth and tags out of tile memory.
     id<MTLRenderPipelineState> resolveTile;
     // By whether the style draws outlines: without, the tag search and the fold are left out.
@@ -55,6 +58,7 @@ struct Pipelines {
 
     id<MTLDepthStencilState> depthWrite;  // reversed depth
     id<MTLDepthStencilState> depthTest;   // tests, writes nothing
+    id<MTLDepthStencilState> depthBehind; // passes only behind what is drawn, writes nothing
     id<MTLDepthStencilState> farOnly;     // passes only where nothing was drawn
     id<MTLDepthStencilState> depthAlways; // passes, writes nothing
     id<MTLDepthStencilState> blendOnce;   // equal depth, first fragment per sample only

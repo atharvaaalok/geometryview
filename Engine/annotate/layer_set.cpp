@@ -204,20 +204,20 @@ std::string reportJson(const Layer& layer, u32 document, const Report& report) {
 
     out.key("problems").open('[');
     usize listed = 0, more = 0, unread = 0;
-    for (const Outcome& outcome : report.outcomes) {
-        const Resolution& r = outcome.resolution;
+    // A target of an item's emphasis, or the frame `in` of one of its shapes.
+    const auto problem = [&](u32 item, const char* what, u32 index, const Resolution& r) {
         unread += r.unreadFaces.size();
         if (r.status == Status::Ok) {
-            continue;
+            return;
         }
         if (listed == kMaxListed) {
             ++more;
-            continue;
+            return;
         }
         ++listed;
         out.item().open('{');
-        out.key("item").text(layer.items[outcome.item].id);
-        out.key("emphasis").number(layer.items[outcome.item].emphasis[outcome.emphasis].index);
+        out.key("item").text(layer.items[item].id);
+        out.key(what).number(index);
         out.key("status").text(statusName(r.status));
         if (r.missingFaces.empty() && r.status != Status::Unsupported) {
             out.key("step").number(r.step); // where the path failed
@@ -229,6 +229,14 @@ std::string reportJson(const Layer& layer, u32 document, const Report& report) {
             out.key("faces").ids(r.missingFaces);
         }
         out.close('}');
+    };
+    for (const Outcome& outcome : report.outcomes) {
+        problem(outcome.item, "emphasis",
+                layer.items[outcome.item].emphasis[outcome.emphasis].index, outcome.resolution);
+    }
+    for (const ShapeOutcome& outcome : report.shapes) {
+        problem(outcome.item, "shape", layer.items[outcome.item].shapes[outcome.shape].index,
+                outcome.resolution);
     }
     out.close(']');
     if (more != 0) {
@@ -378,6 +386,11 @@ std::string LayerSet::listJson() const {
         problem.assign(layer.items.size(), 0);
         if (shown.report) {
             for (const Outcome& outcome : shown.report->outcomes) {
+                if (outcome.resolution.status != Status::Ok && outcome.item < problem.size()) {
+                    problem[outcome.item] = 1;
+                }
+            }
+            for (const ShapeOutcome& outcome : shown.report->shapes) {
                 if (outcome.resolution.status != Status::Ok && outcome.item < problem.size()) {
                     problem[outcome.item] = 1;
                 }

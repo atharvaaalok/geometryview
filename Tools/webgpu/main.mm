@@ -6,7 +6,8 @@
 //       and prints how far apart they are
 //   geometryview-webgpu bench <blob> [options] [--frames N] [--samples S] [--metal <metallib>]
 //       times an orbit of frames drawn by the WebGPU renderer, each waited for, or with --metal
-//       the same orbit drawn by the Metal renderer offscreen (its GPU time includes the readback)
+//       the same orbit drawn by the Metal renderer offscreen (its GPU time includes the readback;
+//       "fastest" is its fastest frame and its tenth percentile, as Metal runs at two speeds)
 //
 // Options: --size W H, --style N, --perspective, --section x0.5[,z-0.3], --azimuth A,
 // --elevation E, --triangles (each triangle's sides inked).
@@ -278,10 +279,12 @@ int benchMetal(const char* library, const char* blob, const GeoRenderOptions& op
         (void)metal->renderOffscreen(view);
     }
     std::println("{{\"renderer\": \"metal\", \"frames\": {}, \"width\": {}, \"height\": {}, "
-                 "\"triangles\": {}, \"gpu\": [{:.2f}, {:.2f}, {:.2f}]}}",
+                 "\"triangles\": {}, \"gpu\": [{:.2f}, {:.2f}, {:.2f}], \"fastest\": [{:.2f}, "
+                 "{:.2f}]}}",
                  frames, options.width, options.height, metal->sceneTriangles(),
                  metal->gpuPercentileSeconds(0.5) * 1e3, metal->gpuPercentileSeconds(0.9) * 1e3,
-                 metal->gpuPercentileSeconds(0.99) * 1e3);
+                 metal->gpuPercentileSeconds(0.99) * 1e3, metal->gpuPercentileSeconds(0.0) * 1e3,
+                 metal->gpuPercentileSeconds(0.1) * 1e3);
     return 0;
 }
 

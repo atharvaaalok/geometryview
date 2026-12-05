@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -108,7 +109,7 @@ struct Counters {
     u32 indices[8];
 };
 static_assert(sizeof(Counters) == 104);
-static_assert(sizeof(StyleUniforms) == 400); // as WGSL lays out its Style
+static_assert(sizeof(StyleUniforms) == 432); // as WGSL lays out its Style
 static_assert(sizeof(DrawIndexed) == 20);
 constexpr u32 kLists = 7;
 // A list is drawn in chunks of this many slots, so its indices fit 16 bits. See cull.wgsl.
@@ -277,6 +278,14 @@ struct Renderer::State {
 
     wgpu::ShaderModule cullModule, surfaceModule, edgeModule, sheetModule, postModule;
     wgpu::ShaderModule overlayModule;
+    // Annotation marks: their module and pipelines, made when the first marks arrive, by whether
+    // the pass draws where they are hidden, then section planes; their strokes, and how many.
+    wgpu::ShaderModule markModule;
+    wgpu::RenderPipeline markPipelines[2][2];
+    wgpu::Buffer markBuffer;
+    wgpu::BindGroup markGroup;
+    u64 markCapacity = 0;
+    u32 markCount = 0;
     wgpu::BindGroupLayout sceneLayout, cullLayout, surfaceLayout, peelLayout, edgeLayout, capLayout;
     wgpu::BindGroupLayout sheetLayout, resolveLayout, occlusionLayout, compositeLayout;
     wgpu::PipelineLayout cullPipelineLayout, surfacePipelineLayout, peelPipelineLayout,
@@ -624,6 +633,67 @@ struct Renderer::State {
         quadTargets[3].writeMask = wgpu::ColorWriteMask::All;
         quadTargets[3].blend = &clearsInk;
         quad = overlayPipeline("quadVertex", "quadFragment", quadTargets.data(), &always);
+    }
+
+    // Marks where hidden only blend, so the model's ink prints over them; where seen they take the
+    // ink beneath away and write their item's pick id, but no depth, which would draw outlines and
+    // folds along them.
+    GEO_FOR_SIZE bool createMarkPipelines() {
+        markModule = makeModule(device, std::string(wgsl::kCommon) + wgsl::kAnnotate, "annotate");
+        if (!markModule) {
+            return false;
+        }
+        wgpu::BlendState clearsInk{};
+        clearsInk.color = {wgpu::BlendOperation::Add, wgpu::BlendFactor::Zero,
+                           wgpu::BlendFactor::OneMinusSrcAlpha};
+        clearsInk.alpha = clearsInk.color;
+        wgpu::BlendState alphaBlend{};
+        alphaBlend.color = {wgpu::BlendOperation::Add, wgpu::BlendFactor::SrcAlpha,
+                            wgpu::BlendFactor::OneMinusSrcAlpha};
+        alphaBlend.alpha = {wgpu::BlendOperation::Add, wgpu::BlendFactor::One,
+                            wgpu::BlendFactor::OneMinusSrcAlpha};
+        for (const bool hidden : {false, true}) {
+            std::array<wgpu::ColorTargetState, 5> targets = mainTargets();
+            targets[0].blend = &alphaBlend;
+            targets[1].writeMask = hidden ? wgpu::ColorWriteMask::None : wgpu::ColorWriteMask::All;
+            targets[2].writeMask = wgpu::ColorWriteMask::None;
+            if (!hidden) {
+                targets[3].writeMask = wgpu::ColorWriteMask::All;
+                targets[3].blend = &clearsInk;
+            }
+            wgpu::DepthStencilState against{}; // the scene's depth, not written
+            against.format = kDepthFormat;
+            against.depthWriteEnabled = wgpu::OptionalBool::False;
+            against.depthCompare =
+                hidden ? wgpu::CompareFunction::Less : wgpu::CompareFunction::Greater;
+            for (const bool section : {false, true}) {
+                const std::array<wgpu::ConstantEntry, 2> constants = {
+                    constant("kHiddenPass", hidden ? 1.0 : 0.0),
+                    constant("kSection", section ? 1.0 : 0.0)};
+                wgpu::FragmentState fragment{};
+                fragment.module = markModule;
+                fragment.entryPoint = "markFragment";
+                fragment.constantCount = constants.size();
+                fragment.constants = constants.data();
+                fragment.targetCount = 5;
+                fragment.targets = targets.data();
+                wgpu::RenderPipelineDescriptor descriptor{};
+                descriptor.label = hidden ? "marks where hidden" : "marks where seen";
+                descriptor.layout = edgePipelineLayout; // a storage buffer for the vertex stage
+                descriptor.vertex.module = markModule;
+                descriptor.vertex.entryPoint = "markVertex";
+                descriptor.vertex.constantCount = constants.size();
+                descriptor.vertex.constants = constants.data();
+                descriptor.primitive.topology = wgpu::PrimitiveTopology::TriangleStrip;
+                descriptor.depthStencil = &against;
+                descriptor.fragment = &fragment;
+                markPipelines[hidden][section] = device.CreateRenderPipeline(&descriptor);
+                if (!markPipelines[hidden][section]) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     wgpu::RenderPipeline overlayPipeline(const char* vertex, const char* fragment,
@@ -1619,6 +1689,14 @@ struct Renderer::State {
                 pass.DrawIndirect(counters, kEdgeDrawOffset + sizeof(Draw));
             }
         }
+        if (markCount != 0) {
+            // First where the model hides them, then where they are seen.
+            pass.SetBindGroup(1, markGroup);
+            for (const bool hidden : {true, false}) {
+                pass.SetPipeline(markPipelines[hidden][section]);
+                pass.Draw(4, markCount);
+            }
+        }
         if (overlay != nullptr && overlay->visible && overlayGroup) {
             pass.SetBindGroup(1, overlayGroup);
             pass.SetPipeline(cube);
@@ -2176,6 +2254,28 @@ void Renderer::setShellGroups(std::span<const u32> groupOfOccurrence) {
                                 &s.shellGroups[i], sizeof(u32));
         }
     }
+}
+
+void Renderer::syncMarks(std::span<const MarkSegment> segments) {
+    State& s = *state_;
+    if (segments.empty()) {
+        s.markBuffer = nullptr; // its memory back once no frame reads it
+        s.markGroup = nullptr;
+        s.markCapacity = 0;
+        s.markCount = 0;
+        return;
+    }
+    if (!s.markModule && !s.createMarkPipelines()) {
+        std::fprintf(stderr, "Could not create the annotation marks' pipelines.\n");
+        return;
+    }
+    if (segments.size_bytes() > s.markCapacity) {
+        s.markCapacity = std::bit_ceil(u64(segments.size_bytes()));
+        s.markBuffer = s.buffer(s.markCapacity, U::Storage | U::CopyDst, "marks");
+        s.markGroup = makeGroup(s.device, s.edgeLayout, {bufferEntry(0, s.markBuffer)});
+    }
+    s.queue.WriteBuffer(s.markBuffer, 0, segments.data(), segments.size_bytes());
+    s.markCount = u32(segments.size());
 }
 
 void Renderer::syncLooks(std::span<const u16> lookOfOccurrence, std::span<const u32> palette) {

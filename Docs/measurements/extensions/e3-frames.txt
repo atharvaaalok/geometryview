@@ -1,0 +1,25 @@
+# E3 frame benchmark, 2026-12-05 00:35 PST. geometryview-webgpu bench at 2880x1800, Illustration, PLE120 (106,652 triangles). none = no layer; dense and small = 1,000 items, 101,000 strokes: a circle, an axis and a point each, circles of radius 3 to 25 mm (dense) or 1 to 6 mm (small). gpu = [median, p90, p99] ms; Metal's fastest = [fastest frame, p10] ms; Metal 2048 frames, Dawn 600.
+ple120 run1 none metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [5.01, 6.09, 6.35], "fastest": [1.19, 2.83]}
+ple120 run1 none dawn {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.47, 1.76, 2.03], "gpu": [1.04, 1.33, 1.61], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 run1 dense metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [7.60, 8.25, 9.12], "fastest": [2.52, 2.93]}
+ple120 run1 dense dawn {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.63, 2.45, 6.27], "gpu": [1.24, 2.03, 4.31], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 run1 small metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [6.05, 7.83, 8.74], "fastest": [1.69, 2.59]}
+ple120 run1 small dawn {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.62, 1.92, 2.32], "gpu": [1.22, 1.45, 1.76], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 run2 small metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [5.97, 7.83, 8.63], "fastest": [1.60, 2.59]}
+ple120 run2 small dawn {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.94, 3.32, 5.42], "gpu": [1.37, 2.30, 3.17], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 run2 dense metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [7.21, 8.22, 9.31], "fastest": [1.97, 2.87]}
+ple120 run2 dense dawn {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.64, 2.05, 2.42], "gpu": [1.24, 1.61, 1.97], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 run2 none metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [5.02, 6.35, 6.69], "fastest": [1.18, 2.52]}
+ple120 run2 none dawn {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.55, 1.88, 2.18], "gpu": [1.16, 1.42, 1.74], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 run3 none metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [5.01, 6.32, 6.92], "fastest": [1.18, 2.19]}
+ple120 run3 none dawn {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.52, 1.97, 2.61], "gpu": [1.13, 1.42, 1.67], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 run3 dense metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [5.31, 8.28, 9.65], "fastest": [2.49, 2.87]}
+ple120 run3 dense dawn {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.77, 4.33, 9.85], "gpu": [1.29, 2.03, 5.46], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 run3 small metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [6.41, 8.15, 8.77], "fastest": [2.28, 2.62]}
+ple120 run3 small dawn {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.60, 1.92, 2.26], "gpu": [1.22, 1.48, 1.75], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 run4 small metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [5.43, 8.05, 9.15], "fastest": [1.60, 2.61]}
+ple120 run4 small dawn {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.64, 2.10, 3.27], "gpu": [1.22, 1.60, 2.41], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 run4 dense metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [6.48, 8.32, 9.37], "fastest": [2.51, 2.89]}
+ple120 run4 dense dawn {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.65, 2.01, 2.41], "gpu": [1.25, 1.60, 1.95], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}
+ple120 run4 none metal {"renderer": "metal", "frames": 2048, "width": 2880, "height": 1800, "triangles": 106652, "gpu": [5.02, 6.33, 6.53], "fastest": [1.69, 4.98]}
+ple120 run4 none dawn {"frames": 600, "samples": 1, "width": 2880, "height": 1800, "triangles": 106652, "wall": [1.36, 1.68, 2.43], "gpu": [0.98, 1.28, 2.10], "timed": 600, "bufferMB": 3.0, "targetMB": 154.5}

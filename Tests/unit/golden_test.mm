@@ -263,6 +263,47 @@ TEST_CASE("annotation tones match their golden images in every style") {
     }
 }
 
+// Marks in every style, half of each behind a part; then focused, in glass; cut; and in
+// perspective.
+TEST_CASE("marks match their golden images in every style") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::string layer = test::driveShapes();
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = kWidth;
+        options.height = kHeight;
+        options.overlay = false;
+        options.look.color_mode = GeoColorParts;
+        options.annotations = layer.data();
+        options.annotations_length = layer.size();
+        const char* styles[] = {"illustration", "metal",     "clay",
+                                "blueprint",    "technical", "studio"};
+        static_assert(std::size(styles) == render::kStyleCount);
+        for (u32 style = 0; style < render::kStyleCount; ++style) {
+            options.look.style = GeoStyle(style);
+            options.look.cast_shadow = geo_style_casts_shadow(options.look.style);
+            checkGolden(blob, std::format("marks-{}.png", styles[style]), options);
+        }
+        options.look.style = GeoStyleIllustration;
+        options.look.cast_shadow = true;
+        options.focus = "ring";
+        options.focus_context = GeoFocusGlass;
+        checkGolden(blob, "marks-focus.png", options);
+        options.focus = nullptr;
+        const std::vector<GeoPlane> oblique = test::driveObliqueCut();
+        options.section_planes = oblique.data();
+        options.section_plane_count = u32(oblique.size());
+        checkGolden(blob, "marks-section.png", options);
+        options.section_planes = nullptr;
+        options.section_plane_count = 0;
+        options.perspective = true;
+        options.azimuth_degrees = 62.0;
+        options.elevation_degrees = 30.0;
+        checkGolden(blob, "marks-perspective.png", options);
+        unlink(blob.c_str());
+    }
+}
+
 // A picture on a clear sheet is the same picture: laid over the sheet's colour, it matches the
 // frame drawn on the sheet. Styles with a flat sheet, so the colour is known; Illustration without
 // paper grain, which is the sheet's.

@@ -134,7 +134,8 @@ TEST_CASE("a layer reads its items, their emphasis and views") {
     CHECK(a.markTone() == Tone::Critical); // its strongest
     CHECK(layer.items[1].markTone() == Tone::Note);
     CHECK_FALSE(a.reveal);
-    CHECK(a.shapes == 1);
+    REQUIRE(a.shapes.size() == 1);
+    CHECK(a.shapes[0].kind == Shape::Kind::Point);
     REQUIRE(a.view.frame);
     CHECK(a.view.frame->max[2] == 3);
     REQUIRE(a.view.section.size() == 1);
@@ -249,6 +250,90 @@ TEST_CASE("what breaks the rules in an item is skipped and listed, and the rest 
     CHECK(mentions(skipped, "Item e: an item before it has the same id"));
     CHECK(mentions(skipped, "Item long: its title"));
     CHECK(skipped.size() == 14);
+}
+
+TEST_CASE("shapes of every kind read, with their roles, tones and frames") {
+    const Layer layer = read(layerWith(R"(
+        {"id": "s", "title": "Shapes", "tone": "caution", "shapes": [
+          {"kind": "point", "at": [1, 2, 3]},
+          {"kind": "polyline", "points": [[0, 0, 0], [1, 0, 0], [1, 1, 0]], "closed": true,
+           "role": "limit", "tone": "critical"},
+          {"kind": "circle", "center": [0, 0, 5], "normal": [0, 0, 2], "radius": 4,
+           "in": {"part": "#5"}},
+          {"kind": "axis", "from": [0, 0, -1], "to": [0, 0, 9], "role": "feature"},
+          {"kind": "box", "min": [0, 0, 0], "max": [1, 2, 3], "role": "result"},
+          {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2]},
+          {"kind": "dimension", "from": [0, 0, 0], "to": [10, 0, 0], "text": "10.00",
+           "role": "measure", "future": 1}
+        ]})"));
+    REQUIRE(layer.items.size() == 1);
+    CHECK(layer.skipped.empty());
+    const std::vector<Shape>& shapes = layer.items[0].shapes;
+    REQUIRE(shapes.size() == 7);
+    CHECK(shapes[0].points == std::vector<Point>{{1, 2, 3}});
+    CHECK(shapes[0].role == Role::Feature); // if absent
+    CHECK_FALSE(shapes[0].tone);
+    CHECK(shapes[1].points.size() == 3);
+    CHECK(shapes[1].closed);
+    CHECK(shapes[1].role == Role::Limit);
+    CHECK(shapes[1].tone == Tone::Critical);
+    CHECK(shapes[2].kind == Shape::Kind::Circle);
+    CHECK(shapes[2].points[1] == Point{0, 0, 2});
+    CHECK(shapes[2].radius == 4);
+    REQUIRE(shapes[2].in);
+    CHECK(shapes[2].in->part == 5);
+    CHECK(shapes[3].kind == Shape::Kind::Axis);
+    CHECK(shapes[4].points[1] == Point{1, 2, 3});
+    CHECK(shapes[4].role == Role::Result);
+    CHECK(shapes[5].points.size() == 3);
+    CHECK(shapes[5].triangles == std::vector<u32>{0, 1, 2});
+    CHECK(shapes[6].text == "10.00");
+    CHECK(shapes[6].role == Role::Measure);
+    for (u32 k = 0; k < shapes.size(); ++k) {
+        CHECK(shapes[k].index == k);
+    }
+}
+
+TEST_CASE("a shape that breaks the rules is skipped and listed, and the item kept") {
+    const Layer layer = read(layerWith(R"(
+        {"id": "s", "title": "Shapes", "shapes": [
+          {"kind": "spline", "points": [[0, 0, 0], [1, 0, 0]]},
+          {"kind": "polyline", "points": [[0, 0, 0]]},
+          {"kind": "circle", "center": [0, 0, 0], "normal": [0, 0, 0], "radius": 1},
+          {"kind": "circle", "center": [0, 0, 0], "normal": [0, 0, 1], "radius": 0},
+          {"kind": "axis", "from": [1, 1, 1], "to": [1, 1, 1]},
+          {"kind": "box", "min": [0, 0, 0], "max": [1, -1, 1]},
+          {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 3]},
+          {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1], "triangles": [0, 1, 2]},
+          {"kind": "point", "at": [0, 0, 0], "role": "decor"},
+          {"kind": "point", "at": [0, 0, 0], "in": {"part": "#5", "faces": ["#7"]}},
+          {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0],
+           "text": "this value is much longer than sixty-four characters, which is the most"},
+          {"kind": "point"},
+          {"kind": "point", "at": [0, 0, 0]}
+        ]})"));
+    REQUIRE(layer.items.size() == 1);
+    REQUIRE(layer.items[0].shapes.size() == 1);
+    CHECK(layer.items[0].shapes[0].index == 12);
+    CHECK(layer.skipped.size() == 12);
+    CHECK(mentions(layer.skipped, "shapes[0]: its kind, spline, is not one this viewer knows"));
+    CHECK(mentions(layer.skipped, "shapes[2]: its normal is zero"));
+    CHECK(mentions(layer.skipped, "shapes[4]: its from and to are the same point"));
+    CHECK(mentions(layer.skipped, "shapes[6]: a triangle's index"));
+    CHECK(mentions(layer.skipped, "shapes[9]: its in names faces"));
+    CHECK(mentions(layer.skipped, "shapes[11]: it has no at"));
+}
+
+TEST_CASE("a layer whose shapes have more than the most points is refused whole") {
+    LayerLimits limits;
+    limits.shapeVertices = 5;
+    const std::string error = refusal(layerWith(R"(
+        {"id": "a", "title": "A", "shapes": [
+          {"kind": "polyline", "points": [[0, 0, 0], [1, 0, 0], [2, 0, 0]]}]},
+        {"id": "b", "title": "B", "shapes": [
+          {"kind": "polyline", "points": [[0, 0, 0], [1, 0, 0], [2, 0, 0]]}]})"),
+                                      limits);
+    CHECK(error.find("more than 5 points") != std::string::npos);
 }
 
 TEST_CASE("a layer made for another version of the file says so") {

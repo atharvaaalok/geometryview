@@ -663,6 +663,10 @@ StyleUniforms makeStyleUniforms(const Style& style, const LookSettings& settings
     // Thinner than any style's crease, and never under a pixel, so a mesh's triangles read as
     // finer than its features.
     u.triangleLine = std::max(kTriangleLinePoints * line, 1.0f);
+    const ToneTable& tones = toneTable(style.name);
+    for (usize t = 0; t < kToneCount; ++t) {
+        u.toneSwatches[t / 4][t % 4] = tones.swatches[t];
+    }
     return u;
 }
 

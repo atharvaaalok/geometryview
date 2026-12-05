@@ -62,7 +62,7 @@ struct Renderer::State {
     id<MTLLibrary> library;
     id<MTL4CommandBuffer> commandBuffer;
     std::array<id<MTL4CommandAllocator>, kFramesInFlight> allocators;
-    id<MTL4ArgumentTable> surfaceTable, tileTable, overlayTable, compositeTable;
+    id<MTL4ArgumentTable> surfaceTable, tileTable, overlayTable, compositeTable, markTable;
 
     FrameRing<FrameUniforms> frameUniforms;
     FrameRing<StyleUniforms> styleUniforms;
@@ -81,6 +81,9 @@ struct Renderer::State {
 
     // Each occurrence's look, and three palette texels per look.
     id<MTLBuffer> looks, palette;
+    // Annotation marks' strokes, none while no layer draws any.
+    id<MTLBuffer> marks;
+    u32 markCount = 0;
     bool hasShells = false; // some occurrence's look marks it as shell
 
     // The square views that classify the shell, with their own targets and argument table.
@@ -126,7 +129,9 @@ struct Renderer::State {
         classify.maxBufferBindCount = kBufferCount;
         classify.maxTextureBindCount = 2;
         classifyTable = [context.device newArgumentTableWithDescriptor:classify error:&error];
-        if (!surfaceTable || !tileTable || !overlayTable || !compositeTable || !classifyTable) {
+        markTable = [context.device newArgumentTableWithDescriptor:surface error:&error];
+        if (!surfaceTable || !tileTable || !overlayTable || !compositeTable || !classifyTable ||
+            !markTable) {
             reportFailure("Could not create argument tables", error);
             return false;
         }
@@ -153,6 +158,21 @@ struct Renderer::State {
         buffer = fresh;
         [context.residency addAllocation:buffer];
         [context.residency commit];
+    }
+
+    // Annotation marks, six vertices a stroke: first where the model hides them, then where seen.
+    void encodeMarks(id<MTL4RenderCommandEncoder> encoder) {
+        [markTable setAddress:marks.gpuAddress atIndex:kBufferMarks];
+        [encoder setArgumentTable:markTable atStages:MTLRenderStageVertex | MTLRenderStageFragment];
+        [encoder setCullMode:MTLCullModeNone];
+        for (const bool hidden : {true, false}) {
+            [encoder setRenderPipelineState:pipelines.marks[hidden][section]];
+            [encoder setDepthStencilState:hidden ? pipelines.depthBehind : pipelines.depthTest];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip
+                        vertexStart:0
+                        vertexCount:4
+                      instanceCount:markCount];
+        }
     }
 
     void encodeOverlay(id<MTL4RenderCommandEncoder> encoder, const render::Overlay& overlay) {
@@ -251,7 +271,7 @@ struct Renderer::State {
         const u64 frameAddress = frameUniforms.write(frame, &view.uniforms);
         const u64 styleAddress = styleUniforms.write(frame, &style);
         for (id<MTL4ArgumentTable> table :
-             {surfaceTable, compositeTable, tileTable, classifyTable}) {
+             {surfaceTable, compositeTable, tileTable, classifyTable, markTable}) {
             [table setAddress:frameAddress atIndex:kBufferFrame];
             [table setAddress:styleAddress atIndex:kBufferStyle];
         }
@@ -366,6 +386,9 @@ struct Renderer::State {
             }
         }
 
+        if (markCount != 0) {
+            encodeMarks(encoder);
+        }
         if (overlay != nullptr && overlay->visible) {
             encodeOverlay(encoder, *overlay);
         }
@@ -533,6 +556,20 @@ void Renderer::setShellGroups(std::span<const u32> groupOfOccurrence) {
     for (usize i = 0; i < count; ++i) {
         records[i].shellGroup = groupOfOccurrence[i];
     }
+}
+
+void Renderer::syncMarks(std::span<const MarkSegment> segments) {
+    State& s = *state_;
+    if (segments.empty()) {
+        if (s.marks != nil) {
+            s.retirement.retire(s.context.frameCount, {s.marks});
+            s.marks = nil;
+        }
+        s.markCount = 0;
+        return;
+    }
+    s.replace(s.marks, segments.data(), segments.size_bytes());
+    s.markCount = u32(segments.size());
 }
 
 void Renderer::syncLooks(std::span<const u16> lookOfOccurrence, std::span<const u32> palette) {

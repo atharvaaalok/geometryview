@@ -9,7 +9,9 @@
 #include "base/types.h"
 #include "format/blob.h"
 
+#include <array>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -71,6 +73,10 @@ struct Resolution {
     std::vector<u32> unreadDefinitions;
 };
 
+/// The frame of what `node` places: the transform of the geometry under it, if all of it shares
+/// one, as a part's bodies do. An assembly whose parts are placed apart has none.
+std::optional<std::array<float, 12>> nodeFrame(const format::SegmentView& model, u32 node);
+
 /// A definition's face records, as its geometry gives them; empty if it has not arrived.
 using FaceRecords = std::function<std::span<const format::FaceRecord>(u32 definition)>;
 
@@ -80,6 +86,7 @@ public:
     explicit Addresses(const format::SegmentView& model);
 
     /// Whether nodes and occurrences carry the file's ids.
+    const format::SegmentView& model() const { return model_; }
     bool hasSourceIds() const { return (model_.modelFlags() & format::kModelSourceIds) != 0; }
     /// Whether faces carry the file's ids.
     bool hasFaceIds() const { return (model_.modelFlags() & format::kModelFaceIds) != 0; }

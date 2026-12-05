@@ -42,6 +42,7 @@ struct Frame {
     excludeShells: u32,
     classifyGroup: u32,
     sampleOffset: vec2f,
+    markFocus: u32,
 }
 
 // StyleUniforms.
@@ -94,6 +95,7 @@ struct Style {
     sheetAlpha: f32,
     triangleLine: f32,
     toneLooks: u32,
+    toneSwatches: array<vec4u, 2>,
 }
 
 // One per definition. Geometry lives in one buffer of words, so a definition records where each
