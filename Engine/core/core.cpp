@@ -1,6 +1,7 @@
 #include "core/core.h"
 
 #include "base/for_size.h"
+#include "base/json.h"
 #include "base/trace.h"
 #include "model/visibility.h"
 #include "render/refinement.h"
@@ -453,6 +454,9 @@ void Core::perform(GeoAction action) {
     case GeoActionFitSelection:
         fitSelection();
         return;
+    case GeoActionLeaveFocus:
+        leaveFocus();
+        return;
     case GeoActionToggleSeeThrough:
         if (seeThroughTarget_ == 0.0f && !look_.hasShells()) {
             classifyShells();
@@ -506,12 +510,25 @@ void Core::setTriangleLines(bool shown) {
     requestFrame();
 }
 
+// Your section replaces the focused item's, which you can then move.
 void Core::setSection(const GeoSection& section) {
+    section_ = {};
     for (int axis = 0; axis < 3; ++axis) {
         section_.enabled[axis] = section.enabled[axis];
         section_.position[axis] = section.position[axis];
         section_.flip[axis] = section.flip[axis];
     }
+    focusSection_ = {};
+    requestFrame();
+}
+
+void Core::setSectionPlanes(std::span<const GeoPlane> planes) {
+    section_ = {};
+    for (const GeoPlane& plane : planes) {
+        section_.addPlane(simd_make_double3(plane.point[0], plane.point[1], plane.point[2]),
+                          simd_make_double3(plane.normal[0], plane.normal[1], plane.normal[2]));
+    }
+    focusSection_ = {};
     requestFrame();
 }
 
@@ -614,9 +631,16 @@ void Core::closeAll() {
     refining_ = false;
     classifying_.reset();
     layers_.closeAll(); // holds views of the documents' models
+    if (focused_) {
+        focused_.reset();
+        emit(GeoEventFocusChanged);
+    }
+    cameraBeforeFocus_.reset();
+    focusSection_ = {};
     composed_ = {};
-    tonedState_ = {};
-    composedFrom_ = 0;
+    presentedState_ = {};
+    presenting_ = false;
+    ++presentation_;
     look_.setTones({});
     documents_.clear();
     scene_.clear();
@@ -666,36 +690,217 @@ void Core::emphasisChanged() {
     requestFrame();
 }
 
-// The person's state and looks for the renderer, with what the shown layers tone composed over
-// them: recomposed when the layers change, or the scene does while something is toned.
-void Core::syncStateAndLooks() {
-    const model::FaceState& own = interaction_.state();
-    bool facesChanged = false;
-    if (emphasisDirty_ ||
-        (!composed_.empty() && composed_.tones.size() != scene_.occurrenceCount())) {
-        emphasisDirty_ = false;
-        annotate::Composed next =
-            layers_.empty() ? annotate::Composed{} : annotate::compose(layers_, scene_);
-        facesChanged = next.faceTones != composed_.faceTones;
+// The item focused, as places in the shown layers, if its layer is shown and resolved and has it.
+std::optional<annotate::Focus> Core::findFocus() const {
+    if (!focused_) {
+        return std::nullopt;
+    }
+    const std::vector<annotate::LayerSet::Shown>& shown = layers_.layers();
+    for (usize l = 0; l < shown.size(); ++l) {
+        if (shown[l].layer.id != focused_->layer || !shown[l].report) {
+            continue;
+        }
+        const std::vector<annotate::Item>& items = shown[l].layer.items;
+        for (u32 i = 0; i < items.size(); ++i) {
+            if (items[i].id == focused_->item) {
+                return annotate::Focus{l, i};
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+// Composes what the shown layers tone, or what the focused item names; a focus whose item has gone
+// with its layer ends.
+void Core::recompose() {
+    emphasisDirty_ = false;
+    std::optional<annotate::Focus> focus = findFocus();
+    if (focused_ && !focus) {
+        endFocus();
+    }
+    annotate::Composed next = layers_.empty()
+                                  ? annotate::Composed{}
+                                  : annotate::compose(layers_, scene_, focus ? &*focus : nullptr);
+    if (next != composed_) {
         composed_ = std::move(next);
         look_.setTones(composed_.tones);
     }
-    if (composed_.faceTones.empty()) {
-        if (composedFrom_ != 0) {
-            tonedState_ = {}; // its memory back
-            composedFrom_ = 0;
-        }
-        renderer_.syncState(own);
-    } else {
-        // A copy of your state with the faces' tones in it, made again when either changes.
-        if (facesChanged || composedFrom_ != own.version()) {
-            tonedState_ = own;
-            annotate::toneFaces(tonedState_, composed_.faceTones);
-            composedFrom_ = own.version();
-        }
-        renderer_.syncState(tonedState_);
+    ++presentation_;
+}
+
+// The person's state and looks for the renderer, with what the layers tone, or the focus shows,
+// over them: recomposed when the layers or the focus change, or the scene does while something is
+// toned; the copy made again when either it or your state changes.
+void Core::syncStateAndLooks() {
+    const model::FaceState& own = interaction_.state();
+    if (emphasisDirty_ ||
+        (!composed_.empty() && composed_.tones.size() != scene_.occurrenceCount())) {
+        recompose();
     }
+    if (presentedAt_ != presentation_ || composedFrom_ != own.version()) {
+        presentedAt_ = presentation_;
+        composedFrom_ = own.version();
+        const annotate::Presentation shown{
+            .focused = focused_.has_value(),
+            .context = annotate::Context(focusContext_),
+            .reveal = true,
+        };
+        const bool wasPresenting = presenting_;
+        presenting_ = annotate::needsCopy(own, composed_, shown);
+        if (presenting_) {
+            presentedState_ = own;
+            annotate::present(presentedState_, composed_, shown);
+        } else if (wasPresenting) {
+            presentedState_ = {}; // its memory back
+        }
+    }
+    renderer_.syncState(presenting_ ? presentedState_ : own);
     look_.apply(renderer_, scene_);
+}
+
+std::optional<std::pair<std::string, std::string>> Core::focused() const {
+    if (!focused_) {
+        return std::nullopt;
+    }
+    return std::pair{focused_->layer, focused_->item};
+}
+
+// The bounds of what the focused item names, as composed.
+std::optional<Aabb> Core::namedBounds() const {
+    const std::vector<u8>& tones = composed_.tones;
+    const std::vector<annotate::Composed::FaceTone>& faces = composed_.faceTones;
+    return model::boundsWhere(scene_, [&](u32 o) {
+        if (o < tones.size() && tones[o] != 0) {
+            return true;
+        }
+        const auto at =
+            std::lower_bound(faces.begin(), faces.end(), o,
+                             [](const annotate::Composed::FaceTone& face, u32 occurrence) {
+                                 return face.occurrence < occurrence;
+                             });
+        return at != faces.end() && at->occurrence == o;
+    });
+}
+
+void Core::focus(std::string_view layer, std::string_view item) {
+    if (item.empty()) {
+        leaveFocus();
+        return;
+    }
+    const std::optional<Focused> before = focused_;
+    focused_ = Focused{std::string(layer), std::string(item)};
+    const std::optional<annotate::Focus> found = findFocus();
+    if (!found) {
+        focused_ = before; // no such item shown: nothing changes
+        return;
+    }
+    const annotate::Item& it = layers_.layers()[found->layer].layer.items[found->item];
+    recompose();
+    if (!cameraBeforeFocus_) {
+        cameraBeforeFocus_ = flight_.active() ? flight_.destination() : camera_;
+    }
+    focusSection_ = {};
+    for (const annotate::Plane& plane : it.view.section) {
+        focusSection_.addPlane(
+            simd_make_double3(plane.point[0], plane.point[1], plane.point[2]),
+            simd_make_double3(plane.normal[0], plane.normal[1], plane.normal[2]));
+    }
+    // Framed in the clear part of the view, from its direction if it has one.
+    std::optional<Aabb> box;
+    if (it.view.frame) {
+        const annotate::Box& frame = *it.view.frame;
+        box = Aabb{simd_make_double3(frame.min[0], frame.min[1], frame.min[2]),
+                   simd_make_double3(frame.max[0], frame.max[1], frame.max[2])};
+    } else {
+        box = namedBounds();
+    }
+    if (box && scene_.hasGeometry()) {
+        nav::Camera target = flight_.active() ? flight_.destination() : camera_;
+        if (it.view.from) {
+            const Vec3 from = simd_normalize(
+                simd_make_double3((*it.view.from)[0], (*it.view.from)[1], (*it.view.from)[2]));
+            const Vec3 up = std::abs(from.z) > 0.999 ? simd_make_double3(0.0, 1.0, 0.0)
+                                                     : simd_make_double3(0.0, 0.0, 1.0);
+            target.lookAt(box->center() + from, box->center(), up);
+        }
+        nav::fit(target, *box, viewport_, kFitMargin, insets_);
+        flyTo(target);
+        orbit_.setVisibleBounds(*box);
+    }
+    requestFrame();
+    std::string message = "{\"layer\": ";
+    json::writeString(message, focused_->layer);
+    message += ", \"item\": ";
+    json::writeString(message, focused_->item);
+    message += "}";
+    emit(GeoEventFocusChanged, message.c_str());
+}
+
+// Ends the focus: the view and section there were before it come back.
+void Core::endFocus() {
+    if (!focused_) {
+        return;
+    }
+    focused_.reset();
+    focusSection_ = {};
+    if (cameraBeforeFocus_) {
+        flyTo(*cameraBeforeFocus_);
+        cameraBeforeFocus_.reset();
+    }
+    orbit_.setVisibleBounds(visible_);
+    requestFrame();
+    emit(GeoEventFocusChanged);
+}
+
+void Core::leaveFocus() {
+    if (focused_) {
+        endFocus();
+        emphasisChanged();
+    }
+}
+
+void Core::focusStep(i32 step) {
+    // Items in order, layer by layer, as one list.
+    const std::vector<annotate::LayerSet::Shown>& shown = layers_.layers();
+    const std::optional<annotate::Focus> at = findFocus();
+    usize total = 0, current = 0;
+    for (usize l = 0; l < shown.size(); ++l) {
+        if (!shown[l].report) {
+            continue;
+        }
+        if (at && at->layer == l) {
+            current = total + at->item;
+        }
+        total += shown[l].layer.items.size();
+    }
+    if (total == 0 || step == 0) {
+        return;
+    }
+    const usize by = usize(std::abs(i64(step))) % total;
+    usize next = !at        ? (step > 0 ? 0 : total - 1)
+                 : step > 0 ? (current + by) % total
+                            : (current + total - by) % total;
+    for (usize l = 0; l < shown.size(); ++l) {
+        if (!shown[l].report) {
+            continue;
+        }
+        if (next < shown[l].layer.items.size()) {
+            focus(shown[l].layer.id, shown[l].layer.items[next].id);
+            return;
+        }
+        next -= shown[l].layer.items.size();
+    }
+}
+
+void Core::setFocusContext(GeoFocusContext context) {
+    if (context < GeoFocusQuiet || context > GeoFocusHidden || context == focusContext_) {
+        return;
+    }
+    focusContext_ = context;
+    if (focused_) {
+        ++presentation_;
+        requestFrame();
+    }
 }
 
 GEO_FOR_SIZE void Core::setAnnotations(std::string_view text) {
@@ -1272,7 +1477,7 @@ render::ViewState Core::frameView() const {
     view.uniforms.hoverHides = tool_ == GeoToolHide ? 1 : 0;
     view.uniforms.aoRadius = float(0.025 * simd_length(bounds_.max - bounds_.min));
     view.uniforms.aoSamples = 12;
-    render::applySection(section_, bounds_, view.uniforms);
+    render::applySection(focusSection_.any() ? focusSection_ : section_, bounds_, view.uniforms);
     view.uniforms.seeThrough = seeThrough_;
     // Nothing to cast a shadow, so none: the sheet would otherwise read a mask no pass wrote, and
     // the Mac's empty window came out shadow blue where the page's is paper.

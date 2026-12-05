@@ -243,6 +243,12 @@ It also shows what goes wrong when the work lives in one front end:
 - **Leaving the focus** returns the camera and section the person had.
 - **Keys step through the items,** and through the placements of a part.
 
+**Settled in building it (2026-12-04, E2.3):**
+- **A section the person sets while focused replaces the focus's,** and is still theirs after it.
+- **A focus is held by its layer's and its item's ids,** so a layer set again keeps the focus while
+  the item is still in it, and ends it otherwise.
+- **An item with no frame and nothing resolved** cuts its section and leaves the camera where it is.
+
 **9. Several layers at once.**
 - **Each layer is shown or hidden on its own.**
 - **Tones:** where two layers tone the same target, the stronger tone wins, in the order of

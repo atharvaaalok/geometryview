@@ -3,6 +3,7 @@
 #include "base/json.h"
 #include "cache/blob_writer.h"
 #include "core/core.h"
+#include "core/offscreen_view.h"
 #include "import.h"
 #include "scene/segment.h"
 
@@ -18,6 +19,7 @@
 #include <algorithm>
 #include <format>
 #include <functional>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -567,25 +569,29 @@ TEST_CASE("a layer resolves once its file has finished opening, and reports how"
 
 // The drive's tones (drive_fixture.h) are drawn over your state: looks and face bytes the renderer
 // is given, never written into your own. Taken away, nothing of them stays.
-TEST_CASE("a layer's tones reach the renderer over your state, and leave nothing behind") {
-    Rig rig;
+// Opens the drive in the rig, as a platform would; returns its cache file, for the test to remove.
+std::string openDrive(Rig& rig) {
     rig.core.resize(64, 48, 1.0f);
     const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
     rig.core.openFile("/models/drive.step", false);
     const u64 token = rig.host.imports.back().first;
-    {
-        const int fd = open(blob.c_str(), O_RDONLY);
-        REQUIRE(fd >= 0);
-        std::vector<std::shared_ptr<scene::Segment>> segments;
-        std::string error;
-        REQUIRE_MESSAGE(scene::openCacheFile(fd, segments, error), error);
-        close(fd);
-        for (const auto& segment : segments) {
-            rig.core.addSegment(token, segment);
-        }
+    const int fd = open(blob.c_str(), O_RDONLY);
+    REQUIRE(fd >= 0);
+    std::vector<std::shared_ptr<scene::Segment>> segments;
+    std::string error;
+    REQUIRE_MESSAGE(scene::openCacheFile(fd, segments, error), error);
+    close(fd);
+    for (const auto& segment : segments) {
+        rig.core.addSegment(token, segment);
     }
     rig.core.importFinished(token, {true, false, "", blob});
     REQUIRE(rig.core.frame().has_value());
+    return blob;
+}
+
+TEST_CASE("a layer's tones reach the renderer over your state, and leave nothing behind") {
+    Rig rig;
+    const std::string blob = openDrive(rig);
     const std::vector<u16> plainLooks = rig.renderer.looks;
     const usize plainTexels = rig.renderer.paletteTexels;
     REQUIRE(plainLooks.size() == 6);
@@ -622,6 +628,307 @@ TEST_CASE("a layer's tones reach the renderer over your state, and leave nothing
     CHECK(rig.renderer.paletteTexels == plainTexels);
     CHECK(toneBits() == 0);
     CHECK((rig.renderer.words[5].flags & kStateHidden) != 0);
+    unlink(blob.c_str());
+}
+
+// A layer to focus: the winding, seen from +x and cut at z = 0; the gizmo; the housing's front.
+std::string driveFocusLayer() {
+    return std::format(R"({{"schema": "geometryview.annotations/1", "id": "focus", "title": "F",
+        "items": [
+          {{"id": "winding", "title": "W",
+            "emphasis": [{{"target": {{"names": ["drive", "winding"]}}, "tone": "caution"}}],
+            "view": {{"from": [1, 0, 0],
+                      "section": [{{"point": [0, 0, 0], "normal": [0, 0, 1]}}]}}}},
+          {{"id": "gizmo", "title": "G",
+            "emphasis": [{{"target": {{"names": ["drive", "gizmo"]}}, "tone": "partner"}}]}},
+          {{"id": "front", "title": "H",
+            "emphasis": [{{"target": {{"names": ["drive", "housing"], "faces": ["{}"]}},
+                          "tone": "critical"}}]}}]}})",
+                       test::housingFaces()[2]);
+}
+
+// What each focus event said, in order: {"layer": ..., "item": ...}, or empty for leaving.
+std::vector<std::string> focusEvents(const FakeHost& host) {
+    std::vector<std::string> said;
+    for (usize e = 0; e < host.events.size(); ++e) {
+        if (host.events[e] == GeoEventFocusChanged) {
+            said.push_back(host.messages[e]);
+        }
+    }
+    return said;
+}
+
+std::string focusOn(const char* item) {
+    return std::format(R"({{"layer": "focus", "item": "{}"}})", item);
+}
+
+// The tree node called `name` in the first file open.
+u32 nodeNamed(const Rig& rig, std::string_view name) {
+    const format::SegmentView& model = rig.host.models.at(0)->view();
+    for (u32 n = 0; n < model.nodes.size(); ++n) {
+        const format::NodeRecord& node = model.nodes[n];
+        if (std::string_view(model.strings.data() + node.nameOffset, node.nameLength) == name) {
+            return n;
+        }
+    }
+    FAIL("no node ", name);
+    return 0;
+}
+
+TEST_CASE("a focused item is framed from its side, cut, and shown over the rest in a context") {
+    Rig rig;
+    const std::string blob = openDrive(rig);
+    rig.core.requestFrame();
+    const std::optional<engine::Frame> first = rig.core.frame();
+    REQUIRE(first.has_value());
+    const simd_float3 forwardBefore = first->view.uniforms.forward;
+    rig.core.setAnnotations(driveFocusLayer());
+    CHECK(annotationReports(rig.host).back()["targets"]["ok"].asNumber() == 3);
+    REQUIRE(rig.core.frame().has_value());
+    const u32 base = rig.renderer.toneLooks;
+    CHECK(rig.renderer.looks[5] == base + 4); // the gizmo, a partner while nothing is focused
+
+    rig.core.focus("focus", "winding");
+    CHECK(focusEvents(rig.host) == std::vector<std::string>{focusOn("winding")});
+    std::optional<engine::Frame> frame = rig.core.frame();
+    REQUIRE(frame.has_value());
+    // Only what it names is toned: the gizmo goes quiet with the rest.
+    for (u32 o = 0; o < 6; ++o) {
+        CHECK(rig.renderer.looks[o] == (o == 2 ? base + 1 : base + 6));
+    }
+    // Its section, removing what is above z = 0; seen from +x.
+    REQUIRE(frame->view.uniforms.sectionPlaneCount == 1);
+    CHECK(frame->view.uniforms.sectionPlanes[0].z == doctest::Approx(1.0));
+    CHECK(frame->view.uniforms.sectionPlanes[0].w == doctest::Approx(0.0));
+    CHECK(frame->view.uniforms.forward.x == doctest::Approx(-1.0).epsilon(1e-4));
+
+    // The rest as glass, or hidden; quiet again.
+    rig.core.setFocusContext(GeoFocusGlass);
+    REQUIRE(rig.core.frame().has_value());
+    for (u32 o = 0; o < 6; ++o) {
+        CHECK(((rig.renderer.words[o].flags & kStateGhost) != 0) == (o != 2));
+    }
+    rig.core.setFocusContext(GeoFocusHidden);
+    REQUIRE(rig.core.frame().has_value());
+    for (u32 o = 0; o < 6; ++o) {
+        CHECK(((rig.renderer.words[o].flags & kStateHidden) != 0) == (o != 2));
+        CHECK((rig.renderer.words[o].flags & kStateGhost) == 0);
+    }
+    rig.core.setFocusContext(GeoFocusQuiet);
+    REQUIRE(rig.core.frame().has_value());
+    for (u32 o = 0; o < 6; ++o) {
+        CHECK((rig.renderer.words[o].flags & (kStateHidden | kStateGhost)) == 0);
+    }
+
+    // Hidden by you, it shows while focused, and is hidden again after.
+    rig.core.nodeAction(0, nodeNamed(rig, "winding"), GeoNodeHide);
+    REQUIRE(rig.core.frame().has_value());
+    CHECK((rig.renderer.words[2].flags & kStateHidden) == 0);
+    rig.core.perform(GeoActionLeaveFocus);
+    CHECK(focusEvents(rig.host).back().empty());
+    frame = rig.core.frame();
+    REQUIRE(frame.has_value());
+    CHECK((rig.renderer.words[2].flags & kStateHidden) != 0);
+    CHECK(rig.renderer.looks[5] == base + 4);
+    CHECK(frame->view.uniforms.sectionPlaneCount == 0);
+    CHECK(simd_distance(frame->view.uniforms.forward, forwardBefore) < 1e-4f);
+
+    // A face named: its part is kept from the context, and only the face is toned.
+    rig.core.perform(GeoActionUndo);
+    rig.core.setFocusContext(GeoFocusGlass);
+    rig.core.focus("focus", "front");
+    REQUIRE(rig.core.frame().has_value());
+    for (u32 o = 0; o < 6; ++o) {
+        CHECK(rig.renderer.looks[o] == base + 6);
+        CHECK(((rig.renderer.words[o].flags & kStateGhost) != 0) == (o != 0));
+    }
+    CHECK(std::count_if(rig.renderer.faceBytes.begin(), rig.renderer.faceBytes.end(),
+                        [](u8 byte) { return (byte >> kFaceToneShift) != 0; }) == 1);
+    unlink(blob.c_str());
+}
+
+TEST_CASE("your own section comes back after a focus, and replaces the focus's when you set one") {
+    Rig rig;
+    const std::string blob = openDrive(rig);
+    rig.core.setAnnotations(driveFocusLayer());
+    GeoSection mine{};
+    mine.enabled[0] = true;
+    mine.position[0] = 0.5f;
+    rig.core.setSection(mine);
+    rig.core.focus("focus", "winding");
+    std::optional<engine::Frame> frame = rig.core.frame();
+    REQUIRE(frame.has_value());
+    REQUIRE(frame->view.uniforms.sectionPlaneCount == 1);
+    CHECK(frame->view.uniforms.sectionPlanes[0].z == doctest::Approx(1.0));
+    // An item without a section leaves yours.
+    rig.core.focus("focus", "gizmo");
+    frame = rig.core.frame();
+    REQUIRE(frame->view.uniforms.sectionPlaneCount == 1);
+    CHECK(frame->view.uniforms.sectionPlanes[0].x == doctest::Approx(1.0));
+    rig.core.focus("focus", "winding");
+    rig.core.perform(GeoActionLeaveFocus);
+    frame = rig.core.frame();
+    REQUIRE(frame->view.uniforms.sectionPlaneCount == 1);
+    CHECK(frame->view.uniforms.sectionPlanes[0].x == doctest::Approx(1.0));
+
+    // Planes of your own, at any angle; then yours while focused, which the focus leaves alone.
+    const GeoPlane tilted{{0, 0, 0}, {1, 1, 0}};
+    rig.core.setSectionPlanes({&tilted, 1});
+    frame = rig.core.frame();
+    REQUIRE(frame->view.uniforms.sectionPlaneCount == 1);
+    CHECK(frame->view.uniforms.sectionPlanes[0].x == doctest::Approx(std::sqrt(0.5)));
+    rig.core.focus("focus", "winding");
+    rig.core.setSection(mine);
+    frame = rig.core.frame();
+    REQUIRE(frame->view.uniforms.sectionPlaneCount == 1);
+    CHECK(frame->view.uniforms.sectionPlanes[0].x == doctest::Approx(1.0));
+    rig.core.perform(GeoActionLeaveFocus);
+    frame = rig.core.frame();
+    CHECK(frame->view.uniforms.sectionPlanes[0].x == doctest::Approx(1.0));
+    unlink(blob.c_str());
+}
+
+TEST_CASE("focus steps through the items, and ends with its layer") {
+    Rig rig;
+    const std::string blob = openDrive(rig);
+    const usize plainTexels = rig.renderer.paletteTexels;
+    rig.core.focus("focus", "winding"); // no layer yet: nothing happens
+    CHECK(focusEvents(rig.host).empty());
+    rig.core.setAnnotations(driveFocusLayer());
+    rig.core.focus("focus", "nothing");
+    CHECK(focusEvents(rig.host).empty());
+    rig.core.focusStep(-1);
+    rig.core.focusStep(1);
+    rig.core.focusStep(1);
+    rig.core.focusStep(2);
+    CHECK(focusEvents(rig.host) == std::vector<std::string>{focusOn("front"), focusOn("winding"),
+                                                            focusOn("gizmo"), focusOn("winding")});
+    // Sent again, the layer keeps its focus; taken away, the focus ends with it.
+    rig.core.setAnnotations(driveFocusLayer());
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.core.focused() == std::pair<std::string, std::string>{"focus", "winding"});
+    rig.core.clearAnnotations("focus");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(!rig.core.focused());
+    CHECK(focusEvents(rig.host).back().empty());
+    CHECK(rig.renderer.paletteTexels == plainTexels);
+    unlink(blob.c_str());
+}
+
+TEST_CASE("a focus never changes your state or your undo, whatever you do meanwhile") {
+    // The same actions of yours, once alone and once with a layer shown, sent again and taken
+    // away, and its items focused in every context in between. Your state comes out the same, and
+    // so does each step of undo back from it.
+    using Snapshot = std::pair<std::vector<u32>, std::vector<u8>>; // words, as flags and pages
+    const auto run = [](bool layers, u32 seed) {
+        Rig rig;
+        const std::string blob = openDrive(rig);
+        std::mt19937 yours(seed), ours(seed * 7919u);
+        const char* items[] = {"winding", "gizmo", "front", "nothing"};
+        const GeoAction actions[] = {
+            GeoActionClearSelection, GeoActionShowAll,        GeoActionUnghostAll, GeoActionIsolate,
+            GeoActionHideSelection,  GeoActionGhostSelection, GeoActionUndo,       GeoActionRedo};
+        if (layers) {
+            rig.core.setAnnotations(driveFocusLayer());
+        }
+        for (u32 step = 0; step < 300; ++step) {
+            switch (yours() % 3) {
+            case 0:
+                rig.core.nodeAction(0, yours() % 7, GeoNodeAction(yours() % 5));
+                break;
+            case 1:
+                rig.core.selectNode(0, yours() % 7, yours() % 2 == 0);
+                break;
+            default:
+                rig.core.perform(actions[yours() % 8]);
+                break;
+            }
+            if (layers) {
+                switch (ours() % 8) {
+                case 0:
+                case 1:
+                    rig.core.focus("focus", items[ours() % 4]);
+                    break;
+                case 2:
+                    rig.core.focusStep(ours() % 2 == 0 ? 1 : -1);
+                    break;
+                case 3:
+                    rig.core.setFocusContext(GeoFocusContext(ours() % 3));
+                    break;
+                case 4:
+                    rig.core.perform(GeoActionLeaveFocus);
+                    break;
+                case 5:
+                    rig.core.setAnnotations(driveFocusLayer());
+                    break;
+                case 6:
+                    rig.core.clearAnnotations("focus");
+                    rig.core.setAnnotations(driveFocusLayer());
+                    break;
+                default:
+                    break;
+                }
+            }
+            rig.core.requestFrame();
+            REQUIRE(rig.core.frame().has_value());
+        }
+        if (layers) {
+            CHECK(focusEvents(rig.host).size() > 50); // the focus did move, often
+        }
+        rig.core.clearAnnotations("");
+        std::vector<Snapshot> states;
+        for (u32 undo = 0; undo < 40; ++undo) {
+            rig.core.requestFrame();
+            REQUIRE(rig.core.frame().has_value());
+            std::vector<u32> words;
+            for (const OccurrenceState& word : rig.renderer.words) {
+                words.push_back(word.flags);
+                words.push_back(word.facePage);
+            }
+            states.emplace_back(std::move(words), rig.renderer.faceBytes);
+            rig.core.perform(GeoActionUndo);
+        }
+        unlink(blob.c_str());
+        return states;
+    };
+    for (u32 seed = 1; seed <= 3; ++seed) {
+        CAPTURE(seed);
+        const std::vector<Snapshot> alone = run(false, seed);
+        const std::vector<Snapshot> shown = run(true, seed);
+        REQUIRE(alone.size() == shown.size());
+        for (usize s = 0; s < alone.size(); ++s) {
+            CAPTURE(s);
+            CHECK(alone[s].first == shown[s].first);
+            CHECK(alone[s].second == shown[s].second);
+        }
+    }
+}
+
+TEST_CASE("a picture's section is placed across the whole file, whatever it isolates") {
+    // As the live view places it: an isolated part's picture cuts where the app does.
+    const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+    const auto planeOf = [&](const char* isolate) {
+        const int fd = open(blob.c_str(), O_RDONLY);
+        REQUIRE(fd >= 0);
+        std::vector<std::shared_ptr<scene::Segment>> segments;
+        std::string error;
+        REQUIRE_MESSAGE(scene::openCacheFile(fd, segments, error), error);
+        close(fd);
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = 64;
+        options.height = 48;
+        options.isolate = isolate;
+        options.section.enabled[0] = true;
+        options.section.position[0] = 0.5f;
+        FakeRenderer renderer;
+        engine::OffscreenView view;
+        REQUIRE_MESSAGE(engine::prepareOffscreen(renderer, segments, options, view, error), error);
+        REQUIRE(view.view.uniforms.sectionPlaneCount == 1);
+        return view.view.uniforms.sectionPlanes[0];
+    };
+    const simd_float4 whole = planeOf(nullptr);
+    const simd_float4 isolated = planeOf("gizmo");
+    CHECK(isolated.w == doctest::Approx(whole.w));
     unlink(blob.c_str());
 }
 

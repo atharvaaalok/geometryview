@@ -199,10 +199,24 @@ The `view` of an item says how to see it when it is focused:
 | `from` | A direction from the item towards the eye. Need not be of unit length. |
 | `section` | Up to six planes `{point, normal}` that cut the model. Each removes the side its normal points to. Six make a box. |
 
-**While an item is focused:**
-- everything it doesn't name is quietened: by default quiet, or glass or hidden as set in Settings;
-- leaving the focus brings back the camera and section the person had;
-- the person's own hide, ghost, undo, look and section are never changed by a layer.
+**Focusing an item:**
+- flies to fit its box in the clear part of the view, looking from its direction if it has one, else
+  from where the person looks now;
+- cuts its section. If the person sets a section of their own meanwhile, theirs replaces it;
+- tones only what the item names, so other items' and other layers' tones step back;
+- shows what it names that the person hid, unless `reveal` is `false`;
+- shows everything else in the viewer's context, which the person picks: quiet (the default, the
+  style's plain look), glass (see-through, as ghosts), or hidden.
+
+**Stepping** goes to the next or the previous item, through the shown layers in their order as one
+list, and wraps around.
+
+**The focus ends** when the person leaves it, or when its layer is hidden, removed, or set again
+without the item. A layer set again with the item keeps its focus. Leaving brings back the camera
+and the section the person had.
+
+**The person's own** hide, ghost, selection, undo, look and section are never changed by a layer or
+a focus.
 
 ## Rules beyond the schema
 

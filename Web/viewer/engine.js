@@ -196,6 +196,17 @@ export class Engine {
     });
     this.#module._geo_web_set_section(bits, cuts[0].position, cuts[1].position, cuts[2].position);
   }
+  // The section as up to six planes in millimetres, each { point: [x, y, z], normal: [x, y, z] },
+  // the normal pointing to the side cut away. They replace the axis cuts until setSection.
+  setSectionPlanes(planes) {
+    const m = this.#module;
+    const count = Math.min(planes.length, 6);
+    const pointer = m._malloc(Math.max(count, 1) * 48);
+    const values = new Float64Array(m.HEAPU8.buffer, pointer, count * 6);
+    for (let p = 0; p < count; ++p) values.set([...planes[p].point, ...planes[p].normal], p * 6);
+    m._geo_web_set_section_planes(pointer, count);
+    m._free(pointer);
+  }
   selectNode(document, node, extend) { this.#module._geo_web_select_node(document, node, extend ? 1 : 0); }
   hoverNode(document, node) { this.#module._geo_web_hover_node(document, node); }
   nodeAction(document, node, action) { this.#module._geo_web_node_action(document, node, action); }
@@ -262,6 +273,23 @@ export class Engine {
   // Takes away the annotation layer `id`, or every layer if none is given.
   clearAnnotations(id = "") {
     this.#withString(id, (pointer) => this.#module._geo_web_clear_annotations(pointer));
+  }
+
+  // Focuses item `item` of layer `layer`: framed, cut, and shown over the rest in the context. No
+  // item leaves the focus. A FocusChanged event follows, its message {layer, item} as JSON, or
+  // empty when the focus is left.
+  focus(layer, item = "") {
+    this.#withString(layer, (l) => this.#withString(item, (i) => this.#module._geo_web_focus(l, i)));
+  }
+
+  // Focuses the next annotation item (1) or the one before (-1).
+  focusStep(step) {
+    this.#module._geo_web_focus_step(step);
+  }
+
+  // How a focused item shows what it doesn't name: "quiet", "glass" or "hidden".
+  setFocusContext(context) {
+    this.#module._geo_web_set_focus_context(Math.max(0, ["quiet", "glass", "hidden"].indexOf(context)));
   }
 
   // One whole segment, for the import of `token`. False if the engine refused it or the import

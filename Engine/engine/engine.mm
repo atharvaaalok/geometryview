@@ -81,6 +81,16 @@ struct TextCommand {
     usize length;
 };
 
+struct PlanesCommand {
+    GeoPlane* planes; // owned, released by the engine thread
+    u32 count;
+};
+
+struct FocusCommand {
+    char* layer; // both owned, released by the engine thread
+    char* item;
+};
+
 struct Command {
     enum class Kind : u8 {
         AttachLayer,
@@ -107,6 +117,10 @@ struct Command {
         SetCovered,
         SetAnnotations,
         ClearAnnotations,
+        SetSectionPlanes,
+        Focus,
+        FocusStep,
+        SetFocusContext,
         Stop
     };
     Kind kind;
@@ -116,6 +130,10 @@ struct Command {
         GeoPointerEvent pointer;
         char* path; // owned, released by the engine thread
         TextCommand text;
+        PlanesCommand planes;
+        FocusCommand focus;
+        i32 step;
+        GeoFocusContext context;
         GeoAction action;
         GeoSelectionMode mode;
         GeoTool tool;
@@ -201,6 +219,13 @@ struct GeoEngine final : engine::Host {
             break;
         case Command::Kind::SetAnnotations:
             std::free(command.text.bytes);
+            break;
+        case Command::Kind::SetSectionPlanes:
+            std::free(command.planes.planes);
+            break;
+        case Command::Kind::Focus:
+            std::free(command.focus.layer);
+            std::free(command.focus.item);
             break;
         default:
             break;
@@ -412,6 +437,21 @@ struct GeoEngine final : engine::Host {
             case Command::Kind::ClearAnnotations:
                 core->clearAnnotations(command->path);
                 std::free(command->path);
+                break;
+            case Command::Kind::SetSectionPlanes:
+                core->setSectionPlanes({command->planes.planes, command->planes.count});
+                std::free(command->planes.planes);
+                break;
+            case Command::Kind::Focus:
+                core->focus(command->focus.layer, command->focus.item);
+                std::free(command->focus.layer);
+                std::free(command->focus.item);
+                break;
+            case Command::Kind::FocusStep:
+                core->focusStep(command->step);
+                break;
+            case Command::Kind::SetFocusContext:
+                core->setFocusContext(command->context);
                 break;
             case Command::Kind::Action:
                 core->perform(command->action);
@@ -701,6 +741,28 @@ void geo_engine_clear_annotations(GeoEngine* engine, const char* id) {
     engine->post(command);
 }
 
+void geo_engine_focus(GeoEngine* engine, const char* layer, const char* item) {
+    Command command{};
+    command.kind = Command::Kind::Focus;
+    command.focus.layer = strdup(layer != nullptr ? layer : "");
+    command.focus.item = strdup(item != nullptr ? item : "");
+    engine->post(command);
+}
+
+void geo_engine_focus_step(GeoEngine* engine, int32_t step) {
+    Command command{};
+    command.kind = Command::Kind::FocusStep;
+    command.step = step;
+    engine->post(command);
+}
+
+void geo_engine_set_focus_context(GeoEngine* engine, GeoFocusContext context) {
+    Command command{};
+    command.kind = Command::Kind::SetFocusContext;
+    command.context = context;
+    engine->post(command);
+}
+
 void geo_engine_perform(GeoEngine* engine, GeoAction action) {
     Command command{};
     command.kind = Command::Kind::Action;
@@ -798,6 +860,19 @@ void geo_engine_set_section(GeoEngine* engine, const GeoSection* section) {
     Command command{};
     command.kind = Command::Kind::SetSection;
     command.section = *section;
+    engine->post(command);
+}
+
+void geo_engine_set_section_planes(GeoEngine* engine, const GeoPlane* planes, uint32_t count) {
+    Command command{};
+    command.kind = Command::Kind::SetSectionPlanes;
+    count = planes != nullptr ? std::min<u32>(count, kMaxSectionPlanes) : 0;
+    command.planes.planes = static_cast<GeoPlane*>(std::malloc(sizeof(GeoPlane) * (count + 1)));
+    if (command.planes.planes == nullptr) {
+        return;
+    }
+    std::copy(planes, planes + count, command.planes.planes);
+    command.planes.count = count;
     engine->post(command);
 }
 

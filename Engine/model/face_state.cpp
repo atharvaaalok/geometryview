@@ -78,6 +78,18 @@ void FaceState::setFaceTone(u32 occurrence, u32 face, u8 code) {
     version_ = nextVersion();
 }
 
+void FaceState::setAllBut(std::span<const u8> keep, u8 mask) {
+    mask &= kFaceFlags;
+    for (usize o = 0; o < words_.size(); ++o) {
+        if (o >= keep.size() || keep[o] == 0) {
+            words_[o].flags |= mask;
+        }
+    }
+    version_ = nextVersion();
+    visibilityVersion_ += (mask & kVisibilityFlags) != 0 ? 1 : 0;
+    selectionVersion_ += (mask & kStateSelected) != 0 ? 1 : 0;
+}
+
 bool FaceState::anyFace(u32 occurrence, u8 mask) const {
     const u32 flags = words_[occurrence].flags;
     for (u32 bit = 0; bit < kFlagCount; ++bit) {

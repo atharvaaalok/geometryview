@@ -52,6 +52,10 @@ public:
     /// for the renderer carries tones: they are neither undone nor summarised.
     void setFaceTone(u32 occurrence, u32 face, u8 code);
 
+    /// Sets `mask` on every occurrence whose entry in `keep` is 0, or that has none, in one pass:
+    /// for a composed copy, as a focus's context hides or ghosts all but what it names.
+    void setAllBut(std::span<const u8> keep, u8 mask);
+
     /// Flags of a target. A face's flags include its occurrence's.
     u8 flags(Target target) const;
 

@@ -1,6 +1,7 @@
 // What the shown layers tone, composed: a tone per occurrence and per face, in the scene's global
-// order, the stronger winning where two meet (ADR 0020, decisions 5 and 9). It is a presentation
-// over the person's own state, never written into it.
+// order, the stronger winning where two meet (ADR 0020, decisions 5 and 9); and, while an item is
+// focused, what it names, with the rest in a context. It is a presentation over the person's own
+// state, never written into it.
 #pragma once
 
 #include "annotate/layer_set.h"
@@ -35,10 +36,35 @@ struct Composed {
     bool operator==(const Composed&) const = default;
 };
 
-/// Composes what the shown, resolved layers tone in `scene`.
-Composed compose(const LayerSet& layers, const scene::Scene& scene);
+/// An item focused: its layer's place in LayerSet::layers(), and its own in the layer.
+struct Focus {
+    usize layer;
+    u32 item;
+};
+
+/// Composes what the shown, resolved layers tone in `scene`; with a focus, only what its item
+/// names, so all it names, and nothing else, is toned.
+Composed compose(const LayerSet& layers, const scene::Scene& scene, const Focus* focus = nullptr);
 
 /// Gives `state`'s faces their tones: a copy for the renderer, never the person's own.
 void toneFaces(model::FaceState& state, std::span<const Composed::FaceTone> faces);
+
+/// How what a focused item doesn't name is shown.
+enum class Context : u8 { Quiet, Glass, Hidden };
+
+/// What the renderer is shown over the person's state.
+struct Presentation {
+    bool focused = false; // and then `composed` is what the item names
+    Context context = Context::Quiet;
+    bool reveal = true; // what the item names shows, even if the person hid it
+};
+
+/// Whether the renderer needs a copy of `own`: faces are toned, or a focus hides or ghosts the
+/// rest, or reveals something hidden.
+bool needsCopy(const model::FaceState& own, const Composed& composed, const Presentation& shown);
+
+/// Writes the presentation into `state`, a copy of the person's own: the faces' tones, then what a
+/// focus reveals, then its context.
+void present(model::FaceState& state, const Composed& composed, const Presentation& shown);
 
 } // namespace geo::annotate
