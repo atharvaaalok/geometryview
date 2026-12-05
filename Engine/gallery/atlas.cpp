@@ -6,12 +6,12 @@
 // screen.
 #include "gallery/atlas.h"
 
+#include "base/fmt.h"
 #include "gallery/draw.h"
 #include "gallery/text.h"
 
 #include <algorithm>
 #include <cmath>
-#include <format>
 #include <string>
 #include <vector>
 
@@ -558,8 +558,8 @@ public:
         }
         if (more) {
             y += rowH;
-            out.text(std::format("and {} more", regions.size() - shown), number, palette.muted, lx,
-                     y, w - 2.0f * pad);
+            out.text(fmt("and {} more", regions.size() - shown), number, palette.muted, lx, y,
+                     w - 2.0f * pad);
         }
         y += 14.0f + ascentOf(note);
         out.text("Areas grow with the square root of each folder's", note, palette.muted, lx, y,

@@ -1,5 +1,6 @@
 #include "stl/stl_reader.h"
 
+#include "base/fmt.h"
 #include "base/parallel.h"
 
 #include <array>
@@ -8,7 +9,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <format>
 #include <string_view>
 
 namespace geo::import {
@@ -257,8 +257,7 @@ usize dropNonFinite(std::vector<float>& corners) {
 // Drops what cannot be drawn, and fails if nothing is left.
 bool finishSoup(TriangleSoup& soup, std::string& error) {
     if (const usize dropped = dropNonFinite(soup.corners); dropped != 0) {
-        soup.warnings.push_back(
-            std::format("Dropped {} triangles with invalid coordinates.", dropped));
+        soup.warnings.push_back(fmt("Dropped {} triangles with invalid coordinates.", dropped));
     }
     if (soup.corners.empty()) {
         error = "This STL file has no triangles.";

@@ -1,11 +1,12 @@
 #include "scene/segment.h"
 
+#include "base/fmt.h"
+
 #include <algorithm>
 #include <cerrno>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
-#include <format>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -25,7 +26,7 @@ std::shared_ptr<Segment> Segment::open(int fd, u64 offset, u64 size, std::string
     }
     void* mapping = mmap(nullptr, usize(size), PROT_READ, MAP_SHARED, fd, off_t(offset));
     if (mapping == MAP_FAILED) {
-        error = std::format("A cache segment could not be mapped: {}.", std::strerror(errno));
+        error = fmt("A cache segment could not be mapped: {}.", std::strerror(errno));
         return nullptr;
     }
     std::shared_ptr<Segment> segment(new Segment);
@@ -247,7 +248,7 @@ bool CacheStream::beginSegment(std::string& error) {
         }
         seen[section.kind] = true;
         if (section.offset > size || section.size > size - section.offset) {
-            error = std::format("Section {} has an invalid layout.", section.kind);
+            error = fmt("Section {} has an invalid layout.", section.kind);
             return false;
         }
         const usize at = (total + 15) & ~usize(15);

@@ -1,12 +1,12 @@
 #include "step/definitions.h"
 
+#include "base/fmt.h"
 #include "base/parallel.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
-#include <format>
 #include "base/simd.h"
 #include <unordered_map>
 
@@ -484,16 +484,14 @@ void writeSlice(const Part21& index, std::span<const u32> faceRecords, u32 conte
     text.append(index.header);
 
     const u64 shell = u64(index.maxId) + 1;
-    std::format_to(std::back_inserter(text), "#{}=OPEN_SHELL('',(", shell);
+    fmtTo(text, "#{}=OPEN_SHELL('',(", shell);
     for (usize f = 0; f < faceRecords.size(); ++f) {
-        std::format_to(std::back_inserter(text), "{}#{}", f == 0 ? "" : ",",
-                       index.ids[faceRecords[f]]);
+        fmtTo(text, "{}#{}", f == 0 ? "" : ",", index.ids[faceRecords[f]]);
     }
-    std::format_to(std::back_inserter(text),
-                   "));\n#{}=SHELL_BASED_SURFACE_MODEL('',(#{}));\n"
-                   "#{}=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#{}),#{});\n",
-                   shell + 1, shell, shell + 2, shell + 1,
-                   context == kNoRecord ? 0 : index.ids[context]);
+    fmtTo(text,
+          "));\n#{}=SHELL_BASED_SURFACE_MODEL('',(#{}));\n"
+          "#{}=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#{}),#{});\n",
+          shell + 1, shell, shell + 2, shell + 1, context == kNoRecord ? 0 : index.ids[context]);
     for (const u32 record : walker.visited()) {
         text.append(index.text(record));
         text.push_back('\n');
@@ -514,9 +512,8 @@ void writeBodySlice(const Part21& index, u32 body, u32 context, ClosureWalker& w
     text.clear();
     text.reserve(bytes + 256);
     text.append(index.header);
-    std::format_to(std::back_inserter(text), "#{}=SHAPE_REPRESENTATION('',(#{}),#{});\n",
-                   u64(index.maxId) + 1, index.ids[body],
-                   context == kNoRecord ? 0 : index.ids[context]);
+    fmtTo(text, "#{}=SHAPE_REPRESENTATION('',(#{}),#{});\n", u64(index.maxId) + 1, index.ids[body],
+          context == kNoRecord ? 0 : index.ids[context]);
     for (const u32 record : walker.visited()) {
         text.append(index.text(record));
         text.push_back('\n');

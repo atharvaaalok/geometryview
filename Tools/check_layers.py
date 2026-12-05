@@ -5,7 +5,9 @@ build everywhere reaches for a platform's own headers.
 Engine modules may include only modules at or below their own layer, so the dependency graph stays
 acyclic. Import shares only `base` and `format` with the Engine. The portable layers also compile
 to WebAssembly, so outside the few files that choose between platforms themselves, they may not
-include Apple's headers directly.
+include Apple's headers directly. Nor may they use std::format: in WebAssembly it brings in the
+whole C++ locale, 84 KB of the page's engine, for an option nothing uses; base/fmt.h writes the
+same text.
 """
 
 from __future__ import annotations
@@ -33,6 +35,8 @@ PLATFORM_CHOOSERS = {"Engine/base/simd.h", "Engine/base/parallel.h", "Engine/bas
                      "Engine/base/trace.cpp",
                      "Engine/base/time.cpp", "Engine/base/xxhash.h", "Import/step/part21.cpp",
                      "Import/step/step_import.cpp"}
+FMT = {"Engine/base/fmt.h", "Engine/base/fmt.cpp"}  # which say why
+STD_FORMAT = re.compile(r'<format>|\bstd::(?:v?format(?:_to(?:_n)?)?|formatted_size)\b')
 APPLE_INCLUDE = re.compile(
     r'^\s*#\s*(?:include|import)\s+<(simd/|dispatch/|mach/|xlocale|arm_neon|libproc|sys/sysctl|'
     r'os/|CoreFoundation/|Foundation/|Metal/)', re.MULTILINE)
@@ -72,9 +76,13 @@ def main() -> int:
             relative = path.relative_to(root).as_posix()
             if path.suffix not in SOURCE_SUFFIXES or relative in PLATFORM_CHOOSERS:
                 continue
-            for header in APPLE_INCLUDE.findall(path.read_text(encoding="utf-8")):
+            text = path.read_text(encoding="utf-8")
+            for header in APPLE_INCLUDE.findall(text):
                 errors.append(f"{relative}: portable code must not include <{header}...>; "
                               "go through base/ instead")
+            if relative not in FMT and STD_FORMAT.search(text):
+                errors.append(f"{relative}: portable code must not use std::format, which brings "
+                              "the C++ locale into WebAssembly; use base/fmt.h")
 
     for error in errors:
         print(error, file=sys.stderr)

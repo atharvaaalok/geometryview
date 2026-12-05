@@ -1,9 +1,10 @@
 #include "base/json.h"
 
+#include "base/fmt.h"
+
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <format>
 
 namespace geo::json {
 namespace {
@@ -91,9 +92,9 @@ void writeValue(std::string& out, const Value& value) {
         if (!std::isfinite(number)) {
             out += "null";
         } else if (number == std::trunc(number) && std::fabs(number) < 9007199254740992.0) {
-            out += std::format("{}", i64(number));
+            out += fmt("{}", i64(number));
         } else {
-            out += std::format("{}", number);
+            out += fmt("{}", number);
         }
         break;
     }
@@ -206,8 +207,8 @@ bool parse(std::string_view text, Value& value, std::string& error, const Limits
 
 Reader::Reader(std::string_view text, const Limits& limits) : text_(text), limits_(limits) {
     if (text_.size() > limits_.bytes) {
-        error_ = std::format("The JSON is {} bytes, more than the {} allowed.", text_.size(),
-                             limits_.bytes);
+        error_ =
+            fmt("The JSON is {} bytes, more than the {} allowed.", text_.size(), limits_.bytes);
         failed_ = true;
     }
 }
@@ -215,7 +216,7 @@ Reader::Reader(std::string_view text, const Limits& limits) : text_(text), limit
 bool Reader::fail(std::string_view message) {
     if (!failed_) {
         failed_ = true;
-        error_ = std::format("{} at {}.", message, at_);
+        error_ = fmt("{} at {}.", message, at_);
     }
     return false;
 }
@@ -230,7 +231,7 @@ void Reader::skipSpace() {
 bool Reader::counted() {
     if (++values_ > limits_.values) {
         failed_ = true;
-        error_ = std::format("The JSON has more than {} values.", limits_.values);
+        error_ = fmt("The JSON has more than {} values.", limits_.values);
         return false;
     }
     return true;
@@ -383,7 +384,7 @@ bool Reader::scanString(std::string& out, bool keep) {
         if (out.size() > limits_.string) {
             if (keep) {
                 failed_ = true;
-                error_ = std::format("A JSON string is longer than {} bytes.", limits_.string);
+                error_ = fmt("A JSON string is longer than {} bytes.", limits_.string);
                 return false;
             }
             out.clear(); // skipped, so not kept, and not limited
@@ -593,7 +594,7 @@ void writeString(std::string& out, std::string_view text) {
             break;
         default:
             if (u8(c) < 0x20) {
-                out += std::format("\\u{:04x}", unsigned(u8(c)));
+                out += fmt("\\u{:04x}", unsigned(u8(c)));
             } else {
                 out += c;
             }

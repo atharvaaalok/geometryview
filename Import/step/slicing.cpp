@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <format>
 #include <tuple>
 
 namespace geo::import {

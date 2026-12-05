@@ -2,6 +2,7 @@
 // processes, one thread each, and the whole-file fallback for files that cannot be sliced.
 #include "step/step_import.h"
 
+#include "base/fmt.h"
 #include "base/time.h"
 #include "import.h"
 #include "mesh/packer.h"
@@ -13,7 +14,6 @@
 #include <cmath>
 #include <cstring>
 #include <fcntl.h>
-#include <format>
 #include <libproc.h>
 #include <optional>
 #include <poll.h>
@@ -143,7 +143,7 @@ public:
         posix_spawnattr_destroy(&attributes);
         if (status != 0) {
             pid_ = 0;
-            error = std::format("The import worker could not start: {}.", std::strerror(status));
+            error = fmt("The import worker could not start: {}.", std::strerror(status));
             return false;
         }
         return true;

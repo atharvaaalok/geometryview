@@ -2,12 +2,12 @@
 // the top of the view while their files scroll under them; the files stand in cells of one size, on
 // one line a fixed room above the cells' floor, at the scale Sheet's control says, and all of a
 // part's ink stays in its own cell. Docs/design/gallery-spec.md, "Views".
+#include "base/fmt.h"
 #include "gallery/draw.h"
 #include "gallery/plates.h"
 
 #include <algorithm>
 #include <cmath>
-#include <format>
 
 namespace geo::gallery {
 namespace {
@@ -265,7 +265,7 @@ public:
             for (const int n : {2, 5, 10, 20, 50, 100}) {
                 if (largest(d) / scale * n >= 18.0 || n == 100) {
                     scale = std::max(fit, scale / n);
-                    stamp = std::format("DETAIL {}:1", n);
+                    stamp = fmt("DETAIL {}:1", n);
                     break;
                 }
             }
