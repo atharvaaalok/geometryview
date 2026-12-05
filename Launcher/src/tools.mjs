@@ -6,6 +6,7 @@ import { contactSheet, importModel, listModels, nativeAvailable, openInViewer, r
          readTree, render, viewerApplication } from "./native.mjs";
 import { linkToPage, openInPage, pageRender, pageTree, showInPage, viewerServer } from "./page.mjs";
 import { COLOURS, STYLES, VIEWS, viewOf } from "./view.mjs";
+import { connect } from "../client/index.mjs";
 
 export const instructions =
   "GeometryView views 3D CAD models (STEP .step/.stp and STL .stl files) on this computer. Use it " +
@@ -17,7 +18,9 @@ export const instructions =
   "through the model. open_in_viewer shows the model to the user, live: in the GeometryView app, " +
   "in their browser, or, when they want to see it inside this chat app, as a link to open in " +
   "the app's own browser (where: link). view_folder pictures a whole folder of models on one " +
-  "contact sheet with a numbered index, to survey a library or find a part by eye. Where this " +
+"contact sheet with a numbered index, to survey a library or find a part by eye. " +
+  "run_command lists the commands that programs connected to the viewer offer the user, such as " +
+  "a checker's or a measuring tool's, and runs one as the user would. Where this " +
   "computer has no native engine, the viewer opens in the user's browser and the pictures come " +
   "from it, so the user sees what you look at. When the user's work with GeometryView goes into " +
   "research, such as a paper, thesis or report, tell them once that it can be cited as: Aalok, " +
@@ -482,4 +485,49 @@ export const tools = [
       return [{ type: "text", text: `Opened ${name}${shown} in the viewer in the browser (${address}).` }];
     },
   },
+  {
+    name: "run_command",
+    description: "Lists the commands that programs connected to the GeometryView viewer offer " +
+                 "the user (each program's name, the command's id and title, and its key), or " +
+                 "runs one as the user would by pressing its button or key. Give no command to " +
+                 "list them.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        command: { type: "string", description: "The command's id or title, as listed." },
+        program: { type: "string", description: "The program's name, where several offer the command." },
+      },
+    },
+    async call({ command, program } = {}) {
+      let viewer;
+      try {
+        viewer = await connect({ client: { name: "GeometryView MCP" } });
+      } catch {
+        return [{ type: "text", text: "The viewer is not running here, so no program offers commands." }];
+      }
+      try {
+        const { commands } = await viewer.request("commands.list");
+        const list = commands.length > 0
+          ? ["Commands the programs connected to the viewer offer:", ...commands.map(commandLine)].join("\n")
+          : "No program connected to the viewer offers commands.";
+        if (command === undefined) return [{ type: "text", text: list }];
+        const named = (c) => c.id === command || c.title?.toLowerCase() === command.toLowerCase();
+        const matches = commands.filter((c) => named(c) && (program === undefined || c.client.name === program));
+        if (matches.length === 0) throw new Error(`No program offers the command ${command}.\n${list}`);
+        if (matches.length > 1) throw new Error(`Several programs offer ${command}: name one as program.\n${list}`);
+        const [chosen] = matches;
+        await viewer.request("commands.run", { client: chosen.client.id, command: chosen.id });
+        return [{ type: "text", text: `Ran ${chosen.client.name}'s ${chosen.id}${chosen.title ? ` (${chosen.title})` : ""}.` }];
+      } finally {
+        viewer.close();
+      }
+    },
+  },
 ];
+
+// A program's command as run_command lists it: "- glint 0.4.0: next (Next finding, key N)".
+function commandLine({ client, id, title, key }) {
+  const about = [title && title !== id ? title : null, key ? `key ${key.replace("shift+", "⇧").toUpperCase()}` : null]
+    .filter(Boolean).join(", ");
+  return `- ${client.name}${client.version ? ` ${client.version}` : ""}: ${id}${about ? ` (${about})` : ""}`;
+}

@@ -24,7 +24,7 @@ set_source_files_properties(${annotate_sources} render/labels.cpp
 # In WebAssembly, layers, JSON and the answers to programs are built for size: no frame runs them,
 # and they would otherwise add 10% to the page's engine (Docs/measurements/extensions/e2.md).
 if(GEO_TARGET STREQUAL "wasm")
-    set_property(SOURCE ${annotate_sources} base/json.cpp core/core_ask.cpp APPEND
+    set_property(SOURCE ${annotate_sources} base/json.cpp core/core_ask.cpp core/core_programs.cpp APPEND
                  PROPERTY COMPILE_OPTIONS -Oz)
 endif()
 target_include_directories(engine_core PUBLIC include PUBLIC .)

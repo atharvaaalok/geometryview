@@ -36,6 +36,7 @@ export function connectBridge(token, handlers) {
     socket.onclose = () => {
       handlers.clients?.({ sessions: [] });
       handlers.subscribe?.({ events: [] });
+      handlers.programs?.({ programs: [] });
       setTimeout(connect, 2000);
     };
   };

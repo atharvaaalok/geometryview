@@ -10,7 +10,7 @@
     "roles": ["feature", "limit", "measure", "result"],
     "contexts": ["quiet", "glass", "hidden"]
   },
-  "methods": ["open", "describe", "structure", "layers.set", "layers.patch", "layers.clear", "layers.list", "focus", "camera.get", "camera.set", "camera.frame", "section", "picture", "pick", "subscribe"],
-  "events": ["model", "selection", "hover", "pick", "camera", "style", "focus"],
+  "methods": ["open", "describe", "structure", "layers.set", "layers.patch", "layers.clear", "layers.list", "focus", "camera.get", "camera.set", "camera.frame", "section", "picture", "pick", "subscribe", "commands.set", "commands.list", "commands.run", "panels.set", "panels.clear"],
+  "events": ["model", "selection", "hover", "pick", "camera", "style", "focus", "command"],
   "limits": { "messageBytes": 16777216, "documentBytes": 16777216, "items": 100000, "vertices": 1000000, "labels": 10000, "sectionPlanes": 6 }
 }

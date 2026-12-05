@@ -35,6 +35,13 @@ enum EngineEvent: Sendable {
     /// The person clicked in the view: what is there, as JSON, while programs asked for it
     /// (GeoEventPicked).
     case picked(json: String)
+    /// What programs' commands and panels came to, as JSON (GeoEventPrograms): each command's key
+    /// or why it was refused, and what was left out; or why none could be read.
+    case programs(report: String)
+    /// The Programs view changed, or is empty: read it with `programs()`.
+    case programsChanged
+    /// The person used a program's command or control: what to tell its program, as JSON.
+    case programCommand(json: String)
 }
 
 /// The annotation item focused: its layer's id and its own, and while the view frames one place it
@@ -245,6 +252,52 @@ final class EngineHandle {
         return DisplayPanel(items: items, text: text, height: CGFloat(panel.height))
     }
 
+    // MARK: What programs declare (ADR 0020, decision 12)
+
+    /// Every connected program's commands and panels, as the launcher sends them: answered by
+    /// `.programs`, and shown by `.programsChanged`.
+    func setPrograms(_ json: String) {
+        var bytes = Array(json.utf8)
+        bytes.withUnsafeMutableBufferPointer { buffer in
+            buffer.withMemoryRebound(to: CChar.self) { chars in
+                geo_engine_set_programs(engine, chars.baseAddress, chars.count)
+            }
+        }
+    }
+
+    /// The app's own keys, as programs' commands name keys ("f shift+h 1"), which none may take.
+    func setTakenKeys(_ keys: String) {
+        geo_engine_set_taken_keys(engine, keys)
+    }
+
+    /// The width the Programs view is laid out in.
+    func setProgramsWidth(_ width: CGFloat) {
+        geo_engine_set_programs_width(engine, Float(width))
+    }
+
+    /// The Programs view as last laid out, or nil while no program declares anything.
+    func programs() -> DisplayPanel? {
+        var panel = GeoPanel()
+        guard geo_engine_programs(engine, &panel) else {
+            return nil
+        }
+        let items =
+            panel.items.map { Array(UnsafeBufferPointer(start: $0, count: Int(panel.count))) }
+            ?? []
+        let text = panel.text.map { Data(bytes: $0, count: Int(panel.text_length)) } ?? Data()
+        return DisplayPanel(items: items, text: text, height: CGFloat(panel.height))
+    }
+
+    /// The person used the program's control `target` names.
+    func useProgram(_ target: UInt32) {
+        geo_engine_use_program(engine, target)
+    }
+
+    /// The person pressed a key a program's command was given.
+    func programKey(_ key: String) {
+        geo_engine_program_key(engine, key)
+    }
+
     // MARK: For programs that drive the app (Docs/api/protocol-1.md)
 
     /// Asks a question, answered by `.answer` with `ask`.
@@ -430,6 +483,9 @@ private func receiveEngineEvent(context: UnsafeMutableRawPointer?, event: Unsafe
     case GeoEventAnswer: translated = .answer(ask: event.done, json: message)
     case GeoEventCameraMoved: translated = .cameraMoved(json: message)
     case GeoEventPicked: translated = .picked(json: message)
+    case GeoEventPrograms: translated = .programs(report: message)
+    case GeoEventProgramsChanged: translated = .programsChanged
+    case GeoEventProgramCommand: translated = .programCommand(json: message)
     default: translated = nil
     }
     if let translated {

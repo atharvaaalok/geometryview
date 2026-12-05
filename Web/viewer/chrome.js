@@ -245,32 +245,42 @@ export class DetailCard {
   show(panel) {
     this.element.hidden = !panel;
     if (!panel) return;
-    const nodes = [];
-    for (const item of panel.items) {
-      const node = document.createElement("div");
-      if (item.kind === 0) {
-        setBox(node, item.x, item.y, item.width, item.height);
-        Object.assign(node.style, {
-          background: item.fill ? cssOf(item.fill) : "transparent",
-          border: item.stroke ? `${item.lineWidth}px solid ${cssOf(item.stroke)}` : "none",
-          borderRadius: `${item.radius}px`,
-        });
-      } else if (item.kind === 1) {
-        node.className = "g-text";
-        node.textContent = panel.text(item);
-      } else {
-        continue; // a panel has no pictures or lines
-      }
-      nodes.push([node, item]);
-    }
-    this.#content.replaceChildren(...nodes.map(([node]) => node));
-    // Measured once the card is in the page, as the gallery measures its own.
-    for (const [node, item] of nodes) {
-      if (item.kind === 1) placeText(node, item, ascentOf(this.#content, this.#ascents, item.fontSize, item.weight), cssOf(item.fill));
-    }
-    this.#content.style.height = `${Math.ceil(panel.height)}px`;
+    paintPanel(this.#content, this.#ascents, panel);
     this.element.scrollTop = 0;
   }
+}
+
+/**
+ * Paints a panel the core laid out (a display list's rectangles and text) into `content`, from its
+ * top, as the Mac's DisplayPanel does. A control's items carry its target in `data-target`, for a
+ * click to hand back to the engine. `ascents` caches the type's measured ascents.
+ */
+export function paintPanel(content, ascents, panel) {
+  const nodes = [];
+  for (const item of panel.items) {
+    const node = document.createElement("div");
+    if (item.kind === 0) {
+      setBox(node, item.x, item.y, item.width, item.height);
+      Object.assign(node.style, {
+        background: item.fill ? cssOf(item.fill) : "transparent",
+        border: item.stroke ? `${item.lineWidth}px solid ${cssOf(item.stroke)}` : "none",
+        borderRadius: `${item.radius}px`,
+      });
+    } else if (item.kind === 1) {
+      node.className = "g-text";
+      node.textContent = panel.text(item);
+    } else {
+      continue; // a panel has no pictures or lines
+    }
+    if (item.targetKind !== 0) node.dataset.target = String(item.target);
+    nodes.push([node, item]);
+  }
+  content.replaceChildren(...nodes.map(([node]) => node));
+  // Measured once the panel is in the page, as the gallery measures its own.
+  for (const [node, item] of nodes) {
+    if (item.kind === 1) placeText(node, item, ascentOf(content, ascents, item.fontSize, item.weight), cssOf(item.fill));
+  }
+  content.style.height = `${Math.ceil(panel.height)}px`;
 }
 
 // ---- The toolbar ------------------------------------------------------------------------------
@@ -695,6 +705,7 @@ export class ShortcutsSheet {
     const grid = el("div.grid", {}, entries.flatMap(([keys, meaning]) => [
       el("div.keys", {}, keys.map(keyCap)), el("div", { text: meaning }),
     ]));
+    this.#grid = grid;
     // How to cite it in research, the same as the repository's CITATION.cff.
     const cite = el("div.cite", {}, [
       el("h2", { text: "Cite GeometryView" }),
@@ -707,5 +718,24 @@ export class ShortcutsSheet {
     this.element = el("div.sheet", { hidden: true, onclick: () => { this.element.hidden = true; } }, [
       el("section.card", { onclick: (e) => e.stopPropagation() }, [el("h2", { text: "Shortcuts" }), grid, cite]),
     ]);
+  }
+
+  #grid;
+  #programRows = [];
+
+  /**
+   * The keys programs' commands have, [{ name, commands: [{ key, title }] }] in their order: in
+   * the same grid as GeometryView's, under each program's name.
+   */
+  setPrograms(programs) {
+    for (const node of this.#programRows) node.remove();
+    this.#programRows = programs.filter((program) => program.commands.length > 0).flatMap((program) => [
+      el("h3.program", { text: program.name }),
+      ...program.commands.flatMap(({ key, title }) => [
+        el("div.keys", {}, [keyCap(key.startsWith("shift+") ? `⇧${key.slice(6).toUpperCase()}` : key.toUpperCase())]),
+        el("div", { text: title }),
+      ]),
+    ]);
+    this.#grid.append(...this.#programRows);
   }
 }

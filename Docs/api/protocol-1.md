@@ -115,6 +115,11 @@ A client uses only what the report lists. A viewer that speaks none of the versi
 | `picture` | `{}`, or a view as MCP's `render_view` takes it (`view`, `azimuth`, `elevation`, `perspective`, `style`, `colour`, `isolate`, `section`, `planes`, `triangles`, `width`, `height`), with `layer` and `focus` naming this session's layer and item | `{png, width, height}`, the PNG in base64. With no view, exactly what the person sees, without the view cube. A view is checked as `render_view` checks it: sizes from 16 to 8,192, `section` as `[{axis, at}]`, up to six `planes`. |
 | `pick` | `{x, y}` in points | `{}` for nothing. For a part: `{document, node, name, path, part, partPath, face, point}`; `node` is the body, `part` its part, `face` its index in the body. For an annotation's mark, pin, label or mesh: `{layer, item}`. It answers from the view as left by everything asked before it: after `camera.set`, from the frame that draws the new camera. |
 | `subscribe` | `{events}` | `{events}`. These events, in place of any asked for before. |
+| `commands.set` | `{commands: [{id, title, key}]}` | `{shown, commands: [{id, key} or {id, refused}], problems}`. This session's commands, in place of any before. See "Commands and panels". |
+| `panels.set` | `{id, title, rows}` | As `commands.set`'s. The panel `id`, added or in place of the one before. |
+| `panels.clear` | `{id}`, or `{}` for all of this session's | `{}` |
+| `commands.list` | `{}` | `{commands: [{client: {id, name, version}, id, title, key}]}`: every program's, as the person sees them. `key` is `null` for none. |
+| `commands.run` | `{client, command}` | `{}`. Uses another program's command as the person would: it hears `command`. |
 
 **A session changes only the layers it made:**
 - **Layer ids are this session's own.** Two clients' `review` layers are two layers. The viewer
@@ -124,6 +129,53 @@ A client uses only what the report lists. A viewer that speaks none of the versi
 - **Another session's layers** keep the viewer's ids, and can't be patched, cleared or focused.
 - **When a session closes,** its layers stay until the person closes the file, or another layer
   replaces them.
+
+### Commands and panels
+
+A program can give the person commands to use and panels to read, which GeometryView draws in its
+own design on every surface: the browser, the iPhone and the Mac app. No code of the program's runs
+in the viewer.
+
+**Commands:** `{id, title, key}`. `key` is asked for, not given:
+- **A key is a letter or a digit, or `shift+` and a letter** (`"n"`, `"shift+r"`). Shift with a
+  digit types a sign, which keyboards differ on, so it is refused.
+- **GeometryView's own keys win**, as the person has bound them; between programs, the first to
+  declare commands wins.
+- **The answer says which key each command was given,** or why it was refused (`"GeometryView uses
+  this key"`, `"another command has this key"`).
+
+**Panels:** `{id, title, rows}`. Each row is one of:
+
+| Row | Fields | Used |
+|---|---|---|
+| `heading` | `text` | |
+| `text` | `text`, wrapped | |
+| `value` | `key`, `value` (a string or number) | |
+| `list` | `items`, strings | |
+| `toggle` | `id`, `label`, `on` | `{command: id, panel, value: true or false}`. It flips at once. |
+| `choice` | `id`, `label`, `options` (2 to 8 strings), `value` | `{command: id, panel, value: option}`. It is taken at once. |
+| `button` | `id`, `label` | `{command: id, panel}` |
+
+A row of a kind the viewer doesn't know, or one that can't be read, is left out, and listed among
+`problems`. So is an id used twice in a panel: the first is kept. A program that changes a
+toggle's or a choice's value itself sends its panel again.
+
+**Where they show:**
+- **In the Structure card, as its Programs view:** each program under its name, its commands as
+  buttons with their keys, then its panels. The view shows when the first program declares
+  anything, in place of the Library if that was showing, and with no file open too.
+- **The shortcuts sheet** lists each program's keys under its name.
+- **A program's commands and panels go with it** when its session closes, and when the viewer
+  loses the launcher.
+- **Nothing is drawn of the model for them.** A change to a panel changes the card alone.
+
+**Limits:**
+- A program's commands and panels: 32 KiB together (`-32002`, and none of the change is kept).
+- 32 commands and 4 panels a program, and 64 rows a panel. Past one, the first are kept and the
+  rest listed among `problems`.
+- Titles, labels and values: 120 characters; a text row: 1,024 bytes; a list: 16 lines; ids: 64.
+  A command, panel or row past one is left out, and listed among `problems`.
+- The first 16 programs to declare are shown; another's answer has `shown: false`.
 
 ### Events
 
@@ -136,7 +188,7 @@ A client uses only what the report lists. A viewer that speaks none of the versi
 | `camera` | As `camera.get`'s result | It moved; once a frame drawn at most |
 | `style` | `{style, colour, dark}` | The look changed |
 | `focus` | As `focus`'s result, or `{}` | The focus changed |
-| `command` | `{command, value}` | The person used one of this client's commands or panel rows (E6) |
+| `command` | `{command}`, or `{command, panel, value}` for a panel's control | The person used one of this client's commands or controls. Sent whether subscribed to or not. |
 
 **What events cost:**
 - They are sent only to clients that subscribed to them.
@@ -158,6 +210,7 @@ A client uses only what the report lists. A viewer that speaks none of the versi
 | Requests waiting at once | 64 | `-32002` |
 | A layer | annotations-1.md's limits | Refused in its report |
 | Section planes | 6 | `-32602` |
+| A program's commands and panels | 32 KiB, and "Commands and panels" | `-32002` |
 
 ### Errors
 
@@ -167,7 +220,7 @@ The JSON-RPC codes (`-32700`, `-32600`, `-32601`, `-32602`, `-32603`), plus Geom
 |---|---|
 | `-32001` | Not authorised: no hello, or the wrong token |
 | `-32002` | Over a limit; the message names it |
-| `-32003` | Not this session's layer |
+| `-32003` | Not this session's layer or panel |
 | `-32004` | No model open, or no viewer connected |
 | `-32005` | Not offered by this viewer (see the capability report); `data` lists what is |
 

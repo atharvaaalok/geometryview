@@ -28,17 +28,21 @@ final class StructureCard: StickerCard, NSTableViewDataSource, NSTableViewDelega
     private let footer = VisibilityFooter()
     private var scrollAboveFooter: NSLayoutConstraint?
     private var scrollAtBottom: NSLayoutConstraint?
-    /// The parts or the annotations, while any layer shows.
-    private let modes = SegmentedPill(
-        ["Parts", "Annotations"],
-        selected: 0,
-        help: "Parts or annotations"
-    )
+    /// The parts, the annotations while any layer shows, and what programs declare while any do:
+    /// the switch between them is made again when which there are changes, in a box that keeps its
+    /// place.
+    private let modesBox = NSView()
+    private var modes = SegmentedPill(["Parts"], selected: 0, help: "Parts")
+    private var modeList: [StructureMode] = [.parts]
+    private var mode: StructureMode = .parts
     let annotations: AnnotationList
+    /// Every program's commands and panels, as the engine laid them out, its controls clickable.
+    let programsView = PanelView()
+    private let programsScroll = NSScrollView()
+    private var programsShown: DisplayPanel?
     let contextFooter = ContextFooter()
     private var searchBelowHeader: NSLayoutConstraint?
     private var searchBelowModes: NSLayoutConstraint?
-    private var showingAnnotations = false
     private var nothingShown = false
     private var footerWanted = false
     private var applyingEngineSelection = false
@@ -53,8 +57,14 @@ final class StructureCard: StickerCard, NSTableViewDataSource, NSTableViewDelega
         self.engine = engine
         annotations = AnnotationList(engine: engine)
         super.init()
-        ChromeLayout.name(modes, "structure.modes")
-        modes.onChange = { [weak self] index in self?.showAnnotations(index == 1) }
+        ChromeLayout.name(modesBox, "structure.modes")
+        programsScroll.documentView = programsView
+        programsScroll.drawsBackground = false
+        programsScroll.hasVerticalScroller = true
+        programsScroll.autohidesScrollers = true
+        programsScroll.scrollerStyle = .overlay
+        programsScroll.isHidden = true
+        programsView.onTarget = { [weak engine] target in engine?.useProgram(target) }
 
         searchField.delegate = self
         ChromeLayout.name(searchBox, "structure.search")
@@ -98,7 +108,8 @@ final class StructureCard: StickerCard, NSTableViewDataSource, NSTableViewDelega
         nothing.isHidden = true
         hide.onPress = { [weak self] in self?.onHide?() }
         let views: [NSView] = [
-            switcher, hide, modes, searchBox, scroll, annotations, footer, contextFooter, nothing,
+            switcher, hide, modesBox, searchBox, scroll, annotations, programsScroll, footer,
+            contextFooter, nothing,
         ]
         for view in views {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -112,11 +123,15 @@ final class StructureCard: StickerCard, NSTableViewDataSource, NSTableViewDelega
             hide.centerYAnchor.constraint(equalTo: switcher.centerYAnchor),
             searchBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
             searchBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
-            modes.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
-            modes.topAnchor.constraint(equalTo: switcher.bottomAnchor, constant: 10),
+            modesBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
+            modesBox.topAnchor.constraint(equalTo: switcher.bottomAnchor, constant: 10),
             annotations.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
             annotations.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            annotations.topAnchor.constraint(equalTo: modes.bottomAnchor, constant: 10),
+            annotations.topAnchor.constraint(equalTo: modesBox.bottomAnchor, constant: 10),
+            programsScroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
+            programsScroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset + 8),
+            programsScroll.topAnchor.constraint(equalTo: modesBox.bottomAnchor, constant: 12),
+            programsScroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
             annotations.bottomAnchor.constraint(equalTo: contextFooter.topAnchor, constant: -6),
             contextFooter.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
             contextFooter.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
@@ -145,7 +160,11 @@ final class StructureCard: StickerCard, NSTableViewDataSource, NSTableViewDelega
         )
         belowHeader.isActive = true
         searchBelowHeader = belowHeader
-        searchBelowModes = searchBox.topAnchor.constraint(equalTo: modes.bottomAnchor, constant: 10)
+        searchBelowModes = searchBox.topAnchor.constraint(
+            equalTo: modesBox.bottomAnchor,
+            constant: 10
+        )
+        placeModes()
         applyMode()
     }
 
@@ -160,13 +179,39 @@ final class StructureCard: StickerCard, NSTableViewDataSource, NSTableViewDelega
         let now = annotations.rows.layers.count
         let arrived = before == 0 && now > 0
         if arrived {
-            showingAnnotations = true
-        } else if now == 0 {
-            showingAnnotations = false
+            mode = .annotations
+        } else if now == 0 && mode == .annotations {
+            mode = .parts
         }
         applyMode()
         return arrived
     }
+
+    // MARK: What programs declare
+
+    /// The Programs view as the engine laid it out, or nil once no program declares anything. The
+    /// first to arrive shows it: returns whether it has just arrived.
+    @discardableResult
+    func programsChanged(_ panel: DisplayPanel?) -> Bool {
+        let before = programsShown != nil
+        programsShown = panel
+        programsView.panel = panel
+        programsView.frame = NSRect(
+            x: 0,
+            y: 0,
+            width: DetailCard.contentWidth,
+            height: (panel?.height ?? 0).rounded(.up)
+        )
+        if !before && panel != nil {
+            mode = .programs
+        } else if panel == nil && mode == .programs {
+            mode = annotations.rows.layers.isEmpty ? .parts : .annotations
+        }
+        applyMode()
+        return !before && panel != nil
+    }
+
+    var showingPrograms: Bool { mode == .programs && programsShown != nil }
 
     func focusChanged(_ focus: AnnotationFocus?) {
         annotations.focusChanged(focus)
@@ -174,22 +219,61 @@ final class StructureCard: StickerCard, NSTableViewDataSource, NSTableViewDelega
 
     /// The annotations in the tree's place, or the tree again.
     func showAnnotations(_ shown: Bool) {
-        showingAnnotations = shown
+        mode = shown ? .annotations : .parts
         applyMode()
+    }
+
+    /// The switch for the modes there are, in its box.
+    private func placeModes() {
+        modes.removeFromSuperview()
+        modes = SegmentedPill(
+            modeList.map(\.title),
+            selected: modeList.firstIndex(of: mode) ?? 0,
+            help: "Parts, annotations or programs"
+        )
+        modes.onChange = { [weak self] index in
+            guard let self, index < self.modeList.count else {
+                return
+            }
+            self.mode = self.modeList[index]
+            self.applyMode()
+        }
+        modes.translatesAutoresizingMaskIntoConstraints = false
+        modesBox.addSubview(modes)
+        NSLayoutConstraint.activate([
+            modes.leadingAnchor.constraint(equalTo: modesBox.leadingAnchor),
+            modes.trailingAnchor.constraint(equalTo: modesBox.trailingAnchor),
+            modes.topAnchor.constraint(equalTo: modesBox.topAnchor),
+            modes.bottomAnchor.constraint(equalTo: modesBox.bottomAnchor),
+        ])
     }
 
     private func applyMode() {
         let layers = !annotations.rows.layers.isEmpty
-        let notes = showingAnnotations && layers
-        modes.selected = notes ? 1 : 0
-        modes.isHidden = !layers || nothingShown
-        searchBelowHeader?.isActive = modes.isHidden
-        searchBelowModes?.isActive = !modes.isHidden
-        searchBox.isHidden = notes || nothingShown
-        scroll.isHidden = notes || nothingShown
-        annotations.isHidden = !notes || nothingShown
-        contextFooter.isHidden = !notes || nothingShown
-        footer.isHidden = notes || !footerWanted
+        var list: [StructureMode] = [.parts]
+        if layers { list.append(.annotations) }
+        if programsShown != nil { list.append(.programs) }
+        if !list.contains(mode) { mode = .parts }
+        if list != modeList {
+            modeList = list
+            placeModes()
+        }
+        let notes = mode == .annotations
+        let programs = mode == .programs
+        let tree = !notes && !programs
+        // Programs' panels show with nothing open too: a program may declare them first.
+        let nothing = nothingShown && !programs
+        modes.selected = modeList.firstIndex(of: mode) ?? 0
+        modesBox.isHidden = list.count < 2 || (nothingShown && programsShown == nil)
+        searchBelowHeader?.isActive = modesBox.isHidden
+        searchBelowModes?.isActive = !modesBox.isHidden
+        self.nothing.isHidden = !nothingShown || programs
+        searchBox.isHidden = !tree || nothing
+        scroll.isHidden = !tree || nothing
+        annotations.isHidden = !notes || nothing
+        programsScroll.isHidden = !programs
+        contextFooter.isHidden = !notes || nothing
+        footer.isHidden = !tree || !footerWanted
         scrollAtBottom?.isActive = !footerWanted
         scrollAboveFooter?.isActive = footerWanted
     }
@@ -267,7 +351,6 @@ final class StructureCard: StickerCard, NSTableViewDataSource, NSTableViewDelega
 
     /// With nothing open, the card says so in place of the search and the tree.
     func showNothing(_ empty: Bool) {
-        nothing.isHidden = !empty
         nothingShown = empty
         applyMode()
     }
@@ -563,5 +646,18 @@ final class TreeTableView: NSTableView {
             return
         }
         super.mouseDown(with: event)
+    }
+}
+
+/// What the Structure card shows.
+enum StructureMode: Equatable {
+    case parts, annotations, programs
+
+    var title: String {
+        switch self {
+        case .parts: "Parts"
+        case .annotations: "Annotations"
+        case .programs: "Programs"
+        }
     }
 }

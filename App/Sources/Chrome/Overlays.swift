@@ -116,7 +116,12 @@ final class DropZone: NSView {
 final class ShortcutsSheet: NSView {
     var onClose: (() -> Void)?
 
-    private let grid = NSGridView()
+    /// Made anew each time it is filled: a grid can't remove a row holding a merged cell, as a
+    /// program's name is.
+    private var grid = NSGridView()
+    private let stack = NSStackView()
+    /// The keys programs' commands have, under each program's name, in the same grid.
+    private var programs: [ProgramKeys] = []
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -130,12 +135,10 @@ final class ShortcutsSheet: NSView {
         title.font = Typography.font(Typography.textLarge, .semibold)
         title.textColor = Palette.ink
 
-        grid.rowSpacing = 8
-        grid.columnSpacing = 12
+        stack.addArrangedSubview(title)
         fillGrid()
         KeyMap.shared.onChange = { [weak self] in self?.fillGrid() }
 
-        let stack = NSStackView(views: [title, grid])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 14
@@ -163,9 +166,11 @@ final class ShortcutsSheet: NSView {
 
     /// The rows, with keys read from the key map, so a rebound key shows as it is now.
     private func fillGrid() {
-        while grid.numberOfRows > 0 {
-            grid.removeRow(at: 0)
-        }
+        grid.removeFromSuperview()
+        grid = NSGridView()
+        grid.rowSpacing = 8
+        grid.columnSpacing = 12
+        stack.addArrangedSubview(grid)
         let keys = KeyMap.shared
         let cap = { (action: KeyAction) in keys.chord(for: action)?.label ?? "—" }
         let entries: [([String], String)] = [
@@ -207,5 +212,28 @@ final class ShortcutsSheet: NSView {
             grid.addRow(with: [caps, Chip.text(meaning)])
         }
         grid.column(at: 0).xPlacement = .trailing
+        for program in programs where !program.commands.isEmpty {
+            let name = NSTextField(labelWithString: program.name)
+            name.font = Typography.font(Typography.textMedium, .semibold)
+            name.textColor = Palette.ink
+            let row = grid.addRow(with: [name, NSGridCell.emptyContentView])
+            row.mergeCells(in: NSRange(location: 0, length: 2))
+            row.cell(at: 0).xPlacement = .leading
+            row.topPadding = 6
+            for (key, title) in program.commands {
+                let cap =
+                    key.hasPrefix("shift+") ? "⇧" + key.dropFirst(6).uppercased() : key.uppercased()
+                grid.addRow(with: [KeyCap(cap), Chip.text(title)])
+            }
+        }
+    }
+
+    /// The keys programs' commands were given, in the programs' order.
+    func setPrograms(_ programs: [ProgramKeys]) {
+        guard programs != self.programs else {
+            return
+        }
+        self.programs = programs
+        fillGrid()
     }
 }

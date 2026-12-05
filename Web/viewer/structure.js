@@ -5,6 +5,7 @@
 
 import { Actions, NodeActions, NodeKinds } from "./engine.js";
 import { iconNode, icons } from "./icons.js";
+import { paintPanel } from "./chrome.js";
 import { el, pill, segmented, VirtualList } from "./ui.js";
 
 // A row's height, as the Mac's; a phone's are taller, for fingers.
@@ -222,8 +223,12 @@ export class StructureCard {
   #pointerRow = -1;
   // The annotation layers, in place of the tree while their segment is chosen.
   annotations = new AnnotationRows();
-  #mode = 0; // 0 the parts, 1 the annotations
+  #mode = "parts"; // or "annotations", or "programs"
   #modes;
+  #programsPanel = null; // what programs declare, as the core laid it out
+  #programsContent = el("div.panel-content");
+  #programsView = el("div.programs-view", { hidden: true }, [this.#programsContent]);
+  #programsAscents = new Map();
   #notes;
   #searchbox;
   #context;
@@ -232,15 +237,17 @@ export class StructureCard {
   #nothingShown = false;
   #focus = null; // { layer, item, placement, placements } focused
   #toneColor;
-  #onLayersArrived;
+  #onArrived;
 
-  constructor(engine, { onSwitch, onHide, onLayersArrived, onContext, toneColor }) {
+  constructor(engine, { onSwitch, onHide, onArrived, onContext, toneColor }) {
     this.#engine = engine;
     this.#toneColor = toneColor;
-    this.#onLayersArrived = onLayersArrived;
-    this.#modes = segmented(["Parts", "Annotations"], { selected: 0, help: "Parts or annotations",
-                                                        onChange: (i) => this.showAnnotations(i === 1) });
-    this.#modes.element.classList.add("modes");
+    this.#onArrived = onArrived;
+    this.#modes = this.#makeModes(["parts"]);
+    this.#programsView.addEventListener("click", (e) => {
+      const control = e.target.closest?.("[data-target]");
+      if (control) this.#engine.useProgram(Number(control.dataset.target));
+    });
     this.#notes = new VirtualList({ role: "list", rowHeight, count: () => this.annotations.rows.length,
                                     row: (index) => this.#noteRow(index) });
     this.#notes.element.classList.add("notes");
@@ -290,6 +297,7 @@ export class StructureCard {
       this.#searchbox,
       this.#list.element,
       this.#notes.element,
+      this.#programsView,
       this.#footer,
       this.#contextFooter,
     ]);
@@ -311,12 +319,41 @@ export class StructureCard {
     this.annotations.set(list);
     const now = this.annotations.layers.length;
     if (before === 0 && now > 0) {
-      this.#mode = 1;
-      this.#onLayersArrived?.();
-    } else if (now === 0) {
-      this.#mode = 0;
+      this.#mode = "annotations";
+      this.#onArrived?.();
+    } else if (now === 0 && this.#mode === "annotations") {
+      this.#mode = "parts";
     }
     this.#applyMode();
+  }
+
+  // ---- What programs declare -----------------------------------------------------------------
+
+  // The Programs view as the core laid it out, or null once no program declares anything. The
+  // first to arrive shows it.
+  programsChanged(panel) {
+    const before = this.#programsPanel !== null;
+    this.#programsPanel = panel;
+    if (panel) paintPanel(this.#programsContent, this.#programsAscents, panel);
+    if (!before && panel) {
+      this.#mode = "programs";
+      this.#onArrived?.();
+    }
+    else if (!panel && this.#mode === "programs") this.#mode = this.annotations.layers.length > 0 ? "annotations" : "parts";
+    this.#applyMode();
+  }
+
+  // The switch between the modes there are: the parts, the annotations while layers show, and what
+  // programs declare while any do.
+  #makeModes(modes) {
+    const titles = { parts: "Parts", annotations: "Annotations", programs: "Programs" };
+    const control = segmented(modes.map((mode) => titles[mode]), {
+      selected: Math.max(0, modes.indexOf(this.#mode)), help: "Parts, annotations or programs",
+      onChange: (i) => { this.#mode = modes[i]; this.#applyMode(); },
+    });
+    control.element.classList.add("modes");
+    control.modes = modes;
+    return control;
   }
 
   // The item focused, from the engine: marked, and revealed in the list.
@@ -324,7 +361,7 @@ export class StructureCard {
     this.#focus = focus;
     if (focus) {
       const index = this.annotations.reveal(focus.layer, focus.item);
-      if (index >= 0 && this.#mode === 1) this.#notes.scrollToRow(index);
+      if (index >= 0 && this.#mode === "annotations") this.#notes.scrollToRow(index);
     }
     this.#notes.render();
   }
@@ -334,25 +371,39 @@ export class StructureCard {
 
   // The annotations in place of the tree, or the tree again.
   showAnnotations(shown) {
-    this.#mode = shown ? 1 : 0;
+    this.#mode = shown ? "annotations" : "parts";
     this.#applyMode();
   }
 
-  get showingAnnotations() { return this.#mode === 1 && this.annotations.layers.length > 0; }
+  get showingAnnotations() { return this.#mode === "annotations" && this.annotations.layers.length > 0; }
+
+  get showingPrograms() { return this.#mode === "programs" && this.#programsPanel !== null; }
 
   #applyMode() {
-    const layers = this.annotations.layers.length > 0;
+    const modes = ["parts", ...(this.annotations.layers.length > 0 ? ["annotations"] : []),
+                   ...(this.#programsPanel ? ["programs"] : [])];
+    if (!modes.includes(this.#mode)) this.#mode = "parts";
+    if (modes.join() !== this.#modes.modes.join()) {
+      const replaced = this.#makeModes(modes);
+      this.#modes.element.replaceWith(replaced.element);
+      this.#modes = replaced;
+    }
     const notes = this.showingAnnotations;
-    const nothing = this.#nothingShown;
-    this.#modes.selected = notes ? 1 : 0;
-    this.#modes.element.hidden = !layers || nothing;
-    this.#searchbox.hidden = notes || nothing;
-    this.#list.element.hidden = notes || nothing;
+    const programs = this.showingPrograms;
+    // Programs' panels show with nothing open too: a program may declare them first.
+    const nothing = this.#nothingShown && !programs;
+    const tree = !notes && !programs;
+    this.#modes.selected = modes.indexOf(this.#mode);
+    this.#modes.element.hidden = modes.length < 2 || (this.#nothingShown && !this.#programsPanel);
+    this.#nothing.hidden = !this.#nothingShown || programs;
+    this.#searchbox.hidden = !tree || nothing;
+    this.#list.element.hidden = !tree || nothing;
     this.#notes.element.hidden = !notes || nothing;
-    this.#footer.hidden = notes || !this.#counts;
+    this.#programsView.hidden = !programs;
+    this.#footer.hidden = !tree || !this.#counts;
     this.#contextFooter.hidden = !notes || nothing;
     if (notes) this.#notes.render();
-    else this.#render();
+    else if (tree) this.#render();
   }
 
   #noteRow(index) {

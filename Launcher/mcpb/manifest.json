@@ -24,7 +24,8 @@
     { "name": "get_structure", "description": "List the assemblies and parts." },
     { "name": "render_view", "description": "Render a picture: any view, style, parts alone, sections, triangles." },
     { "name": "view_folder", "description": "Picture a folder of models on one sheet, with an index." },
-    { "name": "open_in_viewer", "description": "Show the model to you, in the app or the browser." }
+    { "name": "open_in_viewer", "description": "Show the model to you, in the app or the browser." },
+    { "name": "run_command", "description": "List and run the commands programs connected to the viewer offer." }
   ],
   "compatibility": {
     "platforms": ["darwin", "win32", "linux"],

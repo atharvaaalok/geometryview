@@ -278,6 +278,10 @@ final class ViewportView: NSView {
     // The key holding a tool, remembered by code so its release is caught whatever is typed since.
     private var heldKeyCode: UInt16?
 
+    /// The keys programs' commands were given, as programs name keys ("n", "shift+r"), each pressed
+    /// through the engine to its command.
+    var programKeys: Set<String> = []
+
     override func keyDown(with event: NSEvent) {
         if event.keyCode == Self.escapeKeyCode, onEscape?() == true {
             return
@@ -292,12 +296,14 @@ final class ViewportView: NSView {
             }
             return
         }
-        guard
-            let action = KeyMap.shared.action(
-                for: KeyChord(key: key, modifiers: event.modifierFlags)
-            )
-        else {
-            super.keyDown(with: event)
+        let chord = KeyChord(key: key, modifiers: event.modifierFlags)
+        guard let action = KeyMap.shared.action(for: chord) else {
+            // Not the app's: a program's command may have it.
+            if let programKey = chord.programKey, programKeys.contains(programKey) {
+                engine.programKey(programKey)
+            } else {
+                super.keyDown(with: event)
+            }
             return
         }
         if let tool = action.heldTool {

@@ -104,6 +104,18 @@ struct KeyChord: Equatable {
         return text
     }
 
+    /// The chord as programs' commands name keys ("n", "shift+r"), if it is one they may have: a
+    /// letter or digit, alone or with Shift.
+    var programKey: String? {
+        guard key.count == 1, let character = key.first, character.isASCII,
+            character.isLetter || character.isNumber,
+            modifiers.isEmpty || modifiers == .shift
+        else {
+            return nil
+        }
+        return modifiers == .shift ? "shift+\(key)" : key
+    }
+
     fileprivate var saved: String { "\(modifiers.rawValue):\(key)" }
 
     fileprivate init?(saved: String) {
@@ -162,6 +174,15 @@ final class KeyMap {
 
     func chord(for action: KeyAction) -> KeyChord? { chords[action] }
 
+    /// The app's keys as programs' commands name keys, space-separated ("f shift+h 1"): none of
+    /// theirs may be one.
+    var takenByApp: String {
+        Set(chords.values.compactMap(\.programKey)).sorted().joined(separator: " ")
+    }
+
+    /// Posted when a key is bound, for what lists the keys.
+    static let changed = Notification.Name("GeometryViewKeyMapChanged")
+
     /// The action a key press means, if any.
     func action(for chord: KeyChord) -> KeyAction? {
         chords.first(where: { $0.value == chord })?.key
@@ -201,5 +222,6 @@ final class KeyMap {
             forKey: Self.key
         )
         onChange?()
+        NotificationCenter.default.post(name: Self.changed, object: self)
     }
 }

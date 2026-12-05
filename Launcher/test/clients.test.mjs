@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { connect, ViewerError } from "../client/index.mjs";
+import { tools } from "../src/tools.mjs";
 import { startViewer } from "../src/web.mjs";
 import { validate } from "./json-schema.mjs";
 
@@ -576,5 +577,92 @@ test("pictures: what the person sees, from either viewer; other views as render_
     client.close();
     await app?.close();
     await launcher.close();
+  }
+});
+
+test("programs' commands and panels: shown in the order declared, used by the person, gone with their program", async () => {
+  // The page grants each command the key it asks for unless an earlier one has it, as the core does.
+  const page = fakePage({
+    programs: ({ programs }) => {
+      const given = new Set(["f"]);
+      return {
+        programs: programs.map((p) => ({
+          client: p.client, problems: [],
+          commands: p.commands.map((c) => (c.key && !given.has(c.key) && given.add(c.key)
+            ? { id: c.id, key: c.key } : { id: c.id, refused: "another command has this key" })),
+        })),
+      };
+    },
+  });
+  viewer.bridge.attach(page.connection);
+  const glint = await connect({ home, client: { name: "glint", version: "0.4.0" } });
+  const measure = await connect({ home, client: { name: "measure" } });
+  const agent = await connect({ home, client: { name: "agent" } });
+  try {
+    const declared = () => page.asked.filter((a) => a.method === "programs").map((a) => a.params.programs);
+    const heard = { glint: [], measure: [] };
+    glint.on("command", (params) => heard.glint.push(params));
+    measure.on("command", (params) => heard.measure.push(params));
+
+    // Each program's answer is its own: its keys, or why one was refused.
+    assert.deepEqual(await glint.request("commands.set", { commands: [{ id: "next", title: "Next finding", key: "n" }] }),
+                     { shown: true, commands: [{ id: "next", key: "n" }], problems: [] });
+    assert.deepEqual(await measure.request("commands.set", { commands: [{ id: "measure", title: "Measure", key: "n" }] }),
+                     { shown: true, commands: [{ id: "measure", refused: "another command has this key" }], problems: [] });
+    assert.deepEqual((await measure.request("panels.set", { id: "result", title: "Result",
+                                                            rows: [{ kind: "value", key: "Distance", value: "12 mm" }] })).shown, true);
+    assert.deepEqual(declared().at(-1).map((p) => [p.name, p.commands.length, p.panels.length]),
+                     [["glint", 1, 0], ["measure", 1, 1]]);
+    await assert.rejects(measure.request("panels.clear", { id: "nope" }), (error) => error.code === -32003);
+    await assert.rejects(glint.request("commands.set", { commands: [{ id: "x", title: "x".repeat(40_000) }] }),
+                         (error) => error.code === -32002);
+    assert.equal(declared().at(-1)[0].commands[0].id, "next", "a refused change keeps what was there");
+
+    // The person used glint's command, and measure's: each hears only its own, unasked.
+    const [glintId, measureId] = declared().at(-1).map((p) => p.client);
+    page.emit("command", { client: glintId, command: "next" });
+    page.emit("command", { client: measureId, command: "result", panel: "result", value: true });
+    assert.ok(await until(() => heard.glint.length === 1 && heard.measure.length === 1));
+    assert.deepEqual(heard.glint, [{ command: "next" }]);
+    assert.deepEqual(heard.measure, [{ command: "result", panel: "result", value: true }]);
+
+    // Another program sees every command, and uses one as the person would.
+    const listed = (await agent.request("commands.list")).commands;
+    assert.deepEqual(listed.map((c) => [c.client.name, c.id, c.key]), [["glint", "next", "n"], ["measure", "measure", null]]);
+    await agent.request("commands.run", { client: glintId, command: "next" });
+    assert.ok(await until(() => heard.glint.length === 2));
+    await assert.rejects(agent.request("commands.run", { client: glintId, command: "nope" }), (error) => error.code === -32602);
+
+    // As MCP's run_command lists and runs them, for an AI app.
+    const runCommand = tools.find((tool) => tool.name === "run_command");
+    const homeBefore = process.env.GEOMETRYVIEW_HOME;
+    process.env.GEOMETRYVIEW_HOME = home;
+    try {
+      assert.equal((await runCommand.call({}))[0].text, "Commands the programs connected to the viewer offer:\n" +
+                   "- glint 0.4.0: next (Next finding, key N)\n- measure: measure (Measure)");
+      assert.equal((await runCommand.call({ command: "Next finding" }))[0].text, "Ran glint's next (Next finding).");
+      assert.ok(await until(() => heard.glint.length === 3));
+      await assert.rejects(runCommand.call({ command: "next", program: "measure" }), /No program offers the command next/);
+    } finally {
+      if (homeBefore === undefined) delete process.env.GEOMETRYVIEW_HOME;
+      else process.env.GEOMETRYVIEW_HOME = homeBefore;
+    }
+
+    // A page that connects is told them all; a program that leaves takes its own.
+    const later = fakePage({ programs: () => ({ programs: [] }) });
+    viewer.bridge.attach(later.connection);
+    assert.ok(await until(() => later.asked.some((a) => a.method === "programs")));
+    assert.equal(later.asked.find((a) => a.method === "programs").params.programs.length, 2);
+    later.detach();
+    glint.close();
+    assert.ok(await until(() => JSON.stringify(declared().at(-1).map((p) => p.name)) === '["measure"]'), JSON.stringify(declared().at(-1)));
+    await measure.request("panels.clear", {});
+    await measure.request("commands.set", { commands: [] });
+    assert.deepEqual(declared().at(-1), []);
+  } finally {
+    glint.close();
+    measure.close();
+    agent.close();
+    page.detach();
   }
 });

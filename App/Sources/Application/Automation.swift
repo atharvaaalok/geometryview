@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import GeometryViewEngine
 
 /// A run that checks or pictures the app (`--snapshot`, `--chrome-check` and the like) leaves the
 /// person's settings as it found them: their Recent files, their Library, their look and their
@@ -106,6 +107,76 @@ enum Automation {
             report("network helper: \(error.localizedDescription)")
         }
         return true
+    }
+
+    private static var programsUsed = false
+
+    /// With `--programs-check`, once a program's panel shows: presses its first control that is
+    /// not a command, then the first key a command was given, with the events a person's click and
+    /// key make, and reports what the view holds and what was pressed (Launcher/test/app.test.mjs).
+    static func usePrograms(_ view: PanelView, in window: NSWindow, viewport: ViewportView) {
+        guard CommandLine.arguments.contains("--programs-check"), !programsUsed,
+            let panel = view.panel,
+            let control = panel.items.first(where: {
+                $0.target_kind != 0 && $0.target & (1 << 23) == 0 && $0.kind == GeoItemRect.rawValue
+            })
+        else {
+            return
+        }
+        programsUsed = true
+        let targets = Set(panel.items.filter { $0.target_kind != 0 }.map(\.target))
+        report("programs view: \(targets.count) controls, \(Int(panel.height.rounded())) high")
+        Task {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let location = view.convert(
+                NSPoint(
+                    x: CGFloat(control.x + control.width / 2),
+                    y: CGFloat(control.y + control.height / 2)
+                ),
+                to: nil
+            )
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = NSEvent.mouseEvent(
+                    with: type,
+                    location: location,
+                    modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber,
+                    context: nil,
+                    eventNumber: 0,
+                    clickCount: 1,
+                    pressure: type == .leftMouseDown ? 1 : 0
+                )
+                if let event {
+                    window.sendEvent(event)
+                }
+            }
+            report("programs pressed a control")
+            guard let key = viewport.programKeys.sorted().first else {
+                return
+            }
+            let shift = key.hasPrefix("shift+")
+            let typed = shift ? String(key.dropFirst(6)).uppercased() : key
+            window.makeFirstResponder(viewport)
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                let event = NSEvent.keyEvent(
+                    with: type,
+                    location: .zero,
+                    modifierFlags: shift ? .shift : [],
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber,
+                    context: nil,
+                    characters: typed,
+                    charactersIgnoringModifiers: typed,
+                    isARepeat: false,
+                    keyCode: 0
+                )
+                if let event {
+                    window.sendEvent(event)
+                }
+            }
+            report("programs pressed \(key)")
+        }
     }
 
     /// `--programs-check <name>`: presses Disconnect beside the program of that name once it is

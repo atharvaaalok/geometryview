@@ -13,6 +13,20 @@ protocol ProgramsHost: AnyObject {
     var hasFocus: Bool { get }
     /// Lists the programs connected in the masthead, each with Disconnect.
     func showPrograms(_ programs: [ConnectedProgram], disconnect: @escaping (Int) -> Void)
+    /// The keys programs' commands were given, under each program's name, for the shortcuts sheet
+    /// and the view's keys.
+    func programKeys(_ programs: [ProgramKeys])
+}
+
+/// A program's commands that have keys, as the shortcuts sheet lists them.
+struct ProgramKeys: Equatable {
+    var name: String
+    var commands: [(key: String, title: String)]
+
+    static func == (a: ProgramKeys, b: ProgramKeys) -> Bool {
+        a.name == b.name && a.commands.map(\.key) == b.commands.map(\.key)
+            && a.commands.map(\.title) == b.commands.map(\.title)
+    }
 }
 
 /// A program connected to the launcher, as the launcher names it.
@@ -42,6 +56,9 @@ final class Programs {
     private var layersList: [String: Any] = ["layers": []]
     private var reportWaiters: [(layer: String?, done: (String) -> Void)] = []
     private var focusWaiters: [(AnnotationFocus?) -> Void] = []
+    private var programsWaiters: [(String) -> Void] = []
+    /// The programs' commands and panels, as the launcher last sent them.
+    private var declared: [[String: Any]] = []
     /// Files a program asked to open, by path, and whether each is added to what is open.
     private var expected: [String: Bool] = [:]
     /// Files a program opened that are in, or failed, and those waiting to hear which.
@@ -103,6 +120,10 @@ final class Programs {
         wanted = []
         engine.setReports(0)
         host?.showPrograms([], disconnect: { _ in })
+        if !declared.isEmpty {
+            declared = []
+            engine.setPrograms("[]")
+        }
         Automation.report(
             wasJoined ? "programs left: \(reason)" : "programs could not join: \(reason)"
         )
@@ -176,6 +197,9 @@ final class Programs {
                 self?.send(["event": "client.disconnect", "params": ["id": id]])
             }
             return [String: Any]()
+
+        case "programs":
+            return try await showPrograms(params["programs"] as? [[String: Any]] ?? [])
 
         case "subscribe":
             wanted = Set(params["events"] as? [String] ?? [])
@@ -441,6 +465,47 @@ final class Programs {
 
     // MARK: Layers and focus
 
+    /// Every program's commands and panels, for the engine to read, grant keys to, and lay out:
+    /// answered with what they came to.
+    private func showPrograms(_ programs: [[String: Any]]) async throws -> Any {
+        guard let data = try? JSONSerialization.data(withJSONObject: programs) else {
+            throw Self.invalid("The programs' declarations can't be read.")
+        }
+        declared = programs
+        let report: String = await withCheckedContinuation { continuation in
+            programsWaiters.append { continuation.resume(returning: $0) }
+            engine.setPrograms(String(decoding: data, as: UTF8.self))
+        }
+        return (try? JSONSerialization.jsonObject(with: Data(report.utf8))) as? [String: Any] ?? [:]
+    }
+
+    /// The keys the engine gave programs' commands, for the shortcuts sheet and the view, whenever
+    /// it says: when programs declare, and when the app's own keys change.
+    private func keysGiven(_ report: String) {
+        let answer =
+            (try? JSONSerialization.jsonObject(with: Data(report.utf8))) as? [String: Any] ?? [:]
+        guard let entries = answer["programs"] as? [[String: Any]] else {
+            return  // refused whole: the keys given before stand
+        }
+        host?.programKeys(
+            entries.map { entry in
+                let program = declared.first { $0["client"] as? Int == entry["client"] as? Int }
+                let commands = program?["commands"] as? [[String: Any]] ?? []
+                return ProgramKeys(
+                    name: program?["name"] as? String ?? "client",
+                    commands: (entry["commands"] as? [[String: Any]] ?? []).compactMap { granted in
+                        guard let key = granted["key"] as? String else {
+                            return nil
+                        }
+                        let id = granted["id"] as? String
+                        let title = commands.first { $0["id"] as? String == id }?["title"]
+                        return (key, title as? String ?? id ?? "")
+                    }
+                )
+            }
+        )
+    }
+
     private func showLayer(_ text: String) async throws -> Any {
         let id =
             ((try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any])?["id"]
@@ -669,6 +734,20 @@ final class Programs {
             {
                 reportWaiters.remove(at: index).done(report)
             }
+        case .programs(let report):
+            keysGiven(report)
+            if !programsWaiters.isEmpty {
+                programsWaiters.removeFirst()(report)
+            }
+        case .programCommand(let json):
+            // Its program is told, asked or not: the launcher sends it to that program alone.
+            guard joined,
+                let use = (try? JSONSerialization.jsonObject(with: Data(json.utf8)))
+                    as? [String: Any]
+            else {
+                break
+            }
+            send(["event": "command", "params": use])
         case .annotationLayers(let list):
             layersList =
                 (try? JSONSerialization.jsonObject(with: Data(list.utf8))) as? [String: Any]

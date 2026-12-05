@@ -10,6 +10,7 @@ export const Events = Object.freeze({
   Loading: 0, SceneReady: 1, Failed: 2, Progress: 3, ModelReady: 4, SelectionChanged: 5,
   HoverChanged: 6, LooksChanged: 7, VisibilityChanged: 8, Annotations: 9, FocusChanged: 10,
   AnnotationLayers: 11, DetailChanged: 12, Answer: 13, CameraMoved: 14, Picked: 15,
+  Programs: 16, ProgramsChanged: 17, ProgramCommand: 18,
 });
 // What `ask` can ask, and the reports `setReports` turns on (engine.h).
 export const Questions = Object.freeze({ Camera: 0, Pick: 1, Selection: 2, Files: 3 });
@@ -381,6 +382,58 @@ export class Engine {
     } finally {
       m._free(out);
     }
+  }
+
+  // What programs declare for the person to use: every connected program's commands and panels,
+  // as JSON (engine.h, geo_engine_set_programs). A Programs event says which keys were granted.
+  setPrograms(json) {
+    const m = this.#module;
+    const bytes = new TextEncoder().encode(json);
+    const pointer = m._malloc(Math.max(bytes.length, 1));
+    m.HEAPU8.set(bytes, pointer);
+    m._geo_web_set_programs(pointer, bytes.length);
+    m._free(pointer);
+  }
+
+  // The page's own keys, as "f shift+f h", which no program's command may take.
+  setTakenKeys(keys) {
+    this.#withString(keys, (pointer) => this.#module._geo_web_set_taken_keys(pointer));
+  }
+
+  // The Programs view's content width in points; its content comes with ProgramsChanged.
+  setProgramsWidth(width) {
+    this.#module._geo_web_set_programs_width(width);
+  }
+
+  // The Programs view as last laid out, as `detail` gives the detail card; null while no program
+  // declares anything.
+  programs() {
+    const m = this.#module;
+    const out = m._malloc(5 * 4);
+    try {
+      const shown = m._geo_web_programs(out, out + 4 * 4) !== 0;
+      const [base, count, textBase, textLength] = new Uint32Array(m.HEAPU8.buffer, out, 4);
+      const height = new Float32Array(m.HEAPU8.buffer, out + 16, 1)[0];
+      if (!shown) return null;
+      const items = readItems(m.HEAPU8, base, count);
+      const bytes = m.HEAPU8.slice(textBase, textBase + textLength);
+      const decoder = new TextDecoder();
+      return { items, height, text: (item) => decoder.decode(bytes.subarray(item.text, item.text + item.textLength)) };
+    } finally {
+      m._free(out);
+    }
+  }
+
+  // The person used a program's control: an item's target, of kind Targets.Program (gallery-core.js).
+  useProgram(target) {
+    this.#module._geo_web_use_program(target >>> 0);
+  }
+
+  // A key none of the page's own took, as "m" or "shift+m": true if a program's command has it.
+  programKey(key) {
+    let taken = false;
+    this.#withString(key, (pointer) => { taken = this.#module._geo_web_program_key(pointer) !== 0; });
+    return taken;
   }
 
   // Shows or hides the annotation layer `id`; an AnnotationLayers event lists them again.

@@ -23,10 +23,54 @@ final class PanelView: NSView {
     private var texts: [CATextLayer] = []
 
     var panel: DisplayPanel? {
-        didSet { paint() }
+        didSet {
+            paint()
+            window?.invalidateCursorRects(for: self)
+        }
     }
+    /// A click on a control, with its target; without it clicks pass on, as the detail card's do.
+    var onTarget: ((UInt32) -> Void)?
 
     override var isFlipped: Bool { true }
+
+    /// The control under `point`, in the panel's coordinates: the last laid out there wins, as it
+    /// is drawn over the others.
+    func target(at point: NSPoint) -> UInt32? {
+        (panel?.items ?? []).last { item in
+            item.target_kind != 0
+                && CGRect(
+                    x: CGFloat(item.x),
+                    y: CGFloat(item.y),
+                    width: CGFloat(item.width),
+                    height: CGFloat(item.height)
+                ).contains(point)
+        }?.target
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if let onTarget, let target = target(at: convert(event.locationInWindow, from: nil)) {
+            onTarget(target)
+        } else {
+            super.mouseDown(with: event)
+        }
+    }
+
+    override func resetCursorRects() {
+        guard onTarget != nil else {
+            return
+        }
+        for item in panel?.items ?? [] where item.target_kind != 0 && item.kind == GeoItemRect.rawValue {
+            addCursorRect(
+                CGRect(
+                    x: CGFloat(item.x),
+                    y: CGFloat(item.y),
+                    width: CGFloat(item.width),
+                    height: CGFloat(item.height)
+                ),
+                cursor: .pointingHand
+            )
+        }
+    }
 
     init() {
         super.init(frame: .zero)

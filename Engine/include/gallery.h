@@ -51,6 +51,8 @@ typedef enum GeoGalleryTargetKind {
     GeoTargetPeek = 4,      // Peek's card (0), where a click does nothing, or its close button (1)
     GeoTargetReconnect = 5, // the way back to a folder that can no longer be read
     GeoTargetPage = 6,      // a page of Catalogue's book, turned to on a click
+    GeoTargetProgram =
+        7, // a command or a panel's control a program declared (geo_engine_use_program)
 } GeoGalleryTargetKind;
 
 typedef struct GeoGalleryItem {

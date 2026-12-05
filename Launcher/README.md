@@ -42,6 +42,8 @@ installs it in one click from the `.mcpb` in the
 - `open_in_viewer` shows it to you, live.
 - `view_folder` pictures a whole folder on one contact sheet. It needs the native engine: the Claude
   Desktop extension for Mac, or a build from source.
+- `run_command` lists the commands that programs connected to the viewer offer you, and runs one
+  as you would.
 
 Your files stay on your computer. The pictures, part names and structure the tools return go to
 your AI app, and from it to its provider.
