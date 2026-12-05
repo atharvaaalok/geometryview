@@ -10,6 +10,9 @@
 //                                                      import definitions again, finer, or stop
 //   geoHost.readFaces(read, path)                      stream an open file's cache file again,
 //                                                      for the face records a layer names
+//   geoHost.packMeshes(token, pointer, size)           pack an annotation layer's meshes, the
+//                                                      request at `pointer`, copied at once, and
+//                                                      stream the cache file made, for `token`
 //
 // A file arrives as a cache file's bytes, streamed through geo_web_stream_*: its segments go
 // straight to GPU buffers as they arrive, and memory keeps only what the CPU reads.
@@ -54,6 +57,8 @@ EM_JS(void, jsEvent, (u32 kind, u32 document, u32 node, u32 done, u32 total, con
 EM_JS(void, jsStartImport, (double token, const char* path),
       { Module.geoHost.startImport(token, UTF8ToString(path)); });
 EM_JS(void, jsCancelImport, (double token), { Module.geoHost.cancelImport(token); });
+EM_JS(void, jsPackMeshes, (double token, const u8* request, u32 size),
+      { Module.geoHost.packMeshes(token, request, size); });
 EM_JS(void, jsStartRefinement,
       (double token, const char* path, u32 level, const u32* definitions, u32 count), {
           Module.geoHost.startRefinement(token, UTF8ToString(path), level,
@@ -176,6 +181,17 @@ public:
                 web.core->addSegment(token, segment);
             });
         jsStartImport(double(token), path.c_str());
+    }
+
+    // The page packs them in an import worker of its own, and streams the cache file back as an
+    // import's, through geo_web_stream_*.
+    bool packsMeshes() const override { return true; }
+    void packMeshes(u64 token, std::vector<u8> request) override {
+        web.streams[token].reader = std::make_unique<scene::CacheStream>(
+            web.renderer.get(), [token](std::shared_ptr<scene::Segment> segment) {
+                web.core->addSegment(token, segment);
+            });
+        jsPackMeshes(double(token), request.data(), u32(request.size()));
     }
 
     // The page imports the definitions again, finer, with OCCT in its workers, and hands their

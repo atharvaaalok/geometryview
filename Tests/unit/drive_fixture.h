@@ -2,9 +2,12 @@
 #pragma once
 
 #include "engine.h"
+#include "import.h"
 #include "step/step_import.h"
 #include "step_fixture.h"
 
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <doctest/doctest.h>
 #include <format>
@@ -103,6 +106,60 @@ inline std::string driveShapes() {
              "text": "40"}]},
           {"id": "probe", "title": "Probe", "tone": "partner", "shapes": [
             {"kind": "point", "at": [33, 8, 10]}]}]})";
+}
+
+// Packs an annotation layer's meshes for a picture, as gcli does: in this process, into a file
+// with no name (GeoRenderOptions.pack_meshes).
+inline int packMeshesHere(const uint8_t* request, size_t size, void*) {
+    std::FILE* file = std::tmpfile();
+    const int fd = file != nullptr ? dup(fileno(file)) : -1;
+    if (file != nullptr) {
+        std::fclose(file);
+    }
+    import::ImportResult result;
+    std::string error;
+    if (fd >= 0 && !import::importMesh({request, size}, fd, nullptr, result, error)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+// A layer of meshes over the drive, each partly inside a part: a sheet through the middle of it, a
+// ball sunk in the gizmo, and a block on the magnet in its own frame; and a line behind the ball.
+inline std::string driveMeshes() {
+    std::string ball, balls;
+    constexpr int around = 16, up = 8;
+    for (int j = 0; j <= up; ++j) {
+        const double v = 3.14159265358979 * j / up;
+        for (int i = 0; i < around; ++i) {
+            const double u = 2.0 * 3.14159265358979 * i / around;
+            ball += std::format("{}{:.4f}, {:.4f}, {:.4f}", ball.empty() ? "" : ", ",
+                                33.0 + 5.0 * std::sin(v) * std::cos(u),
+                                5.0 + 5.0 * std::sin(v) * std::sin(u), 10.0 + 5.0 * std::cos(v));
+        }
+    }
+    for (int j = 0; j < up; ++j) {
+        for (int i = 0; i < around; ++i) {
+            const int a = j * around + i, b = j * around + (i + 1) % around;
+            balls += std::format("{}{}, {}, {}, {}, {}, {}", balls.empty() ? "" : ", ", a,
+                                 a + around, b, b, a + around, b + around);
+        }
+    }
+    return std::format(R"({{"schema": "geometryview.annotations/1", "id": "meshes",
+        "title": "Meshes", "items": [
+          {{"id": "sheet", "title": "Sheet", "tone": "accent", "shapes": [
+            {{"kind": "mesh", "positions": [-4, -4, 12, 44, -4, 12, 44, 34, 12, -4, 34, 12],
+             "triangles": [0, 1, 2, 0, 2, 3]}}]}},
+          {{"id": "ball", "title": "Ball", "tone": "critical", "shapes": [
+            {{"kind": "mesh", "positions": [{}], "triangles": [{}]}},
+            {{"kind": "polyline", "points": [[24, 14, 10], [42, 14, 10]]}}]}},
+          {{"id": "block", "title": "Block", "tone": "caution", "shapes": [
+            {{"kind": "mesh", "in": {{"names": ["drive", "Magnet 1"]}},
+             "positions": [2, 2, 6, 6, 2, 6, 2, 6, 6, 6, 6, 6, 2, 2, 12, 6, 2, 12, 2, 6, 12, 6, 6, 12],
+             "triangles": [0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3,
+                           0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5]}}]}}]}})",
+                       ball, balls);
 }
 
 // Section planes over the drive: one oblique cut through its middle, facing the default view, and a

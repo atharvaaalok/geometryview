@@ -13,12 +13,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <format>
 #include <numbers>
 #include <string>
 #include <vector>
 
 #include "cache/blob_writer.h"
+#include "format/mesh_request.h"
+#include "import.h"
 
 using namespace geo;
 using namespace geo::annotate;
@@ -147,7 +150,7 @@ TEST_CASE("each kind of shape draws its strokes, in its tone and role") {
           {"kind": "dimension", "from": [0, 0, 0], "to": [10, 0, 0], "role": "measure"}]},
         {"id": "b", "title": "B", "emphasis": [
           {"target": {"names": ["row", "plate"]}, "tone": "note"}]})"));
-    // A mesh is read, but not drawn yet, and the report says so.
+    // A mesh is read; where meshes can't be packed, as here, the report says so.
     REQUIRE(report["problems"].size() == 1);
     CHECK(report["problems"][0]["item"].asString() == "a");
     CHECK(report["problems"][0]["shape"].asNumber() == 5);
@@ -387,4 +390,163 @@ TEST_CASE("a point a thousand kilometres away is refused, and one far off is cut
     // With no marks, the model's own.
     const Marks none;
     CHECK(none.reach(*model).max.x == model->max.x);
+}
+
+namespace {
+
+// Packs a request as an importer does, and opens what it made as the viewer opens a pack.
+scene::Document packed(std::span<const u8> request) {
+    char path[] = "/tmp/geomeshesXXXXXX";
+    const int fd = mkstemp(path);
+    REQUIRE(fd >= 0);
+    import::ImportResult result;
+    std::string error;
+    const bool ok = import::importMesh(request, fd, nullptr, result, error);
+    close(fd);
+    REQUIRE_MESSAGE(ok, error);
+    const int in = open(path, O_RDONLY);
+    std::vector<std::shared_ptr<scene::Segment>> segments;
+    const bool opened = scene::openCacheFile(in, segments, error);
+    close(in);
+    unlink(path);
+    REQUIRE_MESSAGE(opened, error);
+    scene::Document document;
+    for (std::shared_ptr<scene::Segment>& segment : segments) {
+        REQUIRE_MESSAGE(document.add(std::move(segment), error), error);
+    }
+    return document;
+}
+
+// A tetrahedron, closed, with its corner at `x`.
+std::string tetrahedron(double x) {
+    return std::format(R"("positions": [{0}, 0, 0, {1}, 0, 0, {0}, 1, 0, {0}, 0, 1],
+                          "triangles": [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3])",
+                       x, x + 1.0);
+}
+
+} // namespace
+
+TEST_CASE("meshes become a request, packed as parts placed where their frames say") {
+    Row row;
+    row.layers.setMeshesDrawn(true);
+    const json::Value report =
+        row.set(layerText("s", std::format(R"(
+        {{"id": "a", "title": "A", "tone": "critical", "shapes": [
+          {{"kind": "mesh", {}}}, {{"kind": "point", "at": [0, 0, 0]}}]}},
+        {{"id": "b", "title": "B", "shapes": [
+          {{"kind": "mesh", {}, "tone": "partner", "in": {{"part": "#{}"}}}}]}})",
+                                           tetrahedron(-10.0), tetrahedron(0.0), row.bolt)));
+    CHECK(report["targets"]["ok"].asNumber() == 1);
+    CHECK(report["problems"].size() == 0);
+    const Marks marks = buildMarks(row.layers, row.scene);
+    CHECK(marks.segments.size() == 2); // the point's
+    REQUIRE(marks.meshes.size() == 2);
+    CHECK(marks.meshes[0].mark == 0);
+    CHECK(marks.meshes[0].tone == Tone::Critical);
+    CHECK(marks.meshes[0].placements == 1);
+    CHECK(marks.meshes[1].mark == 1);
+    CHECK(marks.meshes[1].tone == Tone::Partner);
+    CHECK(marks.meshes[1].placements == 3);
+    // An item of a mesh alone is framed by it at every placement.
+    REQUIRE(marks.items.size() == 2);
+    CHECK(marks.items[1].bounds.min.x == doctest::Approx(0.0));
+    CHECK(marks.items[1].bounds.max.x == doctest::Approx(41.0));
+    CHECK(marks.items[1].bounds.max.z == doctest::Approx(1.0));
+    // Packed: a part a mesh, placed in turn, each placement at its bolt.
+    const scene::Document document = packed(marks.meshRequest);
+    REQUIRE(document.hasModel());
+    CHECK(document.isComplete());
+    const format::SegmentView& model = document.model();
+    REQUIRE(model.definitionInfos.size() == 2);
+    REQUIRE(model.occurrences.size() == 4);
+    CHECK(model.occurrences[0].definition == 0);
+    CHECK(model.occurrences[0].transform[9] == 0.0f);
+    for (u32 b = 0; b < 3; ++b) {
+        CHECK(model.occurrences[1 + b].definition == 1);
+        CHECK(model.occurrences[1 + b].transform[9] == doctest::Approx(20.0 * b));
+    }
+    CHECK(document.geometry(0)->boundsMin[0] == doctest::Approx(-10.0));
+    CHECK(document.geometry(1)->boundsMax[0] == doctest::Approx(1.0));
+    CHECK((document.geometry(0)->flags & kDefinitionOpen) == 0); // closed, so capped where cut
+    // The same layers, the same request: nothing to pack again.
+    CHECK(buildMarks(row.layers, row.scene).meshRequest == marks.meshRequest);
+}
+
+TEST_CASE("where meshes can't be packed, each is reported unsupported and none is asked for") {
+    Row row;
+    const json::Value report = row.set(layerText("s", std::format(R"(
+        {{"id": "a", "title": "A", "shapes": [{{"kind": "mesh", {}}}]}})",
+                                                                  tetrahedron(0.0))));
+    CHECK(report["targets"]["unsupported"].asNumber() == 1);
+    const Marks marks = buildMarks(row.layers, row.scene);
+    CHECK(marks.meshes.empty());
+    CHECK(marks.meshRequest.empty());
+    CHECK(marks.items.empty());
+}
+
+TEST_CASE("a mesh whose frame doesn't resolve is neither asked for nor framed") {
+    Row row;
+    row.layers.setMeshesDrawn(true);
+    const json::Value report =
+        row.set(layerText("s", std::format(R"(
+        {{"id": "a", "title": "A", "shapes": [
+          {{"kind": "mesh", {}, "in": {{"part": "#99"}}}},
+          {{"kind": "mesh", {}, "in": {{"names": ["row"]}}}}]}})",
+                                           tetrahedron(0.0), tetrahedron(0.0))));
+    CHECK(report["targets"]["missing"].asNumber() == 1);
+    CHECK(report["targets"]["unsupported"].asNumber() == 1);
+    const Marks marks = buildMarks(row.layers, row.scene);
+    CHECK(marks.meshes.empty());
+    CHECK(marks.meshRequest.empty());
+}
+
+TEST_CASE("a request the importer can't trust is refused") {
+    Row row;
+    row.layers.setMeshesDrawn(true);
+    row.set(layerText("s", std::format(R"({{"id": "a", "title": "A", "shapes": [
+        {{"kind": "mesh", {}}}]}})",
+                                       tetrahedron(0.0))));
+    const std::vector<u8> good = buildMarks(row.layers, row.scene).meshRequest;
+    REQUIRE(!good.empty());
+    const auto refused = [](std::vector<u8> bytes) {
+        char path[] = "/tmp/geomeshesXXXXXX";
+        const int fd = mkstemp(path);
+        REQUIRE(fd >= 0);
+        import::ImportResult result;
+        std::string error;
+        const bool ok = import::importMesh(bytes, fd, nullptr, result, error);
+        close(fd);
+        unlink(path);
+        return !ok && !error.empty();
+    };
+    std::vector<u8> bytes = good;
+    bytes.pop_back();
+    CHECK(refused(bytes)); // short
+    bytes = good;
+    bytes[8] = 2;
+    CHECK(refused(bytes)); // another version
+    // The header, the mesh, then a placement of twelve floats, three points, three indices.
+    const usize mesh = sizeof(format::MeshRequestHeader);
+    const usize placement = mesh + sizeof(format::MeshRequestMesh);
+    const usize points = placement + sizeof(format::MeshPlacement);
+    const usize indices = points + 4 * 3 * sizeof(float);
+    bytes = good;
+    const u32 far = 4;
+    std::memcpy(&bytes[indices], &far, sizeof(far));
+    CHECK(refused(bytes)); // an index past the mesh's points
+    bytes = good;
+    const float nan = std::nanf("");
+    std::memcpy(&bytes[points], &nan, sizeof(nan));
+    CHECK(refused(bytes)); // a point not a number
+    bytes = good;
+    std::memcpy(&bytes[placement + 9 * sizeof(float)], &nan, sizeof(nan));
+    CHECK(refused(bytes)); // a placement not a number
+    bytes = good;
+    const u32 none = 0;
+    std::memcpy(&bytes[mesh + 5 * sizeof(u32)], &none, sizeof(none));
+    CHECK(refused(bytes)); // a mesh placed nowhere
+    bytes = good;
+    const u32 many = format::kMaxRequestMeshes + 1;
+    std::memcpy(&bytes[12], &many, sizeof(many));
+    CHECK(refused(bytes)); // more meshes than any request has
 }

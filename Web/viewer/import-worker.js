@@ -316,6 +316,21 @@ async function structure(data) {
   }
 }
 
+// Packs an annotation layer's meshes, the request the engine wrote, as an STL file is packed, and
+// posts the cache file made. Nothing is kept: the same meshes shown again are packed again.
+async function packMeshes(data) {
+  try {
+    const step = await supervisor(false);
+    const room = step._step_open(data.bytes.length);
+    step.HEAPU8.set(data.bytes, room);
+    if (step._mesh_import() !== 0) throw new Error(step.UTF8ToString(step._step_error()));
+    const blob = step.HEAPU8.slice(step._step_blob(), step._step_blob() + step._step_blob_size());
+    self.postMessage({ type: "done", blob }, [blob.buffer]);
+  } catch (error) {
+    failed(error);
+  }
+}
+
 // Hands an STL file to the importer a piece at a time. False if it must be read whole instead,
 // which the importer says on seeing the first piece.
 async function readPieces(step, file) {
@@ -340,6 +355,10 @@ self.onmessage = async ({ data }) => {
   }
   if (data.type === "structure") {
     await structure(data);
+    return;
+  }
+  if (data.type === "meshes") {
+    await packMeshes(data);
     return;
   }
   if (data.type !== "import") return;

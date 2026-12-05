@@ -1,7 +1,10 @@
 #include "annotate/marks.h"
 
+#include "format/mesh_request.h"
+
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <numbers>
 
 namespace geo::annotate {
@@ -10,6 +13,72 @@ namespace {
 using Frame = std::array<float, 12>; // three columns, then the translation, as the cache keeps it
 
 const double kSmoothTurn = std::cos(12.0 * std::numbers::pi / 180.0);
+constexpr Frame kIdentity = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+
+Vec3 placed(const Frame& t, Vec3 p) {
+    Vec3 q;
+    for (int k = 0; k < 3; ++k) {
+        q[k] =
+            double(t[k]) * p.x + double(t[3 + k]) * p.y + double(t[6 + k]) * p.z + double(t[9 + k]);
+    }
+    return q;
+}
+
+// The meshes of a request, gathered array by array, and written once all are in.
+class MeshRequestWriter {
+public:
+    // Adds a mesh at its placements, unless that would take the request past a limit.
+    bool add(const Shape& shape, const std::vector<Frame>& placements) {
+        if (meshes_.size() + 1 > format::kMaxRequestMeshes ||
+            points_.size() / 3 + shape.points.size() > format::kMaxRequestPoints ||
+            indices_.size() + shape.triangles.size() > format::kMaxRequestIndices ||
+            placements_.size() + placements.size() > format::kMaxRequestPlacements) {
+            return false;
+        }
+        meshes_.push_back({u32(points_.size() / 3), u32(shape.points.size()), u32(indices_.size()),
+                           u32(shape.triangles.size()), u32(placements_.size()),
+                           u32(placements.size())});
+        for (const Point& p : shape.points) {
+            points_.insert(points_.end(), {float(p[0]), float(p[1]), float(p[2])});
+        }
+        indices_.insert(indices_.end(), shape.triangles.begin(), shape.triangles.end());
+        placements_.insert(placements_.end(), placements.begin(), placements.end());
+        return true;
+    }
+
+    std::vector<u8> write() const {
+        if (meshes_.empty()) {
+            return {};
+        }
+        const format::MeshRequestHeader header{format::kMeshRequestMagic,
+                                               format::kMeshRequestVersion,
+                                               u32(meshes_.size()),
+                                               u32(placements_.size()),
+                                               u32(points_.size() / 3),
+                                               u32(indices_.size()),
+                                               0};
+        std::vector<u8> out;
+        const auto append = [&](const void* data, usize size) {
+            const auto* bytes = static_cast<const u8*>(data);
+            out.insert(out.end(), bytes, bytes + size);
+        };
+        out.reserve(sizeof(header) + meshes_.size() * sizeof(format::MeshRequestMesh) +
+                    placements_.size() * sizeof(Frame) + points_.size() * sizeof(float) +
+                    indices_.size() * sizeof(u32));
+        append(&header, sizeof(header));
+        append(meshes_.data(), meshes_.size() * sizeof(format::MeshRequestMesh));
+        append(placements_.data(), placements_.size() * sizeof(Frame));
+        append(points_.data(), points_.size() * sizeof(float));
+        append(indices_.data(), indices_.size() * sizeof(u32));
+        return out;
+    }
+
+private:
+    std::vector<format::MeshRequestMesh> meshes_;
+    std::vector<Frame> placements_;
+    std::vector<float> points_;
+    std::vector<u32> indices_;
+};
 
 // Writes one shape's strokes, placed by a frame or in the file's own.
 class Emitter {
@@ -18,16 +87,8 @@ public:
         : out_(out), mark_(mark), flags_(flags), frame_(frame), bounds_(bounds), any_(any) {}
 
     Vec3 place(const Point& p) const {
-        if (frame_ == nullptr) {
-            return simd_make_double3(p[0], p[1], p[2]);
-        }
-        const Frame& t = *frame_;
-        Vec3 q;
-        for (int k = 0; k < 3; ++k) {
-            q[k] = double(t[k]) * p[0] + double(t[3 + k]) * p[1] + double(t[6 + k]) * p[2] +
-                   double(t[9 + k]);
-        }
-        return q;
+        const Vec3 q = simd_make_double3(p[0], p[1], p[2]);
+        return frame_ == nullptr ? q : placed(*frame_, q);
     }
 
     void stroke(Vec3 a, Vec3 b, double along, u32 stroke, u32 more = 0) {
@@ -185,6 +246,7 @@ Aabb Marks::reach(const Aabb& bounds) const {
 
 Marks buildMarks(const LayerSet& layers, const scene::Scene& scene) {
     Marks out;
+    MeshRequestWriter request;
     const std::vector<LayerSet::Shown>& shown = layers.layers();
     for (u32 l = 0; l < shown.size(); ++l) {
         const LayerSet::Shown& s = shown[l];
@@ -205,30 +267,59 @@ Marks buildMarks(const LayerSet& layers, const scene::Scene& scene) {
             bool any = false;
             for (u32 k = 0; k < item.shapes.size(); ++k) {
                 const Shape& shape = item.shapes[k];
-                const u32 flags =
-                    u32(shape.tone.value_or(item.markTone())) | (u32(shape.role) << kMarkRoleShift);
-                if (!shape.in) {
-                    Emitter e(out, mark, flags, nullptr, bounds, any);
-                    emit(shape, e);
-                    continue;
-                }
-                // Its frame's outcome: the report lists every shape with an `in`, in order.
+                const Tone tone = shape.tone.value_or(item.markTone());
+                const u32 flags = u32(tone) | (u32(shape.role) << kMarkRoleShift);
+                // Its outcome, if the report lists it: every shape with an `in` is, in order, and
+                // a mesh that can't be drawn is.
                 while (nextFrame < frames.size() &&
                        std::pair{frames[nextFrame].item, frames[nextFrame].shape} <
                            std::pair{i, k}) {
                     ++nextFrame;
                 }
-                if (nextFrame == frames.size() || frames[nextFrame].item != i ||
-                    frames[nextFrame].shape != k ||
-                    frames[nextFrame].resolution.status != Status::Ok) {
+                const bool listed = nextFrame < frames.size() && frames[nextFrame].item == i &&
+                                    frames[nextFrame].shape == k;
+                if (listed && frames[nextFrame].resolution.status != Status::Ok) {
                     continue;
                 }
-                for (const u32 node : frames[nextFrame].resolution.nodes) {
-                    const std::optional<Frame> frame = nodeFrame(model, node);
-                    if (frame) {
-                        Emitter e(out, mark, flags, &*frame, bounds, any);
-                        emit(shape, e);
+                std::vector<Frame> placements;
+                if (!shape.in) {
+                    placements.push_back(kIdentity);
+                } else if (listed) {
+                    for (const u32 node : frames[nextFrame].resolution.nodes) {
+                        if (const std::optional<Frame> frame = nodeFrame(model, node)) {
+                            placements.push_back(*frame);
+                        }
                     }
+                }
+                if (shape.kind == Shape::Kind::Mesh) {
+                    if (placements.empty() || !request.add(shape, placements)) {
+                        continue;
+                    }
+                    out.meshes.push_back({mark, tone, u32(placements.size())});
+                    // Its box in its own frame, placed by each placement's corners.
+                    Aabb own{simd_make_double3(INFINITY, INFINITY, INFINITY),
+                             simd_make_double3(-INFINITY, -INFINITY, -INFINITY)};
+                    for (const Point& p : shape.points) {
+                        const Vec3 q = simd_make_double3(p[0], p[1], p[2]);
+                        own = {simd_min(own.min, q), simd_max(own.max, q)};
+                    }
+                    for (const Frame& frame : placements) {
+                        for (u32 c = 0; c < 8; ++c) {
+                            const Vec3 corner =
+                                simd_make_double3((c & 1) != 0 ? own.max.x : own.min.x,
+                                                  (c & 2) != 0 ? own.max.y : own.min.y,
+                                                  (c & 4) != 0 ? own.max.z : own.min.z);
+                            const Vec3 q = placed(frame, corner);
+                            bounds = any ? Aabb{simd_min(bounds.min, q), simd_max(bounds.max, q)}
+                                         : Aabb{q, q};
+                            any = true;
+                        }
+                    }
+                    continue;
+                }
+                for (const Frame& frame : placements) {
+                    Emitter e(out, mark, flags, shape.in ? &frame : nullptr, bounds, any);
+                    emit(shape, e);
                 }
             }
             if (any) {
@@ -239,6 +330,7 @@ Marks buildMarks(const LayerSet& layers, const scene::Scene& scene) {
             }
         }
     }
+    out.meshRequest = request.write();
     return out;
 }
 

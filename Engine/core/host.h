@@ -61,6 +61,16 @@ public:
     /// `refinementFinished`. One runs at a time.
     virtual void startRefinement(u64 token, const std::string& path, u32 level,
                                  std::vector<u32> definitions) = 0;
+    /// Whether this host can pack annotation meshes, with `packMeshes`. Where not, each mesh is
+    /// reported `unsupported`.
+    virtual bool packsMeshes() const { return false; }
+    /// Packs annotation meshes, the bytes of a mesh request (format/mesh_request.h), into a scene
+    /// document, as an import does a file: results arrive as an import's do, for `token`, and
+    /// `cancelImport` abandons it.
+    virtual void packMeshes(u64 token, std::vector<u8> request) {
+        (void)token;
+        (void)request;
+    }
     /// Abandons a document's import, or the refinement, whose results are then ignored anyway.
     virtual void cancelImport(u64 token) = 0;
     virtual void cancelRefinement() = 0;

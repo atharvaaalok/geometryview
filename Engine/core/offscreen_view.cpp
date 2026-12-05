@@ -13,6 +13,7 @@
 #include <cmath>
 #include <numbers>
 #include <ranges>
+#include <unistd.h>
 
 namespace geo::engine {
 namespace {
@@ -52,6 +53,54 @@ bool isolateByName(const scene::Scene& scene, std::string_view names, model::Fac
     return any;
 }
 
+// Packs the layer's meshes with the caller's packer, into a document drawn after the file's, and
+// sizes `state` for them, `faces` being the file's occurrences' face counts: while another item is
+// focused, they take the context, as in the view.
+bool packMeshes(const GeoRenderOptions& options, const annotate::Marks& marks, u32 markFocus,
+                bool focusing, std::vector<u32> faces, std::shared_ptr<scene::Document>& out,
+                model::FaceState& state, std::string& error) {
+    const int fd = options.pack_meshes(marks.meshRequest.data(), marks.meshRequest.size(),
+                                       options.pack_meshes_context);
+    std::vector<std::shared_ptr<scene::Segment>> segments;
+    bool read = fd >= 0 && scene::openCacheFile(fd, segments, error);
+    if (fd >= 0) {
+        close(fd);
+    }
+    auto document = std::make_shared<scene::Document>();
+    document->setAnnotation(true);
+    for (std::shared_ptr<scene::Segment>& segment : segments) {
+        read = read && document->add(std::move(segment), error);
+    }
+    u32 placements = 0;
+    for (const annotate::MarkMesh& mesh : marks.meshes) {
+        placements += mesh.placements;
+    }
+    if (!read || !document->hasModel() || !document->isComplete() ||
+        document->model().definitionInfos.size() != marks.meshes.size() ||
+        document->model().occurrences.size() != placements) {
+        error = "The annotation layer's meshes could not be packed.";
+        return false;
+    }
+    const format::SegmentView& model = document->model();
+    u32 o = u32(faces.size());
+    for (const format::OccurrenceRecord& occurrence : model.occurrences) {
+        faces.push_back(model.definitionInfos[occurrence.definition].faceCount);
+    }
+    state.resize(faces);
+    if (focusing && options.focus_context != GeoFocusQuiet) {
+        const u8 context = options.focus_context == GeoFocusGlass ? kStateGhost : kStateHidden;
+        for (const annotate::MarkMesh& mesh : marks.meshes) {
+            for (u32 p = 0; p < mesh.placements; ++p, ++o) {
+                if (markFocus != mesh.mark + 1) {
+                    state.set({o, model::Target::kWholeOccurrence}, context, true);
+                }
+            }
+        }
+    }
+    out = std::move(document);
+    return true;
+}
+
 } // namespace
 
 bool prepareOffscreen(render::Backend& backend,
@@ -69,7 +118,6 @@ bool prepareOffscreen(render::Backend& backend,
         error = "The cache file is empty.";
         return false;
     }
-    backend.syncScene(out.scene);
     backend.resize(width, height);
     model::FaceState state;
     state.resize(out.scene.faceCounts());
@@ -98,7 +146,9 @@ bool prepareOffscreen(render::Backend& backend,
     std::optional<Aabb> focusBox; // what a focus fits in view
     annotate::Marks marks;
     u32 markFocus = 0;
+    std::shared_ptr<scene::Document> meshes; // the layer's, packed
     if (options.annotations != nullptr) {
+        layers.setMeshesDrawn(options.pack_meshes != nullptr);
         const std::vector<annotate::OpenFile> files{{{}, true}};
         const std::optional<annotate::LayerSet::Reported> report =
             layers.set({options.annotations, options.annotations_length}, files, out.scene);
@@ -132,7 +182,18 @@ bool prepareOffscreen(render::Backend& backend,
                           {.focused = focused != nullptr,
                            .context = annotate::Context(options.focus_context),
                            .reveal = focused == nullptr || focused->reveal});
+        if (!marks.meshRequest.empty() &&
+            !packMeshes(options, marks, markFocus, focused != nullptr, out.scene.faceCounts(),
+                        meshes, state, error)) {
+            return false;
+        }
     }
+    // The file, then the meshes, drawn as parts are but never classified for see-through.
+    scene::Scene drawn = out.scene;
+    if (meshes) {
+        drawn.addShared(meshes);
+    }
+    backend.syncScene(drawn);
     backend.syncState(state);
     backend.syncMarks(marks.segments); // none takes away a picture before's
     const float pixelsPerPoint =
@@ -147,6 +208,15 @@ bool prepareOffscreen(render::Backend& backend,
         looks.setFirstColors({u32(options.first_color)});
     }
     looks.setTones(std::move(toned.tones));
+    if (meshes) {
+        std::vector<u8> tones;
+        const bool quiet = focused != nullptr && options.focus_context == GeoFocusQuiet;
+        for (const annotate::MarkMesh& mesh : marks.meshes) {
+            const bool other = quiet && markFocus != mesh.mark + 1;
+            tones.insert(tones.end(), mesh.placements, other ? 0 : annotate::toneCode(mesh.tone));
+        }
+        looks.setMeshTones(std::move(tones));
+    }
     looks.apply(backend, out.scene);
     backend.setTriangleLines(options.triangles);
 
@@ -235,5 +305,7 @@ GeoRenderOptions geo_default_render_options(void) {
             .focus = nullptr,
             .focus_context = GeoFocusQuiet,
             .section_planes = nullptr,
-            .section_plane_count = 0};
+            .section_plane_count = 0,
+            .pack_meshes = nullptr,
+            .pack_meshes_context = nullptr};
 }

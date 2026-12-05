@@ -138,7 +138,8 @@ struct ShapeOutcome {
 struct Report {
     bool stale = false;            // made for another version of the file
     std::vector<Outcome> outcomes; // every emphasis of every item, in order
-    std::vector<ShapeOutcome> shapes; // every shape with an `in`, in order
+    // Every shape with an `in`, and every mesh where meshes can't be drawn, in order.
+    std::vector<ShapeOutcome> shapes;
     // Outcomes, by index, whose targets tone a part or face that an earlier target already tones,
     // in this layer or one shown before it.
     std::vector<u32> overlaps;
@@ -148,7 +149,8 @@ struct Report {
 };
 
 /// Resolves every target of `layer`. `faceRecords` gives the face records targets with faces need.
+/// Where `meshes` is false, the viewer can't pack meshes, and each is reported `unsupported`.
 Report resolveLayer(const Layer& layer, const Addresses& addresses, bool stale,
-                    const FaceRecords& faceRecords = {});
+                    const FaceRecords& faceRecords = {}, bool meshes = true);
 
 } // namespace geo::annotate

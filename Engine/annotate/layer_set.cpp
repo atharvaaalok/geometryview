@@ -460,7 +460,7 @@ LayerSet::Reported LayerSet::resolve(Shown& shown, std::span<const OpenFile> fil
         return read != nullptr ? read->of(definition) : std::span<const format::FaceRecord>();
     };
     const bool stale = madeForAnother(shown.layer, files[d].facts);
-    shown.report = resolveLayer(shown.layer, *addresses_[d], stale, records);
+    shown.report = resolveLayer(shown.layer, *addresses_[d], stale, records, meshes_);
     const std::span<const Shown> before(layers_.data(), usize(&shown - layers_.data()));
     findOverlaps(before, shown, document.model());
     return {shown.layer.id, reportJson(shown.layer, d, *shown.report)};

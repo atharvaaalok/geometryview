@@ -338,6 +338,25 @@ struct GeoEngine final : engine::Host {
         });
     }
 
+    bool packsMeshes() const override { return true; }
+
+    void packMeshes(u64 token, std::vector<u8> request) override {
+        const std::shared_ptr<ipc::ImportCancel> cancel = std::make_shared<ipc::ImportCancel>();
+        imports[token] = cancel;
+        const ipc::ImportPaths paths = importPaths;
+        auto bytes = std::make_shared<const std::vector<u8>>(std::move(request));
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            ImportBridge bridge(this, token);
+            const ipc::ImportOutcome outcome = ipc::packMeshes(*bytes, paths, bridge, cancel.get());
+            onEngineThread([=, this] {
+                imports.erase(token);
+                core->importFinished(token,
+                                     engine::ImportResult(outcome.ok, outcome.fromCache,
+                                                          outcome.message, outcome.blobPath));
+            });
+        });
+    }
+
     void startRefinement(u64 token, const std::string& path, u32 level,
                          std::vector<u32> definitions) override {
         refineCancel = std::make_shared<ipc::ImportCancel>();

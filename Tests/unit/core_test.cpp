@@ -30,7 +30,16 @@ namespace {
 
 class FakeRenderer final : public render::Backend {
 public:
-    void syncScene(const scene::Scene&) override { ++sceneSyncs; }
+    void syncScene(const scene::Scene& scene) override {
+        ++sceneSyncs;
+        sceneOccurrences = scene.occurrenceCount();
+        annotationIds = 1;
+        for (u32 d = 0; d < scene.documentCount(); ++d) {
+            if (!scene.document(d).annotation()) {
+                annotationIds += scene.document(d).idCount();
+            }
+        }
+    }
     void syncState(const model::FaceState& state) override {
         words.assign(state.occurrenceWords().begin(), state.occurrenceWords().end());
         faceBytes.assign(state.faceBytes().begin(), state.faceBytes().end());
@@ -100,6 +109,8 @@ public:
     u32 markSyncs = 0;
     std::optional<render::PixelHit> pixel; // what every pixel shows
     u32 sceneSyncs = 0, offscreenRenders = 0, width = 0, height = 0;
+    u32 sceneOccurrences = 0; // in the scene last synced, annotation meshes and all
+    u32 annotationIds = 0;    // where the annotation meshes' pick ids start in it
     bool reducedDetail = false;
     bool triangleLines = false;
     bool offscreenOverlay = false; // whether the last offscreen render had a visible overlay
@@ -120,6 +131,10 @@ public:
         refinements.push_back({token, level});
     }
     void cancelImport(u64 token) override { cancelled.push_back(token); }
+    bool packsMeshes() const override { return packs; }
+    void packMeshes(u64 token, std::vector<u8> request) override {
+        meshes.push_back({token, std::move(request)});
+    }
     void cancelRefinement() override {}
     void evictCache(std::vector<std::string> keep) override { evictions.push_back(keep); }
     bool readFaces(u64 read, const std::string& path, std::vector<u32> definitions) override {
@@ -151,6 +166,8 @@ public:
     bool framesRunning = false;
     std::vector<double> refinementDelays;
     std::vector<std::pair<u64, std::string>> imports;
+    bool packs = true;
+    std::vector<std::pair<u64, std::vector<u8>>> meshes; // every pack asked for
     std::vector<std::pair<u64, u32>> refinements;
     std::vector<u64> cancelled;
     std::vector<std::vector<std::string>> evictions;
@@ -581,6 +598,167 @@ TEST_CASE("a layer resolves once its file has finished opening, and reports how"
     CHECK(rig.core.annotations().size() == 1);
     rig.core.close();
     CHECK(rig.core.annotations().empty()); // layers go with the files they are on
+}
+
+namespace {
+
+// Packs a mesh request as the host's importer does, and hands its segments to the core for `token`.
+void packFor(Rig& rig, u64 token, std::span<const u8> request) {
+    char path[] = "/tmp/geocorepackXXXXXX";
+    const int fd = mkstemp(path);
+    REQUIRE(fd >= 0);
+    import::ImportResult result;
+    std::string error;
+    REQUIRE_MESSAGE(import::importMesh(request, fd, nullptr, result, error), error);
+    std::vector<std::shared_ptr<scene::Segment>> segments;
+    REQUIRE_MESSAGE(scene::openCacheFile(fd, segments, error), error);
+    close(fd);
+    unlink(path);
+    for (const std::shared_ptr<scene::Segment>& segment : segments) {
+        rig.core.addSegment(token, segment);
+    }
+    rig.core.importFinished(token, {true, false, "", ""});
+}
+
+std::string meshLayer(std::string_view id, double x) {
+    return std::format(R"({{"schema": "geometryview.annotations/1", "id": "{}", "title": "M",
+        "items": [
+          {{"id": "blob", "title": "Blob", "tone": "critical", "shapes": [{{"kind": "mesh",
+            "positions": [{}, 0, 0, {}, 0, 0, {}, 1, 0, {}, 0, 1],
+            "triangles": [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3]}}]}},
+          {{"id": "spot", "title": "Spot", "shapes": [{{"kind": "point", "at": [0, 0, 0]}}]}}]}})",
+                       id, x, x + 1.0, x, x);
+}
+
+} // namespace
+
+TEST_CASE("meshes are packed by the host and drawn after the files, but are none of them") {
+    Rig rig;
+    rig.core.resize(64, 48, 1.0f);
+    rig.openMesh();
+    REQUIRE(rig.core.frame().has_value());
+    const std::optional<Aabb> bounds = rig.core.sceneBounds();
+    const u32 syncs = rig.renderer.sceneSyncs;
+    CHECK(rig.renderer.sceneOccurrences == 1);
+
+    // A layer without meshes asks for no pack.
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "lines",
+        "title": "L", "items": [{"id": "p", "title": "P",
+          "shapes": [{"kind": "point", "at": [0, 0, 0]}]}]})");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.host.meshes.empty());
+    CHECK(rig.renderer.words.size() == 1);
+
+    // One with a mesh asks once; until it is packed, nothing more is drawn.
+    rig.core.setAnnotations(meshLayer("m", 5.0));
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(rig.host.meshes.size() == 1);
+    CHECK(rig.renderer.sceneSyncs == syncs);
+    const auto [token, request] = rig.host.meshes[0];
+    packFor(rig, token, request);
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.sceneSyncs == syncs + 1);
+    CHECK(rig.renderer.sceneOccurrences == 2);
+    // The renderer's state and looks reach the mesh, in its tone's look.
+    REQUIRE(rig.renderer.words.size() == 2);
+    CHECK(rig.renderer.words[1].flags == 0);
+    REQUIRE(rig.renderer.looks.size() == 2);
+    CHECK(rig.renderer.looks[1] == rig.renderer.toneLooks + u32(annotate::Tone::Critical));
+    CHECK(rig.renderer.looks[0] < rig.renderer.toneLooks); // the file keeps its own look
+    // But no tree, no framing, no facts: the files are as they were.
+    CHECK(rig.host.models.size() == 1);
+    CHECK(rig.core.sceneBounds()->max.x == bounds->max.x);
+    CHECK(rig.host.summary.hiddenOccurrences == 0);
+
+    // A click on it focuses its item, and selects nothing; again leaves.
+    const auto focusSaid = [&] {
+        std::vector<std::string> said;
+        for (usize e = 0; e < rig.host.events.size(); ++e) {
+            if (rig.host.events[e] == GeoEventFocusChanged) {
+                said.push_back(rig.host.messages[e]);
+            }
+        }
+        return said;
+    };
+    const auto click = [&](double at) {
+        rig.core.pointer({GeoPointerDown, GeoButtonLeft, 20, 20, 0, 0, at});
+        rig.core.pointer({GeoPointerUp, GeoButtonLeft, 20, 20, 0, 0, at + 0.05});
+    };
+    const auto selections = [&] {
+        return std::count(rig.host.events.begin(), rig.host.events.end(), GeoEventSelectionChanged);
+    };
+    const auto selected = selections();
+    rig.renderer.pixel = render::PixelHit{rig.renderer.annotationIds, 10.0};
+    click(10.0);
+    REQUIRE_FALSE(focusSaid().empty());
+    CHECK(focusSaid().back() == R"({"layer": "m", "item": "blob"})");
+    click(11.0);
+    CHECK(focusSaid().back().empty());
+    CHECK(selections() == selected);
+    rig.renderer.pixel.reset();
+
+    // Another item focused: in glass the mesh is ghosted, quiet it takes the quiet look.
+    rig.core.focus("m", "spot");
+    rig.core.setFocusContext(GeoFocusGlass);
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(rig.renderer.words.size() == 2);
+    CHECK((rig.renderer.words[1].flags & kStateGhost) != 0);
+    rig.core.setFocusContext(GeoFocusQuiet);
+    REQUIRE(rig.core.frame().has_value());
+    CHECK((rig.renderer.words[1].flags & kStateGhost) == 0);
+    CHECK(rig.renderer.looks[1] == rig.renderer.toneLooks + annotate::kToneCount);
+    rig.core.focus("m", "");
+
+    // Sent again unchanged, nothing is packed again; with other meshes, the pack in flight goes.
+    rig.core.setAnnotations(meshLayer("m", 5.0));
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.host.meshes.size() == 1);
+    CHECK(rig.renderer.sceneOccurrences == 2);
+    rig.core.setAnnotations(meshLayer("m", 9.0));
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(rig.host.meshes.size() == 2);
+    CHECK(rig.renderer.sceneOccurrences == 1); // the old meshes are no longer the layer's
+    rig.core.setAnnotations(meshLayer("m", 12.0));
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(rig.host.meshes.size() == 3);
+    CHECK(std::find(rig.host.cancelled.begin(), rig.host.cancelled.end(),
+                    rig.host.meshes[1].first) != rig.host.cancelled.end());
+    // A late result for the pack given up is ignored: nothing to draw again.
+    packFor(rig, rig.host.meshes[1].first, rig.host.meshes[1].second);
+    CHECK_FALSE(rig.core.frame().has_value());
+    CHECK(rig.renderer.sceneOccurrences == 1);
+    packFor(rig, rig.host.meshes[2].first, rig.host.meshes[2].second);
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.sceneOccurrences == 2);
+
+    // Taken away, the meshes go, and the renderer is given your own state again.
+    rig.core.clearAnnotations("m");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.sceneOccurrences == 1);
+    CHECK(rig.renderer.words.size() == 1);
+    CHECK(rig.renderer.looks.size() == 1);
+}
+
+TEST_CASE("a host that can't pack meshes is never asked, and the report says why") {
+    FakeRenderer renderer;
+    FakeHost host;
+    host.packs = false;
+    engine::Core core(renderer, host);
+    core.openFile("/models/mesh.stl", false);
+    const u64 token = host.imports.back().first;
+    for (const auto& segment : meshSegments()) {
+        core.addSegment(token, segment);
+    }
+    core.importFinished(token, {true, false, "", "/cache/mesh.geoblob"});
+    core.setAnnotations(meshLayer("m", 5.0));
+    REQUIRE(core.frame().has_value());
+    CHECK(host.meshes.empty());
+    const auto said = std::find(host.events.begin(), host.events.end(), GeoEventAnnotations);
+    REQUIRE(said != host.events.end());
+    const std::string& report = host.messages[usize(said - host.events.begin())];
+    CAPTURE(report);
+    CHECK(report.find(R"("unsupported":1)") != std::string::npos);
+    CHECK(report.find(R"({"item":"blob","shape":0,"status":"unsupported"})") != std::string::npos);
 }
 
 #if defined(GEO_TEST_WORKER_PATH)

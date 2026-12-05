@@ -157,14 +157,18 @@ fn pullVertex(index: u32) -> SurfaceVertex {
     let fading = frame.seeThrough > 0.0;
     var dropped = (flags & kStateHidden) != 0u || ghost != kGhostPass;
     if (kOccurrenceIds) {
-        // Classifying draws one separate assembly at a time, without the shells already found.
+        // Classifying draws one separate assembly at a time, without the shells already found,
+        // and never an annotation's mesh.
         dropped = dropped || (shell && frame.excludeShells != 0u) ||
-                  (frame.classifyGroup != 0u && o.shellGroup != frame.classifyGroup);
+                  (frame.classifyGroup != 0u && o.shellGroup != frame.classifyGroup) ||
+                  (o.flags & kOccurrenceAnnotation) != 0u;
     } else if (kShellLayer == 0u) {
         dropped = dropped || (shell && fading && !kGhostPass && !kShadowPass);
     } else {
         dropped = dropped || !shell || !fading;
     }
+    // An annotation's mesh casts no shadow: the ground is the model's.
+    dropped = dropped || (kShadowPass && (o.flags & kOccurrenceAnnotation) != 0u);
     if (dropped) {
         out.position = vec4f(0.0, 0.0, 2.0, 1.0);
         drawn = out.position;

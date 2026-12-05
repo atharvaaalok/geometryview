@@ -83,6 +83,11 @@ export class Engine {
         },
         startImport: (token, path) => this.#startImport(token, path),
         cancelImport: (token) => this.#imports.get(token)?.cancel(),
+        // An annotation layer's meshes, to pack as an import packs a file: the page answers
+        // through the stream, later, never at once.
+        packMeshes: (token, pointer, size) => {
+          this.#packMeshes(token, this.#module.HEAPU8.slice(pointer, pointer + size));
+        },
         // Finer geometry for some of a document's definitions, from the file it was imported
         // from: the page answers through refineSegment and finishRefinement, later, never at once.
         startRefinement: (token, path, level, definitions) => {
@@ -396,6 +401,35 @@ export class Engine {
   finishImport(token, message = null) {
     if (message === null) this.#module._geo_web_import_end(token, 0);
     else this.#withString(message, (pointer) => this.#module._geo_web_import_end(token, pointer));
+  }
+
+  // Packs an annotation layer's meshes with the page's packMeshes handler, which gives the cache
+  // file's bytes, and streams them in for `token`.
+  async #packMeshes(token, request) {
+    const module = this.#module;
+    const pack = this.#handlers.packMeshes;
+    let cancelled = false;
+    const job = pack ? pack(request) : null;
+    this.#imports.set(token, { cancel: () => { cancelled = true; job?.cancel(); } });
+    try {
+      if (!job) throw new Error("This page can't pack meshes.");
+      const blob = await job.done;
+      if (cancelled) return;
+      module._geo_web_stream_size(token, blob.length);
+      for (let at = 0; at < blob.length; at += kStage) {
+        const piece = blob.subarray(at, Math.min(blob.length, at + kStage));
+        module.HEAPU8.set(piece, this.#stage);
+        if (module._geo_web_stream_chunk(token, this.#stage, piece.length) <= 0) return;
+      }
+      module._geo_web_stream_end(token, 0);
+    } catch (error) {
+      if (!cancelled) {
+        this.#withString(`The meshes could not be packed: ${error.message}`,
+                         (message) => module._geo_web_stream_end(token, message));
+      }
+    } finally {
+      this.#imports.delete(token);
+    }
   }
 
   async #startImport(token, path) {

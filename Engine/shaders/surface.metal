@@ -315,14 +315,18 @@ static inline SurfaceVertex decodeVertex(const device Meshlet& m,
     const bool fading = frame.seeThrough > 0.0;
     bool dropped = (flags & kStateHidden) != 0 || ghost != kGhostPass;
     if (kOccurrenceIds) {
-        // Classifying draws one separate assembly at a time, without the shells already found.
+        // Classifying draws one separate assembly at a time, without the shells already found,
+        // and never an annotation's mesh.
         dropped = dropped || (shell && frame.excludeShells != 0) ||
-                  (frame.classifyGroup != 0 && occurrence.shellGroup != frame.classifyGroup);
+                  (frame.classifyGroup != 0 && occurrence.shellGroup != frame.classifyGroup) ||
+                  (occurrence.flags & kOccurrenceAnnotation) != 0;
     } else if (kShellLayer == kShellNone) {
         dropped = dropped || (shell && fading && !kGhostPass && !kShadowPass);
     } else {
         dropped = dropped || !shell || !fading;
     }
+    // An annotation's mesh casts no shadow: the ground is the model's.
+    dropped = dropped || (kShadowPass && (occurrence.flags & kOccurrenceAnnotation) != 0);
     if (dropped) {
         out.position = float4(0.0, 0.0, 2.0, 1.0);
         drawn = out.position;

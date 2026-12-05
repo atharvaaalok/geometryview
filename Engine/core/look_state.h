@@ -54,6 +54,15 @@ public:
             paletteDirty_ = true;
         }
     }
+    /// The tones of annotation meshes, drawn after the scene's occurrences: a code each
+    /// (annotate::toneCode), 0 for the quiet look. Their looks follow the scene's own, and the
+    /// palette gains the tones' looks while there are any.
+    void setMeshTones(std::vector<u8> tones) {
+        if (tones != meshTones_) {
+            meshTones_ = std::move(tones);
+            paletteDirty_ = true;
+        }
+    }
     /// Which occurrences are the shell, one flag each in global order; empty until classified.
     const std::vector<u8>& shells() const { return shells_; }
 
@@ -72,6 +81,7 @@ private:
     render::LookAssignment looks_;
     std::vector<u8> shells_;
     std::vector<u8> tones_;
+    std::vector<u8> meshTones_;
     u32 toneLooks_ = 0; // where the tones' looks start in the palette
     std::vector<std::optional<u32>> firstColors_;
     render::Raster raster_;

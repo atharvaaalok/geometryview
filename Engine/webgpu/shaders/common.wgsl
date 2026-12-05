@@ -129,8 +129,11 @@ struct Occurrence {
     definition: u32,
     idBase: u32,
     shellGroup: u32,
-    pad: u32,
+    flags: u32, // kOccurrenceAnnotation
 }
+
+// An annotation layer's mesh, never classified for see-through.
+const kOccurrenceAnnotation = 1u;
 
 // An occurrence's OccurrenceState with its look: flags, where its face bytes start, the look.
 struct State {

@@ -127,7 +127,12 @@ struct GpuOccurrence {
     uint32_t definition;
     uint32_t idBase;     // pick ids of this occurrence start here
     uint32_t shellGroup; // which separate assembly see-through classifies it with, 0 for none
-    uint32_t pad;
+    uint32_t flags;      // kOccurrenceAnnotation
+};
+
+enum OccurrenceFlags : uint32_t {
+    // An annotation layer's mesh, drawn as a part is, but never classified for see-through.
+    kOccurrenceAnnotation = 1u << 0,
 };
 
 // Flags shared by occurrences and faces. A face shows its own flags combined with its occurrence's.

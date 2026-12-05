@@ -8,11 +8,13 @@
 #include "cut_fixture.h"
 #include "engine.h"
 #include "gpu/renderer.h"
+#include "import.h"
 #include "shaders/shared/gpu_types.h"
 
 #import <Foundation/Foundation.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <doctest/doctest.h>
 #include <fcntl.h>
 #include <memory>
@@ -148,6 +150,93 @@ TEST_CASE("a section cuts marks as it cuts the model") {
             CAPTURE(x);
             CHECK(red[x] < 10);
         }
+    }
+}
+
+namespace {
+
+// Packs a picture's meshes in this process, as gcli does.
+int packHere(const uint8_t* request, size_t size, void*) {
+    std::FILE* file = std::tmpfile();
+    const int fd = file != nullptr ? dup(fileno(file)) : -1;
+    if (file != nullptr) {
+        std::fclose(file);
+    }
+    import::ImportResult result;
+    std::string error;
+    if (fd >= 0 && !import::importMesh({request, size}, fd, nullptr, result, error)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+} // namespace
+
+TEST_CASE("a mesh before a box is drawn in its tone, takes clicks, and is no part to see through") {
+    @autoreleasepool {
+        std::unique_ptr<gpu::Renderer> renderer =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(renderer != nullptr);
+        // A block 6 wide in front of the box, columns 160 to 190 and rows 90 to 110.
+        const std::string layer = R"({"schema": "geometryview.annotations/1", "id": "m",
+            "title": "M", "items": [{"id": "block", "title": "Block", "tone": "critical",
+              "shapes": [{"kind": "mesh",
+               "positions": [2, -10, 8, 8, -10, 8, 2, -4, 8, 8, -4, 8,
+                             2, -10, 12, 8, -10, 12, 2, -4, 12, 8, -4, 12],
+               "triangles": [0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4,
+                             2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5]}]}]})";
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = kWidth;
+        options.height = kHeight;
+        options.overlay = false;
+        options.azimuth_degrees = 0;
+        options.elevation_degrees = 0;
+        options.world_per_pixel = 0.2;
+        options.look.style = GeoStyleTechnical;
+        options.look.cast_shadow = false;
+        options.annotations = layer.data();
+        options.annotations_length = layer.size();
+        options.pack_meshes = packHere;
+        const std::string blob =
+            test::importBoxes({{{0, 0, 0}, {20, 20, 20}}}, GEO_TEST_WORKER_PATH);
+        const int fd = open(blob.c_str(), O_RDONLY);
+        REQUIRE(fd >= 0);
+        std::vector<std::shared_ptr<scene::Segment>> segments;
+        std::string error;
+        REQUIRE_MESSAGE(scene::openCacheFile(fd, segments, error), error);
+        close(fd);
+        unlink(blob.c_str());
+        engine::OffscreenView frame;
+        REQUIRE_MESSAGE(engine::prepareOffscreen(*renderer, segments, options, frame, error),
+                        error);
+        CHECK(frame.annotationReport.find(R"("unsupported":0)") != std::string::npos);
+
+        // In its tone, over the box's white: red less the mean of green and blue.
+        const std::vector<u8> bgra = renderer->renderOffscreen(frame.view);
+        REQUIRE(bgra.size() == usize(kWidth) * kHeight * 4);
+        const auto redness = [&](int x, int y) {
+            const usize i = (usize(y) * kWidth + usize(x)) * 4;
+            return int(bgra[i + 2]) - (int(bgra[i]) + int(bgra[i + 1])) / 2;
+        };
+        CHECK(redness(175, kHeight / 2) > 60);
+        CHECK(redness(220, kHeight / 2) < 10);
+        // Its ids follow the box's six: picked, it is the mesh, not the box behind it.
+        const auto idAt = [&](int x, int y) -> u32 {
+            const auto hit = renderer->readPixel(x, y, frame.view.depth);
+            return hit ? hit->id : 0;
+        };
+        const u32 box = idAt(220, kHeight / 2);
+        const u32 mesh = idAt(175, kHeight / 2);
+        CHECK(box >= 1);
+        CHECK(box <= 6);
+        CHECK(mesh > 6);
+        CHECK(mesh < kMarkIdBase);
+        // See-through's views see through it to the box, occurrence 1; the mesh, 2, is never seen.
+        const render::OccurrenceIds ids = renderer->renderOccurrenceIds(frame.view, 64);
+        CHECK(std::count(ids.front.begin(), ids.front.end(), 2u) == 0);
+        CHECK(std::count(ids.behind.begin(), ids.behind.end(), 2u) == 0);
+        CHECK(std::count(ids.front.begin(), ids.front.end(), 1u) > 0);
     }
 }
 
