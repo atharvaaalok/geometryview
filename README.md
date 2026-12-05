@@ -133,9 +133,11 @@ you zoom into are meshed again more finely once the view settles.
   </picture>
 </p>
 
-GeometryView gives AI apps five tools: **open_model**, **get_structure**, **render_view** (any
-view, style, section or part alone), **open_in_viewer**, which shows you the model live, and
-**view_folder**, a whole folder on one contact sheet with an index.
+GeometryView gives AI apps six tools: **open_model**, **get_structure**, **render_view** (any
+view, style, section or part alone, with an [annotation layer](#build-on-it) if given),
+**open_in_viewer**, which shows you the model live, **view_folder**, a whole folder on one contact
+sheet with an index, and **run_command**, which runs the commands your own programs add to the
+viewer.
 
 ```sh
 claude mcp add geometryview -- npx -y geometryview --mcp     # Claude Code
@@ -180,6 +182,28 @@ Your files stay on your computer, and the tools read them there. What the tools 
 pictures, part names and structure, goes to your AI app and from it to its provider, like
 everything else in the chat.
 
+## Build on it
+
+GeometryView can show what your own tools know about a model, such as review notes, lint findings,
+simulation results or measurements, without a fork and without code of yours running in it:
+
+- **Annotation layers** are JSON files of what to show: parts and faces toned, pins and labels,
+  dimensions, and a view to look at each item from. Save `bracket.annotations.json` beside
+  `bracket.step`, and the Mac app shows it with the model, and again whenever it changes. In the
+  browser, drop it on the model. Its items are listed in the Structure card; `]` and `[` step
+  through them.
+- **Programs** on your computer drive the viewer, in your browser or the Mac app, while
+  `npx geometryview` runs. They open models, show layers, move the camera, hear what you click, and
+  give you commands and panels, which GeometryView draws in its own style. The clients, for Node,
+  with TypeScript types, and for Python, have no dependencies.
+
+A layer looks the same on every surface, in every style, and in the pictures AI apps get.
+`gcli annotate-check` checks one in every view, style and size its users might see it in.
+
+**Start with [Docs/EXTENDING.md](Docs/EXTENDING.md):** the guide, the examples, and the references
+for layers and the protocol. Both are previews, and may change until the first outside tool has
+been built on them.
+
 ## Mac app
 
 The native app opens files from Finder and keeps your folders and recent files in its Library. It
@@ -221,6 +245,8 @@ shell, which works offline and opens files from the share sheet too, builds from
 | ⇧H | Show everything, hidden and ghosted alike |
 | ⇧G | Unghost everything |
 | I | Isolate the selection. When everything is shown again, the view returns |
+| ] and [ | With an annotation layer: focus its next or previous item. Esc leaves the focus |
+| } and { | Frame the next or previous place the focused item names |
 | ⌘Z, ⇧⌘Z | Undo and redo hiding and ghosting |
 | Drag | Rotate |
 | Scroll, pinch | Zoom toward the pointer |
@@ -255,7 +281,8 @@ workers, so big assemblies fill in as they import. The priorities, in order: spe
 leanness.
 
 [Docs/PLAN.md](Docs/PLAN.md) is the design, [Docs/adr](Docs/adr) records each decision, and
-[Docs/BUILDING.md](Docs/BUILDING.md) covers building every part, testing and releasing. Every
+[Docs/BUILDING.md](Docs/BUILDING.md) covers building every part, testing and releasing, and
+[Docs/EXTENDING.md](Docs/EXTENDING.md) building on it. Every
 picture on this page is drawn by GeometryView, from models made by
 [`Tools/showcase`](Tools/showcase).
 

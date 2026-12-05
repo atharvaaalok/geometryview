@@ -169,3 +169,33 @@ TEST_CASE("every control is laid out inside the width, as a target its use answe
     CHECK(layoutPrograms(none, kProgramsWidth, empty) == 0.0f);
     CHECK(empty.items().empty());
 }
+
+TEST_CASE("a long version is cut short, inside the width, and leaves the name room") {
+    // Found by fuzz_programs: a version wider than the view stood past its left edge.
+    std::vector<Program> programs;
+    std::string error;
+    REQUIRE(readPrograms(R"([{"client": 1, "name": "glint", "version":
+                               "1.0.0-beta.3+build.20261205.abcdef0123456789abcdef0123456789",
+                               "commands": [{"id": "next", "title": "Next", "key": "n"}]}])",
+                         programs, error));
+    gallery::Display display;
+    layoutPrograms(programs, kProgramsWidth, display);
+    const std::string& text = display.textBuffer();
+    bool name = false, version = false;
+    for (const GeoGalleryItem& item : display.items()) {
+        CHECK(item.x >= -0.01f);
+        CHECK(item.x + item.width <= kProgramsWidth + 0.01f);
+        if (item.kind != GeoItemText) {
+            continue;
+        }
+        const std::string_view set(text.data() + item.text, item.text_length);
+        name = name || set == "GLINT"; // a kind line is set in capitals
+        if (set.starts_with("1.0.0-BETA")) {
+            version = true;
+            CHECK(set.ends_with("…"));
+            CHECK(item.width <= 0.5f * kProgramsWidth + 0.01f);
+        }
+    }
+    CHECK(name);
+    CHECK(version);
+}

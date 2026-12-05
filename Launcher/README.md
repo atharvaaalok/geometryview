@@ -69,10 +69,12 @@ await viewer.subscribe(["pick"]);
 Types for TypeScript come with it (`client/index.d.mts`). A Python client with no dependencies,
 and examples, are in
 [Launcher/client](https://github.com/atharvaaalok/geometryview/tree/main/Launcher/client): review
-pins saved beside the model, and a measuring tool built on clicks. On a Mac with Apple silicon,
-`geometryview annotate-check layer.json model.step` checks a layer in every view, style and size
-its users might see it in. The guide is
-[Docs/api/authoring.md](https://github.com/atharvaaalok/geometryview/blob/main/Docs/api/authoring.md).
+pins saved beside the model, and a measuring tool built on clicks.
+
+**To build on GeometryView, start with
+[Docs/EXTENDING.md](https://github.com/atharvaaalok/geometryview/blob/main/Docs/EXTENDING.md):**
+annotation layers, programs, commands and panels, and checking a layer in every view, style and
+size its users might see it in.
 
 To cite GeometryView in research, use its DOI, 10.5281/zenodo.24295273, with BibTeX in its
 [CITATION.cff](https://github.com/atharvaaalok/geometryview/blob/main/CITATION.cff).

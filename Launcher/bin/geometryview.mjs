@@ -7,7 +7,7 @@
 // geometryview --mcp       runs the tool server that AI apps start (Claude, Codex, ChatGPT)
 // geometryview annotate-check <layer.json> <model> [--golden DIR [--approve]] [flags]
 //                          holds an annotation layer to what GeometryView holds its own to, in
-//                          every picture its users might see it in (Docs/api/authoring.md)
+//                          every picture its users might see it in (Docs/EXTENDING.md)
 //
 // The viewer is at http://127.0.0.1:47700, so the browser keeps its library from one run to the
 // next. If GeometryView is already running there, the browser is opened at it. --port N, or

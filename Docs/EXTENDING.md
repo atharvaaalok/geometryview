@@ -1,7 +1,8 @@
-# Building on GeometryView
+# Extending GeometryView
 
-How to extend GeometryView without changing it: what you can build, the pieces to build it from,
-and how to check what you built. The decisions behind it are in ADR 0020.
+How to build on GeometryView without changing it: what you can build, the pieces to build it from,
+and how to check what you built. The decisions behind it are in
+[ADR 0020](adr/0020-extensions.md).
 
 **Status: preview.** The formats and the protocol may still change, until the first outside
 extension has been built on them.
@@ -10,19 +11,19 @@ extension has been built on them.
 
 | | What it is | Reference |
 |---|---|---|
-| **An annotation layer** | A JSON document that says what to show on a model: parts and faces toned, shapes drawn, pins and labels, dimensions, and views to look from. Data, never code. | [annotations-1.md](annotations-1.md), [schema](annotations-1.schema.json) |
-| **A client** | A program on this computer that drives the viewer: opens models, shows layers, moves the camera, hears picks and selections, and takes pictures. | [protocol-1.md](protocol-1.md) |
-| **Commands and panels** | What a client gives the person to use: commands with keys, and panels of values, lists, toggles, choices and buttons. GeometryView draws them, in its own design. | [protocol-1.md](protocol-1.md#commands-and-panels) |
+| **An annotation layer** | A JSON document that says what to show on a model: parts and faces toned, shapes drawn, pins and labels, dimensions, and views to look from. Data, never code. | [api/annotations-1.md](api/annotations-1.md), [schema](api/annotations-1.schema.json) |
+| **A program** | A program on this computer that drives the viewer: opens models, shows layers, moves the camera, hears picks and selections, and takes pictures. The protocol calls it a client. | [api/protocol-1.md](api/protocol-1.md) |
+| **Commands and panels** | What a program gives the person to use: commands with keys, and panels of values, lists, toggles, choices and buttons. GeometryView draws them, in its own design. | [api/protocol-1.md](api/protocol-1.md#commands-and-panels) |
 
 GeometryView decides how everything looks, in every style, on every surface: the browser, the
-iPhone, the Mac app, `gcli` and the pictures AI apps get. A layer or a client says what, never how.
+iPhone, the Mac app, `gcli` and the pictures AI apps get. A layer or a program says what, never how.
 There is no way to give colours, fonts or HTML, and no code of yours runs in the viewer.
 
 ## A layer, the quickest way in
 
 Write a layer beside the model, under its name: `bracket.annotations.json` beside `bracket.step`.
-The Mac app shows it with the model, and again each time it changes. In the browser, open or drop it
-over the model.
+The Mac app shows it with the model, and again each time it changes. In the browser, open it or drop
+it over the model. AI apps can pass one to `render_view` and `open_in_viewer`.
 
 ```json
 {
@@ -43,15 +44,21 @@ over the model.
 }
 ```
 
-Targets name parts as the file names them. A click tells you its occurrence's path, `pick`'s
-`path` (below), and `gcli tree` and the protocol's `structure` list every part's.
+The layer's items are listed in the Structure card, under Annotations. Click one to focus it; `]`
+and `[` step through them, and Esc leaves the focus.
 
-## A client
+Targets name parts as the file names them. A click tells you its occurrence's path, `pick`'s `path`
+(below), and `gcli tree` and the protocol's `structure` list every part's. More layers to start
+from, one for each kind of tool: [api/examples](api/examples).
 
-The launcher, `npx geometryview`, serves the viewer and is the way in for programs. A client
-connects with the token in `~/.geometryview/run.json`, which only your own programs can read.
+## A program
 
-**Node** (20 or later, no dependencies): `geometryview/client/index.mjs`.
+The launcher, `npx geometryview`, serves the viewer and is the way in for programs. A program
+connects with the token in `~/.geometryview/run.json`, which only your own programs can read. On a
+Mac with the GeometryView app, 0.8 or later, the app is the viewer it drives.
+
+**Node** (20 or later, no dependencies): `geometryview/client/index.mjs`
+([source](../Launcher/client/index.mjs)).
 
 ```js
 import { connect } from "geometryview/client/index.mjs";
@@ -63,14 +70,16 @@ viewer.on("pick", (pick) => console.log(pick.name, pick.point));
 await viewer.subscribe(["pick"]);
 ```
 
-**Types:** `client/index.d.mts` types the client, every method's params and result, every event,
-the layer, and commands and panels, for TypeScript and for editors.
+**Types:** [`client/index.d.mts`](../Launcher/client/index.d.mts) types the client, every method's
+params and result, every event, the layer, and commands and panels, for TypeScript and for editors.
 
-**Python** (3.9 or later, no dependencies): `client/python/geometryview_client.py`.
+**Python** (3.9 or later, no dependencies):
+[`client/python/geometryview_client.py`](../Launcher/client/python/geometryview_client.py).
 
 ## The examples
 
-`Launcher/client/examples/`, each a single file to read and copy from:
+[`Launcher/client/examples/`](../Launcher/client/examples), each a single file to read and copy
+from:
 
 | Example | What it shows |
 |---|---|
@@ -78,16 +87,21 @@ the layer, and commands and panels, for TypeScript and for editors.
 | `measure.mjs` | **A measuring tool built on picks.** "Measure" (M), then two clicks: the distance is drawn on the model as a dimension, and its parts along x, y and z are shown in its panel. |
 | `mark-picks.mjs`, `mark_picks.py` | Each part clicked becomes an item of the program's layer, in Node and in Python. |
 
-They are tested as a person runs them, against a launcher and a page (`Launcher/test/examples.test.mjs`).
+They are tested as a person runs them, against a launcher and a page
+([`Launcher/test/examples.test.mjs`](../Launcher/test/examples.test.mjs)).
 
 ## Checking a layer
 
 `gcli annotate-check` holds a layer to what GeometryView holds its own to, in every picture its
-users might see it in. `geometryview annotate-check` runs it with the launcher's own engine.
+users might see it in. `geometryview annotate-check` runs the same.
 
 ```sh
 geometryview annotate-check review.annotations.json bracket.step --golden approved/
 ```
+
+**It needs GeometryView's native engine:** a Mac with Apple silicon and macOS 26, and GeometryView
+built from source (`cmake --build --preset release`; see [BUILDING.md](BUILDING.md)), or
+`GEOMETRYVIEW_NATIVE_DIR` set to the folder of a built `gcli`. The npm package doesn't carry it.
 
 The model is a STEP or STL file, imported for the run, or a cache file. It draws the layer in a
 matrix of views, then checks each picture:
@@ -124,7 +138,8 @@ with them:
   few pixels to fail the picture alone; the layout's hash, which is the same natively and in
   WebAssembly, catches it.
 - **`--layouts-only`** keeps and compares the layouts alone: the pictures, on paper with a grain,
-  are large. GeometryView's own checks keep these (`Tests/golden/annotate-check`).
+  are about 250 KB each. GeometryView's own checks keep these
+  ([`Tests/golden/annotate-check`](../Tests/golden/annotate-check)).
 
 **What it writes.** Every picture goes to `--out DIR` (a folder in the temporary folder unless
 given), and beside each that failed against its approved picture, `<name>.diff.png`: the approved
@@ -132,8 +147,8 @@ picture faint, what changed in red. It prints a line a picture and a summary; `-
 JSON object instead, with every picture's measures. It exits 0 when everything passed, 1 when
 something failed, and 2 for a usage error.
 
-**Cost.** 106 pictures, the default matrix with a layer of five items, take about 8 seconds on an
-M4 Max.
+**Cost.** The default matrix with a layer of four items, each focused, is 104 pictures: about
+4 seconds on an M4 Max. A layer of 200 pins takes about as long.
 
 **From C:** pictures measure their labels when `GeoRenderOptions.check_layout` asks
 (`GeoLayoutCheckLayout`, or `GeoLayoutCheckSteadiness` for the turn too), in
@@ -159,3 +174,17 @@ M4 Max.
 - **Fill in `model`**, with the hash `describe` gives, so a later version of the file is shown
   with a warning instead of silently wrong.
 - **Run `annotate-check`** before you ship, and keep its approved pictures with your code.
+
+## Where everything is
+
+| What | Where |
+|---|---|
+| Annotation layers: the reference and the schema | [api/annotations-1.md](api/annotations-1.md), [api/annotations-1.schema.json](api/annotations-1.schema.json) |
+| Example layers, one for each kind of tool | [api/examples](api/examples) |
+| The protocol: methods, events, commands and panels, limits | [api/protocol-1.md](api/protocol-1.md) |
+| What a viewer says it can do, when a program connects | [api/welcome-1.schema.json](api/welcome-1.schema.json) |
+| The Node client and its types | [Launcher/client](../Launcher/client) |
+| The Python client | [Launcher/client/python](../Launcher/client/python) |
+| Example programs | [Launcher/client/examples](../Launcher/client/examples) |
+| The checker | `gcli annotate-check`, [Tools/gcli/annotate_check.mm](../Tools/gcli/annotate_check.mm) |
+| Why it is built this way | [ADR 0020](adr/0020-extensions.md) |

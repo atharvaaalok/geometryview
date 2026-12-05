@@ -259,7 +259,7 @@ export async function readStats(blob) {
   return JSON.parse(stdout);
 }
 
-/// Runs `gcli annotate-check` (Docs/api/authoring.md) with the shaders and the STEP worker beside
+/// Runs `gcli annotate-check` (Docs/EXTENDING.md) with the shaders and the STEP worker beside
 /// it, its output the caller's. Resolves with its exit status.
 export function annotateCheck(args) {
   if (!canRunNative()) {

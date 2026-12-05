@@ -95,7 +95,9 @@ void Panel::kind(std::string_view text, std::string_view aside, float indent) {
     const float baseline = y_ + ascentOf(kPanelKind);
     float room = width_ - indent;
     if (!aside.empty()) {
-        const float used = textWidth(aside, kPanelKind);
+        // At most half the line, cut short with an ellipsis past it: an aside, such as a program's
+        // version, never runs past the left edge, and leaves the text room.
+        const float used = std::min(textWidth(aside, kPanelKind), 0.5f * (width_ - indent));
         out_.text(aside, kPanelKind, chrome::kMuted, width_ - used, baseline, used, 2);
         room = std::max(0.0f, room - used - 2.0f * kAdvance * kPanelKind.size);
     }
