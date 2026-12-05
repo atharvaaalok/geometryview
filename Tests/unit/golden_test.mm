@@ -304,6 +304,42 @@ TEST_CASE("marks match their golden images in every style") {
     }
 }
 
+// Meshes drawn as parts are, in three styles; focused, in glass; and cut through the ball, which,
+// closed, is capped.
+TEST_CASE("annotation meshes match their golden images") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::string layer = test::driveMeshes();
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = kWidth;
+        options.height = kHeight;
+        options.overlay = false;
+        options.look.color_mode = GeoColorParts;
+        options.annotations = layer.data();
+        options.annotations_length = layer.size();
+        options.pack_meshes = test::packMeshesHere;
+        for (const auto& [style, name] :
+             {std::pair{GeoStyleIllustration, "illustration"},
+              std::pair{GeoStyleTechnical, "technical"}, std::pair{GeoStyleStudio, "studio"}}) {
+            options.look.style = style;
+            options.look.cast_shadow = geo_style_casts_shadow(style);
+            checkGolden(blob, std::format("meshes-{}.png", name), options);
+        }
+        options.look.style = GeoStyleIllustration;
+        options.look.cast_shadow = true;
+        options.focus = "block";
+        options.focus_context = GeoFocusGlass;
+        checkGolden(blob, "meshes-focus.png", options);
+        options.focus = nullptr;
+        // Through the ball's middle, its front half away: its cap faces the view.
+        const GeoPlane cut{{0.0, 5.0, 0.0}, {0.0, -1.0, 0.0}};
+        options.section_planes = &cut;
+        options.section_plane_count = 1;
+        checkGolden(blob, "meshes-section.png", options);
+        unlink(blob.c_str());
+    }
+}
+
 // A picture on a clear sheet is the same picture: laid over the sheet's colour, it matches the
 // frame drawn on the sheet. Styles with a flat sheet, so the colour is known; Illustration without
 // paper grain, which is the sheet's.

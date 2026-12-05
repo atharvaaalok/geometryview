@@ -9,7 +9,8 @@ The schema is `annotations-1.schema.json`. The decisions behind it are in ADR 00
 |---|---|
 | E1 | Addresses |
 | E2 | Emphasis, focus and views |
-| E3 | Shapes drawn as lines; meshes in E3.2 |
+| E3 | Shapes drawn as lines |
+| E3.2 | Meshes drawn as solids |
 | E4 | Labels |
 
 It stays a preview, open to change, until the first outside extension has been built on it.
@@ -206,7 +207,7 @@ hundred times the model's size from its middle may fall outside what the view dr
 | `circle` | `center`, `normal`, `radius` | A circle in the plane through `center`, square to `normal` |
 | `axis` | `from`, `to` | A centre line, carried a little past both ends. Seen end-on, a centre cross. |
 | `box` | `min`, `max` | The twelve edges of a box, aligned with its frame |
-| `mesh` | `positions` (x, y, z, …), `triangles` (indices, three a triangle) | A solid: lit, edged, outlined, cut and capped like a part, in its tone. Read and checked now, drawn from E3.2; until then the report lists each as `unsupported`. |
+| `mesh` | `positions` (x, y, z, …), `triangles` (indices, three a triangle) | A solid: lit, edged, outlined, cut and capped like a part, in its tone (below) |
 | `dimension` | `from`, `to`, `text` | A dimension line between the two points, with an arrow at each end. `text` is its value (64 characters at most), drawn with the labels (E4). |
 
 **Roles** pick the line pattern a drawing would use:
@@ -232,6 +233,22 @@ hundred times the model's size from its middle may fall outside what the view dr
 - **While an item is focused,** other items' marks step back to a third of their ink.
 - **Clicking a mark** focuses its item, and clicking it again leaves the focus. A mark is never
   selected, and the part under it is not picked.
+
+**Meshes** are drawn as the model's parts are, in their tone's look: lit, with their creases and
+outline in the style's ink, cut by sections, and capped where cut if they are closed. A role picks
+no pattern for them. They are the layer's, not the model's:
+- **The structure list, framing the model, its facts and see-through leave them out.** They cast no
+  shadow, and your own selection, hiding and ghosting never reach them.
+- **While an item is focused,** other items' meshes take the context: in glass they are ghosted,
+  hidden they are not drawn, quiet they take the quiet look.
+- **Clicking one** focuses its item, as clicking a mark does; a focus frames its meshes too.
+- **The viewer packs them as it imports a file,** away from the page (the import helper, the import
+  worker, or gcli), and draws them once all of a layer set's meshes are packed: they are missing for
+  that moment after a layer changes. Where a viewer can't pack them, the report gives each mesh
+  `unsupported`.
+- **A mesh in a part's frame** is drawn at every placement of the part.
+- **At most** 200,000 meshes, 2,000,000 points, 4,000,000 triangles and 2,000,000 placements are
+  drawn across the layers shown together; meshes past those are left out.
 
 ## Views
 
@@ -325,7 +342,7 @@ finished opening.
 - **`problems`** lists each target that didn't resolve:
   - `emphasis` is its place in the item's list, from 0; or, for a shape's `in`, `shape` is the
     shape's place in its list;
-  - a mesh shape is listed as `unsupported` until meshes are drawn (E3.2);
+  - a mesh shape is listed as `unsupported` where the viewer can't pack meshes;
   - `step` is where a path failed, from 0;
   - `count` is how many matched, for `ambiguous`;
   - `faces` are the face ids not found.

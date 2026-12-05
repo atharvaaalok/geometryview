@@ -123,6 +123,8 @@ test("bad layers are caught, by the schema or by the rules beyond it", () => {
   assert.notDeepEqual(bad((l) => (l.items[0].emphasis[0].target.occurrence[0] = "16")), []);
   assert.notDeepEqual(bad((l) => (l.items[0].shapes[0].kind = "blob")), []);
   assert.notDeepEqual(bad((l) => l.items[0].shapes[0].triangles.push(8, 0, 1)), []);
+  assert.notDeepEqual(bad((l) => (l.items[0].shapes[0].positions[0] = 2e9)), []); // past 1e9 from 0
+  assert.notDeepEqual(bad((l) => (l.items[0].shapes[0].positions[0] = -2e9)), []);
   assert.notDeepEqual(bad((l) => (l.items[1].id = l.items[0].id)), []);
   assert.notDeepEqual(bad((l) => (l.items[0].view.frame.min[0] = 99)), []);
   assert.notDeepEqual(bad((l) => (l.items[0].label = "x".repeat(257))), []);

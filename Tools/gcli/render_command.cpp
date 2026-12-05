@@ -16,10 +16,12 @@
 
 #include "base/types.h"
 #include "engine.h"
+#include "import.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -29,10 +31,29 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <unistd.h>
 #include <vector>
 
 namespace geo::gcli {
 namespace {
+
+// Packs an annotation layer's meshes as an import packs a mesh file, here in the process, as gcli
+// imports: into a file with no name, which goes when the engine closes it.
+int packMeshes(const uint8_t* request, size_t size, void*) {
+    std::FILE* file = std::tmpfile();
+    const int fd = file != nullptr ? dup(fileno(file)) : -1;
+    if (file != nullptr) {
+        std::fclose(file);
+    }
+    import::ImportResult result;
+    std::string error;
+    if (fd >= 0 && !import::importMesh({request, size}, fd, nullptr, result, error)) {
+        std::println(stderr, "{}", error);
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
 
 std::optional<GeoStyle> styleNamed(std::string_view name) {
     const char* names[] = {"illustration", "metal", "clay", "blueprint", "technical", "studio"};
@@ -312,6 +333,7 @@ int drawShots(const char* shaders, std::vector<Shot>& shots, bool sameScale, boo
         shot.options.focus = shot.focus.empty() ? nullptr : shot.focus.c_str();
         shot.options.section_planes = shot.planes.empty() ? nullptr : shot.planes.data();
         shot.options.section_plane_count = u32(shot.planes.size());
+        shot.options.pack_meshes = packMeshes;
         const auto start = std::chrono::steady_clock::now();
         GeoThumbnail picture{};
         const bool drawn = geo_thumbnailer_render(thumbnailer, shot.blob.c_str(), &shot.options,

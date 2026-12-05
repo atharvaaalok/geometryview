@@ -76,6 +76,9 @@ public:
                                     std::span<const OpenFile> files, const scene::Scene& scene);
     /// Everything has closed: every layer goes, and with them what was read of the files.
     void closeAll();
+    /// Whether meshes can be drawn, which takes an importer to pack them: where not, layers
+    /// resolved from now on report each as `unsupported`. Not, at first.
+    void setMeshesDrawn(bool drawn) { meshes_ = drawn; }
 
     bool empty() const { return layers_.empty(); }
     usize size() const { return layers_.size(); }
@@ -96,6 +99,7 @@ private:
 
     std::vector<Shown> layers_;
     std::vector<std::unique_ptr<Addresses>> addresses_; // per document, made on first need
+    bool meshes_ = false;
 };
 
 /// A refused document's report: why, and its id if it got that far.

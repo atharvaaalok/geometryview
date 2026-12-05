@@ -1,8 +1,9 @@
-// The lines the shown layers' shapes draw (ADR 0020, decision 6), as strokes for the GPU: in world
-// units, at every placement their `in` names, each with its tone, its role and the item it is
+// What the shown layers' shapes draw (ADR 0020, decision 6). Lines become strokes for the GPU: in
+// world units, at every placement their `in` names, each with its tone, its role and the item it is
 // of. Laid out when the layers change, not per frame: the shaders make each stroke a quad on
 // screen, in its role's pattern where it is seen, and its hidden pattern where the model covers
-// it. A layer with no shapes costs nothing here.
+// it. Meshes become a request for an importer to pack into a scene document of their own, drawn as
+// parts are. A layer with no shapes costs nothing here.
 #pragma once
 
 #include "annotate/layer_set.h"
@@ -29,10 +30,22 @@ struct MarkItem {
     Aabb bounds;
 };
 
+/// A mesh shape, packed as a part of its own: the importer places it at each of `placements`
+/// placements, in the order of `meshes`, so the packed document's occurrences are theirs in turn.
+struct MarkMesh {
+    u32 mark = 0; // its item's place among the items
+    Tone tone = Tone::Note;
+    u32 placements = 0;
+};
+
 struct Marks {
     std::vector<MarkSegment> segments;
     std::vector<MarkItem> items; // in the order of the layers and their items
+    std::vector<MarkMesh> meshes;
+    /// The meshes for an importer to pack (format/mesh_request.h); empty if there are none.
+    std::vector<u8> meshRequest;
 
+    /// No lines to draw. Meshes are drawn with the model, not with the lines.
     bool empty() const { return segments.empty(); }
     /// The place among `items` of the item `item` of the layer `layer`, if it has marks.
     std::optional<u32> find(u32 layer, u32 item) const;
@@ -46,7 +59,8 @@ private:
 };
 
 /// The marks of the shown layers that have resolved. Shapes whose `in` did not resolve draw
-/// nothing, as the report says; meshes are drawn as parts are, not here.
+/// nothing, as the report says, nor do meshes it gives `unsupported`. Meshes past the limits of a
+/// request (format/mesh_request.h) are left out.
 Marks buildMarks(const LayerSet& layers, const scene::Scene& scene);
 
 } // namespace geo::annotate

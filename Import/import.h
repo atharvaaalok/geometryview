@@ -46,7 +46,12 @@ private:
     std::unique_ptr<State> state_;
 };
 
-/// Imports a mesh file held in memory and writes a blob to `outputFd`. `listener` may be null.
+/// Whether `file` is an annotation layer's meshes, as the viewer hands them over to be packed
+/// (format/mesh_request.h), rather than an STL file.
+bool isMeshRequest(std::span<const u8> file);
+
+/// Imports a mesh file held in memory and writes a blob to `outputFd`. `listener` may be null. The
+/// file may be an STL file or a mesh request.
 bool importMesh(std::span<const u8> file, int outputFd, SegmentListener* listener,
                 ImportResult& result, std::string& error);
 

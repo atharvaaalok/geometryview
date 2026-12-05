@@ -530,6 +530,12 @@ typedef struct GeoRenderOptions {
     // replace `section`'s cuts. Null, or a count of 0, for none.
     const GeoPlane* section_planes;
     uint32_t section_plane_count;
+    // Packs the annotation layer's meshes, as an import packs a file: given `size` bytes of a mesh
+    // request (Import/format/mesh_request.h), returns a descriptor the engine reads the packed
+    // cache file from and closes, or -1. Null leaves meshes undrawn, and the report gives each
+    // `unsupported`.
+    int (*pack_meshes)(const uint8_t* request, size_t size, void* context);
+    void* pack_meshes_context;
 } GeoRenderOptions;
 
 /// The options gcli render starts from: 1600 by 1000 pixels at 2 per point, from the front right

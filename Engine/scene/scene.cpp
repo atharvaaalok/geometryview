@@ -94,7 +94,7 @@ u32 Scene::occurrenceCount() const {
 
 std::vector<u32> Scene::faceCounts() const {
     std::vector<u32> counts;
-    for (const std::unique_ptr<Document>& document : documents_) {
+    for (const std::shared_ptr<Document>& document : documents_) {
         if (!document->hasModel()) {
             continue;
         }
@@ -156,12 +156,17 @@ std::optional<PickTarget> Scene::resolve(u32 id) const {
 }
 
 u32 Scene::addDocument() {
-    documents_.push_back(std::make_unique<Document>());
+    documents_.push_back(std::make_shared<Document>());
+    return u32(documents_.size()) - 1;
+}
+
+u32 Scene::addShared(std::shared_ptr<Document> document) {
+    documents_.push_back(std::move(document));
     return u32(documents_.size()) - 1;
 }
 
 bool Scene::hasGeometry() const {
-    for (const std::unique_ptr<Document>& document : documents_) {
+    for (const std::shared_ptr<Document>& document : documents_) {
         if (document->hasModel() && !document->model().occurrences.empty()) {
             return true;
         }
@@ -173,7 +178,7 @@ std::optional<Aabb> Scene::bounds() const {
     Aabb bounds{simd_make_double3(INFINITY, INFINITY, INFINITY),
                 simd_make_double3(-INFINITY, -INFINITY, -INFINITY)};
     bool any = false;
-    for (const std::unique_ptr<Document>& document : documents_) {
+    for (const std::shared_ptr<Document>& document : documents_) {
         if (!document->hasModel()) {
             continue;
         }

@@ -67,6 +67,12 @@ ImportOutcome importFile(const std::string& sourcePath, const ImportPaths& paths
                          ImportListener& listener, ImportCancel* cancel = nullptr,
                          const ImportOptions& options = {});
 
+/// Packs an annotation layer's meshes, the bytes of a mesh request (format/mesh_request.h), as the
+/// helper imports a file, or reads them from the cache: a cache file of their own, named by the
+/// request's hash, so the same meshes shown again are not packed again.
+ImportOutcome packMeshes(std::span<const u8> request, const ImportPaths& paths,
+                         ImportListener& listener, ImportCancel* cancel = nullptr);
+
 /// Whether `importFile` would find `sourcePath` in the cache, without reading it.
 bool isCached(const std::string& sourcePath, const ImportPaths& paths);
 

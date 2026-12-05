@@ -54,24 +54,31 @@ void LookState::apply(render::Backend& renderer, const scene::Scene& scene) {
             toneLooks_ = toneLooks;
             styleDirty_ = true;
         }
-        if (shelled || toned) {
+        const auto lookOf = [&](u8 code) {
+            return u16(toneLooks + (code != 0 ? code - 1u : u32(render::kToneCount)));
+        };
+        if (shelled || toned || !meshTones_.empty()) {
             std::vector<u16> marked = looks_.ofOccurrence;
-            if (toned) {
+            if (toned || !meshTones_.empty()) {
                 // The tones' looks and the quiet one, after the scene's own.
                 const render::ToneTable& table = render::toneTable(settings_.style);
                 for (const std::array<u32, 3>& texels : table.tones) {
                     palette.insert(palette.end(), texels.begin(), texels.end());
                 }
                 palette.insert(palette.end(), table.quiet.begin(), table.quiet.end());
+            }
+            if (toned) {
                 for (usize o = 0; o < count; ++o) {
-                    marked[o] = u16(toneLooks +
-                                    (tones_[o] != 0 ? tones_[o] - 1u : u32(render::kToneCount)));
+                    marked[o] = lookOf(tones_[o]);
                 }
             }
             if (shelled) {
                 for (usize o = 0; o < count; ++o) {
                     marked[o] = u16(marked[o] | (shells_[o] != 0 ? kLookShell : 0));
                 }
+            }
+            for (const u8 code : meshTones_) {
+                marked.push_back(lookOf(code));
             }
             renderer.syncLooks(marked, palette);
         } else {

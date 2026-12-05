@@ -128,6 +128,9 @@ const kKeywords = {
   exclusiveMinimum(n, value, path, root, errors) {
     if (typeof value === "number" && value <= n) errors.push(`${path}: not above ${n}`);
   },
+  maximum(n, value, path, root, errors) {
+    if (typeof value === "number" && value > n) errors.push(`${path}: above ${n}`);
+  },
   allOf(schemas, value, path, root, errors) {
     for (const schema of schemas) {
       check(schema, value, path, root, errors);

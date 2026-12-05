@@ -330,6 +330,49 @@ ImportOutcome importFile(const std::string& sourcePath, const ImportPaths& paths
     return runHelper(sourcePath, blobPath, paths, flags, listener, cancel);
 }
 
+ImportOutcome packMeshes(std::span<const u8> request, const ImportPaths& paths,
+                         ImportListener& listener, ImportCancel* cancel) {
+    const XXH128_hash_t hash = XXH3_128bits(request.data(), request.size());
+    const std::string blobPath =
+        std::format("{}/meshes-{:016x}{:016x}-{}.geoblob", paths.cacheDirectory, hash.high64,
+                    hash.low64, format::kVersion);
+    ImportOutcome outcome;
+    if (deliverCached(blobPath, listener)) {
+        touchCacheFile(blobPath);
+        outcome.ok = true;
+        outcome.fromCache = true;
+        outcome.blobPath = blobPath;
+        return outcome;
+    }
+    unlink(blobPath.c_str());
+    // The helper reads a file: the request is one for as long as it takes.
+    std::string sourcePath = blobPath + ".request.XXXXXX";
+    {
+        ScopedFd source(mkstemp(sourcePath.data()));
+        usize written = 0;
+        while (source.get() >= 0 && written < request.size()) {
+            const ssize_t count =
+                write(source.get(), request.data() + written, request.size() - written);
+            if (count < 0 && errno == EINTR) {
+                continue;
+            }
+            if (count <= 0) {
+                break;
+            }
+            written += usize(count);
+        }
+        if (source.get() < 0 || written != request.size()) {
+            outcome.message =
+                std::format("The meshes could not be written: {}.", std::strerror(errno));
+            unlink(sourcePath.c_str());
+            return outcome;
+        }
+    }
+    outcome = runHelper(sourcePath, blobPath, paths, {}, listener, cancel);
+    unlink(sourcePath.c_str());
+    return outcome;
+}
+
 bool isCached(const std::string& sourcePath, const ImportPaths& paths) {
     std::string error;
     const std::string blobPath = cachePathFor(sourcePath, paths, error);

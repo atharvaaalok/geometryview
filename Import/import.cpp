@@ -2,6 +2,7 @@
 
 #include "base/time.h"
 #include "cache/blob_writer.h"
+#include "format/mesh_request.h"
 #include "mesh/indexed_mesh.h"
 #include "mesh/packer.h"
 #include "stl/stl_reader.h"
@@ -67,10 +68,86 @@ ModelData singlePartModel(const PackedDefinition& packed) {
     return model;
 }
 
+// Packs each mesh of a request as an STL file's triangles are, as a part of its own placed at each
+// of its placements, in order.
+bool importMeshRequest(std::span<const u8> file, int outputFd, SegmentListener* listener,
+                       ImportResult& result, std::string& error) {
+    const double start = nowSeconds();
+    format::MeshRequest request;
+    if (!format::readMeshRequest(file, request, error)) {
+        return false;
+    }
+    result.times.parse = nowSeconds() - start;
+
+    ModelData model;
+    BlobStream stream(outputFd, listener);
+    for (u32 m = 0; m < request.meshes.size(); ++m) {
+        const format::MeshRequestMesh& mesh = request.meshes[m];
+        TriangleSoup soup;
+        soup.corners.reserve(usize(mesh.indexCount) * 3);
+        for (u32 k = 0; k < mesh.indexCount; ++k) {
+            const float* point =
+                &request
+                     .points[(usize(mesh.firstPoint) + request.indices[mesh.firstIndex + k]) * 3];
+            soup.corners.insert(soup.corners.end(), point, point + 3);
+        }
+        PackedDefinition packed = packMesh(buildIndexedMesh(std::move(soup)));
+        result.triangles += packed.triangles.size();
+        result.faces += packed.faceCount;
+        result.meshlets += packed.meshlets.size();
+
+        format::DefinitionInfo info{};
+        info.boundsMin = packed.boundsMin;
+        info.boundsMax = packed.boundsMax;
+        info.faceCount = packed.faceCount;
+        info.flags = packed.flags;
+        model.definitions.push_back(info);
+        format::NodeRecord node{};
+        node.parent = format::kNoParent;
+        node.subtreeEnd = m + 1;
+        node.firstOccurrence = u32(model.occurrences.size());
+        for (u32 p = 0; p < mesh.placementCount; ++p) {
+            format::OccurrenceRecord occurrence{};
+            occurrence.transform = request.placements[mesh.firstPlacement + p];
+            occurrence.definition = m;
+            occurrence.node = m;
+            model.occurrences.push_back(occurrence);
+        }
+        node.occurrenceEnd = u32(model.occurrences.size());
+        node.kind = u32(format::NodeKind::Part);
+        model.nodes.push_back(node);
+
+        std::vector<format::FaceRecord> faces(packed.originalFace.size());
+        std::transform(packed.originalFace.begin(), packed.originalFace.end(), faces.begin(),
+                       [](u32 original) { return format::FaceRecord{original, 0}; });
+        if (!stream.addDefinition(m, 0, std::move(packed), std::move(faces))) {
+            error = stream.error();
+            return false;
+        }
+    }
+    // The model last, once every mesh's face count is known: the viewer shows the meshes when
+    // they are all packed, so nothing is gained by sending it first.
+    if (!stream.writeModel(model) || !stream.finish(hashContents(file))) {
+        error = stream.error();
+        return false;
+    }
+    result.times.pack = nowSeconds() - start - result.times.parse;
+    return true;
+}
+
 } // namespace
+
+bool isMeshRequest(std::span<const u8> file) {
+    return file.size() >= format::kMeshRequestMagic.size() &&
+           std::equal(format::kMeshRequestMagic.begin(), format::kMeshRequestMagic.end(),
+                      file.begin(), [](char a, u8 b) { return u8(a) == b; });
+}
 
 bool importMesh(std::span<const u8> file, int outputFd, SegmentListener* listener,
                 ImportResult& result, std::string& error) {
+    if (isMeshRequest(file)) {
+        return importMeshRequest(file, outputFd, listener, result, error);
+    }
     const double start = nowSeconds();
     TriangleSoup soup;
     if (!readStl(file, soup, error)) {

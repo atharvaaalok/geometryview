@@ -21,8 +21,14 @@ build fuzz_stl $root/Import/stl/stl_reader.cpp
 build fuzz_blob $root/Import/format/blob.cpp $root/Engine/annotate/address.cpp
 build fuzz_stream $root/Engine/scene/segment.cpp $root/Import/format/blob.cpp
 build fuzz_annotations $root/Engine/annotate/layer.cpp $root/Engine/annotate/address.cpp
-for name in fuzz_part21 fuzz_stl fuzz_blob fuzz_stream fuzz_annotations; do
+build fuzz_mesh_request $root/Import/format/mesh_request.cpp
+for name in fuzz_part21 fuzz_stl fuzz_blob fuzz_stream fuzz_annotations fuzz_mesh_request; do
     mkdir -p $out/corpus/$name
+    # Valid inputs to start from, where a target has them: a fuzzer seldom finds its way past a
+    # format's header from nothing.
+    if [[ -d $root/Tests/fuzz/seeds/$name ]]; then
+        cp -n $root/Tests/fuzz/seeds/$name/* $out/corpus/$name/ 2>/dev/null || true
+    fi
     echo "== $name, $seconds s"
     $out/$name -max_total_time=$seconds -max_len=65536 -print_final_stats=1 $out/corpus/$name \
         2>&1 | grep -E "Done|stat::number_of_executed_units|ERROR|SUMMARY|crash" || true

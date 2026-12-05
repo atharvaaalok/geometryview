@@ -80,7 +80,9 @@ std::string fileName(const std::string& path) {
 GEO_FOR_SIZE Core::Core(render::Backend& renderer, Host& host)
     : renderer_(renderer), host_(host),
       pointer_(camera_, viewport_, orbit_, [this](double x, double y) { return pickAt(x, y); }),
-      traceLaunch_(traceEnabled()) {}
+      traceLaunch_(traceEnabled()) {
+    layers_.setMeshesDrawn(host_.packsMeshes());
+}
 
 void Core::emit(GeoEventKind kind, const char* message, u32 document, u32 node, u32 done,
                 u32 total) {
@@ -117,17 +119,51 @@ u32 Core::cubeFaceAt(double x, double y) const {
     return pixel && pixel->id >= kCubeIdBase ? pixel->id - kCubeIdBase + 1 : 0;
 }
 
-// The annotation mark under a pixel, as its place among the marks' items plus one, or zero.
+// The annotation mark under a pixel, a line's or a mesh's, as its place among the marks' items
+// plus one, or zero.
 u32 Core::markAt(double x, double y) const {
-    if (marks_.empty()) {
+    if (marks_.empty() && !meshes_) {
         return 0;
     }
     const std::optional<render::PixelHit> pixel =
         renderer_.readPixel(int(x), int(y), depthDecoder_);
-    return pixel && pixel->id >= kMarkIdBase && pixel->id < kCubeIdBase &&
+    if (!pixel) {
+        return 0;
+    }
+    if (const std::optional<u32> mesh = meshAt(pixel->id)) {
+        return marks_.meshes[*mesh].mark + 1;
+    }
+    return pixel->id >= kMarkIdBase && pixel->id < kCubeIdBase &&
                    pixel->id - kMarkIdBase < marks_.items.size()
                ? pixel->id - kMarkIdBase + 1
                : 0;
+}
+
+// The mesh a pick id falls on, as its place in marks_.meshes: the meshes' ids follow the scene's.
+std::optional<u32> Core::meshAt(u32 id) const {
+    if (!meshes_ || id == 0 || id >= kMarkIdBase) {
+        return std::nullopt;
+    }
+    u32 index = id - 1;
+    for (u32 d = 0; d < scene_.documentCount(); ++d) {
+        if (scene_.document(d).hasModel()) {
+            if (index < scene_.document(d).idCount()) {
+                return std::nullopt;
+            }
+            index -= scene_.document(d).idCount();
+        }
+    }
+    const scene::Document& document = *meshes_->document;
+    if (index >= document.idCount()) {
+        return std::nullopt;
+    }
+    const usize count = meshes_->meshOfOccurrence.size();
+    u32 low = 0, high = u32(count);
+    while (high - low > 1) {
+        const u32 middle = (low + high) / 2;
+        (document.idBase(middle) <= index ? low : high) = middle;
+    }
+    return meshes_->meshOfOccurrence[low];
 }
 
 // The model's surface under a pixel. The view cube and the marks are not surfaces: they are no
@@ -135,7 +171,7 @@ u32 Core::markAt(double x, double y) const {
 std::optional<nav::SurfaceHit> Core::pickAt(double x, double y) {
     const std::optional<render::PixelHit> pixel =
         renderer_.readPixel(int(x), int(y), depthDecoder_);
-    if (!pixel || pixel->id >= kMarkIdBase) {
+    if (!pixel || pixel->id >= kMarkIdBase || meshAt(pixel->id)) {
         return std::nullopt;
     }
     const double ndcX = 2.0 * x / viewport_.width - 1.0;
@@ -671,9 +707,10 @@ void Core::closeAll() {
     const bool hadLayers = !layers_.empty();
     layers_.closeAll(); // holds views of the documents' models
     if (!marks_.empty()) {
-        marks_ = {};
         renderer_.syncMarks({});
     }
+    marks_ = {};
+    dropMeshes();
     marksDirty_ = false;
     markFocus_ = 0;
     markPressed_ = 0;
@@ -785,7 +822,142 @@ void Core::refreshMarks() {
     if (had || !marks_.empty()) {
         renderer_.syncMarks(marks_.segments);
     }
+    if (marks_.meshRequest != meshRequest_) {
+        requestMeshes();
+    } else if (meshes_) {
+        ++presentation_; // the same meshes, whose items' tones may have changed
+    }
     updateMarkFocus();
+}
+
+// Asks the host to pack the marks' meshes, dropping those drawn, which are no longer the marks'.
+void Core::requestMeshes() {
+    dropMeshes();
+    meshRequest_ = marks_.meshRequest;
+    if (meshRequest_.empty()) {
+        return;
+    }
+    meshesPacking_ =
+        MeshDocument{nextToken_++, std::make_shared<scene::Document>(), {}, host_.now()};
+    meshesPacking_->document->setAnnotation(true);
+    host_.packMeshes(meshesPacking_->token, meshRequest_);
+}
+
+void Core::dropMeshes() {
+    if (meshesPacking_) {
+        host_.cancelImport(meshesPacking_->token);
+        meshesPacking_.reset();
+    }
+    if (meshes_) {
+        meshes_.reset();
+        look_.setMeshTones({});
+        sceneChanged_ = true;
+        ++presentation_;
+        requestFrame();
+    }
+    meshRequest_.clear();
+}
+
+// The meshes asked for are packed: drawn from now on, if the document is the one asked for, a part
+// for each mesh, placed as many times as asked. Otherwise they are not drawn.
+void Core::meshesPacked(const ImportResult& result) {
+    MeshDocument packed = std::move(*meshesPacking_);
+    meshesPacking_.reset();
+    const scene::Document& document = *packed.document;
+    bool whole = result.ok && document.hasModel() && document.isComplete() &&
+                 document.model().definitionInfos.size() == marks_.meshes.size();
+    for (u32 m = 0; whole && m < marks_.meshes.size(); ++m) {
+        packed.meshOfOccurrence.insert(packed.meshOfOccurrence.end(), marks_.meshes[m].placements,
+                                       m);
+    }
+    whole = whole && packed.meshOfOccurrence.size() == document.model().occurrences.size();
+    for (u32 o = 0; whole && o < packed.meshOfOccurrence.size(); ++o) {
+        whole = document.model().occurrences[o].definition == packed.meshOfOccurrence[o];
+    }
+    if (!whole) {
+        if (traceLaunch_) {
+            std::fprintf(stderr, "trace: annotation meshes not drawn: %s\n",
+                         result.ok ? "the packed document is not the one asked for"
+                                   : result.message.c_str());
+        }
+        return;
+    }
+    if (traceLaunch_) {
+        std::fprintf(
+            stderr,
+            "trace: annotation meshes drawn: %zu meshes, %zu placed, %.1f ms after asked%s\n",
+            marks_.meshes.size(), packed.meshOfOccurrence.size(),
+            (host_.now() - packed.askedAt) * 1000.0, result.fromCache ? ", from the cache" : "");
+    }
+    meshes_ = std::move(packed);
+    sceneChanged_ = true;
+    ++presentation_;
+    requestFrame();
+}
+
+// Brings the renderer's scene up to date, before the state that goes with it: the marks first,
+// since a change to the layers can take meshes away or ask for others.
+void Core::syncScene() {
+    refreshMarks();
+    if (!sceneChanged_) {
+        return;
+    }
+    sceneChanged_ = false;
+    if (meshes_) {
+        renderer_.syncScene(drawnScene());
+    } else {
+        renderer_.syncScene(scene_);
+    }
+    if (traceLaunch_) {
+        host_.traceMemory("scene synced");
+    }
+}
+
+// What the renderer draws: the open files, then the annotation meshes, if any.
+scene::Scene Core::drawnScene() const {
+    scene::Scene drawn = scene_;
+    if (meshes_) {
+        drawn.addShared(meshes_->document);
+    }
+    return drawn;
+}
+
+// Each mesh occurrence's tone code: its item's tone, or, while another item is focused and the
+// context is quiet, the quiet look.
+std::vector<u8> Core::meshTones() const {
+    std::vector<u8> tones;
+    if (!meshes_) {
+        return tones;
+    }
+    tones.reserve(meshes_->meshOfOccurrence.size());
+    for (const u32 m : meshes_->meshOfOccurrence) {
+        const annotate::MarkMesh& mesh = marks_.meshes[m];
+        const bool quiet =
+            focused_ && markFocus_ != mesh.mark + 1 && focusContext_ == GeoFocusQuiet;
+        tones.push_back(quiet ? 0 : annotate::toneCode(mesh.tone));
+    }
+    return tones;
+}
+
+// Sizes the renderer's copy of the state for the meshes too, which no one can hide or select;
+// while another item is focused, they take the context: ghosted in glass, gone in hidden.
+void Core::presentMeshes(model::FaceState& state) const {
+    std::vector<u32> faces = scene_.faceCounts();
+    const usize first = faces.size();
+    const format::SegmentView& model = meshes_->document->model();
+    for (const format::OccurrenceRecord& occurrence : model.occurrences) {
+        faces.push_back(model.definitionInfos[occurrence.definition].faceCount);
+    }
+    state.resize(faces);
+    if (!focused_ || focusContext_ == GeoFocusQuiet) {
+        return;
+    }
+    const u8 context = focusContext_ == GeoFocusGlass ? kStateGhost : kStateHidden;
+    for (usize o = 0; o < meshes_->meshOfOccurrence.size(); ++o) {
+        if (markFocus_ != marks_.meshes[meshes_->meshOfOccurrence[o]].mark + 1) {
+            state.set({u32(first + o), model::Target::kWholeOccurrence}, context, true);
+        }
+    }
 }
 
 // While an item is focused, the marks of the others step back.
@@ -880,13 +1052,18 @@ void Core::syncStateAndLooks() {
             .reveal = focusReveals_,
         };
         const bool wasPresenting = presenting_;
-        presenting_ = annotate::needsCopy(own, composed_, shown);
+        // The meshes are drawn after the scene, so the state the renderer has must reach them.
+        presenting_ = meshes_ || annotate::needsCopy(own, composed_, shown);
         if (presenting_) {
             presentedState_ = own;
             annotate::present(presentedState_, composed_, shown);
+            if (meshes_) {
+                presentMeshes(presentedState_);
+            }
         } else if (wasPresenting) {
             presentedState_ = {}; // its memory back
         }
+        look_.setMeshTones(meshTones());
     }
     renderer_.syncState(presenting_ ? presentedState_ : own);
     look_.apply(renderer_, scene_);
@@ -1109,6 +1286,14 @@ void Core::openFile(const std::string& path, bool add) {
 }
 
 void Core::addSegment(u64 token, const std::shared_ptr<scene::Segment>& segment) {
+    if (meshesPacking_ && token == meshesPacking_->token) {
+        std::string error;
+        if (!meshesPacking_->document->add(segment, error)) {
+            host_.cancelImport(token);
+            meshesPacked(ImportResult(false, false, error, {}));
+        }
+        return;
+    }
     const std::optional<u32> index = documentOf(token);
     if (!index) {
         return;
@@ -1177,6 +1362,10 @@ void Core::evictCache() {
 }
 
 void Core::importFinished(u64 token, const ImportResult& result) {
+    if (meshesPacking_ && token == meshesPacking_->token) {
+        meshesPacked(result);
+        return;
+    }
     const std::optional<u32> index = documentOf(token);
     if (!index) {
         return; // closed, or replaced by another file
@@ -1446,10 +1635,7 @@ void Core::classifyShells() {
     }
 
     // The views draw what the renderer has: geometry that arrived since the last frame included.
-    if (sceneChanged_) {
-        sceneChanged_ = false;
-        renderer_.syncScene(scene_);
-    }
+    syncScene();
     syncStateAndLooks();
     classifyShellLevel(std::move(groupOf));
 }
@@ -1690,13 +1876,7 @@ std::optional<Frame> Core::frame() {
         return std::nullopt;
     }
     needsFrame_ = false;
-    if (sceneChanged_) {
-        sceneChanged_ = false;
-        renderer_.syncScene(scene_);
-        if (traceLaunch_) {
-            host_.traceMemory("scene synced");
-        }
-    }
+    syncScene();
     syncStateAndLooks();
     publishSwatches();
     const bool heavy = renderer_.sceneTriangles() > detailTriangles_ ||
@@ -1720,6 +1900,7 @@ std::optional<Frame> Core::frame() {
 }
 
 std::vector<u8> Core::snapshot(bool withOverlay) {
+    syncScene();
     syncStateAndLooks();
     const render::ViewState view = frameView();
     render::Overlay overlay;

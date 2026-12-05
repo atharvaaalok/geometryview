@@ -95,6 +95,27 @@ const libraryStore = new LibraryStore({ backend: params.get("backend") ?? undefi
 const status = new StatusCard({ onOpen: () => chooseFile(false), onConnect: () => connectFolder(),
                                 canConnect: libraryStore.canConnect, phone });
 document.body.append(status.element);
+// Packs an annotation layer's meshes in an import worker of their own, ended afterwards, as an STL
+// file's is: { done, a promise of the cache file's bytes, and cancel }.
+function packMeshes(request) {
+  const worker = new Worker(new URL("./import-worker.js", import.meta.url), { type: "module" });
+  let fail;
+  const done = new Promise((resolve, reject) => {
+    fail = reject;
+    worker.onmessage = ({ data }) => {
+      worker.terminate();
+      if (data.type === "done") resolve(data.blob);
+      else reject(new Error(data.message));
+    };
+    worker.onerror = (event) => {
+      worker.terminate();
+      reject(new Error(event.message ?? "The importer failed."));
+    };
+  });
+  worker.postMessage({ type: "meshes", bytes: request }, [request.buffer]);
+  return { done, cancel: () => { worker.terminate(); fail(new Error("cancelled")); } };
+}
+
 // The engine may speak while it starts, before the chrome below exists to listen.
 let chromeReady = false;
 
@@ -104,6 +125,7 @@ try {
     event: handle,
     refine: (token, name, level, definitions) => refineDocument(token, name, level, definitions),
     cancelRefinement: () => cancelRefinement(),
+    packMeshes: (request) => packMeshes(request),
   }, { phone });
 } catch (error) {
   status.showFailure(`This browser cannot run the viewer: ${error.message}${webgpuAdvice()}`);

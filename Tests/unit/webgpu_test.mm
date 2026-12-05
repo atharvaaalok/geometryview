@@ -1067,6 +1067,62 @@ TEST_CASE("the WebGPU renderer draws marks as Metal does") {
     }
 }
 
+// Annotation meshes, packed in this process: drawn as parts in three styles, in a focus's glass,
+// and cut through the ball, capped.
+TEST_CASE("the WebGPU renderer draws annotation meshes as Metal does") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::string layer = test::driveMeshes();
+        const GeoPlane cut{{0.0, 5.0, 0.0}, {0.0, -1.0, 0.0}};
+        Dawn dawn = makeDawn();
+        std::string error;
+        std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
+            dawn.instance, dawn.device, wgpu::TextureFormat::BGRA8Unorm, error);
+        REQUIRE_MESSAGE(web != nullptr, error);
+        std::unique_ptr<gpu::Renderer> metal =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(metal != nullptr);
+        const char* keep = std::getenv("GEOMETRYVIEW_WEBGPU_IMAGES");
+        const GeoStyle styles[] = {GeoStyleIllustration, GeoStyleTechnical, GeoStyleStudio};
+        for (u32 shot = 0; shot < 5; ++shot) {
+            GeoRenderOptions options = geo_default_render_options();
+            options.width = kWidth;
+            options.height = kHeight;
+            options.overlay = false;
+            options.look.color_mode = GeoColorParts;
+            options.annotations = layer.data();
+            options.annotations_length = layer.size();
+            options.pack_meshes = test::packMeshesHere;
+            options.look.style = shot < 3 ? styles[shot] : GeoStyleIllustration;
+            options.look.cast_shadow = geo_style_casts_shadow(options.look.style);
+            if (shot == 3) {
+                options.focus = "block";
+                options.focus_context = GeoFocusGlass;
+            } else if (shot == 4) {
+                options.section_planes = &cut;
+                options.section_plane_count = 1;
+            }
+            const std::string name = std::format("meshes-{}", shot);
+            CAPTURE(name);
+            const std::vector<u8> expected = renderWith(*metal, blob, options);
+            const std::vector<u8> image = renderWith(*web, blob, options);
+            REQUIRE(image.size() == expected.size());
+            if (keep != nullptr) {
+                engine::writePng(std::format("{}/{}-metal.png", keep, name).c_str(), expected,
+                                 kWidth, kHeight);
+                engine::writePng(std::format("{}/{}-webgpu.png", keep, name).c_str(), image, kWidth,
+                                 kHeight);
+            }
+            const Difference d = compare(image, expected);
+            CAPTURE(d.mean);
+            CAPTURE(d.changed);
+            CHECK(d.mean < 1.0);
+            CHECK(d.changed < 0.005);
+        }
+        unlink(blob.c_str());
+    }
+}
+
 TEST_CASE("the WebGPU renderer picks as Metal does") {
     @autoreleasepool {
         const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);

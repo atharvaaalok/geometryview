@@ -150,7 +150,7 @@ void SceneTables::sync(GpuContext& context, Retirement& retirement, const scene:
             out.definition = definitionBase + record.definition;
             out.idBase = idBase + document.idBase(i);
             out.shellGroup = 0;
-            out.pad = 0;
+            out.flags = document.annotation() ? kOccurrenceAnnotation : 0;
 
             const format::DefinitionRecord* geometry = document.geometry(record.definition);
             if (geometry == nullptr) {

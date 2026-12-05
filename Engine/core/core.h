@@ -176,6 +176,14 @@ private:
     void emitFocus();
     void emphasisChanged();
     void refreshMarks();
+    void requestMeshes();
+    void dropMeshes();
+    void meshesPacked(const ImportResult& result);
+    std::optional<u32> meshAt(u32 id) const;
+    std::vector<u8> meshTones() const;
+    void presentMeshes(model::FaceState& state) const;
+    void syncScene();
+    scene::Scene drawnScene() const;
     void updateMarkFocus();
     void clickMark(u32 mark);
     void recompose();
@@ -298,6 +306,19 @@ private:
     // The lines the shown layers' shapes draw, made again when the layers change.
     annotate::Marks marks_;
     bool marksDirty_ = false;
+    // The shown layers' meshes (ADR 0020, decision 6): packed by the host from marks_.meshRequest
+    // into a document of their own, drawn after the scene's documents but never one of them, so
+    // the tree, framing, the facts, see-through and the person's own state all leave it out. The
+    // one drawn, and one packing; a new request drops the one drawn, whose meshes are no longer
+    // marks_.meshes.
+    struct MeshDocument {
+        u64 token = 0;
+        std::shared_ptr<scene::Document> document;
+        std::vector<u32> meshOfOccurrence; // a place in marks_.meshes
+        double askedAt = 0.0;              // host time, for the trace
+    };
+    std::optional<MeshDocument> meshes_, meshesPacking_;
+    std::vector<u8> meshRequest_; // the request drawn or packing
     u32 markFocus_ = 0; // the focused item's place among marks_.items, plus one; 0 for none
     bool emphasisDirty_ = false;
     // The item focused, by ids, so a layer sent again keeps its focus; the view and section

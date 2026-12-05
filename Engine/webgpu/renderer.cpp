@@ -1140,6 +1140,7 @@ struct Renderer::State {
                 out.rows[2] = simd_make_float4(t[2], t[5], t[8], t[11]);
                 out.definition = definitionBase + record.definition;
                 out.idBase = idBase + document.idBase(i);
+                out.flags = document.annotation() ? kOccurrenceAnnotation : 0;
                 gpuOccurrences.push_back(out);
                 OccurrenceInfo info;
                 const format::DefinitionRecord* geometryRecord =

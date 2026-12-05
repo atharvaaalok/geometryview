@@ -43,6 +43,11 @@ public:
     u32 idBase(u32 occurrence) const { return idBases_[occurrence]; }
     u32 idCount() const { return idCount_; }
 
+    /// Whether this holds an annotation layer's meshes rather than an open file's model: drawn as
+    /// a model is, but never classified for see-through.
+    bool annotation() const { return annotation_; }
+    void setAnnotation(bool annotation) { annotation_ = annotation; }
+
 private:
     struct DefinitionState {
         const format::DefinitionRecord* record = nullptr;
@@ -58,6 +63,7 @@ private:
     std::vector<u32> idBases_;
     u32 idCount_ = 0;
     usize readyCount_ = 0;
+    bool annotation_ = false;
 };
 
 /// What a pick id refers to.
@@ -70,7 +76,7 @@ struct PickTarget {
 
 /// Everything shown together. A definition or occurrence's position across all documents is its
 /// global index, which is what the GPU tables use. Pick ids follow the same order and start at 1,
-/// because 0 means nothing was hit.
+/// because 0 means nothing was hit. A copy shares its documents with the scene it was copied from.
 class Scene {
 public:
     Scene() = default;
@@ -91,6 +97,8 @@ public:
 
     /// Starts a new empty document, returning its index.
     u32 addDocument();
+    /// Adds a document another scene holds too, after the rest, returning its index.
+    u32 addShared(std::shared_ptr<Document> document);
     Document& document(u32 index) { return *documents_[index]; }
     const Document& document(u32 index) const { return *documents_[index]; }
     u32 documentCount() const { return u32(documents_.size()); }
@@ -101,7 +109,7 @@ public:
     std::optional<Aabb> bounds() const;
 
 private:
-    std::vector<std::unique_ptr<Document>> documents_;
+    std::vector<std::shared_ptr<Document>> documents_;
 };
 
 } // namespace geo::scene

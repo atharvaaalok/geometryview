@@ -241,6 +241,38 @@ It also shows what goes wrong when the work lives in one front end:
   A single pass on Metal, reading the depth copy for where a mark is hidden, is the way to more if
   it is needed (`Docs/measurements/extensions/e3.md`).
 
+**Settled in building it (2026-12-05, E3.2):**
+- **A request, packed as a file is imported.** `annotate/marks` writes the shown layers' meshes into
+  one request (`format/mesh_request.h`): the meshes, their placements, points and triangles. The
+  importer packs each mesh as an STL file's triangles are, one part placed at each of its
+  placements, in order, into a cache file of their own. It reads the request as untrusted, as any
+  file, and `fuzz_mesh_request` fuzzes the reader.
+- **Who packs:**
+  - the Mac app: the import helper, its file kept in the cache under the request's XXH3-128, so a
+    layer shown again is read back, not packed again;
+  - the page: an import worker of its own each time;
+  - `gcli` and pictures: in the process (`GeoRenderOptions.pack_meshes`).
+  - A host that can't pack reports each mesh `unsupported`.
+- **The drawn scene is the files' then the meshes'.** The core keeps the meshes as a document
+  marked as an annotation, and gives the renderer the two together; the tree, framing, the facts
+  and see-through use the files' scene alone. With no meshes the renderer gets the files' scene
+  itself, as before. Occurrences carry the mark (`kOccurrenceAnnotation`), and the surface shaders
+  leave such occurrences out of see-through's id views and of the shadow pass.
+- **State and looks:** while meshes are drawn, the composed state is on, sized for them. They take
+  their tones' looks; while another item is focused, the context (ghosted in glass, not drawn when
+  hidden, the quiet look when quiet).
+- **A changed request drops the drawn meshes at once** and draws the new ones when they are packed:
+  a moment without them. Keeping the old ones until then would show meshes the layers no longer
+  have.
+- **A pack that fails leaves the meshes out,** with a trace line. The file's failure event would
+  read as the model failing to open. A picture whose meshes fail to pack fails, with the reason, so
+  a client never gets a picture without what it asked for.
+- **Picking:** the meshes' pick ids follow the files'. A click on one focuses its item, and again
+  leaves it; hovering one shows nothing yet, and a mesh is no pivot to turn about.
+- **Cost:** with no layer of meshes, nothing: no request, no document, no copy. On the Mac a fresh
+  pack is drawn 40 ms after it is asked for, and 120 ms for a mesh of 318,000 triangles; from the
+  cache, under a millisecond (`Docs/measurements/extensions/e3.2.md`).
+
 **7. Labels: GeometryView lays them out, and the engine draws them.**
 - **What is laid out:**
   - pins, whose tone shows by shape as well as colour;

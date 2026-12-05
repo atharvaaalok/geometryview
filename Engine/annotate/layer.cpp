@@ -928,7 +928,7 @@ u32 Report::count(Status status) const {
 }
 
 Report resolveLayer(const Layer& layer, const Addresses& addresses, bool stale,
-                    const FaceRecords& faceRecords) {
+                    const FaceRecords& faceRecords, bool meshes) {
     Report report;
     report.stale = stale;
     for (u32 i = 0; i < layer.items.size(); ++i) {
@@ -938,8 +938,8 @@ Report resolveLayer(const Layer& layer, const Addresses& addresses, bool stale,
                 {i, e, addresses.resolve(item.emphasis[e].target, stale, faceRecords)});
         }
         for (u32 k = 0; k < item.shapes.size(); ++k) {
-            if (item.shapes[k].kind == Shape::Kind::Mesh) {
-                // Read and checked, but not drawn yet: said, rather than passed over.
+            if (item.shapes[k].kind == Shape::Kind::Mesh && !meshes) {
+                // Read and checked, but not drawn here: said, rather than passed over.
                 Resolution unsupported;
                 unsupported.status = Status::Unsupported;
                 report.shapes.push_back({i, k, std::move(unsupported)});
