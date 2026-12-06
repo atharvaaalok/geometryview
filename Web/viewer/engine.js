@@ -10,8 +10,11 @@ export const Events = Object.freeze({
   Loading: 0, SceneReady: 1, Failed: 2, Progress: 3, ModelReady: 4, SelectionChanged: 5,
   HoverChanged: 6, LooksChanged: 7, VisibilityChanged: 8, Annotations: 9, FocusChanged: 10,
   AnnotationLayers: 11, DetailChanged: 12, Answer: 13, CameraMoved: 14, Picked: 15,
-  Programs: 16, ProgramsChanged: 17, ProgramCommand: 18,
+  Programs: 16, ProgramsChanged: 17, ProgramCommand: 18, TrianglesChanged: 19,
 });
+// How the pointer picks: what a click selects (engine.h's GeoSelectionMode).
+export const SelectionModes = Object.freeze({ Faces: 0, Bodies: 1, Parts: 2, Triangles: 3 });
+const kHoveredTriangle = 0xFFFFFFFF;
 // What `ask` can ask, and the reports `setReports` turns on (engine.h).
 export const Questions = Object.freeze({ Camera: 0, Pick: 1, Selection: 2, Files: 3 });
 export const Reports = Object.freeze({ Camera: 1, Picks: 2 });
@@ -713,12 +716,36 @@ export class Engine {
 
   summary() {
     const m = this.#module;
-    const out = m._malloc(7 * 4);
+    const out = m._malloc(9 * 4);
     m._geo_web_summary(out);
-    const v = new Uint32Array(m.HEAPU8.buffer, out, 7).slice();
+    const v = new Uint32Array(m.HEAPU8.buffer, out, 9).slice();
     m._free(out);
     return { occurrences: v[0], faces: v[1], document: v[2], node: v[3] === 0xFFFFFFFF ? -1 : v[3],
-             mode: v[4], selected: v[5], hidden: v[6] };
+             mode: v[4], selected: v[5], hidden: v[6], triangles: v[7], meshes: v[8] !== 0 };
+  }
+
+  // Triangle mode's selected triangle at `index`, in the order clicked, or null: its document and
+  // body row, its facet's number in the file from 0 (or -1), whether the corners are the file's
+  // own, the corners placed as shown, the unit normal from their order, and the area.
+  triangle(index) {
+    return this.#triangle(index);
+  }
+
+  // The triangle under the pointer in triangle mode, as `triangle` gives it, or null.
+  hoveredTriangle() {
+    return this.#triangle(kHoveredTriangle);
+  }
+
+  #triangle(index) {
+    const m = this.#module;
+    const out = m._malloc(17 * 8);
+    const found = m._geo_web_triangle(index >>> 0, out) !== 0;
+    const v = new Float64Array(m.HEAPU8.buffer, out, 17).slice();
+    m._free(out);
+    if (!found) return null;
+    return { document: v[0], node: v[1], number: v[2], exact: v[3] !== 0,
+             corners: [[v[4], v[5], v[6]], [v[7], v[8], v[9]], [v[10], v[11], v[12]]],
+             normal: [v[13], v[14], v[15]], area: v[16] };
   }
 
   stats() {

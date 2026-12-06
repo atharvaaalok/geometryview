@@ -12,7 +12,9 @@
 
 namespace geo::model {
 
-enum class SelectionMode : u8 { Face, Body, Part };
+// Triangle selects single triangles of a mesh file, which the core keeps apart (model/triangles.h):
+// here it selects nothing and lights up nothing.
+enum class SelectionMode : u8 { Face, Body, Part, Triangle };
 
 /// What a click does, chosen by a held key.
 enum class Tool : u8 { Select, Hide, Ghost };

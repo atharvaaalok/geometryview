@@ -67,7 +67,7 @@ enum MainMenu {
         menu.addItem(.separator())
         for (title, mode) in [
             ("Select Faces", GeoSelectFaces), ("Select Bodies", GeoSelectBodies),
-            ("Select Parts", GeoSelectParts),
+            ("Select Parts", GeoSelectParts), ("Select Triangles", GeoSelectTriangles),
         ] {
             let item = NSMenuItem(
                 title: title,

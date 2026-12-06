@@ -36,7 +36,7 @@ struct ImportResult {
 
 /// What the app reads of the selection, and the counts it shows.
 struct Summary {
-    GeoSelectionSummary selection{0, 0, 0, GEO_NO_NODE, GeoSelectFaces};
+    GeoSelectionSummary selection{0, 0, 0, GEO_NO_NODE, GeoSelectFaces, 0, false};
     u32 selectedOccurrences = 0;
     u32 hiddenOccurrences = 0;
 };
@@ -98,6 +98,12 @@ public:
     /// Each tree node's state, per document.
     virtual void publishNodeStates(std::vector<std::vector<model::NodeVisibility>> states) = 0;
     virtual void publishSummary(const Summary& summary) = 0;
+    /// Triangle mode: the selected triangles, in the order clicked, and the one under the pointer.
+    virtual void publishTriangles(std::vector<GeoTriangleInfo> selected,
+                                  std::optional<GeoTriangleInfo> hovered) {
+        (void)selected;
+        (void)hovered;
+    }
     /// The focused item's detail card as laid out, its height in points; null once nothing is
     /// focused. Copy what you keep: it changes with the next layout. Optional.
     virtual void publishDetail(const gallery::Display* detail, float height) {

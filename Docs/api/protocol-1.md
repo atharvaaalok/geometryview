@@ -187,13 +187,22 @@ toggle's or a choice's value itself sends its panel again.
 | Event | Params | When |
 |---|---|---|
 | `model` | `{files: [{name}]}`; `[]` once everything closed | A file finished opening, or everything closed |
-| `selection` | `{count, selected: [{document, node, name, path, face}]}`. The first 1,000 entries: each wholly selected body, and each face selected on its own (with `face`). | The selection changed |
-| `hover` | As `pick` for a part, or `{}` | It changed |
+| `selection` | `{count, selected: [{document, node, name, path, face}]}`. The first 1,000 entries: each wholly selected body, and each face selected on its own (with `face`). In triangle mode, `{count, selected: [], triangles: [{document, node, name, path, triangle}]}`, the first 1,000 triangles in the order clicked. | The selection changed |
+| `hover` | As `pick` for a part, or `{}`. In triangle mode, once the triangle under the pointer is known, `{document, node, name, path, triangle}` | It changed |
 | `pick` | As `pick`'s result | The person clicked in the view, before the click selected anything |
 | `camera` | As `camera.get`'s result | It moved; once a frame drawn at most |
 | `style` | `{style, colour, dark}` | The look changed |
 | `focus` | As `focus`'s result, or `{}` | The focus changed |
 | `command` | `{command}`, or `{command, panel, value}` for a panel's control | The person used one of this client's commands or controls. Sent whether subscribed to or not. |
+
+**A triangle,** in triangle mode, which picks single triangles of an STL file:
+`{number, exact, corners: [[x, y, z] × 3], normal: [x, y, z], area}`.
+- `number` is its facet's place in the file, from 0, or `null` when not known.
+- `corners` are in the model's units, placed as shown, in the file's order. `exact` says they are
+  the file's own numbers; otherwise they are as drawn, to the cache's precision.
+- `normal` is unit, from the corners' order: a file's own normals are not trusted.
+- A `pick` answer does not name the triangle: it answers from the frame at once, and finding the
+  triangle takes the GPU a frame. The `hover` and `selection` events that follow do.
 
 **What events cost:**
 - They are sent only to clients that subscribed to them.

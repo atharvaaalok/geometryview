@@ -186,24 +186,52 @@ export class SelectionCard {
   #path = el("div.path");
   #faces = el("div.number");
   #bodies = el("div.number");
+  // Triangle mode: the last triangle clicked, corner by corner, and what to do with them.
+  #stats;
+  #actions;
+  #details = el("pre.triangle-details", { hidden: true });
+  #triangleActions;
+  #triangles = [];
 
   constructor(onAction) {
     const stat = (number, unit) => el("div.stat", {}, [number, el("div.unit", { text: unit })]);
     const action = (title, help, a) => pill({ title, help, onPress: () => onAction(a) });
+    this.#stats = el("div.stats", {}, [stat(this.#faces, "faces"), stat(this.#bodies, "bodies")]);
+    this.#actions = el("div.actions", {}, [
+      action("Hide", "Hide the selection", Actions.HideSelection),
+      action("Ghost", "Ghost the selection", Actions.GhostSelection),
+      action("Isolate", "Hide everything else", Actions.Isolate),
+    ]);
+    this.#triangleActions = el("div.actions.two", { hidden: true }, [
+      pill({ title: "Copy", help: "Copy the triangles' corners, tab-separated",
+             onPress: () => navigator.clipboard?.writeText(SelectionCard.table(this.#triangles)) }),
+      action("Clear", "Clear the selection (Esc)", Actions.ClearSelection),
+    ]);
     this.element = el("section.card.selection", { hidden: true, "aria-label": "Selection" }, [
       el("div.head", {}, [this.#kind, this.#name, this.#path]),
       el("hr"),
-      el("div.stats", {}, [stat(this.#faces, "faces"), stat(this.#bodies, "bodies")]),
-      el("div.actions", {}, [
-        action("Hide", "Hide the selection", Actions.HideSelection),
-        action("Ghost", "Ghost the selection", Actions.GhostSelection),
-        action("Isolate", "Hide everything else", Actions.Isolate),
-      ]),
+      this.#stats,
+      this.#details,
+      this.#actions,
+      this.#triangleActions,
       action("Fit to selection", "Frame the selection", Actions.FitSelection),
     ]);
   }
 
-  show(summary, tree) {
+  #setTriangleLayout(on) {
+    this.#stats.hidden = on;
+    this.#actions.hidden = on;
+    this.#details.hidden = !on;
+    this.#triangleActions.hidden = !on;
+  }
+
+  // In triangle mode, `triangles` are what is selected, in the order clicked.
+  show(summary, tree, triangles = null) {
+    if (triangles) {
+      this.#showTriangles(triangles, tree);
+      return;
+    }
+    this.#setTriangleLayout(false);
     if (summary.occurrences === 0) {
       this.element.hidden = true;
       return;
@@ -221,6 +249,61 @@ export class SelectionCard {
     this.#bodies.textContent = formatNumber(summary.occurrences);
     this.element.hidden = false;
   }
+
+  #showTriangles(all, tree) {
+    this.#triangles = all;
+    const last = all.at(-1);
+    if (!last) {
+      this.element.hidden = true;
+      return;
+    }
+    this.#setTriangleLayout(true);
+    this.#kind.textContent = all.length > 1 ? `TRIANGLE · ${formatNumber(all.length)} SELECTED` : "TRIANGLE";
+    this.#name.textContent = last.number >= 0 ? `Triangle ${formatNumber(last.number + 1)}` : "Triangle";
+    if (tree.documents[last.document]?.model && last.node !== 0xFFFFFFFF) {
+      this.#path.textContent = [tree.path(last.document, last.node), tree.name(last.document, last.node)]
+        .filter(Boolean).join(" / ");
+    } else {
+      this.#path.textContent = "";
+    }
+    this.#details.textContent = SelectionCard.describe(last, all);
+    this.element.hidden = false;
+  }
+
+  // Corners, normal, sides and area, aligned in columns, as the Mac's card has them.
+  static describe(t, all) {
+    const number = (v) => formatShort(Math.abs(v) < 1e-12 ? 0 : v);
+    const column = (v) => number(v).padEnd(11);
+    const point = (p) => column(p[0]) + column(p[1]) + number(p[2]);
+    const lines = ["A", "B", "C"].map((label, k) => `${label}  ${point(t.corners[k])}`);
+    lines.push(`n  ${point(t.normal)}`);
+    const side = (i, j) => number(Math.hypot(...t.corners[i].map((v, k) => v - t.corners[j][k])));
+    lines.push(`AB ${side(0, 1)}  BC ${side(1, 2)}  CA ${side(2, 0)}`);
+    lines.push(`Area ${number(t.area)}`);
+    if (all.length > 1) lines.push(`All ${all.length}: area ${number(all.reduce((sum, x) => sum + x.area, 0))}`);
+    if (!t.exact) lines.push("≈ as drawn, to the cache's precision");
+    return lines.join("\n");
+  }
+
+  // Every selected triangle, a row each, tab-separated, for a spreadsheet.
+  static table(all) {
+    const rows = ["triangle\tax\tay\taz\tbx\tby\tbz\tcx\tcy\tcz\tnx\tny\tnz\tarea"];
+    for (const t of all) {
+      rows.push([t.number >= 0 ? String(t.number + 1) : "", ...t.corners.flat(), ...t.normal, t.area]
+        .map(String).join("\t"));
+    }
+    return `${rows.join("\n")}\n`;
+  }
+}
+
+// A number to six significant digits, as C's %.6g writes it.
+function formatShort(v) {
+  if (v === 0) return "0";
+  const exponent = Math.floor(Math.log10(Math.abs(v)));
+  if (exponent < -4 || exponent >= 6) {
+    return v.toExponential(5).replace(/\.?0+e/, "e").replace(/e([+-])(\d)$/, "e$10$2");
+  }
+  return String(Number(v.toPrecision(6)));
 }
 
 // ---- The detail card --------------------------------------------------------------------------
@@ -300,11 +383,13 @@ export class Toolbar {
 
   constructor({ onAction, onMode, onProjection, onShortcuts, onLook, onSection, onTriangles, onOpen, onConnect,
                 canConnect, onParts, onCopyPicture, onSavePicture }) {
-    this.pick = segmented(["Face", "Body", "Part"], {
-      help: "What a click selects (1, 2, 3)",
-      tips: ["Clicks select single faces (1)", "Clicks select whole bodies (2)", "Clicks select whole parts (3)"],
+    this.pick = segmented(["Face", "Body", "Part", "Triangle"], {
+      help: "What a click selects (1, 2, 3, or 4 for a mesh's triangles)",
+      tips: ["Clicks select single faces (1)", "Clicks select whole bodies (2)", "Clicks select whole parts (3)",
+             "Clicks select single triangles of a mesh, as an STL file has them (4)"],
       onChange: onMode,
     });
+    this.pick.setShown(3, false);
     this.projection = segmented(["Ortho", "Persp"], { help: "Projection (P)", onChange: (i) => onProjection(i === 1) });
     const act = (a) => () => onAction(a);
     const hide = pill({ icon: icons.eyeSlash, help: "Hide the selection (hold H and click)", onPress: act(Actions.HideSelection) });
@@ -469,9 +554,22 @@ export class Toolbar {
     this.#place(menu, button);
   }
 
-  update({ hasSelection, hasModel }) {
-    for (const b of this.#needSelection) b.disabled = !hasSelection;
+  // What the engine can do now. Triangles are picked to be looked at: they are not hidden,
+  // ghosted or isolated.
+  update({ hasSelection, hasModel, triangles = false }) {
+    for (const b of this.#needSelection) b.disabled = !hasSelection || triangles;
     for (const b of this.#needModel) b.disabled = !hasModel;
+  }
+
+  // Whether a mesh file is open, which offers triangle picking. Returns whether that changed, so
+  // the toolbar is fitted again.
+  #meshes = false;
+  get meshes() { return this.#meshes; }
+  setMeshes(shown) {
+    if (shown === this.#meshes) return false;
+    this.#meshes = shown;
+    this.pick.setShown(3, shown);
+    return true;
   }
 
   // Whether each triangle's sides are shown: the button is lit while they are.
@@ -650,12 +748,14 @@ export class HoldHint {
 export class HoverChip {
   element = el("div.chip.hover", { hidden: true });
 
-  show(name, face, x, y) {
+  // `what` is the face's number, or in triangle mode the words to show, as "triangle 12".
+  show(name, what, x, y) {
     if (name === null || x === null) {
       this.element.hidden = true;
       return;
     }
-    this.element.replaceChildren(el("span.name", { text: name }), el("span.face", { text: `face ${face + 1}` }));
+    const text = typeof what === "number" ? `face ${what + 1}` : what;
+    this.element.replaceChildren(el("span.name", { text: name }), el("span.face", { text }));
     this.element.hidden = false;
     const width = this.element.offsetWidth;
     this.element.style.left = `${Math.min(x + 16, innerWidth - width - 8)}px`;
@@ -681,6 +781,7 @@ export class ShortcutsSheet {
     const entries = [
       [["Click"], "Select. Shift or ⌘ adds"],
       [["1", "2", "3"], "Clicks select faces, bodies or parts"],
+      [["4"], "Clicks select a mesh's triangles"],
       [["H", "Click"], "Hide what you click"],
       [["G", "Click"], "Ghost, or bring back a ghost"],
       [["⇧H"], "Show everything, ghosts included"],

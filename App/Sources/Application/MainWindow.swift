@@ -70,6 +70,8 @@ final class MainWindow: NSWindow {
     private(set) var trianglesShown = false
     private var tool = GeoToolSelect
     private var hovered: (document: UInt32, node: UInt32, face: UInt32)?
+    /// Triangle mode's selection as the card shows it, in the order clicked.
+    private var shownTriangles: [PickedTriangle] = []
     private var pointer: NSPoint?
 
     /// The sidebar, the library or structure card, put away for the whole window: remembered.
@@ -1079,6 +1081,12 @@ final class MainWindow: NSWindow {
         case #selector(toggleTriangles(_:)):
             item.state = trianglesShown ? .on : .off
             return !names.isEmpty
+        case #selector(chooseSelectionMode(_:)):
+            item.state = item.tag == toolBar.pick.selected ? .on : .off
+            if item.tag == Int(GeoSelectTriangles.rawValue) {
+                item.isHidden = !toolBar.meshes
+                return toolBar.meshes
+            }
         default:
             return super.validateMenuItem(item)
         }
@@ -1122,6 +1130,10 @@ final class MainWindow: NSWindow {
     }
 
     private func setMode(_ mode: GeoSelectionMode) {
+        // Triangles only while a mesh file is open, as the engine has it.
+        guard mode != GeoSelectTriangles || toolBar.meshes else {
+            return
+        }
         toolBar.pick.selected = Int(mode.rawValue)
         engine.setSelectionMode(mode)
         refreshSelection()
@@ -1612,9 +1624,14 @@ final class MainWindow: NSWindow {
             return
         }
         let row = TreeRow(document: hovered.document, node: hovered.node, depth: 0)
+        var what = "face \(hovered.face + 1)"
+        if toolBar.pick.selected == Int(GeoSelectTriangles.rawValue) {
+            let number = engine.hoveredTriangle()?.number
+            what = number.map { "triangle \(($0 + 1).formatted())" } ?? "triangle"
+        }
         hoverChip.setContent([
             Chip.text(structure.tree.name(of: row), weight: .medium),
-            Chip.text("face \(hovered.face + 1)", color: Palette.muted),
+            Chip.text(what, color: Palette.muted),
         ])
         refreshCursor()
         placeHoverChip()
@@ -1665,7 +1682,7 @@ final class MainWindow: NSWindow {
                 library.remember(openURLs[Int(document)])
             }
             refreshMasthead()
-            toolBar.update(hasSelection: false, hasModel: true)
+            refreshSelection()
         case .sceneReady:
             progress = [:]
             refreshMasthead()
@@ -1709,6 +1726,13 @@ final class MainWindow: NSWindow {
                 showLibrary(false)
             }
             Automation.usePrograms(structure.programsView, in: self, viewport: viewport)
+        case .trianglesChanged(let selected, _):
+            // The hovered triangle shows in the chip; the card only when the selection changed.
+            let last = selected > 0 ? engine.triangle(selected - 1) : nil
+            if selected != shownTriangles.count || last != shownTriangles.last {
+                refreshSelection()
+            }
+            showHover()
         case .answer, .cameraMoved, .picked, .programs, .programCommand:
             break  // for programs, above
         }
@@ -1724,8 +1748,24 @@ final class MainWindow: NSWindow {
 
     private func refreshSelection() {
         let summary = engine.selection()
-        selection.show(summary, tree: structure.tree)
-        toolBar.update(hasSelection: summary.occurrences > 0, hasModel: !names.isEmpty)
+        // Triangle picking is offered while a mesh file is open; the engine leaves it when the
+        // last one closes.
+        toolBar.setMeshes(summary.meshes)
+        if !summary.meshes, toolBar.pick.selected == Int(GeoSelectTriangles.rawValue) {
+            toolBar.pick.selected = Int(GeoSelectFaces.rawValue)
+        }
+        let pickingTriangles = toolBar.pick.selected == Int(GeoSelectTriangles.rawValue)
+        shownTriangles = pickingTriangles ? engine.selectedTriangles() : []
+        selection.show(
+            summary,
+            tree: structure.tree,
+            triangles: pickingTriangles ? shownTriangles : nil
+        )
+        toolBar.update(
+            hasSelection: summary.occurrences > 0 || !shownTriangles.isEmpty,
+            hasModel: !names.isEmpty,
+            triangles: pickingTriangles
+        )
     }
 
     private func refreshMasthead() {

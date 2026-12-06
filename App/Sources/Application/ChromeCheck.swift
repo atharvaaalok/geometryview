@@ -182,11 +182,93 @@ final class ChromeCheck {
                     if engine.stats().hovered_id != 0 {
                         leaks.append("the hover stayed after the pointer left the view")
                     }
-                    checkAnnotations()
+                    checkTrianglePicks(x: x, y: y) { [self] in checkAnnotations() }
                 }
             }
         }
         probe(0)
+    }
+
+    // With a mesh open: the 4 key picks triangles, the one under the pointer is found, a click
+    // selects it and the card shows it, and the 1 key lets it go.
+    private func checkTrianglePicks(x: CGFloat, y: CGFloat, then: @escaping @MainActor () -> Void) {
+        guard engine.selection().meshes, let root = window.contentView,
+            let viewport = Self.views(ViewportView.self, in: root).first
+        else {
+            then()
+            return
+        }
+        window.makeFirstResponder(viewport)
+        pressKey("4", keyCode: 21)
+        func wait(
+            _ tries: Int,
+            until done: @escaping @MainActor () -> Bool,
+            failing: String,
+            next: @escaping @MainActor () -> Void
+        ) {
+            if done() {
+                next()
+            } else if tries == 0 {
+                leaks.append(failing)
+                then()
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    wait(tries - 1, until: done, failing: failing, next: next)
+                }
+            }
+        }
+        let started = ProcessInfo.processInfo.systemUptime
+        post(GeoPointerMove, x: x, y: y)
+        wait(
+            60,
+            until: { [self] in engine.hoveredTriangle() != nil },
+            failing: "the 4 key and a move found no triangle under the pointer",
+            next: { [self] in
+                let hovered = ProcessInfo.processInfo.systemUptime - started
+                for kind in [GeoPointerDown, GeoPointerUp] {
+                    engine.post(
+                        GeoPointerEvent(
+                            kind: kind,
+                            button: GeoButtonLeft,
+                            x: Float(x),
+                            y: Float(y),
+                            delta: 0,
+                            modifiers: 0,
+                            timestamp: ProcessInfo.processInfo.systemUptime
+                        )
+                    )
+                }
+                wait(
+                    60,
+                    until: { [self] in
+                        engine.selection().triangles == 1
+                            && Self.views(NSTextField.self, in: root).contains {
+                                $0.stringValue == "TRIANGLE"
+                            }
+                    },
+                    failing:
+                        "a click in triangle mode selected no triangle, or the card did not show it",
+                    next: { [self] in
+                        pressKey("1", keyCode: 18)
+                        wait(
+                            60,
+                            until: { [self] in
+                                let summary = engine.selection()
+                                return summary.triangles == 0
+                                    && summary.mode == GeoSelectFaces.rawValue
+                            },
+                            failing: "the 1 key did not leave triangle mode and its selection",
+                            next: {
+                                print(
+                                    "chrome-check: a triangle hovered in \(Int(hovered * 1000)) ms, selected and let go"
+                                )
+                                then()
+                            }
+                        )
+                    }
+                )
+            }
+        )
     }
 
     // The real pointer resting over the window would move the tree's hover off the row being
@@ -354,6 +436,12 @@ final class ChromeCheck {
             let table = Self.views(TreeTableView.self, in: root).first
         else {
             finish()
+            return
+        }
+        // A file of one body, as an STL file is, has no row under the root to check.
+        guard table.numberOfRows > 1 else {
+            print("chrome-check: one row in the tree, so its buttons were not checked")
+            checkEscapeAndClose()
             return
         }
         // The buttons of row 1, the first under the root, as the pointer would show them.

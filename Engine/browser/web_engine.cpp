@@ -146,6 +146,9 @@ struct Web {
     std::vector<u32> swatches, swatchBases;
     std::vector<std::vector<model::NodeVisibility>> nodeStates;
     engine::Summary summary;
+    // Triangle mode's selected triangles, in the order clicked, and the one under the pointer.
+    std::vector<GeoTriangleInfo> triangles;
+    std::optional<GeoTriangleInfo> hoveredTriangle;
     // The detail card as published.
     bool detailShown = false;
     std::vector<GeoGalleryItem> detailItems;
@@ -301,6 +304,11 @@ public:
         web.nodeStates = std::move(states);
     }
     void publishSummary(const engine::Summary& summary) override { web.summary = summary; }
+    void publishTriangles(std::vector<GeoTriangleInfo> selected,
+                          std::optional<GeoTriangleInfo> hovered) override {
+        web.triangles = std::move(selected);
+        web.hoveredTriangle = hovered;
+    }
     void publishPrograms(const gallery::Display* programs, float height) override {
         web.programsShown = programs != nullptr;
         web.programsItems = programs != nullptr ? programs->items() : std::vector<GeoGalleryItem>{};
@@ -1115,17 +1123,48 @@ EMSCRIPTEN_KEEPALIVE u32 geo_web_swatch_base_count() {
 }
 
 /// The selection card's numbers: occurrences, faces, document, node, mode, then the selected and
-/// hidden occurrence counts.
+/// hidden occurrence counts, the selected triangles, and whether a mesh file is open.
 EMSCRIPTEN_KEEPALIVE void geo_web_summary(u32* out) {
     const GeoSelectionSummary& s = web.summary.selection;
-    const u32 values[7] = {s.occurrences,
+    const u32 values[9] = {s.occurrences,
                            s.faces,
                            s.document,
                            s.node,
                            s.mode,
                            web.summary.selectedOccurrences,
-                           web.summary.hiddenOccurrences};
+                           web.summary.hiddenOccurrences,
+                           s.triangles,
+                           s.meshes ? 1u : 0u};
     std::copy(std::begin(values), std::end(values), out);
+}
+
+/// A triangle of triangle mode, as geo_engine_triangle gives it, into 17 numbers: document, node,
+/// number (or -1), exact, the corners' nine, the normal's three, and the area. Returns 0 if there
+/// is none.
+EMSCRIPTEN_KEEPALIVE int geo_web_triangle(u32 index, double* out) {
+    const GeoTriangleInfo* t = nullptr;
+    if (index == GEO_HOVERED_TRIANGLE) {
+        t = web.hoveredTriangle ? &*web.hoveredTriangle : nullptr;
+    } else if (index < web.triangles.size()) {
+        t = &web.triangles[index];
+    }
+    if (t == nullptr) {
+        return 0;
+    }
+    out[0] = t->document;
+    out[1] = t->node;
+    out[2] = t->number == GEO_NO_TRIANGLE ? -1.0 : double(t->number);
+    out[3] = t->exact ? 1.0 : 0.0;
+    for (usize c = 0; c < 3; ++c) {
+        for (usize k = 0; k < 3; ++k) {
+            out[4 + c * 3 + k] = t->corners[c][k];
+        }
+    }
+    for (usize k = 0; k < 3; ++k) {
+        out[13 + k] = t->normal[k];
+    }
+    out[16] = t->area;
+    return 1;
 }
 
 /// For tests and measurements: frames drawn moving and settled, GPU milliseconds of the latest

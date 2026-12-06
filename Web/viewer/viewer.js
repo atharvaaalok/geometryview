@@ -5,7 +5,7 @@
 // viewer/?sample=<id>            opens a sample from samples/index.json, where the copy has them
 // viewer/?test=idle&label=...    runs a scripted check and posts its report (see runTest)
 
-import { Actions, Engine, Events, NodeKinds, Questions, Reports, Tools } from "./engine.js";
+import { Actions, Engine, Events, NodeKinds, Questions, Reports, SelectionModes, Tools } from "./engine.js";
 import { takenKeys, ViewportInput } from "./input.js";
 import { StructureCard } from "./structure.js";
 import { LibraryCard, cachedImport, forgetKept, keptFile, keptSource, libraryEntries,
@@ -22,7 +22,7 @@ import { evict as evictImports, forget as forgetKeptKey, forgetNamed, keptImport
          keyOf as keptKeyOf, meshRevisionOf, persistOnce } from "./kept.js";
 import { DetailCard, DropZone, HoldHint, HoverChip, Look, LookCard, Masthead, SectionCard, SelectionCard,
          ShortcutsSheet, StatusCard, Styles, Toolbar } from "./chrome.js";
-import { el } from "./ui.js";
+import { el, formatNumber } from "./ui.js";
 
 const params = new URLSearchParams(location.search);
 // Errors, kept for the scripted checks' reports.
@@ -405,7 +405,7 @@ function handle(kind, document, node, done, total, message) {
       structure.modelReady(document);
       status.hide();
       refreshMasthead();
-      toolbar.update({ hasSelection: false, hasModel: true });
+      refreshSelection();
       rememberOpened(names[document]);
       break;
     case Events.SceneReady:
@@ -427,6 +427,14 @@ function handle(kind, document, node, done, total, message) {
       showHover();
       structure.highlight(document, node);
       break;
+    case Events.TrianglesChanged: {
+      // The hovered triangle shows in the chip; the card only when the selection changed.
+      const last = done > 0 ? engine.triangle(done - 1) : null;
+      const shown = shownTriangles.at(-1) ?? null;
+      if (done !== shownTriangles.length || JSON.stringify(last) !== JSON.stringify(shown)) refreshSelection();
+      showHover();
+      break;
+    }
     case Events.LooksChanged:
       structure.looksChanged();
       break;
@@ -456,9 +464,24 @@ function handle(kind, document, node, done, total, message) {
 
 function refreshSelection() {
   const summary = engine.summary();
-  selection.show(summary, structure.tree);
-  toolbar.update({ hasSelection: summary.occurrences > 0, hasModel: names.length > 0 });
+  // Triangle picking is offered while a mesh file is open; the engine leaves it when the last one
+  // closes.
+  if (toolbar.setMeshes(summary.meshes)) fitToolbar();
+  toolbar.pick.selected = summary.mode;
+  const triangles = summary.mode === SelectionModes.Triangles ? selectedTriangles() : null;
+  shownTriangles = triangles ?? [];
+  selection.show(summary, structure.tree, triangles);
+  toolbar.update({ hasSelection: summary.occurrences > 0 || shownTriangles.length > 0,
+                   hasModel: names.length > 0, triangles: triangles !== null });
   placeRightCards();
+}
+
+// Triangle mode's selection as the card shows it, in the order clicked.
+let shownTriangles = [];
+function selectedTriangles() {
+  const all = [];
+  for (let t = engine.triangle(0); t; t = engine.triangle(all.length)) all.push(t);
+  return all;
 }
 
 // The focused item's card, in the selection card's place; never over the gallery.
@@ -523,7 +546,12 @@ function showHover() {
     if (!tool) canvas.style.cursor = "";
     return;
   }
-  hoverChip.show(structure.tree.name(hovered.document, hovered.node), hovered.face, pointer.x, pointer.y);
+  let what = hovered.face;
+  if (toolbar.pick.selected === SelectionModes.Triangles) {
+    const number = engine.hoveredTriangle()?.number ?? -1;
+    what = number >= 0 ? `triangle ${formatNumber(number + 1)}` : "triangle";
+  }
+  hoverChip.show(structure.tree.name(hovered.document, hovered.node), what, pointer.x, pointer.y);
   if (!tool) canvas.style.cursor = "pointer";
 }
 
@@ -551,9 +579,10 @@ function run(name) {
     case "isolate": return engine.perform(Actions.Isolate);
     case "showAll": return engine.perform(Actions.ShowAll);
     case "unghostAll": return engine.perform(Actions.UnghostAll);
-    case "faces": case "bodies": case "parts": {
-      const mode = ["faces", "bodies", "parts"].indexOf(name);
-      toolbar.pick.selected = mode;
+    case "faces": case "bodies": case "parts": case "trianglePicks": {
+      const mode = ["faces", "bodies", "parts", "trianglePicks"].indexOf(name);
+      // Triangles only while a mesh file is open, as the engine has it.
+      if (mode === SelectionModes.Triangles && !toolbar.meshes) return undefined;
       engine.setSelectionMode(mode);
       return refreshSelection();
     }
@@ -1804,6 +1833,14 @@ function bridgeHandlers() {
     const pickWithPath = (answer) => (answer.node === undefined ? answer
                                       : { ...answer, ...placed(answer.document, answer.node),
                                           partPath: pathOf(answer.document, answer.part) });
+    // A triangle as events give one: its body, placed, and the triangle's number in the file (from
+    // 0, or null), corners, normal and area.
+    const triangleEvent = (t) => ({
+      ...(t.node !== 0xFFFFFFFF ? placed(t.document, t.node) : { document: t.document }),
+      triangle: { number: t.number >= 0 ? t.number : null, exact: t.exact, corners: t.corners,
+                  normal: t.normal, area: t.area },
+    });
+    const sentTriangles = { hover: "null", selection: "0 null" };
     listeners.add((event) => {
       if (wanted.size === 0) return;
       switch (event.kind) {
@@ -1821,6 +1858,24 @@ function bridgeHandlers() {
         case Events.HoverChanged:
           emit("hover", event.node === 0xFFFFFFFF ? {} : { ...placed(event.document, event.node), face: event.done });
           break;
+        case Events.TrianglesChanged: {
+          // In triangle mode: the triangle under the pointer, as `hover` with `triangle`, and what
+          // is selected, as `selection` with `triangles`; each sent again only when it changes.
+          const hovered = engine.hoveredTriangle();
+          const hoverKey = JSON.stringify(hovered);
+          if (wanted.has("hover") && hoverKey !== sentTriangles.hover) {
+            sentTriangles.hover = hoverKey;
+            emit("hover", hovered ? triangleEvent(hovered) : {});
+          }
+          const selectionKey = `${event.done} ${JSON.stringify(event.done > 0 ? engine.triangle(event.done - 1) : null)}`;
+          if (wanted.has("selection") && selectionKey !== sentTriangles.selection) {
+            sentTriangles.selection = selectionKey;
+            const triangles = [];
+            for (let t = 0; t < Math.min(event.done, 1000); ++t) triangles.push(triangleEvent(engine.triangle(t)));
+            emit("selection", { count: event.done, selected: [], triangles });
+          }
+          break;
+        }
         case Events.Picked:
           emit("pick", pickWithPath(JSON.parse(event.message)));
           break;

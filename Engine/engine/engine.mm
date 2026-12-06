@@ -237,7 +237,10 @@ struct GeoEngine final : engine::Host {
     std::atomic<u32> selectedCount{0};
     std::atomic<u32> hiddenCount{0};
     std::mutex summaryMutex;
-    GeoSelectionSummary summary{0, 0, 0, GEO_NO_NODE, GeoSelectFaces};
+    GeoSelectionSummary summary{0, 0, 0, GEO_NO_NODE, GeoSelectFaces, 0, false};
+    // Triangle mode: the selected triangles and the one under the pointer, under summaryMutex.
+    std::vector<GeoTriangleInfo> selectedTriangles;
+    std::optional<GeoTriangleInfo> hoveredTriangle;
     std::mutex modelsMutex;
     std::vector<std::shared_ptr<scene::Segment>> publishedModels;
     // Swatch colours: one per occurrence in global order, and each document's first occurrence.
@@ -495,6 +498,13 @@ struct GeoEngine final : engine::Host {
         detailItems = detail != nullptr ? detail->items() : std::vector<GeoGalleryItem>{};
         detailText = detail != nullptr ? detail->textBuffer() : std::string();
         detailHeight = height;
+    }
+
+    void publishTriangles(std::vector<GeoTriangleInfo> selected,
+                          std::optional<GeoTriangleInfo> hovered) override {
+        std::lock_guard lock(summaryMutex);
+        selectedTriangles = std::move(selected);
+        hoveredTriangle = hovered;
     }
 
     void publishSummary(const engine::Summary& counts) override {
@@ -1247,6 +1257,22 @@ void geo_engine_frame_box(GeoEngine* engine, const double min[3], const double m
 GeoSelectionSummary geo_engine_selection(GeoEngine* engine) {
     std::lock_guard lock(engine->summaryMutex);
     return engine->summary;
+}
+
+bool geo_engine_triangle(GeoEngine* engine, uint32_t index, GeoTriangleInfo* out) {
+    std::lock_guard lock(engine->summaryMutex);
+    if (index == GEO_HOVERED_TRIANGLE) {
+        if (!engine->hoveredTriangle) {
+            return false;
+        }
+        *out = *engine->hoveredTriangle;
+        return true;
+    }
+    if (index >= engine->selectedTriangles.size()) {
+        return false;
+    }
+    *out = engine->selectedTriangles[index];
+    return true;
 }
 
 GeoEngineStats geo_engine_stats(const GeoEngine* engine) {

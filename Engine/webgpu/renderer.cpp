@@ -288,6 +288,21 @@ struct Renderer::State {
     wgpu::BindGroup markGroup;
     u64 markCapacity = 0;
     u32 markCount = 0;
+    // Triangle mode (ADR 0021), made when first used: the ray test asked for, which runs in each
+    // frame until one carries its answer back on the probe's readback; the hovered mark it
+    // writes, and the selected marks, drawn over the model. triangles.wgsl.
+    wgpu::ShaderModule triangleModule;
+    wgpu::BindGroupLayout triangleQueryLayout, triangleMarksLayout;
+    wgpu::ComputePipeline triangleTest, triangleChoose, triangleFinish;
+    wgpu::RenderPipeline triangleMarkPipelines[2]; // by section planes
+    wgpu::Buffer triangleQueryBuffer, triangleAnswerBuffer, triangleScratch, hoverMark;
+    wgpu::Buffer selectedMarks;
+    wgpu::BindGroup triangleQueryGroup, hoverMarkGroup, selectedMarkGroup;
+    std::optional<TriangleQuery> triangleQuery, triangleQueryRun;
+    std::optional<TriangleAnswer> lastAnswer;
+    u64 selectedMarkCapacity = 0;
+    u32 selectedMarkCount = 0;
+    bool triangleHover = false, hoverWritten = false, queriedThisFrame = false;
     wgpu::BindGroupLayout sceneLayout, cullLayout, surfaceLayout, peelLayout, edgeLayout, capLayout;
     wgpu::BindGroupLayout sheetLayout, resolveLayout, occlusionLayout, compositeLayout;
     wgpu::PipelineLayout cullPipelineLayout, surfacePipelineLayout, peelPipelineLayout,
@@ -405,7 +420,8 @@ struct Renderer::State {
     static constexpr u32 kProbeSize = 64;
     static constexpr u32 kProbeSamples = 9;
     static constexpr u64 kProbePlane = u64(kProbeSize) * 256;
-    static constexpr u64 kProbeBytes = 2 * kProbePlane + 2 * kProbeSamples * 256;
+    static constexpr u64 kProbeAnswer = 2 * kProbePlane + 2 * kProbeSamples * 256;
+    static constexpr u64 kProbeBytes = kProbeAnswer + 256; // and a triangle query's answer
     struct Probe {
         u64 serial = 0; // the live frame it was copied from (ViewState::serial)
         i32 x0 = 0, y0 = 0;
@@ -415,6 +431,7 @@ struct Renderer::State {
         std::array<std::array<i32, 2>, kProbeSamples> samplePixels{};
         std::array<u32, kProbeSamples> sampleIds{};
         std::array<float, kProbeSamples> sampleDepths{};
+        std::optional<TriangleQuery> query; // the triangle query whose answer it carries
     };
     std::array<Readback, 3> probeRing;
     Probe probe;
@@ -709,6 +726,143 @@ struct Renderer::State {
             }
         }
         return true;
+    }
+
+    // Triangle mode's module, pipelines and buffers, made the first time it is used.
+    GEO_FOR_SIZE bool makeTriangleTools() {
+        if (triangleModule) {
+            return true;
+        }
+        using B = wgpu::BufferBindingType;
+        wgpu::ShaderModule module =
+            makeModule(device, std::string(wgsl::kCommon) + wgsl::kTriangles, "triangles");
+        if (!module) {
+            return false;
+        }
+        triangleQueryLayout = makeLayout(device, {
+                                                     bufferLayout(0, Stage::Compute, B::Uniform),
+                                                     bufferLayout(1, Stage::Compute, B::Storage),
+                                                     bufferLayout(2, Stage::Compute, B::Storage),
+                                                     bufferLayout(3, Stage::Compute, B::Storage),
+                                                 });
+        triangleMarksLayout =
+            makeLayout(device, {bufferLayout(4, Stage::Vertex, B::ReadOnlyStorage)});
+        const wgpu::PipelineLayout queryLayout =
+            makePipelineLayout(device, {sceneLayout, triangleQueryLayout});
+        const wgpu::PipelineLayout marksLayout =
+            makePipelineLayout(device, {sceneLayout, triangleMarksLayout});
+        triangleTest = computePipeline(module, "triangleTest", queryLayout);
+        triangleChoose = computePipeline(module, "triangleChoose", queryLayout);
+        triangleFinish = computePipeline(module, "triangleFinish", queryLayout);
+
+        // Colour only, blended, against the scene's depth without writing it: ids, outlines and
+        // occlusion are the model's.
+        wgpu::BlendState alphaBlend{};
+        alphaBlend.color = {wgpu::BlendOperation::Add, wgpu::BlendFactor::SrcAlpha,
+                            wgpu::BlendFactor::OneMinusSrcAlpha};
+        alphaBlend.alpha = {wgpu::BlendOperation::Add, wgpu::BlendFactor::One,
+                            wgpu::BlendFactor::OneMinusSrcAlpha};
+        std::array<wgpu::ColorTargetState, 5> targets = mainTargets();
+        targets[0].blend = &alphaBlend;
+        for (u32 t = 1; t < 5; ++t) {
+            targets[t].writeMask = wgpu::ColorWriteMask::None;
+        }
+        wgpu::DepthStencilState against{};
+        against.format = kDepthFormat;
+        against.depthWriteEnabled = wgpu::OptionalBool::False;
+        against.depthCompare = wgpu::CompareFunction::Greater; // reversed depth
+        for (const bool section : {false, true}) {
+            const std::array<wgpu::ConstantEntry, 1> constants = {
+                constant("kSection", section ? 1.0 : 0.0)};
+            wgpu::FragmentState fragment{};
+            fragment.module = module;
+            fragment.entryPoint = "triangleMarkFragment";
+            fragment.constantCount = constants.size();
+            fragment.constants = constants.data();
+            fragment.targetCount = 5;
+            fragment.targets = targets.data();
+            wgpu::RenderPipelineDescriptor descriptor{};
+            descriptor.label = "triangle marks";
+            descriptor.layout = marksLayout;
+            descriptor.vertex.module = module;
+            descriptor.vertex.entryPoint = "triangleMarkVertex";
+            descriptor.vertex.constantCount = constants.size();
+            descriptor.vertex.constants = constants.data();
+            descriptor.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
+            descriptor.depthStencil = &against;
+            descriptor.fragment = &fragment;
+            triangleMarkPipelines[section] = device.CreateRenderPipeline(&descriptor);
+        }
+        if (!triangleTest || !triangleChoose || !triangleFinish || !triangleMarkPipelines[0] ||
+            !triangleMarkPipelines[1]) {
+            return false;
+        }
+        triangleQueryBuffer = buffer(sizeof(TriangleQuery), U::Uniform | U::CopyDst, "query");
+        triangleAnswerBuffer =
+            buffer(sizeof(TriangleAnswer), U::Storage | U::CopyDst | U::CopySrc, "answer");
+        hoverMark = buffer(sizeof(TriangleMark), U::Storage | U::CopyDst, "hover mark");
+        hoverMarkGroup = makeGroup(device, triangleMarksLayout, {bufferEntry(4, hoverMark)});
+        triangleModule = module;
+        return true;
+    }
+
+    // Runs the ray test asked for, before the frame's passes, which draw what it finds as hovered.
+    void encodeTriangleQuery(const wgpu::CommandEncoder& encoder) {
+        queriedThisFrame = false;
+        if (!triangleQuery || triangleQuery->meshletCount == 0 || !definitions ||
+            !makeTriangleTools()) {
+            return;
+        }
+        const TriangleQuery& query = *triangleQuery;
+        const u64 scratchBytes = u64(query.meshletCount) * 8;
+        if (!triangleScratch || triangleScratch.GetSize() < scratchBytes) {
+            triangleScratch =
+                buffer(std::max<u64>(std::bit_ceil(scratchBytes), 4096), U::Storage, "scratch");
+            triangleQueryGroup = nullptr;
+        }
+        if (!triangleQueryGroup) {
+            triangleQueryGroup = makeGroup(
+                device, triangleQueryLayout,
+                {bufferEntry(0, triangleQueryBuffer), bufferEntry(1, triangleAnswerBuffer),
+                 bufferEntry(2, triangleScratch), bufferEntry(3, hoverMark)});
+        }
+        TriangleAnswer start{};
+        start.best = ~0u;
+        start.winner = ~0u;
+        start.serial = query.serial;
+        queue.WriteBuffer(triangleQueryBuffer, 0, &query, sizeof(query));
+        queue.WriteBuffer(triangleAnswerBuffer, 0, &start, sizeof(start));
+        wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
+        const u32 offset = u32(kViewSlot * kUniformStride);
+        pass.SetBindGroup(0, sceneGroup, 1, &offset);
+        pass.SetBindGroup(1, triangleQueryGroup);
+        const u32 groups = (query.meshletCount + TRIANGLE_QUERY_GROUP - 1) / TRIANGLE_QUERY_GROUP;
+        for (const wgpu::ComputePipeline* stage :
+             {&triangleTest, &triangleChoose, &triangleFinish}) {
+            pass.SetPipeline(*stage);
+            pass.DispatchWorkgroups(groups);
+        }
+        pass.End();
+        triangleQueryRun = query;
+        queriedThisFrame = true;
+        hoverWritten = true;
+    }
+
+    // The selected triangles, then the hovered one, over the opaque surfaces and ghosts.
+    void encodeTriangleMarks(const wgpu::RenderPassEncoder& pass, bool section) {
+        const bool hover = triangleHover && hoverWritten;
+        if ((!hover && selectedMarkCount == 0) || !triangleModule || surfaceInstances == 0) {
+            return;
+        }
+        pass.SetPipeline(triangleMarkPipelines[section]);
+        if (selectedMarkCount != 0) {
+            pass.SetBindGroup(1, selectedMarkGroup);
+            pass.Draw(21, selectedMarkCount);
+        }
+        if (hover) {
+            pass.SetBindGroup(1, hoverMarkGroup);
+            pass.Draw(21, 1);
+        }
     }
 
     // Labels blend premultiplied over the composited frame, nothing else attached.
@@ -1771,6 +1925,7 @@ struct Renderer::State {
                 pass.DrawIndirect(counters, kEdgeDrawOffset + sizeof(Draw));
             }
         }
+        encodeTriangleMarks(pass, section);
         if (markCount != 0) {
             // First where the model hides them, then where they are seen.
             pass.SetBindGroup(1, markGroup);
@@ -1847,6 +2002,7 @@ struct Renderer::State {
         const bool shadow = castsShadow(view);
         resetCounters(shadow);
         wgpu::CommandEncoder encoder = device.CreateCommandEncoder();
+        encodeTriangleQuery(encoder);
         // The edge counts were reset above, so a frame that draws no edges need not cull them.
         encodeCull(encoder, drawsCreases(view) || drawsGhostLines());
         if (shadow) {
@@ -1966,6 +2122,14 @@ struct Renderer::State {
             copy(ids, x, y, 1, 1, 2 * kProbePlane + k * 256);
             copy(depthCopy, x, y, 1, 1, 2 * kProbePlane + (kProbeSamples + k) * 256);
         }
+        if (queriedThisFrame) {
+            encoder.CopyBufferToBuffer(triangleAnswerBuffer, 0, readback->buffer, kProbeAnswer,
+                                       sizeof(TriangleAnswer));
+            next.query = triangleQueryRun;
+            if (triangleQuery && triangleQuery->serial == triangleQueryRun->serial) {
+                triangleQuery.reset(); // answered once this readback arrives
+            }
+        }
         pendingProbes.push_back({readback, std::move(next)});
         return readback;
     }
@@ -1995,11 +2159,20 @@ struct Renderer::State {
                         std::memcpy(&next.sampleDepths[k],
                                     bytes + 2 * kProbePlane + (kProbeSamples + k) * 256, 4);
                     }
+                    if (next.query) {
+                        TriangleAnswer answer;
+                        std::memcpy(&answer, bytes + kProbeAnswer, sizeof(answer));
+                        lastAnswer = answer;
+                    }
                     probe = std::move(next);
                     readback.buffer.Unmap();
                     ++probesArrived;
                 } else {
                     ++probesFailed;
+                    // Its triangle query is asked again, unless a newer one is waiting.
+                    if (found != pendingProbes.end() && found->second.query && !triangleQuery) {
+                        triangleQuery = found->second.query;
+                    }
                 }
                 if (found != pendingProbes.end()) {
                     pendingProbes.erase(found);
@@ -2397,6 +2570,42 @@ void Renderer::syncMarks(std::span<const MarkSegment> segments) {
     }
     s.queue.WriteBuffer(s.markBuffer, 0, segments.data(), segments.size_bytes());
     s.markCount = u32(segments.size());
+}
+
+void Renderer::queryTriangle(const TriangleQuery& query) {
+    state_->triangleQuery = query;
+}
+
+std::optional<TriangleAnswer> Renderer::triangleAnswer() const {
+    const State& s = *state_;
+#ifndef __EMSCRIPTEN__
+    s.instance.ProcessEvents(); // a readback that has arrived
+#endif
+    return s.lastAnswer;
+}
+
+void Renderer::syncTriangleMarks(std::span<const TriangleMark> selected, bool hovered) {
+    State& s = *state_;
+    s.triangleHover = hovered;
+    if (selected.empty()) {
+        s.selectedMarks = nullptr; // its memory back once no frame reads it
+        s.selectedMarkGroup = nullptr;
+        s.selectedMarkCapacity = 0;
+        s.selectedMarkCount = 0;
+        return;
+    }
+    if (!s.makeTriangleTools()) {
+        std::fprintf(stderr, "Could not create triangle mode's pipelines.\n");
+        return;
+    }
+    if (selected.size_bytes() > s.selectedMarkCapacity) {
+        s.selectedMarkCapacity = std::bit_ceil(u64(selected.size_bytes()));
+        s.selectedMarks = s.buffer(s.selectedMarkCapacity, U::Storage | U::CopyDst, "selected");
+        s.selectedMarkGroup =
+            makeGroup(s.device, s.triangleMarksLayout, {bufferEntry(4, s.selectedMarks)});
+    }
+    s.queue.WriteBuffer(s.selectedMarks, 0, selected.data(), selected.size_bytes());
+    s.selectedMarkCount = u32(selected.size());
 }
 
 void Renderer::syncLabels(std::span<const LabelGlyph> glyphs) {

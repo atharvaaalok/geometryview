@@ -99,6 +99,22 @@ struct Renderer::State {
     bool labelAtlasRead = false;
     bool hasShells = false; // some occurrence's look marks it as shell
 
+    // Triangle mode (ADR 0021), all made on first use. The ray test asked for, run with the next
+    // frame; its answers, a slot per frame in flight, read once that frame has finished; scratch
+    // for its meshlets; the hovered mark the test writes; the selected marks.
+    std::optional<TriangleQuery> triangleQuery;
+    FrameRing<TriangleQuery> triangleQueries;
+    FrameRing<TriangleAnswer> triangleAnswers;
+    u64 answerFrame = 0; // the frame the newest test ran in, or 0
+    u32 answerSerial = 0;
+    mutable std::optional<TriangleAnswer> lastAnswer;
+    id<MTLBuffer> triangleScratch, hoverMark, selectedMarks;
+    u32 selectedMarkCount = 0;
+    bool triangleHover = false;
+    bool queriedThisFrame = false;
+    u64 frameAddress = 0, styleAddress = 0; // this frame's uniforms
+    id<MTL4ArgumentTable> triangleQueryTable, hoverMarkTable, selectedMarkTable;
+
     // The square views that classify the shell, with their own targets and argument table.
     id<MTL4ArgumentTable> classifyTable;
     u32 classifySize = 0;
@@ -172,6 +188,118 @@ struct Renderer::State {
         buffer = fresh;
         [context.residency addAllocation:buffer];
         [context.residency commit];
+    }
+
+    // Triangle mode's buffers and tables, the first time it asks or draws anything.
+    bool makeTriangleTools() {
+        if (triangleQueryTable != nil) {
+            return true;
+        }
+        NSError* error = nil;
+        MTL4ArgumentTableDescriptor* query = [MTL4ArgumentTableDescriptor new];
+        query.maxBufferBindCount = 5;
+        MTL4ArgumentTableDescriptor* marksDescriptor = [MTL4ArgumentTableDescriptor new];
+        marksDescriptor.maxBufferBindCount = kBufferCount;
+        triangleQueryTable = [context.device newArgumentTableWithDescriptor:query error:&error];
+        hoverMarkTable = [context.device newArgumentTableWithDescriptor:marksDescriptor
+                                                                  error:&error];
+        selectedMarkTable = [context.device newArgumentTableWithDescriptor:marksDescriptor
+                                                                     error:&error];
+        if (!triangleQueryTable || !hoverMarkTable || !selectedMarkTable) {
+            reportFailure("Could not create triangle mode's argument tables", error);
+            triangleQueryTable = nil;
+            return false;
+        }
+        triangleQueries.create(context);
+        triangleAnswers.create(context);
+        hoverMark = context.makeShared(sizeof(TriangleMark));
+        [context.residency addAllocation:hoverMark];
+        [context.residency commit];
+        return true;
+    }
+
+    // Runs the ray test asked for, before the frame's passes, which draw what it finds as hovered.
+    void encodeTriangleQuery() {
+        queriedThisFrame = false;
+        if (!triangleQuery) {
+            return;
+        }
+        const TriangleQuery query = *triangleQuery;
+        triangleQuery.reset();
+        if (query.meshletCount == 0 || tables.empty() || !makeTriangleTools()) {
+            return;
+        }
+        const usize scratchBytes = usize(query.meshletCount) * sizeof(simd_uint2);
+        if (triangleScratch == nil || triangleScratch.length < scratchBytes) {
+            if (triangleScratch != nil) {
+                retirement.retire(context.frameCount, {triangleScratch});
+            }
+            triangleScratch = context.makeShared(std::max<usize>(scratchBytes, 4096));
+            [context.residency addAllocation:triangleScratch];
+            [context.residency commit];
+        }
+        const u64 frame = context.frameCount;
+        TriangleAnswer start{};
+        start.best = ~0u;
+        start.winner = ~0u;
+        start.serial = query.serial;
+        [triangleQueryTable setAddress:triangleQueries.write(frame, &query) atIndex:0];
+        [triangleQueryTable setAddress:tables.definitions().gpuAddress atIndex:1];
+        [triangleQueryTable setAddress:triangleAnswers.write(frame, &start) atIndex:2];
+        [triangleQueryTable setAddress:triangleScratch.gpuAddress atIndex:3];
+        [triangleQueryTable setAddress:hoverMark.gpuAddress atIndex:4];
+        id<MTL4ComputeCommandEncoder> compute = [commandBuffer computeCommandEncoder];
+        // The frame before may still draw the hovered mark this writes.
+        [compute barrierAfterQueueStages:MTLStageVertex
+                            beforeStages:MTLStageDispatch
+                       visibilityOptions:MTL4VisibilityOptionDevice];
+        [compute setArgumentTable:triangleQueryTable];
+        const MTLSize grid = MTLSizeMake(query.meshletCount, 1, 1);
+        const MTLSize group = MTLSizeMake(TRIANGLE_QUERY_GROUP, 1, 1);
+        bool first = true;
+        for (id<MTLComputePipelineState> stage :
+             {pipelines.triangleTest, pipelines.triangleChoose, pipelines.triangleFinish}) {
+            if (!first) {
+                [compute barrierAfterEncoderStages:MTLStageDispatch
+                               beforeEncoderStages:MTLStageDispatch
+                                 visibilityOptions:MTL4VisibilityOptionDevice];
+            }
+            first = false;
+            [compute setComputePipelineState:stage];
+            [compute dispatchThreads:grid threadsPerThreadgroup:group];
+        }
+        [compute endEncoding];
+        answerFrame = frame;
+        answerSerial = query.serial;
+        queriedThisFrame = true;
+    }
+
+    // The selected triangles, then the hovered one, over the opaque surfaces and ghosts.
+    void encodeTriangleMarks(id<MTL4RenderCommandEncoder> encoder) {
+        const bool hover = triangleHover && hoverMark != nil && answerFrame != 0;
+        if ((!hover && selectedMarkCount == 0) || tables.empty()) {
+            return;
+        }
+        [encoder setRenderPipelineState:pipelines.triangleMarks[section]];
+        [encoder setDepthStencilState:pipelines.depthTest];
+        [encoder setCullMode:MTLCullModeNone];
+        const auto draw = [&](id<MTL4ArgumentTable> table, id<MTLBuffer> buffer, u32 count) {
+            [table setAddress:frameAddress atIndex:kBufferFrame];
+            [table setAddress:styleAddress atIndex:kBufferStyle];
+            [table setAddress:tables.occurrences().gpuAddress atIndex:kBufferOccurrences];
+            [table setAddress:buffer.gpuAddress atIndex:kBufferMarks];
+            [encoder setArgumentTable:table atStages:MTLRenderStageVertex | MTLRenderStageFragment];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangle
+                        vertexStart:0
+                        vertexCount:21
+                      instanceCount:count];
+        };
+        if (selectedMarkCount != 0) {
+            draw(selectedMarkTable, selectedMarks, selectedMarkCount);
+        }
+        if (hover) {
+            draw(hoverMarkTable, hoverMark, 1);
+        }
     }
 
     // Annotation marks, six vertices a stroke: first where the model hides them, then where seen.
@@ -331,8 +459,8 @@ struct Renderer::State {
     void bindFrame(const render::ViewState& view) {
         section = view.uniforms.sectionPlaneCount > 0;
         const u64 frame = context.frameCount;
-        const u64 frameAddress = frameUniforms.write(frame, &view.uniforms);
-        const u64 styleAddress = styleUniforms.write(frame, &style);
+        frameAddress = frameUniforms.write(frame, &view.uniforms);
+        styleAddress = styleUniforms.write(frame, &style);
         for (id<MTL4ArgumentTable> table :
              {surfaceTable, compositeTable, tileTable, classifyTable, markTable}) {
             [table setAddress:frameAddress atIndex:kBufferFrame];
@@ -379,6 +507,12 @@ struct Renderer::State {
         [encoder barrierAfterQueueStages:MTLStageFragment
                             beforeStages:MTLStageTile | MTLStageFragment
                        visibilityOptions:MTL4VisibilityOptionDevice];
+        if (queriedThisFrame) {
+            // The hovered mark this frame's ray test wrote.
+            [encoder barrierAfterQueueStages:MTLStageDispatch
+                                beforeStages:MTLStageVertex
+                           visibilityOptions:MTL4VisibilityOptionDevice];
+        }
         [encoder setFrontFacingWinding:MTLWindingCounterClockwise];
 
         const bool hasScene = !tables.empty();
@@ -449,6 +583,7 @@ struct Renderer::State {
             }
         }
 
+        encodeTriangleMarks(encoder);
         if (markCount != 0) {
             encodeMarks(encoder);
         }
@@ -480,6 +615,7 @@ struct Renderer::State {
                      const render::Overlay* overlay) {
         beginFrame();
         bindFrame(view);
+        encodeTriangleQuery();
         if (castsShadow(view)) {
             encodeShadow();
         }
@@ -913,6 +1049,37 @@ std::optional<PixelHit> Renderer::readPixel(int x, int y, const render::DepthDec
         return std::nullopt;
     }
     return PixelHit{id, depth.viewDepth(value)};
+}
+
+void Renderer::queryTriangle(const TriangleQuery& query) { state_->triangleQuery = query; }
+
+std::optional<TriangleAnswer> Renderer::triangleAnswer() const {
+    const State& s = *state_;
+    if (s.answerFrame != 0 && s.context.frameFinished.signaledValue >= s.answerFrame &&
+        (!s.lastAnswer || s.lastAnswer->serial != s.answerSerial)) {
+        TriangleAnswer answer;
+        std::memcpy(&answer,
+                    static_cast<const u8*>(s.triangleAnswers.buffer.contents) +
+                        (s.answerFrame % kFramesInFlight) * sizeof(TriangleAnswer),
+                    sizeof(answer));
+        if (answer.serial == s.answerSerial) {
+            s.lastAnswer = answer;
+        }
+    }
+    return s.lastAnswer;
+}
+
+void Renderer::syncTriangleMarks(std::span<const TriangleMark> selected, bool hovered) {
+    State& s = *state_;
+    s.triangleHover = hovered;
+    if (selected.empty() && s.selectedMarkCount == 0) {
+        return;
+    }
+    if (!s.makeTriangleTools()) {
+        return;
+    }
+    s.replace(s.selectedMarks, selected.data(), selected.size_bytes());
+    s.selectedMarkCount = u32(selected.size());
 }
 
 bool Renderer::canRead(int x, int y, u64 since) const {

@@ -14,11 +14,13 @@
 #include "gpu/renderer.h"
 #include "hidden_box_fixture.h"
 #include "model/face_state.h"
+#include "model/triangles.h"
 #include "nav/camera.h"
 #include "render/shell.h"
 #include "render/style.h"
 #include "scene/segment.h"
 #include "tangent_fixture.h"
+#include "triangle_fixture.h"
 #include "triangles_fixture.h"
 #include "webgpu/renderer.h"
 #include "webgpu/wgsl.h"
@@ -1655,6 +1657,79 @@ TEST_CASE("the WebGPU renderer's four samples one a frame end as four at once") 
         CHECK(d.mean < 0.05);
         CHECK(d.changed == 0.0);
         unlink(blob.c_str());
+    }
+}
+
+TEST_CASE("the WebGPU renderer finds the triangle under a point, and draws it, as Metal does") {
+    @autoreleasepool {
+        const Dawn dawn = makeDawn();
+        std::string error;
+        std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
+            dawn.instance, dawn.device, wgpu::TextureFormat::BGRA8Unorm, error);
+        REQUIRE_MESSAGE(web != nullptr, error);
+        std::unique_ptr<gpu::Renderer> metal =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(metal != nullptr);
+        const test::TriangleSheet sheet;
+        test::TriangleView webView(*web, sheet);
+        test::TriangleView metalView(*metal, sheet);
+        model::FaceState state;
+        state.resize(webView.frame.scene.faceCounts());
+        web->syncState(state);
+        metal->syncState(state);
+        const std::vector<u8> plain = web->renderOffscreen(webView.frame.view, nullptr);
+
+        // The probe is moved to the point, and has come back a frame later.
+        const auto queryAt = [&](simd_float3 p, u32 serial) {
+            const auto [x, y] = webView.pixelOf(p);
+            web->readPixel(x, y, webView.frame.view.depth);
+            web->renderOffscreen(webView.frame.view, nullptr);
+            web->renderOffscreen(webView.frame.view, nullptr);
+            return webView.queryAt(*web, p, serial);
+        };
+        u32 serial = 0;
+        int found = 0, tried = 0;
+        for (usize t = 0; t < sheet.triangles.size(); t += 37) {
+            CAPTURE(t);
+            const std::optional<TriangleQuery> query = queryAt(sheet.middle(t), ++serial);
+            REQUIRE(query.has_value());
+            web->queryTriangle(*query);
+            web->renderOffscreen(webView.frame.view, nullptr);
+            const std::optional<TriangleAnswer> answer = web->triangleAnswer();
+            REQUIRE(answer.has_value());
+            CHECK(answer->serial == serial);
+            ++tried;
+            found += answer->found == 1 && test::sameCorners(*answer, sheet.triangles[t]) ? 1 : 0;
+            // Metal, asked the same, finds the same.
+            metal->queryTriangle(*query);
+            metal->renderOffscreen(metalView.frame.view, nullptr);
+            const std::optional<TriangleAnswer> other = metal->triangleAnswer();
+            REQUIRE(other.has_value());
+            CHECK(other->winner == answer->winner);
+        }
+        CHECK(found == tried);
+
+        // Drawn as hovered once the pointer is over it, and nothing else changes.
+        const simd_float3 middle = sheet.middle(901);
+        web->queryTriangle(*queryAt(middle, ++serial));
+        web->syncTriangleMarks({}, true);
+        const std::vector<u8> hovered = web->renderOffscreen(webView.frame.view, nullptr);
+        CHECK(test::changeAt(plain, hovered, webView.pixelOf(middle)) > 30);
+        CHECK(test::changeAt(plain, hovered, webView.pixelOf(sheet.middle(100))) == 0);
+        web->syncTriangleMarks({}, false);
+        CHECK(web->renderOffscreen(webView.frame.view, nullptr) == plain);
+
+        // A selected triangle, drawn from its mark as Metal draws it.
+        model::PickedTriangle picked{{0, 0, 0}, 0, 0, sheet.triangles[200]};
+        const TriangleMark mark = model::markOf(picked, kTriangleMarkSelected);
+        web->syncTriangleMarks({&mark, 1}, false);
+        metal->syncTriangleMarks({&mark, 1}, false);
+        const std::vector<u8> selected = web->renderOffscreen(webView.frame.view, nullptr);
+        const std::vector<u8> metalSelected = metal->renderOffscreen(metalView.frame.view, nullptr);
+        const std::array<int, 2> at = webView.pixelOf(sheet.middle(200));
+        CHECK(test::changeAt(plain, selected, at) > 30);
+        CHECK(test::changeAt(metalSelected, selected, at) <= 6);
+        CHECK(test::changeAt(plain, selected, webView.pixelOf(sheet.middle(901))) == 0);
     }
 }
 

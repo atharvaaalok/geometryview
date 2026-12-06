@@ -15,7 +15,7 @@ enum KeyCommand {
 enum KeyAction: String, CaseIterable {
     case holdHide, holdGhost
     case fit, toggleProjection, clearSelection, isolate, showAll, unghostAll
-    case faceMode, bodyMode, partMode
+    case faceMode, bodyMode, partMode, triangleMode
     case section, seeThrough, triangles, shortcuts
     case nextItem, previousItem, nextPlacement, previousPlacement
 
@@ -32,6 +32,7 @@ enum KeyAction: String, CaseIterable {
         case .faceMode: "Pick faces"
         case .bodyMode: "Pick bodies"
         case .partMode: "Pick parts"
+        case .triangleMode: "Pick triangles"
         case .section: "Section"
         case .seeThrough: "See through"
         case .triangles: "Show triangles"
@@ -64,6 +65,7 @@ enum KeyAction: String, CaseIterable {
         case .faceMode: .selectionMode(GeoSelectFaces)
         case .bodyMode: .selectionMode(GeoSelectBodies)
         case .partMode: .selectionMode(GeoSelectParts)
+        case .triangleMode: .selectionMode(GeoSelectTriangles)
         case .section: .toggleSection
         case .seeThrough: .perform(GeoActionToggleSeeThrough)
         case .triangles: .toggleTriangles
@@ -148,6 +150,7 @@ final class KeyMap {
         .faceMode: KeyChord(key: "1"),
         .bodyMode: KeyChord(key: "2"),
         .partMode: KeyChord(key: "3"),
+        .triangleMode: KeyChord(key: "4"),
         .section: KeyChord(key: "s"),
         .seeThrough: KeyChord(key: "t"),
         .triangles: KeyChord(key: "w"),

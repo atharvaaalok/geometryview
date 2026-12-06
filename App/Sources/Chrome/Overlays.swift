@@ -179,6 +179,7 @@ final class ShortcutsSheet: NSView {
                 [cap(.faceMode), cap(.bodyMode), cap(.partMode)],
                 "Clicks select faces, bodies or parts"
             ),
+            ([cap(.triangleMode)], "Clicks select a mesh's triangles"),
             ([cap(.holdHide), "Click"], "Hide what you click"),
             ([cap(.holdGhost), "Click"], "Ghost, or bring back a ghost"),
             ([cap(.showAll)], "Show everything, ghosts included"),

@@ -61,6 +61,12 @@ public:
     }
     void setReducedDetail(bool reduced) override { reducedDetail = reduced; }
     void setTriangleLines(bool shown) override { triangleLines = shown; }
+    void queryTriangle(const TriangleQuery& query) override { triangleQueries.push_back(query); }
+    std::optional<TriangleAnswer> triangleAnswer() const override { return answer; }
+    void syncTriangleMarks(std::span<const TriangleMark> selected, bool hovered) override {
+        triangleMarks.assign(selected.begin(), selected.end());
+        triangleHovered = hovered;
+    }
     u64 sceneTriangles() const override { return 0; }
     u64 sceneEdgeSegments() const override { return 0; }
     void resize(u32 w, u32 h) override {
@@ -123,6 +129,10 @@ public:
     u32 annotationIds = 0;    // where the annotation meshes' pick ids start in it
     bool reducedDetail = false;
     bool triangleLines = false;
+    std::vector<TriangleQuery> triangleQueries;
+    std::optional<TriangleAnswer> answer;
+    std::vector<TriangleMark> triangleMarks;
+    bool triangleHovered = false;
     bool offscreenOverlay = false; // whether the last offscreen render had a visible overlay
 };
 
@@ -2212,4 +2222,144 @@ TEST_CASE("programs' commands and panels are chrome: published, used and keyed, 
     CHECK(rig.host.programsItems.empty());
     CHECK(rig.host.programsPublishes == 4);
     CHECK_FALSE(rig.core.frame().has_value());
+}
+
+namespace {
+
+// The answer a renderer gives a triangle query: a triangle around the query's point, square to its
+// line, so the pointer stays over it while it moves a little.
+TriangleAnswer answerAround(const TriangleQuery& query, u32 triangle) {
+    const simd_float3 p = query.origin.xyz, d = query.direction.xyz;
+    const simd_float3 side = simd_normalize(simd_cross(
+        d, std::abs(d.z) < 0.9f ? simd_make_float3(0, 0, 1) : simd_make_float3(1, 0, 0)));
+    const simd_float3 up = simd_cross(d, side);
+    TriangleAnswer answer{};
+    answer.best = 0;
+    answer.winner = triangle;
+    answer.serial = query.serial;
+    answer.found = 1;
+    const auto at = [](simd_float3 q) { return simd_make_float4(q.x, q.y, q.z, 0.0f); };
+    answer.mark.a = at(p - 1000.0f * side - 1000.0f * up);
+    answer.mark.b = at(p + 1000.0f * side - 1000.0f * up);
+    answer.mark.c = at(p + 2000.0f * up);
+    answer.mark.occurrence = query.occurrence;
+    answer.mark.flags = kTriangleMarkHovered;
+    return answer;
+}
+
+GeoPointerEvent pointerAt(GeoPointerKind kind, float x, float y, double time, u32 modifiers = 0) {
+    return {kind, GeoButtonLeft, x, y, 0, modifiers, time};
+}
+
+} // namespace
+
+TEST_CASE("triangle mode is offered only while a mesh file is open, and ends when it closes") {
+    Rig rig;
+    rig.core.resize(800, 600, 2.0f);
+    rig.open();
+    CHECK_FALSE(rig.host.summary.selection.meshes);
+    rig.core.setSelectionMode(GeoSelectTriangles);
+    CHECK(rig.host.summary.selection.mode == GeoSelectFaces);
+
+    rig.openMesh(true);
+    CHECK(rig.host.summary.selection.meshes);
+    rig.core.setSelectionMode(GeoSelectTriangles);
+    CHECK(rig.host.summary.selection.mode == GeoSelectTriangles);
+
+    rig.core.close();
+    rig.core.frame();
+    CHECK(rig.host.summary.selection.mode == GeoSelectFaces);
+    CHECK_FALSE(rig.host.summary.selection.meshes);
+}
+
+TEST_CASE("in triangle mode, the triangle under the pointer is asked of the renderer, once") {
+    Rig rig;
+    rig.core.resize(800, 600, 2.0f);
+    rig.openMesh();
+    rig.core.frame();
+    rig.core.setSelectionMode(GeoSelectTriangles);
+    rig.renderer.pixel = render::PixelHit{1, 10.0};
+
+    rig.core.pointer(pointerAt(GeoPointerMove, 400, 300, 1.0));
+    rig.core.frame(); // hover is checked as each frame is made
+    REQUIRE(rig.renderer.triangleQueries.size() == 1);
+    const TriangleQuery query = rig.renderer.triangleQueries.back();
+    CHECK(query.face == 0);
+    CHECK(query.meshletCount > 0);
+    CHECK(rig.renderer.triangleHovered); // the GPU draws what it finds, before it is read back
+    CHECK_FALSE(rig.core.hoveredTriangle().has_value());
+
+    // Until the answer comes back, frames keep coming; then the triangle is known.
+    CHECK(rig.core.frame().has_value());
+    rig.renderer.answer = answerAround(query, 7);
+    rig.core.frame();
+    REQUIRE(rig.core.hoveredTriangle().has_value());
+    CHECK(rig.core.hoveredTriangle()->ref.triangle == 7);
+    CHECK(rig.host.saw(GeoEventTrianglesChanged));
+
+    // Moving over the same triangle asks nothing more.
+    rig.core.pointer(pointerAt(GeoPointerMove, 402, 301, 1.1));
+    rig.core.frame();
+    CHECK(rig.renderer.triangleQueries.size() == 1);
+
+    // Off the model: nothing hovered, nothing drawn as hovered.
+    rig.renderer.pixel.reset();
+    rig.core.pointer(pointerAt(GeoPointerMove, 10, 10, 1.2));
+    rig.core.frame();
+    CHECK_FALSE(rig.core.hoveredTriangle().has_value());
+    CHECK_FALSE(rig.renderer.triangleHovered);
+    // Face hover lights nothing up in this mode.
+    rig.renderer.pixel = render::PixelHit{1, 10.0};
+    rig.core.pointer(pointerAt(GeoPointerMove, 400, 300, 1.3));
+    rig.core.frame();
+    CHECK(rig.core.hoveredId() == 1);
+    CHECK(rig.renderer.triangleQueries.size() == 2);
+}
+
+TEST_CASE("clicking selects the triangle found, shift adds or takes away, and empty clears") {
+    Rig rig;
+    rig.core.resize(800, 600, 2.0f);
+    rig.openMesh();
+    rig.core.frame();
+    rig.core.setSelectionMode(GeoSelectTriangles);
+    rig.renderer.pixel = render::PixelHit{1, 10.0};
+
+    // A click before any hover: held until its answer comes, then selected.
+    rig.core.pointer(pointerAt(GeoPointerDown, 400, 300, 1.0));
+    rig.core.pointer(pointerAt(GeoPointerUp, 400, 300, 1.05));
+    REQUIRE_FALSE(rig.renderer.triangleQueries.empty());
+    CHECK(rig.core.selectedTriangles().empty());
+    rig.renderer.answer = answerAround(rig.renderer.triangleQueries.back(), 3);
+    rig.core.frame();
+    REQUIRE(rig.core.selectedTriangles().size() == 1);
+    CHECK(rig.core.selectedTriangles().all()[0].ref.triangle == 3);
+    CHECK(rig.renderer.triangleMarks.size() == 1);
+    CHECK(rig.host.summary.selection.triangles == 1);
+
+    // Clicking it again with shift takes it away, at once: it is still under the pointer.
+    const usize asked = rig.renderer.triangleQueries.size();
+    rig.core.pointer(pointerAt(GeoPointerDown, 400, 300, 2.0, nav::kModifierShift));
+    rig.core.pointer(pointerAt(GeoPointerUp, 400, 300, 2.05, nav::kModifierShift));
+    CHECK(rig.renderer.triangleQueries.size() == asked);
+    CHECK(rig.core.selectedTriangles().empty());
+    CHECK(rig.renderer.triangleMarks.empty());
+
+    // Selected again, then a click on nothing clears it.
+    rig.core.pointer(pointerAt(GeoPointerDown, 400, 300, 3.0));
+    rig.core.pointer(pointerAt(GeoPointerUp, 400, 300, 3.05));
+    CHECK(rig.core.selectedTriangles().size() == 1);
+    rig.renderer.pixel.reset();
+    rig.core.pointer(pointerAt(GeoPointerDown, 20, 20, 4.0));
+    rig.core.pointer(pointerAt(GeoPointerUp, 20, 20, 4.05));
+    CHECK(rig.core.selectedTriangles().empty());
+
+    // Switching to faces clears what triangle mode selected and drew.
+    rig.renderer.pixel = render::PixelHit{1, 10.0};
+    rig.core.pointer(pointerAt(GeoPointerDown, 400, 300, 5.0));
+    rig.core.pointer(pointerAt(GeoPointerUp, 400, 300, 5.05));
+    CHECK(rig.core.selectedTriangles().size() == 1);
+    rig.core.setSelectionMode(GeoSelectFaces);
+    CHECK(rig.core.selectedTriangles().empty());
+    CHECK(rig.renderer.triangleMarks.empty());
+    CHECK_FALSE(rig.renderer.triangleHovered);
 }

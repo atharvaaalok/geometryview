@@ -39,6 +39,13 @@ enum Automation {
         }
         source.resume()
         termination = source
+        // A run that dies of an uncaught exception, as a check that trips on a file can, puts them
+        // back too, as it goes: otherwise what its clicks chose would stay.
+        NSSetUncaughtExceptionHandler { _ in
+            MainActor.assumeIsolated {
+                Automation.restoreSettings()
+            }
+        }
     }
 
     /// Puts the settings back as they were kept, every key the run added or changed included.

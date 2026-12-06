@@ -15,6 +15,7 @@
 #include "gallery/display.h"
 #include "math/geometry.h"
 #include "model/interaction.h"
+#include "model/triangles.h"
 #include "nav/camera.h"
 #include "nav/flight.h"
 #include "nav/orbit_policy.h"
@@ -174,6 +175,13 @@ public:
     /// The pick id under the pointer as of the last frame, for diagnostics.
     u32 hoveredId() const { return hoveredId_; }
 
+    /// Triangle mode (ADR 0021): the triangles selected, and the one under the pointer as of the
+    /// newest answer.
+    const model::TriangleSelection& selectedTriangles() const { return triangles_; }
+    const std::optional<model::PickedTriangle>& hoveredTriangle() const { return hoveredTriangle_; }
+    /// Whether a mesh file is open, whose triangles triangle mode selects.
+    bool hasMeshes() const;
+
 private:
     // One per open file, parallel to the scene's documents. Results carry their document's token,
     // so those of a closed document are dropped.
@@ -318,6 +326,40 @@ private:
         u64 since; // the frame it waits for: the one owed when it was asked, if any
     };
     std::vector<HeldPick> heldPicks_;
+
+    // Triangle mode (ADR 0021; core_triangles.cpp). A ray test asked of the renderer, waiting for
+    // its answer: one at a time, a newer replacing it.
+    struct TriangleAsk {
+        u32 serial = 0;
+        scene::PickTarget pick{};
+        bool click = false;
+        bool extend = false;
+        Vec3 point{}, direction{}; // the ray, in the world
+    };
+    bool triangleMode() const { return interaction_.mode() == model::SelectionMode::Triangle; }
+    std::optional<scene::PickTarget> meshTarget(u32 id) const;
+    void hoverTriangle(const std::optional<nav::SurfaceHit>& hit);
+    void clickTriangle(double x, double y, bool extend);
+    void askTriangle(const nav::SurfaceHit& hit, const scene::PickTarget& pick, bool click,
+                     bool extend);
+    bool stillUnder(const model::PickedTriangle& triangle, const nav::SurfaceHit& hit) const;
+    void takeTriangleAnswer();
+    void syncTriangles();
+    void leaveTriangles();
+    void trianglesChanged();
+    Vec3 placed(u32 document, u32 occurrence, simd_float3 p) const;
+    std::array<Vec3, 3> placedCorners(const model::PickedTriangle& triangle) const;
+    GeoTriangleInfo triangleInfo(const model::PickedTriangle& triangle) const;
+    std::optional<Aabb> triangleBounds() const;
+    Vec3 rayDirection(Vec3 point) const;
+
+    model::TriangleSelection triangles_;
+    std::optional<model::PickedTriangle> hoveredTriangle_;
+    std::optional<TriangleAsk> triangleAsk_;
+    u32 triangleSerial_ = 0;
+    bool triangleHover_ = false; // the pointer is over a mesh, so the newest answer is drawn
+    u64 syncedTriangles_ = ~u64(0);
+    bool syncedTriangleHover_ = false;
     u64 frames_ = 0;          // live frames made, which number them (ViewState::serial)
     nav::Insets insets_;      // in pixels
     LookState look_;

@@ -177,6 +177,8 @@ typedef enum GeoSelectionMode {
     GeoSelectFaces = 0,
     GeoSelectBodies = 1,
     GeoSelectParts = 2,
+    // Single triangles of a mesh file (ADR 0021): offered only while one is open.
+    GeoSelectTriangles = 3,
 } GeoSelectionMode;
 
 /// What a click does, while a key is held: select, hide, or ghost (clicking a ghost restores it).
@@ -226,6 +228,9 @@ typedef enum GeoEventKind {
     // The person used a program's command or control: message, what to tell the program,
     // {client, command, panel, value}.
     GeoEventProgramCommand = 18,
+    // In triangle mode, the triangle under the pointer or those selected changed: read them with
+    // geo_engine_triangle. done: how many are selected; total: 1 while one is under the pointer.
+    GeoEventTrianglesChanged = 19,
 } GeoEventKind;
 
 #define GEO_NO_NODE UINT32_MAX
@@ -257,9 +262,31 @@ typedef struct GeoSelectionSummary {
     uint32_t document;    // the tree row the selection belongs to, if node is not GEO_NO_NODE
     uint32_t node;
     uint32_t mode; // a GeoSelectionMode
+    uint32_t triangles; // in triangle mode, triangles selected
+    bool meshes;        // a mesh file is open, so triangle mode is offered
 } GeoSelectionSummary;
 
 GeoSelectionSummary geo_engine_selection(GeoEngine* engine);
+
+/// A triangle's number in its file when the cache does not say it.
+#define GEO_NO_TRIANGLE 0xFFFFFFFFu
+/// geo_engine_triangle's index for the triangle under the pointer.
+#define GEO_HOVERED_TRIANGLE 0xFFFFFFFFu
+
+/// A triangle of a mesh file, in triangle mode (ADR 0021).
+typedef struct GeoTriangleInfo {
+    uint32_t document;
+    uint32_t node;        // the body's tree row
+    uint32_t number;      // its facet's number in the file, from 0, or GEO_NO_TRIANGLE
+    bool exact;           // the corners are the file's own numbers, not as drawn
+    double corners[3][3]; // in the model's units, placed as shown, in the file's order
+    double normal[3];     // unit, from the corners' order: a file's own normals are not trusted
+    double area;
+} GeoTriangleInfo;
+
+/// The selected triangle at `index`, in the order clicked, or with GEO_HOVERED_TRIANGLE the one
+/// under the pointer. Returns false if there is none.
+bool geo_engine_triangle(GeoEngine* engine, uint32_t index, GeoTriangleInfo* out);
 
 /// Counters for the debug overlay and for tests.
 typedef struct GeoEngineStats {
