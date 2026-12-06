@@ -232,7 +232,7 @@ TriangleSoup plate(const std::vector<Point>& points, int n) {
 
 } // namespace
 
-// The airway's dark strokes: each was the border of a few noisy triangles the crease angle cut off
+// A scan's dark strokes: each was the border of a few noisy triangles the crease angle cut off
 // a smooth surface. Joined back, they are drawn as the surface around them, and no vertex is split.
 TEST_CASE("a spike or a flipped triangle on a smooth surface joins it") {
     Sphere sphere(32, 16);

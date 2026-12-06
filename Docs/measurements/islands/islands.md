@@ -10,7 +10,7 @@ Crease segments, the faces picked, and how many groups joined the surface around
 
 | File | Triangles | Before | After | Faces before | after | Groups joined |
 |---|---|---|---|---|---|---|
-| A scanned airway (private) | 3,542,820 | 66,754 | 187 | 1 | 1 | 19,996 |
+| A noisy scan (private) | 3,542,820 | 66,754 | 187 | 1 | 1 | 19,996 |
 | `test-models/large/stl10m.stl` | 10,000,006 | 1,121,160 | 3,713 | 1 | 1 | 412,668 |
 
 OCCT's sample STLs (`ThirdParty/.occt/src/data/stl`), CAD tessellations, crease/smooth/boundary
@@ -36,10 +36,10 @@ draw as before.
 | File | main | branch |
 |---|---|---|
 | stl10m | 1.444, 1.889 | 1.439, 2.129 |
-| airway | 0.432, 0.451 | 0.418, 0.453 |
+| scan | 0.432, 0.451 | 0.418, 0.453 |
 
 The fastest runs tie; the medians move with the other workload, by as much either way. The pass
-itself, traced over three runs: 2.6–2.9 ms on the airway (budget 10 ms), 19.9–21.8 ms on stl10m
+itself, traced over three runs: 2.6–2.9 ms on the scan (budget 10 ms), 19.9–21.8 ms on stl10m
 (budget 30 ms), in three parts: the sides of small groups' triangles (`uses` from the edge
 matching, counted inside its partitions, a byte per edge), the sides across to the groups around
 them, and the join.

@@ -320,11 +320,11 @@ on one side of it and not the other. Selecting the face showed the whole loop.
 
 ## Addendum (2026-12-05): a mesh's noise joins the surface around it
 
-On a scanned airway, short dark strokes lay all over smooth walls. A mesh's triangles are grouped
+On a scanned mesh, short dark strokes lay all over smooth walls. A mesh's triangles are grouped
 into faces by the angle between neighbours (30°, transitively), so a scan became one large group
 and thousands of small ones: spikes, pits, slivers and flipped triangles, each cut off by its own
 steep sides. Every border is a candidate edge, inked as a crease wherever an end turns more than
-15°, so each island drew a ring. The airway's 66,754 crease segments were all but 22 of them
+15°, so each island drew a ring. The scan's 66,754 crease segments were all but 22 of them
 around 14,587 islands; the 10M-triangle STL's 1.12M, 99.7%.
 
 - **An island joins the group around it before vertices are split** (`absorbIslands`, in
@@ -344,7 +344,7 @@ around 14,587 islands; the 10M-triangle STL's 1.12M, 99.7%.
   there it may be a feature, a tab or a small part of a small part.
 - **Cheap**: the edge matching counts each edge's uses in its own partitions, a byte per edge,
   and two passes over the small groups' sides find their neighbours, with no sort. 2.6 ms on the
-  airway, 20 ms on the 10M STL, whose import time is unchanged within noise. Peak memory and the
+  scan, 20 ms on the 10M STL, whose import time is unchanged within noise. Peak memory and the
   cache file are smaller (−70 MB resident, −24% on disk), since fewer borders split vertices.
 - **Drawing is faster**: the 10M STL at 2880 × 1800, 5.43 → 3.53 ms a frame on Dawn, Metal's
   fastest 6.6 → 3.0 ms. Its old cache is kept as `test-models/cache/stl10m-islands.geoblob`, the
