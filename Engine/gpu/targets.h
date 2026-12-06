@@ -20,7 +20,9 @@ inline constexpr MTLPixelFormat kIdFormat = MTLPixelFormatR32Uint;
 inline constexpr MTLPixelFormat kDepthCopyFormat = MTLPixelFormatR32Float;
 inline constexpr MTLPixelFormat kInkFormat = MTLPixelFormatRGBA8Unorm;
 inline constexpr MTLPixelFormat kTagFormat = MTLPixelFormatRG8Uint;
-inline constexpr MTLPixelFormat kParityFormat = MTLPixelFormatR8Uint;
+// A section's counts of the closed surfaces behind the cut: the parts' in the low byte, annotation
+// meshes' in the high one.
+inline constexpr MTLPixelFormat kParityFormat = MTLPixelFormatR16Uint;
 inline constexpr MTLPixelFormat kShadowFormat = MTLPixelFormatR8Unorm;
 inline constexpr MTLPixelFormat kDepthFormat = MTLPixelFormatDepth32Float_Stencil8;
 

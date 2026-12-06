@@ -74,6 +74,8 @@ constant uint kFlagShell = 0x08;
 // Set on a face ghosted on its own, in a part not ghosted whole. It keeps a skin in every ghost
 // style: drawn as lines only, it would look hidden.
 constant uint kFlagFaceGhost = 0x20;
+// Set on an annotation's mesh, whose cut is counted apart from the parts'.
+constant uint kFlagAnnotation = 0x10;
 
 // Where a point's shadow lands on the ground.
 static inline float3 shadowOf(float3 p, constant FrameUniforms& frame) {
@@ -297,8 +299,9 @@ static inline SurfaceVertex decodeVertex(const device Meshlet& m,
         look = style.toneLooks + tone - 1;
     }
     const bool faceGhost = (flags & kStateGhost) != 0 && (state.flags & kStateGhost) == 0;
+    const bool annotation = (occurrence.flags & kOccurrenceAnnotation) != 0;
     out.flags = flags | open | (shell ? kFlagShell : 0) | (faceGhost ? kFlagFaceGhost : 0) |
-                tag << 8 | (look & kLookIndex) << 16;
+                (annotation ? kFlagAnnotation : 0) | tag << 8 | (look & kLookIndex) << 16;
     if (kOccurrenceIds) {
         out.id = occurrenceIndex + 1;
     }
@@ -559,12 +562,14 @@ static float capHatch(float2 pixel, uint tag, constant FrameUniforms& frame,
 }
 
 // How much of a cap's own depth it keeps on top of the plane's: enough to order caps among
-// themselves, nearest back face first, and too little to fall behind anything else.
+// themselves, nearest back face first, and too little to fall behind anything else. An
+// annotation's mesh keeps less again, so its cap lies over the cap of the part it is drawn into.
 constant float kCapDepthShare = 1.0 / 1024.0;
+constant float kMeshCapDepthShare = kCapDepthShare * kCapDepthShare;
 
 // A cap's depth: on the plane the pixel's ray entered the kept region through, nearer than
 // everything behind the cut. Never behind the fragment's own depth, as [[depth(greater)]] promises.
-static inline float capDepth(float4 position, constant FrameUniforms& frame) {
+static inline float capDepth(float4 position, constant FrameUniforms& frame, float share) {
     float3 world;
     const float4 plane = frame.sectionDepths[cutEntry(position.xy, frame, world)];
     if (plane.w == 0.0) {
@@ -573,7 +578,7 @@ static inline float capDepth(float4 position, constant FrameUniforms& frame) {
     const float2 ndc = float2(position.x / frame.viewport.x * 2.0 - 1.0,
                               1.0 - position.y / frame.viewport.y * 2.0);
     const float onPlane = dot(plane.xyz, float3(ndc, 1.0));
-    return max(position.z, onPlane - (onPlane - position.z) * kCapDepthShare);
+    return max(position.z, onPlane - (onPlane - position.z) * share);
 }
 
 static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant FrameUniforms& frame,
@@ -627,13 +632,22 @@ fragment SurfaceOutput surfaceFragment(SurfaceFragmentIn in [[stage_in]],
 // lies inside one closed part, the top bit ends set and the low bits are that part's tag, since
 // every other part is crossed an even number of times. Reading the attachment orders the
 // fragments, as the Apple GPU's programmable blending does.
+//
+// Annotations' meshes are counted apart, in the high byte, by the low three bits of their tags,
+// as the WebGPU renderer counts them: a mesh drawn into a part, as a finding's region or another
+// position of it, then has its cap, and the part keeps its own around it.
 struct ParityOutput {
     uint code [[color(kAttachmentParity)]];
 };
 
+static inline uint parityCode(uint flags) {
+    const uint tag = (flags >> 8) & 0x7Fu;
+    return (flags & kFlagAnnotation) != 0 ? (0x80u | (tag & 0x07u)) << 8 : 0x80u | tag;
+}
+
 fragment ParityOutput parityFragment(SurfaceFragmentIn in [[stage_in]],
                                      uint code [[color(kAttachmentParity)]]) {
-    return {code ^ (0x80u | ((in.flags >> 8) & 0x7Fu))};
+    return {code ^ parityCode(in.flags)};
 }
 
 struct CapOutput {
@@ -652,12 +666,14 @@ fragment CapOutput capFragment(SurfaceFragmentIn in [[stage_in]],
                                constant FrameUniforms& frame [[buffer(kBufferFrame)]],
                                constant StyleUniforms& style [[buffer(kBufferStyle)]],
                                const device uint* palette [[buffer(kBufferPalette)]]) {
-    if ((code & 0x80u) == 0 || (code & 0x7Fu) != ((in.flags >> 8) & 0x7Fu) ||
-        !entryKept(in.position.xy, frame)) {
+    // Its own count, the parts' or the meshes', ends with its own code.
+    const bool mesh = (in.flags & kFlagAnnotation) != 0;
+    const uint own = parityCode(in.flags);
+    if ((code & (mesh ? 0xFF00u : 0x00FFu)) != own || !entryKept(in.position.xy, frame)) {
         discard_fragment();
     }
     const SurfaceOutput s = shade(in, frontFacing, frame, style, palette, 0.0);
-    const float depth = capDepth(in.position, frame);
+    const float depth = capDepth(in.position, frame, mesh ? kMeshCapDepthShare : kCapDepthShare);
     return {s.color, s.id, depth, s.tags, depth};
 }
 

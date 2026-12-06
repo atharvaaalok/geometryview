@@ -53,11 +53,19 @@ caps read it too, and write `[[depth(greater)]]`. WebGPU has neither, so a pass 
 into two RGBA16Float targets by additive blending, one channel per bit, and the caps read them as
 textures. Both draws come after the opaque path, so its hidden-surface removal is untouched.
 
+**Annotation meshes** (since 0.10.1) are counted apart from the parts, so a mesh drawn into a part,
+as a finding's region, has its cap, and the part keeps its own around it; counted together, the
+two overlapped and neither had one. Their code is the top bit and the low three bits of their tag:
+on Metal the attachment is R16Uint, parts in the low byte and meshes in the high one; on WebGPU a
+third target, RGBA8Unorm, counts them in steps of 1/255. A mesh's cap keeps 1/1024² of the way
+back to its own depth, so it lies over the cap of the part it is in.
+
 **Known limits:**
 - Where two closed parts overlap at the plane, as in an interference fit, both counts are odd and
   no part's code results. There the opaque pass's own caps stay, as before.
 - Two parts whose tags are equal, that is whose indices differ by a multiple of 127, cannot be told
-  apart by the code.
+  apart by the code; nor two meshes whose tags' low three bits are, nor 256 mesh surfaces behind a
+  pixel on WebGPU. Two meshes overlapping at the plane are as two parts are: neither has a cap.
 - ~~A closed part with a face hidden or ghosted alone counts wrongly behind that face.~~ Since
   2026-11-16 such a part is opened (ADR 0007, "Parts opened by a face"): it no longer encloses
   anything, so it leaves the count and has no cap, and the cut shows its inside.

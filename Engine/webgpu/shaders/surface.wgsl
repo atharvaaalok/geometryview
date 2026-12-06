@@ -12,6 +12,8 @@
 // parity pass: the total and tag bits 0-2, then bits 3-6.
 @group(1) @binding(3) var parityLow: texture_2d<f32>;
 @group(1) @binding(4) var parityHigh: texture_2d<f32>;
+// Annotation meshes' count, apart: the total and their tags' bits 0-2, in steps of 1/255.
+@group(1) @binding(5) var parityMesh: texture_2d<f32>;
 
 // The ghost pass draws only ghosted faces, blended over everything opaque.
 override kGhostPass: bool = false;
@@ -42,6 +44,8 @@ const kFlagShell = 0x08u;
 // Set on a face ghosted on its own, in a part not ghosted whole. It keeps a skin in every ghost
 // style: drawn as lines only, it would look hidden.
 const kFlagFaceGhost = 0x20u;
+// Set on an annotation's mesh, whose cut is counted apart from the parts'.
+const kFlagAnnotation = 0x10u;
 
 struct SurfaceVertex {
     @builtin(position) position: vec4f,
@@ -145,8 +149,9 @@ fn pullVertex(index: u32) -> SurfaceVertex {
         look = style.toneLooks + tone - 1u;
     }
     let faceGhost = (flags & kStateGhost) != 0u && (state.flags & kStateGhost) == 0u;
+    let annotation = select(0u, kFlagAnnotation, (o.flags & kOccurrenceAnnotation) != 0u);
     out.flags = flags | open | select(0u, kFlagShell, shell) | select(0u, kFlagFaceGhost, faceGhost) |
-                (tag << 8u) | (look << 16u);
+                annotation | (tag << 8u) | (look << 16u);
     if (kOccurrenceIds) {
         out.id = slot.x + 1u;
     }
@@ -397,12 +402,14 @@ fn centreOf(depth: f32) -> f32 {
 }
 
 // How much of a cap's own depth it keeps on top of the plane's: enough to order caps among
-// themselves, nearest back face first, and too little to fall behind anything else.
+// themselves, nearest back face first, and too little to fall behind anything else. An
+// annotation's mesh keeps less again, so its cap lies over the cap of the part it is drawn into.
 const kCapDepthShare = 1.0 / 1024.0;
+const kMeshCapDepthShare = kCapDepthShare * kCapDepthShare;
 
 // A cap's depth: on the plane the pixel's ray entered the kept region through, in this sample's
 // view, nearer than everything behind the cut and never behind the fragment's own depth.
-fn capDepth(position: vec4f) -> f32 {
+fn capDepth(position: vec4f, share: f32) -> f32 {
     let plane = frame.sectionDepths[cutEntry(position.xy).plane];
     if (plane.w == 0.0) {
         return position.z; // the plane is seen edge on
@@ -410,7 +417,7 @@ fn capDepth(position: vec4f) -> f32 {
     let ndc = vec2f(position.x / frame.viewport.x * 2.0 - 1.0,
                     1.0 - position.y / frame.viewport.y * 2.0);
     let onPlane = dot(plane.xyz, vec3f(ndc, 1.0));
-    return max(position.z, onPlane - (onPlane - position.z) * kCapDepthShare);
+    return max(position.z, onPlane - (onPlane - position.z) * share);
 }
 
 @fragment
@@ -454,9 +461,14 @@ fn linedFragment(in: LinedVertex, @builtin(front_facing) frontFacing: bool) -> S
 // total and one to each bit set in its body's tag. Where the cut plane lies inside one closed
 // part, the total ends odd and the odd bits spell that part's tag, since every other part is
 // crossed an even number of times.
+//
+// Annotations' meshes are counted apart, by the low three bits of their tags, as the Metal
+// renderer counts them: a mesh drawn into a part, as a finding's region or another position of
+// it, then has its cap, and the part keeps its own around it.
 struct ParityOutput {
     @location(0) low: vec4f,
     @location(1) high: vec4f,
+    @location(2) mesh: vec4f,
 }
 
 @fragment
@@ -466,8 +478,11 @@ fn parityFragment(in: SurfaceVertex) -> ParityOutput {
     }
     let tag = (in.flags >> 8u) & 0x7Fu;
     let low = (vec3u(tag) >> vec3u(0u, 1u, 2u)) & vec3u(1u);
+    if ((in.flags & kFlagAnnotation) != 0u) {
+        return ParityOutput(vec4f(0.0), vec4f(0.0), vec4f(1.0, vec3f(low)) / 255.0);
+    }
     let high = (vec4u(tag) >> vec4u(3u, 4u, 5u, 6u)) & vec4u(1u);
-    return ParityOutput(vec4f(1.0, vec3f(low)), vec4f(high));
+    return ParityOutput(vec4f(1.0, vec3f(low)), vec4f(high), vec4f(0.0));
 }
 
 struct CapOutput {
@@ -485,15 +500,30 @@ fn capFragment(in: SurfaceVertex, @builtin(front_facing) frontFacing: bool) -> C
     if (sectionCutsBefore(in.world) || !entryKept(in.position.xy)) {
         discard;
     }
+    // Its own count, the parts' or the meshes', ends odd and spelling its own tag.
     let p = vec2i(in.position.xy);
-    let low = vec4u(textureLoad(parityLow, p, 0) + 0.5) & vec4u(1u);
-    let high = vec4u(textureLoad(parityHigh, p, 0) + 0.5) & vec4u(1u);
-    let code = low.y | (low.z << 1u) | (low.w << 2u) | (high.x << 3u) | (high.y << 4u) |
+    let mesh = (in.flags & kFlagAnnotation) != 0u;
+    var total = 0u;
+    var code = 0u;
+    var share = kCapDepthShare;
+    var own = (in.flags >> 8u) & 0x7Fu;
+    if (mesh) {
+        let counts = vec4u(textureLoad(parityMesh, p, 0) * 255.0 + 0.5) & vec4u(1u);
+        total = counts.x;
+        code = counts.y | (counts.z << 1u) | (counts.w << 2u);
+        own = own & 0x07u;
+        share = kMeshCapDepthShare;
+    } else {
+        let low = vec4u(textureLoad(parityLow, p, 0) + 0.5) & vec4u(1u);
+        let high = vec4u(textureLoad(parityHigh, p, 0) + 0.5) & vec4u(1u);
+        total = low.x;
+        code = low.y | (low.z << 1u) | (low.w << 2u) | (high.x << 3u) | (high.y << 4u) |
                (high.z << 5u) | (high.w << 6u);
-    if (low.x == 0u || code != ((in.flags >> 8u) & 0x7Fu)) {
+    }
+    if (total == 0u || code != own) {
         discard;
     }
-    let stored = capDepth(in.position);
+    let stored = capDepth(in.position, share);
     // Its depth copy at the pixel's centre, as every other surface's: the plane is flat on screen.
     let toCentre = -frame.sampleOffset;
     let centred = stored + dpdx(stored) * toCentre.x + dpdy(stored) * toCentre.y;

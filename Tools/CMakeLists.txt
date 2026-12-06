@@ -53,7 +53,7 @@ endif()
 if(GEO_WEBGPU)
     add_executable(geometryview-webgpu webgpu/main.mm)
     target_include_directories(geometryview-webgpu PRIVATE "${CMAKE_SOURCE_DIR}/Engine")
-    target_link_libraries(geometryview-webgpu PRIVATE engine engine_webgpu geo_warnings)
+    target_link_libraries(geometryview-webgpu PRIVATE engine engine_webgpu import_core geo_warnings)
     set_target_properties(geometryview-webgpu PROPERTIES
         BUILD_RPATH "${CMAKE_SOURCE_DIR}/ThirdParty/.dawn/install/lib")
 endif()

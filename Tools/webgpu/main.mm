@@ -10,13 +10,15 @@
 //       "fastest" is its fastest frame and its tenth percentile, as Metal runs at two speeds)
 //
 // Options: --size W H, --style N, --perspective, --section x0.5[,z-0.3], --azimuth A,
-// --elevation E, --triangles (each triangle's sides inked).
+// --elevation E, --triangles (each triangle's sides inked), --annotations <layer.json> (its meshes
+// packed in this process, as gcli packs them), --focus <item>.
 #include "annotate/layout.h"
 #include "core/offscreen_view.h"
 #include "engine.h"
 #include "engine/png.h"
 #include "gpu/label_atlas.h"
 #include "gpu/renderer.h"
+#include "import.h"
 #include "nav/camera.h"
 #include "scene/segment.h"
 #include "webgpu/renderer.h"
@@ -117,9 +119,28 @@ void copySection(const render::ViewState& from, render::ViewState& to) {
               std::begin(to.uniforms.sectionPlanes));
 }
 
+// Packs an annotation layer's meshes for a picture, as gcli does: in this process, into a file with
+// no name (GeoRenderOptions.pack_meshes).
+int packMeshesHere(const uint8_t* request, size_t size, void*) {
+    std::FILE* file = std::tmpfile();
+    const int fd = file != nullptr ? dup(fileno(file)) : -1;
+    if (file != nullptr) {
+        std::fclose(file);
+    }
+    import::ImportResult result;
+    std::string error;
+    if (fd >= 0 && !import::importMesh({request, size}, fd, nullptr, result, error)) {
+        std::println(stderr, "{}", error);
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
 GeoRenderOptions parseOptions(int argc, const char** argv, int first, u32& frames, u32& samples) {
     GeoRenderOptions options = geo_default_render_options();
     options.overlay = false;
+    options.pack_meshes = packMeshesHere;
     for (int i = first; i < argc; ++i) {
         const std::string_view arg = argv[i];
         if (arg == "--size" && i + 2 < argc) {
