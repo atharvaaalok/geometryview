@@ -109,6 +109,10 @@ struct LabelLayout {
     /// those, the focused item's.
     u32 crowded = 0, crowdedFocus = 0;
     std::vector<LabelHit> hits; // from the bottom: a later one is drawn over an earlier one
+    /// The glyphs at the start that draw a detail view's frame, caption, ring and letter.
+    u32 detailGlyphs = 0;
+    /// The boxes of the dimensions' values drawn, left, top, right, bottom, pixels.
+    std::vector<simd_float4> valueBoxes;
 
     /// The same glyphs: what the renderer would draw.
     bool operator==(const LabelLayout& other) const;

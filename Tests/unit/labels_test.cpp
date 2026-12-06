@@ -718,6 +718,58 @@ TEST_CASE("a detail view's square keeps pins out, and its frame, caption and rin
     CHECK(out.glyphs.size() > 68);
 }
 
+TEST_CASE("labels, values and leaders keep clear of a detail view's ring and its letter") {
+    // Brief 08 of the geometry linter: an item's detail view rings its own pin, and the ring ran
+    // through the item's label. The ring is 40 pixels round (200, 200).
+    LabelView view;
+    view.viewport = {1200, 800};
+    view.pixelsPerPoint = 2.0f;
+    DetailView detail;
+    detail.at = {-1.0, 0.5, 0.0};
+    detail.size = 0.2;
+    const std::optional<DetailPlacement> placed = placeDetail(detail, view);
+    REQUIRE(placed);
+    REQUIRE(placed->ring == doctest::Approx(40.0f));
+    view.detail = &*placed;
+    // A dimension across the spot, a pin on it and one beside it within the ring, and one just
+    // outside it, at 48 pixels.
+    Marks marks = dimension(at(-1.1, 0.5, 0), at(-0.9, 0.5, 0), "5.00");
+    pin(marks, at(-1.0, 0.5, 0), "gap", Tone::Caution);
+    pin(marks, at(-0.94, 0.47, 0), "edge", Tone::Note);
+    pin(marks, at(-1.12, 0.5, 0), "outside it", Tone::Note);
+    const LabelLayout out = layoutLabels(marks, view);
+    const LayoutProblems problems = checkLayout(marks, view, out);
+    CHECK(problems.clean());
+    CHECK(problems.values == 1);
+    CHECK(problems.labels == 3);
+    // Every label and value clear of the ring's line, its ink and halo, by a margin.
+    const float inner = 40.0f - 3.2f, outer = 40.0f + 3.2f;
+    std::vector<simd_float4> boxes = out.valueBoxes;
+    for (const LabelHit& hit : out.hits) {
+        if (hit.label) {
+            boxes.push_back(hit.rect);
+        }
+    }
+    for (const simd_float4& r : boxes) {
+        const float nx = std::clamp(200.0f, r.x, r.z) - 200.0f,
+                    ny = std::clamp(200.0f, r.y, r.w) - 200.0f;
+        const float fx = std::max(std::abs(r.x - 200.0f), std::abs(r.z - 200.0f)),
+                    fy = std::max(std::abs(r.y - 200.0f), std::abs(r.w - 200.0f));
+        const bool clear =
+            std::sqrt(nx * nx + ny * ny) >= outer || std::sqrt(fx * fx + fy * fy) <= inner;
+        CHECK(clear);
+    }
+    // The check sees a label laid on the ring.
+    LabelLayout onRing = out;
+    for (LabelHit& hit : onRing.hits) {
+        if (hit.label) {
+            hit.rect = simd_make_float4(230, 190, 260, 210);
+            break;
+        }
+    }
+    CHECK(checkLayout(marks, view, onRing).outside > 0);
+}
+
 TEST_CASE("a picture's layout, with no history, is the same each time") {
     const Marks marks = scatter(200, 100.0);
     const LabelView view = looking(20, 40, 100.0, 1280, 720);

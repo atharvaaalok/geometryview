@@ -4,6 +4,7 @@
 #include "render/labels.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -134,6 +135,50 @@ Rect around(simd_float2 centre, float reach) {
     return {centre.x - reach, centre.y - reach, centre.x + reach, centre.y + reach};
 }
 
+// In scalars, the same natively and in WebAssembly, which has no simd_length for two lanes.
+float dot(simd_float2 a, simd_float2 b) {
+    return a.x * b.x + a.y * b.y;
+}
+float length(simd_float2 v) {
+    return std::sqrt(dot(v, v));
+}
+
+// A detail view's ring on the view: a circle's line, `half` either side of it counted as its own,
+// which labels, values and leaders keep clear of (ADR 0022 #7).
+struct Ring {
+    simd_float2 centre{};
+    float radius = 0.0f, half = 0.0f;
+
+    bool active() const { return radius > 0.0f; }
+    // Whether a point is within the circle, its line aside.
+    bool encloses(simd_float2 p) const { return length(p - centre) < radius - half; }
+    // Whether the box touches the line: its nearest point within the line's outer edge, and its
+    // farthest beyond the inner one.
+    bool touches(const Rect& box) const {
+        const float nx = std::clamp(centre.x, box.x0, box.x1) - centre.x,
+                    ny = std::clamp(centre.y, box.y0, box.y1) - centre.y;
+        const float fx = std::max(std::abs(box.x0 - centre.x), std::abs(box.x1 - centre.x)),
+                    fy = std::max(std::abs(box.y0 - centre.y), std::abs(box.y1 - centre.y));
+        return std::sqrt(nx * nx + ny * ny) <= radius + half &&
+               std::sqrt(fx * fx + fy * fy) >= radius - half;
+    }
+    // Whether the segment from a to b meets the line.
+    bool crossed(simd_float2 a, simd_float2 b) const {
+        const simd_float2 ab = b - a;
+        const float along = dot(ab, ab);
+        const float t = along > 0.0f ? std::clamp(dot(centre - a, ab) / along, 0.0f, 1.0f) : 0.0f;
+        const float nearest = length(a + ab * t - centre);
+        return nearest <= radius + half &&
+               std::max(length(a - centre), length(b - centre)) >= radius - half;
+    }
+    // How far from p, along the unit direction d, the line's outer edge is; 0 from outside it.
+    float exit(simd_float2 p, simd_float2 d) const {
+        const simd_float2 o = p - centre;
+        const float outer = radius + half, b = dot(o, d), c = dot(o, o) - outer * outer;
+        return c < 0.0f ? -b + std::sqrt(b * b - c) : 0.0f;
+    }
+};
+
 // Whether the segment from a to b passes through the box, by clipping it to the box's slabs.
 bool crosses(simd_float2 a, simd_float2 b, const Rect& box) {
     float t0 = 0.0f, t1 = 1.0f;
@@ -247,16 +292,26 @@ public:
         leaders_.push_back({a, b});
     }
 
-    // Whether the box overlaps anything, or a leader crosses it.
+    void setRing(const Ring& ring) { ring_ = ring; }
+    const Ring& ring() const { return ring_; }
+
+    // Whether the box overlaps anything, or a leader or the ring crosses it.
     bool blocks(const Rect& box) const {
+        if (ring_.active() && ring_.touches(box)) {
+            return true;
+        }
         return grid_.any(box, [&](u32 value) {
             return (value & 1) != 0 ? crosses(leaders_[value >> 1].a, leaders_[value >> 1].b, box)
                                     : boxes_[value >> 1].overlaps(box);
         });
     }
 
-    // Whether a leader from a to b would pass through anything but box `own`, or cross a leader.
-    bool blocks(simd_float2 a, simd_float2 b, u32 own) const {
+    // Whether a leader from a to b would pass through anything but box `own`, or cross a leader,
+    // or the ring, unless its pin, at `pin`, is within it: then it must cross the ring to leave.
+    bool blocks(simd_float2 a, simd_float2 b, u32 own, simd_float2 pin) const {
+        if (ring_.active() && !ring_.encloses(pin) && ring_.crossed(a, b)) {
+            return true;
+        }
         return grid_.any(span(a, b), [&](u32 value) {
             return (value & 1) != 0 ? crosses(a, b, leaders_[value >> 1].a, leaders_[value >> 1].b)
                                     : (value >> 1) != own && crosses(a, b, boxes_[value >> 1]);
@@ -275,6 +330,7 @@ private:
     Grid grid_;
     std::vector<Rect> boxes_;
     std::vector<Leader> leaders_;
+    Ring ring_;
 };
 
 // A pin on the view, and the count it heads or is in.
@@ -382,7 +438,8 @@ std::string timesText(float magnification) {
 }
 
 // A detail view's frame and caption, and the ring and letter at its spot, from the bottom.
-void detailGlyphs(const DetailPlacement& d, const Sizes& s, const Inks& inks, float scale,
+// Returns the box of the ring's letter, empty with no ring.
+Rect detailGlyphs(const DetailPlacement& d, const Sizes& s, const Inks& inks, float scale,
                   LabelLayout& out) {
     const u32 ink = inks.outline(1.0f);
     const auto line = [&](simd_float2 a, simd_float2 b, float half, u32 halo) {
@@ -427,17 +484,21 @@ void detailGlyphs(const DetailPlacement& d, const Sizes& s, const Inks& inks, fl
         out.missing += render::setLabelText(codes, {centre.x - halfWidth, centre.y + capHalf}, s.em,
                                             ink, halo, out.glyphs);
     };
+    Rect letter{};
     if (d.ring > 0.0f) {
         const float reach = d.ring * kRoot + s.gap;
         const simd_float2 corner = d.spot + simd_make_float2(reach, -reach);
-        text(d.letter, against(corner, simd_make_float2(kRoot, -kRoot), d.letter.size(), s),
-             inks.sheet(corner.y, 1.0f));
+        const simd_float2 centre =
+            against(corner, simd_make_float2(kRoot, -kRoot), d.letter.size(), s);
+        text(d.letter, centre, inks.sheet(corner.y, 1.0f));
+        letter = s.text(centre, d.letter.size());
     }
     const std::string caption = fmt("DETAIL {} ×{}", d.letter, timesText(d.magnification));
     const usize count = render::codePoints(caption).size();
     const simd_float2 corner = {d.rect.x + 6.0f * scale, d.rect.y + 6.0f * scale};
     text(caption, against(corner, simd_make_float2(1.0f, 1.0f), count, s),
          inks.sheet(corner.y, 1.0f));
+    return letter;
 }
 
 } // namespace
@@ -537,7 +598,15 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
     std::array<simd_float4, 3> keepOut = {view.keepOut[0], view.keepOut[1], simd_float4{}};
     if (view.detail != nullptr) {
         keepOut[2] = view.detail->rect;
-        detailGlyphs(*view.detail, s, inks, view.pixelsPerPoint, out);
+        const Rect letter = detailGlyphs(*view.detail, s, inks, view.pixelsPerPoint, out);
+        out.detailGlyphs = u32(out.glyphs.size());
+        if (view.detail->ring > 0.0f) {
+            // Labels, values and leaders keep clear of the ring's line and its letter, as of the
+            // cube (brief 08 of the geometry linter: the ring ran through its own item's label).
+            taken.setRing({view.detail->spot, view.detail->ring,
+                           0.6f * view.pixelsPerPoint + s.halo + 0.5f * s.gap});
+            taken.add(letter);
+        }
     }
     for (const simd_float4& r : keepOut) {
         if (r.z > r.x && r.w > r.y) {
@@ -803,14 +872,23 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         // and this is its only shape: one pin's width and a gap farther out.
         const simd_float2 past =
             simd_make_float2(float(nx), float(ny)) * (reach + 2.0f * (s.pin + s.gap));
-        const simd_float2 tries[6] = {m.pixel + across,       m.pixel - across,
-                                      m.pixel + past,         m.pixel - past,
-                                      slid(m.pixel + across), slid(m.pixel - across)};
+        std::array<simd_float2, 8> tries = {m.pixel + across,       m.pixel - across,
+                                            m.pixel + past,         m.pixel - past,
+                                            slid(m.pixel + across), slid(m.pixel - across)};
+        usize tried = 6;
+        // Within a detail view's ring, just outside it too, either side.
+        if (const Ring& ring = taken.ring(); ring.active() && ring.encloses(m.pixel)) {
+            const simd_float2 n = simd_make_float2(float(nx), float(ny));
+            tries[tried++] = m.pixel + n * (ring.exit(m.pixel, n) + reach + s.gap);
+            tries[tried++] = m.pixel - n * (ring.exit(m.pixel, -n) + reach + s.gap);
+        }
         bool placed = false;
-        for (const simd_float2 c : tries) {
+        for (usize t = 0; t < tried; ++t) {
+            const simd_float2 c = tries[t];
             const Rect box = s.text(c, text.text.size());
             if (box.inside(clear) && !taken.blocks(box)) {
                 taken.add(box);
+                out.valueBoxes.push_back(box.rect());
                 const float alpha = alphaOf(text.mark);
                 texts.push_back(
                     {text.text, c, s.em, inks.tone(text.tone, alpha), inks.sheet(c.y, alpha)});
@@ -869,11 +947,14 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
             const simd_float2 direction = kDirection[c % kDirections];
             const bool far = c >= kDirections;
             const simd_float2 foot = spot.at + direction * (d.radius + 0.5f * s.gap);
-            const simd_float2 end = foot + direction * (s.gap + (far ? s.leader : 0.0f));
+            // A leader from within a detail view's ring reaches past it.
+            const float reachOut =
+                far ? std::max(s.leader, taken.ring().exit(foot, direction)) : 0.0f;
+            const simd_float2 end = foot + direction * (s.gap + reachOut);
             const simd_float2 centre = against(end, direction, pin.label.size(), s);
             const Rect box = s.text(centre, pin.label.size());
             if (!box.inside(clear) || taken.blocks(box) ||
-                (far && taken.blocks(foot, end, d.box))) {
+                (far && taken.blocks(foot, end, d.box, spot.at))) {
                 continue;
             }
             best = c;
