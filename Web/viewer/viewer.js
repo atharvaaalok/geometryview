@@ -19,7 +19,7 @@ import { Flags as ItemFlags, Kinds, Targets } from "./gallery-core.js";
 import { GalleryToolbar } from "./gallery-toolbar.js";
 import { kContentInsets as kGalleryInsets } from "./gallery-view.js";
 import { evict as evictImports, forget as forgetKeptKey, forgetNamed, keptImport, keptSource as keptSourceOf,
-         keyOf as keptKeyOf, persistOnce } from "./kept.js";
+         keyOf as keptKeyOf, meshRevisionOf, persistOnce } from "./kept.js";
 import { DetailCard, DropZone, HoldHint, HoverChip, Look, LookCard, Masthead, SectionCard, SelectionCard,
          ShortcutsSheet, StatusCard, Styles, Toolbar } from "./chrome.js";
 import { el } from "./ui.js";
@@ -1244,7 +1244,8 @@ function originOf(file) {
 }
 
 async function keyFor(file) {
-  return keptKeyOf({ ...originOf(file), size: file.size, modified: file.lastModified, version: engine.cacheVersion });
+  return keptKeyOf({ ...originOf(file), size: file.size, modified: file.lastModified, version: engine.cacheVersion,
+                     revision: meshRevisionOf(file.name) });
 }
 
 // Keeps what is kept within its budget, sparing what is open, after an import adds to it.

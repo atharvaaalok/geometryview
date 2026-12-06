@@ -7,7 +7,7 @@
 // lane of the page's importers (importers.js), so a file a person opens never waits behind it.
 // Pictures are drawn in the picture worker (thumbs.js), which keeps them and the facts.
 
-import { keptImport, keptPicture, keyOf, pictureKeyOf } from "./kept.js";
+import { keptImport, keptPicture, keyOf, meshRevisionOf, pictureKeyOf } from "./kept.js";
 
 const kBands = ["open", "visible", "near", "prefetch"];
 
@@ -46,7 +46,7 @@ export class GalleryLibrary {
     const root = this.#root, spec = this.#spec;
     if (!root || !spec) return;
     const key = await keyOf({ source: root.name, path: w.path, size: w.bytes, modified: w.modified,
-                              version: this.#version });
+                              version: this.#version, revision: meshRevisionOf(w.path) });
     const picture = await pictureKeyOf({ ...spec, folderColor: w.folderColor, version: this.#version, drawing: this.#drawing });
     const kept = await keptPicture(key, picture);
     if (kept?.facts) this.#on.facts?.(w.path, kept.facts);
@@ -125,7 +125,8 @@ export class GalleryLibrary {
       // Its size and time, kept with the listing, find its picture again if the folder cannot be read.
       this.#on.measured?.(path, bytes, modified);
     }
-    const key = await keyOf({ source: root.name, path, size: bytes, modified, version: this.#version });
+    const key = await keyOf({ source: root.name, path, size: bytes, modified, version: this.#version,
+                              revision: meshRevisionOf(path) });
     return { key, bytes, file };
   }
 

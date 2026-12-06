@@ -33,6 +33,12 @@ struct RegionOptions {
     /// Upper bound on large pick faces. Smaller regions merge into neighbours, so a noisy scan gets
     /// a usable number of hoverable faces, while its creases remain sharp.
     u32 maxLargeFaces = 20000;
+    /// A scan's noise: a spike, a pit, a sliver or a flipped triangle on a smooth surface makes a
+    /// smoothing group of its own, whose border would be drawn as a short dark stroke. Groups of
+    /// fewer triangles than this, together no more than this, closed, and bordered all round by one
+    /// group at least 16 times their size, join it, unless they are flat as a CAD part's faces are
+    /// (a quarter, and at least 3, of their neighbouring triangles coplanar). 0 keeps every group.
+    u32 islandTriangles = 128;
 };
 
 /// Takes the soup, whose corners it frees once they are welded: pass it with std::move where it is

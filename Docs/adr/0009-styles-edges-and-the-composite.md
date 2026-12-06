@@ -318,3 +318,43 @@ on one side of it and not the other. Selecting the face showed the whole loop.
   0.99 ms; Metal's fastest frames 1.17–1.18 → 1.18–1.19 ms, its medians within their noise
   (`Docs/measurements/tangents/tangents.md`).
 
+## Addendum (2026-12-05): a mesh's noise joins the surface around it
+
+On a scanned airway, short dark strokes lay all over smooth walls. A mesh's triangles are grouped
+into faces by the angle between neighbours (30°, transitively), so a scan became one large group
+and thousands of small ones: spikes, pits, slivers and flipped triangles, each cut off by its own
+steep sides. Every border is a candidate edge, inked as a crease wherever an end turns more than
+15°, so each island drew a ring. The airway's 66,754 crease segments were all but 22 of them
+around 14,587 islands; the 10M-triangle STL's 1.12M, 99.7%.
+
+- **An island joins the group around it before vertices are split** (`absorbIslands`, in
+  `growRegions` between the dense labels and `mergeSmallGroups`). An island is a set of touching
+  groups each under `RegionOptions::islandTriangles` (128), together at most that many, whose
+  outer sides all border one group (its host) at least 16 times its size, and none of whose sides
+  is open or shared by more than two triangles. It takes the host's number, so its border is no
+  border, its vertices are shared with the host's, its normals are smoothed with them, and it is
+  picked as the host. 0 turns it off.
+- **A CAD tessellation's small faces stay.** A cap of a fine cylinder, a fan of a few triangles in
+  a wall many times its size, has the same shape. What tells it from noise is that it is flat:
+  an island where at least 3, and a quarter, of its inner pairs of triangles lie in one plane
+  within 0.25° keeps its own number. Noise is never that flat. On OCCT's CAD sample STLs, five
+  of ten are unchanged; `bearing` loses 112 crease segments that were dashes off any feature,
+  and `propeller` 32 around slivers; outlines all stay.
+- **An island on a sheet's open side, or larger, or on a part not 16 times its size, stays**:
+  there it may be a feature, a tab or a small part of a small part.
+- **Cheap**: the edge matching counts each edge's uses in its own partitions, a byte per edge,
+  and two passes over the small groups' sides find their neighbours, with no sort. 2.6 ms on the
+  airway, 20 ms on the 10M STL, whose import time is unchanged within noise. Peak memory and the
+  cache file are smaller (−70 MB resident, −24% on disk), since fewer borders split vertices.
+- **Drawing is faster**: the 10M STL at 2880 × 1800, 5.43 → 3.53 ms a frame on Dawn, Metal's
+  fastest 6.6 → 3.0 ms. Its old cache is kept as `test-models/cache/stl10m-islands.geoblob`, the
+  edge pass's stress case, 1.12M segments.
+- **STL files are imported again once**: mesh import revision 1 (ADR 0011). STEP files never mesh
+  from triangles and keep their caches.
+- Tested in `indexed_mesh_test.cpp` and `edges_test.cpp`: a spike and a flipped triangle on a
+  sphere join it with no vertex split; with islands off, the spike is a face, as before; a spike
+  on a sheet's open side, an island over the limit and one on too small a host stay; a flat cap
+  inside a fine wall stays a face; a scanned cylinder's noise draws nothing but its caps' two
+  loops; a chamfer between a fine wall and its cap keeps both its lines. Measured in
+  `Docs/measurements/islands/islands.md`.
+

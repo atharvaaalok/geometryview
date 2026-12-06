@@ -143,6 +143,9 @@ export async function sweepCache(directory = cacheDirectory, budget = kCacheBudg
 /// Imports `path` unless an import of the same file, unchanged, is cached. Returns the cache file.
 // The cache file version gcli writes and reads, from Import/format/blob.h.
 export const kCacheVersion = 6;
+// How an STL file is made into a cache, apart from the format (Import/format/blob.h): a new one
+// imports every STL file again. Keys carry it for STL files only, and only above 0.
+export const kMeshImportRevision = 1;
 
 // Whether a cache file is in the current format: 8 bytes of magic, then a little-endian u32.
 async function isCurrent(path) {
@@ -167,8 +170,9 @@ export async function importModel(path) {
   if (!/\.(step|stp|stl)$/i.test(source)) {
     throw new Error("Only STEP (.step, .stp) and STL (.stl) files can be opened.");
   }
+  const revision = /\.stl$/i.test(source) && kMeshImportRevision > 0 ? `\0m${kMeshImportRevision}` : "";
   const key = createHash("sha256")
-    .update(`${source}\0${info.size}\0${info.mtimeMs}`)
+    .update(`${source}\0${info.size}\0${info.mtimeMs}${revision}`)
     .digest("hex")
     .slice(0, 32);
   const blob = join(cacheDirectory, `${key}.geoblob`);
