@@ -737,9 +737,11 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
     };
     // Each count's disc is wider than a pin, and may reach a pin or disc that was too far to join
     // it: in rank, a disc that would overlap one already placed joins that one's count, until none
-    // does. The focused pin stays alone, drawn over the rest.
+    // does. Joining grows a disc, which may then reach another, so a crowd can take dozens of
+    // passes (38 for brief 08's 500 pins); every pass but the last joins two, so they end. The
+    // focused pin stays alone, drawn over the rest.
     std::vector<u32> members(spots.size(), 0);
-    for (u32 pass = 0; pass < 8; ++pass) {
+    for (usize pass = 0; pass < spots.size(); ++pass) {
         std::fill(members.begin(), members.end(), 0u);
         for (u32 k = 0; k < spots.size(); ++k) {
             ++members[headOf(k)];

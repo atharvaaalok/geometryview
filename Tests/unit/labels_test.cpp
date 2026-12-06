@@ -397,6 +397,45 @@ TEST_CASE("pins that crowd become a count of them, in the strongest tone among t
     CHECK((lastShape->ink >> 24) == 255u);
 }
 
+TEST_CASE("a count never lies over a pin or count it doesn't count, from any side") {
+    // Brief 08 of the geometry linter: 500 findings on a plate, a jittered 25 by 20 grid 48 apart,
+    // all critical, on a view 960 by 600 at one pixel a point. A count's disc is wider than a pin
+    // and grows with its digits, so joining one count to another can make it reach a third; that
+    // went on past the passes the layout gave it, and counts were drawn over pins they didn't
+    // count. Joined until no disc reaches another, each side is clean.
+    Marks marks;
+    u32 state = 11;
+    const auto jitter = [&](double size) {
+        state = state * 1664525u + 1013904223u;
+        return (double(state >> 8) / double(1u << 24) - 0.5) * size;
+    };
+    for (u32 column = 0; column < 25; ++column) {
+        for (u32 row = 0; row < 20; ++row) {
+            const std::string label = "Pin " + std::to_string(column * 20 + row);
+            pin(marks,
+                at(48.0 * column - 576.0 + jitter(0.3), 48.0 * row - 456.0 + jitter(1.2),
+                   jitter(8.0)),
+                label.c_str(), Tone::Critical);
+        }
+    }
+    // Framed so the grid is a mix of pins and counts, and mostly counts; at 8 passes, 4 and 8 of
+    // these 72 sides weren't clean.
+    for (const double size : {800.0, 1000.0}) {
+        for (int azimuth = 0; azimuth < 360; azimuth += 5) {
+            CAPTURE(size);
+            CAPTURE(azimuth);
+            LabelView view = looking(azimuth, 25, size, 960, 600);
+            view.pixelsPerPoint = 1.0f;
+            checkClean(marks, view, layoutLabels(marks, view));
+        }
+    }
+    LabelView view = looking(350, 25, 900.0, 960, 600);
+    view.pixelsPerPoint = 1.0f;
+    const Steadiness steadiness = checkSteadiness(marks, view);
+    CHECK(steadiness.unclean == 0);
+    CHECK(steadiness.backAndForth == 0);
+}
+
 TEST_CASE("an item's pins at its placements are labelled once, and crowd as one, never a count") {
     // One item pinned at three placements, and another item.
     Marks marks;
