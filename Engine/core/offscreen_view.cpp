@@ -62,7 +62,7 @@ bool isolateByName(const scene::Scene& scene, std::string_view names, model::Fac
 // focused, they take the context, as in the view.
 bool packMeshes(const GeoRenderOptions& options, const annotate::Marks& marks,
                 const annotate::DrawingFocus& drawing, std::vector<u32> faces,
-                std::shared_ptr<scene::Document>& out, model::FaceState& state,
+                std::shared_ptr<scene::Document>& out, MeshFields& fields, model::FaceState& state,
                 std::string& error) {
     const int fd = options.pack_meshes(marks.meshRequest.data(), marks.meshRequest.size(),
                                        options.pack_meshes_context);
@@ -92,6 +92,13 @@ bool packMeshes(const GeoRenderOptions& options, const annotate::Marks& marks,
         faces.push_back(model.definitionInfos[occurrence.definition].faceCount);
     }
     state.resize(faces);
+    // Drawings' meshes coloured by their fields.
+    std::vector<u32> meshOfOccurrence;
+    meshOfOccurrence.reserve(placements);
+    for (u32 m = 0; m < marks.meshes.size(); ++m) {
+        meshOfOccurrence.insert(meshOfOccurrence.end(), marks.meshes[m].placements, m);
+    }
+    fields = meshFields(marks, *document, meshOfOccurrence);
     // As the view shows them: by their items' disclosure, and in the context beside a focus.
     const u32 markFocus = drawing.markFocus;
     const u8 context = drawing.meshContext;
@@ -107,8 +114,14 @@ bool packMeshes(const GeoRenderOptions& options, const annotate::Marks& marks,
                         : markFocus != mesh.mark + 1 ? context
                                                      : 0;
         for (u32 p = 0; p < mesh.placements; ++p, ++o) {
+            const usize at = o - (faces.size() - placements);
+            const bool field =
+                at < fields.ofOccurrence.size() && fields.ofOccurrence[at] != MeshFields::kNone;
             if (flag != 0) {
                 state.set({o, model::Target::kWholeOccurrence}, flag, true);
+            }
+            if (field) {
+                state.setField(o);
             }
         }
     }
@@ -156,7 +169,8 @@ bool prepareOffscreen(render::Backend& backend,
         return false;
     }
     kit::Picture picture;                    // what the layer shows, focused as asked
-    std::shared_ptr<scene::Document> meshes; // the layer's, packed
+    std::shared_ptr<scene::Document> meshes;
+    MeshFields fields; // the layer's, packed
     if (options.annotations != nullptr) {
         if (!picture.make({options.annotations, options.annotations_length}, out.scene,
                           focusing ? options.focus : "", options.focus_place, options.focus_context,
@@ -182,8 +196,8 @@ bool prepareOffscreen(render::Backend& backend,
     // The layer's meshes and the drawings', packed together; without a packer, left out, as the
     // layer leaves its own.
     if (!picture.marks.meshRequest.empty() && options.pack_meshes != nullptr &&
-        !packMeshes(options, picture.marks, picture.drawing, out.scene.faceCounts(), meshes, state,
-                    error)) {
+        !packMeshes(options, picture.marks, picture.drawing, out.scene.faceCounts(), meshes, fields,
+                    state, error)) {
         return false;
     }
     // Appearances over the layer's tones and the person's state, as the live view shows them.
@@ -245,6 +259,7 @@ bool prepareOffscreen(render::Backend& backend,
                              : u8(255));
         }
         looks.setMeshLooks(std::move(paint), std::move(alpha));
+        looks.setMeshFields(std::move(fields));
     }
     looks.apply(backend, out.scene);
     backend.setTriangleLines(options.triangles);

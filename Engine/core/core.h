@@ -523,6 +523,9 @@ private:
         double askedAt = 0.0;              // host time, for the trace
     };
     std::optional<MeshDocument> meshes_, meshesPacking_;
+    u64 fieldsVersion_ = 0;        // drawn meshes' fields, as they change
+    u64 fieldsAt_ = 0;             // as the looks have them
+    std::vector<u32> meshFieldOf_; // each mesh occurrence's field, or MeshFields::kNone
     std::vector<u8> meshRequest_; // the request drawn or packing
     annotate::LabelLayout labels_; // as the renderer has them
     // The close view the owner gives, and where it is drawn.

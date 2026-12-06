@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <unordered_map>
 
 namespace geo::engine {
@@ -136,10 +137,64 @@ void LookState::apply(render::Backend& renderer, const scene::Scene& scene) {
                 }
             }
             // The meshes', after the scene's occurrences: a tone, the quiet look, or a drawing's
-            // own colour, perhaps fainter.
+            // own colour, perhaps fainter; or a field's look, at the mesh's opacity.
+            struct FieldPlace {
+                u16 look;
+                u32 field;
+            };
+            std::vector<FieldPlace> fieldLooks;
+            std::unordered_map<u32, u16> ofField;
             for (usize m = 0; m < meshPaint_.size(); ++m) {
-                const u16 look = painted(meshPaint_[m], lookOf(0));
-                marked.push_back(fainter(look, m < meshAlpha_.size() ? meshAlpha_[m] : 255));
+                const u8 alpha = m < meshAlpha_.size() ? meshAlpha_[m] : 255;
+                const u32 f = m < meshFields_.ofOccurrence.size() ? meshFields_.ofOccurrence[m]
+                                                                  : MeshFields::kNone;
+                if (f != MeshFields::kNone && f < meshFields_.fields.size()) {
+                    const u32 key = f << 8 | alpha;
+                    auto found = ofField.find(key);
+                    if (found == ofField.end() && room()) {
+                        // Its first texel the map's middle, as a cap or a lost value shows it.
+                        const render::ColourMap& map = meshFields_.fields[f].map;
+                        const u32 middle = render::colourAt(map, 0.5f) & 0x00FFFFFFu;
+                        const std::array<u32, 3> texels = render::ownTexels(style, middle);
+                        found = ofField.emplace(key, u16(palette.size() / 3)).first;
+                        fieldLooks.push_back({found->second, f});
+                        palette.insert(palette.end(),
+                                       {(texels[0] & 0x00FFFFFFu) | u32(alpha) << 24, 0u, 0u});
+                    }
+                    if (found != ofField.end()) {
+                        marked.push_back(found->second);
+                        continue;
+                    }
+                }
+                marked.push_back(fainter(painted(meshPaint_[m], lookOf(0)), alpha));
+            }
+            // Past the looks: each map's colours once, then each field's values.
+            std::vector<u32> rowOf(meshFields_.fields.size(), 0), baseOf(rowOf.size(), 0);
+            std::vector<std::pair<const render::ColourMap*, u32>> rows;
+            for (const FieldPlace& place : fieldLooks) {
+                if (baseOf[place.field] != 0) {
+                    continue;
+                }
+                const FieldLook& field = meshFields_.fields[place.field];
+                const auto same = std::find_if(rows.begin(), rows.end(), [&](const auto& row) {
+                    return *row.first == field.map;
+                });
+                if (same != rows.end()) {
+                    rowOf[place.field] = same->second;
+                } else {
+                    rowOf[place.field] = u32(palette.size());
+                    rows.push_back({&field.map, u32(palette.size())});
+                    palette.insert(palette.end(), field.map.begin(), field.map.end());
+                }
+                baseOf[place.field] = u32(palette.size());
+                const usize at = palette.size();
+                palette.resize(at + field.along.size());
+                std::memcpy(palette.data() + at, field.along.data(),
+                            field.along.size() * sizeof(float));
+            }
+            for (const FieldPlace& place : fieldLooks) {
+                palette[usize(place.look) * 3 + 1] = baseOf[place.field];
+                palette[usize(place.look) * 3 + 2] = rowOf[place.field];
             }
             renderer.syncLooks(marked, palette);
         } else {

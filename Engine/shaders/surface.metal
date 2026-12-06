@@ -92,6 +92,8 @@ struct SurfaceVertex {
     // picking, outlines and occlusion read.
     float depth [[center_no_perspective]];
     float3 normal;
+    // How far along its map a drawing's field puts the point, 0 to 1, or below 0 for none.
+    float field;
     uint id [[flat]];
     uint flags [[flat]]; // state flags in the low byte, the body's tag in the next, its look above
 };
@@ -101,6 +103,7 @@ struct SurfaceFragmentIn {
     float4 position [[position]];
     float depth [[center_no_perspective]];
     float3 normal;
+    float field;
     uint id [[flat]];
     uint flags [[flat]];
 };
@@ -242,13 +245,12 @@ void surfaceObject(object_data Payload& payload [[payload]], mesh_grid_propertie
 using SurfaceMesh = metal::mesh<SurfaceVertex, void, kMeshletMaxVertices, kMeshletMaxTriangles,
                                 metal::topology::triangle>;
 
-static inline SurfaceVertex decodeVertex(const device Meshlet& m,
-                                         const device GpuDefinition& definition,
-                                         const device GpuOccurrence& occurrence,
-                                         OccurrenceState state, const device uchar* faceStates,
-                                         uint occurrenceIndex, uint look, bool opened,
-                                         constant FrameUniforms& frame,
-                                         constant StyleUniforms& style, uint index) {
+static inline SurfaceVertex
+decodeVertex(const device Meshlet& m, const device GpuDefinition& definition,
+             const device GpuOccurrence& occurrence, OccurrenceState state,
+             const device uchar* faceStates, uint occurrenceIndex, uint look, bool opened,
+             constant FrameUniforms& frame, constant StyleUniforms& style,
+             const device uint* palette, uint index) {
     const uint vertexIndex = m.vertexOffset + index;
     const device PackedVertex& v = definition.vertices[vertexIndex];
     const float3 world = transformPoint(occurrence, decodePosition(definition, vertexIndex));
@@ -306,6 +308,11 @@ static inline SurfaceVertex decodeVertex(const device Meshlet& m,
     out.flags = flags | open | (shell ? kFlagShell : 0) | (faceGhost ? kFlagFaceGhost : 0) |
                 (annotation ? kFlagAnnotation : 0) | (litUp ? kFlagLit : 0) | tag << 8 |
                 (look & kLookIndex) << 16;
+    // A drawing's field: its look's second texel is where its values start in the palette.
+    out.field = -1.0;
+    if ((state.flags & kStateField) != 0) {
+        out.field = as_type<float>(palette[palette[(look & kLookIndex) * 3 + 1] + vertexIndex]);
+    }
     if (kOccurrenceIds) {
         out.id = occurrenceIndex + 1;
     }
@@ -359,6 +366,7 @@ void surfaceMesh(SurfaceMesh out, object_data const Payload& payload [[payload]]
                  const device MeshletRef* refs [[buffer(kBufferMeshletRefs)]],
                  const device ushort* looks [[buffer(kBufferLooks)]],
                  constant StyleUniforms& style [[buffer(kBufferStyle)]],
+                 const device uint* palette [[buffer(kBufferPalette)]],
                  uint index [[thread_index_in_threadgroup]],
                  uint group [[threadgroup_position_in_grid]]) {
     const MeshletRef ref = payload.occurrence != kNoOccurrence
@@ -373,10 +381,9 @@ void surfaceMesh(SurfaceMesh out, object_data const Payload& payload [[payload]]
         out.set_primitive_count(m.triangleCount);
     }
     if (index < m.vertexCount) {
-        out.set_vertex(index,
-                       decodeVertex(m, definition, occurrence, state, faceStates, ref.occurrence,
-                                    uint(looks[ref.occurrence]), payload.opened != 0, frame,
-                                    style, index));
+        out.set_vertex(index, decodeVertex(m, definition, occurrence, state, faceStates,
+                                           ref.occurrence, uint(looks[ref.occurrence]),
+                                           payload.opened != 0, frame, style, palette, index));
     }
     if (index < m.triangleCount) {
         // Clamped because a cache file is untrusted and per-index validation would read every page.
@@ -692,7 +699,18 @@ static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant Fram
     const uint3 texels =
         selected ? style.selection.xyz
                  : uint3(palette[look * 3], palette[look * 3 + 1], palette[look * 3 + 2]);
-    const float3 t0 = texelColor(texels.x), t1 = texelColor(texels.y), t2 = texelColor(texels.z);
+    float3 t0 = texelColor(texels.x), t1 = texelColor(texels.y), t2 = texelColor(texels.z);
+    if (in.field >= 0.0 && !selected) {
+        // A drawing's field, through its map, whose colours start at the look's third texel: in
+        // the style's bands, or a matte finish under its lights, as a painted part is.
+        const float x = saturate(in.field) * 255.0;
+        const uint i = min(uint(x), 254u);
+        const float3 c = mix(texelColor(palette[texels.z + i]),
+                             texelColor(palette[texels.z + i + 1]), x - float(i));
+        t0 = c;
+        t1 = kPhysical ? float3(0.0, 0.7, 0.0) : c * 0.84;
+        t2 = kPhysical ? mix(c, float3(1.0), 0.2) : c * 0.58;
+    }
     const float3 n = normalize(in.normal);
 
     // The inside of an open surface, seen from behind, is a little darker than its outside.

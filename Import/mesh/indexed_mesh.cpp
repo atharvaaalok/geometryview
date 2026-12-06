@@ -22,6 +22,7 @@ constexpr usize kGrain = 1 << 15;
 struct Welded {
     std::vector<float> positions;
     std::vector<u32> indices;
+    std::vector<u32> sources; // each vertex's first corner's source, where corners have them
 };
 
 simd_float3 readPosition(const std::vector<float>& positions, u32 vertex) {
@@ -33,7 +34,8 @@ simd_float3 readPosition(const std::vector<float>& positions, u32 vertex) {
 // by bit pattern, which is what the hash sees.
 // `numbers`, the file's number of each triangle or empty for their places, follows the triangles
 // kept.
-Welded weldCorners(const std::vector<float>& corners, std::vector<u32>& numbers) {
+Welded weldCorners(const std::vector<float>& corners, std::vector<u32>& numbers,
+                   const std::vector<u32>& cornerSources) {
     const usize cornerCount = corners.size() / 3;
     const auto bitsOf = [&](usize corner, usize axis) {
         return std::bit_cast<u32>(corners[corner * 3 + axis] + 0.0f);
@@ -53,6 +55,12 @@ Welded weldCorners(const std::vector<float>& corners, std::vector<u32>& numbers)
 
     Welded welded;
     welded.positions.resize(usize(unique) * 3);
+    if (cornerSources.size() == cornerCount) {
+        welded.sources.resize(unique);
+        for (usize v = 0; v < unique; ++v) {
+            welded.sources[v] = cornerSources[firstCorner[v]];
+        }
+    }
     parallelRanges(unique, kGrain, [&](usize first, usize last, usize) {
         for (usize v = first; v < last; ++v) {
             const float* source = corners.data() + usize(firstCorner[v]) * 3;
@@ -641,8 +649,9 @@ void accumulateAngleWeightedNormals(IndexedMesh& mesh) {
 // empty vector frees; assigning {} would keep the memory.
 IndexedMesh buildIndexedMesh(TriangleSoup soup, const RegionOptions& options) {
     StageTrace trace("regions");
-    Welded welded = weldCorners(soup.corners, soup.numbers);
+    Welded welded = weldCorners(soup.corners, soup.numbers, soup.cornerSources);
     std::vector<float>().swap(soup.corners);
+    std::vector<u32>().swap(soup.cornerSources);
     trace.lap("weld");
     Regions regions;
     bool closed = false;
@@ -684,12 +693,16 @@ IndexedMesh buildIndexedMesh(TriangleSoup soup, const RegionOptions& options) {
     mesh.positions.resize(usize(vertexCount) * 3);
     mesh.normals.assign(usize(vertexCount) * 3, 0.0f);
     mesh.faceOfVertex.resize(vertexCount);
+    mesh.sources.resize(welded.sources.empty() ? 0 : vertexCount);
     parallelRanges(vertexCount, kGrain, [&](usize first, usize last, usize) {
         for (usize v = first; v < last; ++v) {
             const u32 corner = firstCorner[v];
             const float* source = welded.positions.data() + usize(welded.indices[corner]) * 3;
             std::copy_n(source, 3, mesh.positions.data() + v * 3);
             mesh.faceOfVertex[v] = regions.faceOfGroup[regions.groupOfTriangle[corner / 3]];
+            if (!welded.sources.empty()) {
+                mesh.sources[v] = welded.sources[welded.indices[corner]];
+            }
         }
     });
     welded = {};

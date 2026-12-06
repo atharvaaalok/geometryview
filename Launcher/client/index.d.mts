@@ -243,6 +243,15 @@ export interface DrawLook {
 /** (api/2) A point in the model, or `[x, y]` in points on the view. */
 export type DrawnPoint = Point | [number, number];
 
+/** (api/2) A mesh's values, one a point, through a colour map over a range. */
+export interface DrawField {
+  values: number[];
+  /** A name the welcome's `drawing.maps` lists, or 2 to 64 colours `"#rrggbb"`, evenly spaced. */
+  map?: string | string[];
+  /** The values at the map's ends; the values' own least and greatest without it. */
+  range?: [number, number];
+}
+
 /** (api/2) An item of a drawing. */
 export type DrawItem = DrawLook &
   (
@@ -263,6 +272,8 @@ export type DrawItem = DrawLook &
         positions: number[];
         /** Three indices into the points a triangle, counter-clockwise seen from outside. */
         triangles: number[];
+        /** Values at its points, drawn through a colour map in place of its colour. */
+        field?: DrawField;
       }
   );
 

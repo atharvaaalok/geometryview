@@ -1,6 +1,7 @@
 // The look the user chose, and what of it the renderer has yet to hear about.
 #pragma once
 
+#include "core/fields.h"
 #include "engine.h"
 #include "render/looks.h"
 #include "render/style.h"
@@ -65,6 +66,16 @@ public:
             paletteDirty_ = true;
         }
     }
+    /// The meshes' fields, which take the place of their paint. Each is a look of its own, whose
+    /// second texel is where its values start in the palette and whose third is where its map's
+    /// colours do; the maps and the values follow every look. Its occurrences are to carry
+    /// kStateField, and none other.
+    void setMeshFields(MeshFields fields) {
+        if (!fields.empty() || !meshFields_.empty()) {
+            meshFields_ = std::move(fields);
+            paletteDirty_ = true;
+        }
+    }
     /// What extensions give the parts (annotate::Applied): a paint per occurrence, a colour or a
     /// tone, and an alpha per occurrence, 255 for opaque; each empty for none. `faceTones` says
     /// some face is given a tone, whose look the palette must hold. Each colour, and each look
@@ -97,6 +108,7 @@ private:
     std::vector<u8> tones_;
     std::vector<u32> meshPaint_;
     std::vector<u8> meshAlpha_;
+    MeshFields meshFields_;
     std::vector<u32> appliedPaint_;
     std::vector<u8> appliedAlpha_;
     bool appliedFaceTones_ = false;

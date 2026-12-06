@@ -10,6 +10,7 @@
 #include "base/types.h"
 #include "format/blob.h"
 #include "math/geometry.h"
+#include "render/colour_maps.h"
 #include "scene/scene.h"
 #include "shaders/shared/gpu_types.h"
 
@@ -111,6 +112,17 @@ struct MarkMesh {
     u32 placements = 0;
     std::optional<u32> color; // a drawing's own, RGB in the low 24 bits; its tone's without
     float opacity = 1.0f;     // a drawing's own
+    u32 field = kNoField;     // its place among Marks::fields, if values colour it
+    static constexpr u32 kNoField = 0xFFFFFFFF;
+};
+
+/// A drawing's mesh's values, one a point as its mesh was asked for, drawn through a colour map:
+/// `low` at the map's start, `high` at its end.
+struct MarkField {
+    std::vector<float> values;
+    render::ColourMap map{};
+    float low = 0.0f;
+    float high = 1.0f;
 };
 
 struct Marks {
@@ -119,6 +131,7 @@ struct Marks {
     std::vector<MarkPattern> patterns;
     std::vector<MarkItem> items; // in the order of the layers and their items
     std::vector<MarkMesh> meshes;
+    std::vector<MarkField> fields; // drawings' meshes' values
     std::vector<MarkText> texts; // dimensions' values, in the order of their lines
     std::vector<MarkPin> pins;   // in the order of the items
     std::vector<MarkLabel> labels; // drawings' fixed text

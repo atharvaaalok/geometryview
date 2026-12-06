@@ -6,6 +6,7 @@
 #include "base/types.h"
 #include "format/blob.h"
 #include "format/helper_messages.h"
+#include "format/mesh_request.h"
 
 #define XXH_INLINE_ALL
 #include "base/xxhash.h"
@@ -526,8 +527,8 @@ ImportOutcome packMeshes(std::span<const u8> request, const ImportPaths& paths,
                          ImportListener& listener, ImportCancel* cancel) {
     const XXH128_hash_t hash = XXH3_128bits(request.data(), request.size());
     const std::string blobPath =
-        std::format("{}/meshes-{:016x}{:016x}-{}.geoblob", paths.cacheDirectory, hash.high64,
-                    hash.low64, format::kVersion);
+        std::format("{}/meshes-{:016x}{:016x}-{}.{}.geoblob", paths.cacheDirectory, hash.high64,
+                    hash.low64, format::kVersion, format::kMeshPackRevision);
     ImportOutcome outcome;
     if (deliverCached(blobPath, listener)) {
         touchCacheFile(blobPath);

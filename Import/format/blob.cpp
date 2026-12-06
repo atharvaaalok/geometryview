@@ -234,25 +234,32 @@ bool readOnCpu(SectionKind kind) {
     }
 }
 
+// The CPU's own sections, the triangles' and the vertices' sources, trail a segment; the GPU's
+// bytes end where the first of them begins, if that is on a page of its own.
 u64 gpuBytes(const SegmentHeader& header, u64 size) {
     const u32 sections = std::min<u32>(header.sectionCount, u32(kMaxSections));
-    const SectionEntry* sources = nullptr;
-    for (u32 i = 0; i < sections && sources == nullptr; ++i) {
-        if (header.sections[i].kind == u32(SectionKind::TriangleSources)) {
-            sources = &header.sections[i];
+    const auto trailing = [](const SectionEntry& s) {
+        return s.kind == u32(SectionKind::TriangleSources) ||
+               s.kind == u32(SectionKind::VertexSources);
+    };
+    u64 start = size;
+    bool any = false;
+    for (u32 i = 0; i < sections; ++i) {
+        if (trailing(header.sections[i])) {
+            start = std::min(start, header.sections[i].offset);
+            any = true;
         }
     }
-    if (sources == nullptr || sources->offset % kAlignment != 0 || sources->offset > size) {
+    if (!any || start % kAlignment != 0 || start > size) {
         return size;
     }
     for (u32 i = 0; i < sections; ++i) {
         const SectionEntry& other = header.sections[i];
-        if (&other != sources &&
-            (other.offset > sources->offset || other.size > sources->offset - other.offset)) {
+        if (!trailing(other) && (other.offset > start || other.size > start - other.offset)) {
             return size;
         }
     }
-    return sources->offset;
+    return start;
 }
 
 bool parseSegmentParts(const SegmentHeader& header, u64 size, const SectionBytes& bytes,
@@ -279,13 +286,19 @@ bool parseSegmentParts(const SegmentHeader& header, u64 size, const SectionBytes
         read(SectionKind::EdgeChunks, view.edgeChunks) && read(SectionKind::Usages, view.usages) &&
         read(SectionKind::DefinitionSources, view.definitionSources) &&
         read(SectionKind::BodyFaces, view.bodyFaces) && read(SectionKind::FaceIds, view.faceIds) &&
-        read(SectionKind::TriangleSources, view.triangleSources);
+        read(SectionKind::TriangleSources, view.triangleSources) &&
+        read(SectionKind::VertexSources, view.vertexSources);
     if (!sections || !validateModel(view, error)) {
         return false;
     }
     const u64 sources = view.count(SectionKind::TriangleSources);
     if (sources != 0 && sources != view.count(SectionKind::Triangles)) {
         error = "A segment's triangle numbers do not match its triangles.";
+        return false;
+    }
+    const u64 points = view.count(SectionKind::VertexSources);
+    if (points != 0 && points != view.count(SectionKind::Vertices)) {
+        error = "A segment's vertices' points do not match its vertices.";
         return false;
     }
     view.gpuSize = gpuBytes(header, size);

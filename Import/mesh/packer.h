@@ -30,6 +30,8 @@ struct PackedDefinition {
     /// Each packed triangle's number in its file (IndexedMesh::numbers), or kNoTriangleSource;
     /// only when asked for.
     std::vector<u32> triangleSources;
+    /// Each packed vertex's point, where the mesh has them (IndexedMesh::sources); else empty.
+    std::vector<u32> vertexSources;
 };
 
 using format::kNoTriangleSource;

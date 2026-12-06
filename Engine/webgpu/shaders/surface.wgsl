@@ -59,6 +59,8 @@ struct SurfaceVertex {
     // The depth as drawn, before the opaque pass holds faces back for lines (surfaceVertex): what
     // picking, outlines and occlusion read.
     @location(4) @interpolate(linear) depth: f32,
+    // How far along its map a drawing's field puts the point, 0 to 1, or below 0 for none.
+    @location(6) field: f32,
 }
 
 // A surface, its vertices shared by the triangles that meet at them.
@@ -77,13 +79,14 @@ struct LinedVertex {
     @location(4) @interpolate(linear) depth: f32,
     // Where in its triangle a pixel lies, linear on screen, so distances to the sides are exact.
     @location(5) @interpolate(linear) corner: vec3f,
+    @location(6) field: f32,
 }
 
 @vertex
 fn linedVertex(@builtin(vertex_index) index: u32) -> LinedVertex {
     let v = pullVertex(index & kCornerMask);
     let corner = select(vec3f(0.0), vec3f(1.0), vec3u(index >> kCornerShift) == vec3u(0u, 1u, 2u));
-    return LinedVertex(v.position, v.normal, v.id, v.flags, v.world, v.depth, corner);
+    return LinedVertex(v.position, v.normal, v.id, v.flags, v.world, v.depth, corner, v.field);
 }
 
 // The vertex at index slot << kSlotShift | vertex within the meshlet.
@@ -155,6 +158,11 @@ fn pullVertex(index: u32) -> SurfaceVertex {
     let litUp = select(0u, kFlagLit, faceLit(state, face));
     out.flags = flags | open | select(0u, kFlagShell, shell) | select(0u, kFlagFaceGhost, faceGhost) |
                 annotation | litUp | (tag << 8u) | (look << 16u);
+    // A drawing's field: its look's second texel is where its values start in the palette.
+    out.field = -1.0;
+    if ((state.flags & kStateField) != 0u) {
+        out.field = bitcast<f32>(palette[palette[(state.look & kLookIndex) * 3u + 1u] + vertexIndex]);
+    }
     if (kOccurrenceIds) {
         out.id = slot.x + 1u;
     }
@@ -456,7 +464,7 @@ fn linedFragment(in: LinedVertex, @builtin(front_facing) frontFacing: bool) -> S
     if (kSection && sectionCuts(in.world)) {
         discard;
     }
-    let v = SurfaceVertex(in.position, in.normal, in.id, in.flags, in.world, in.depth);
+    let v = SurfaceVertex(in.position, in.normal, in.id, in.flags, in.world, in.depth, in.field);
     return shade(v, frontFacing, centreOf(in.depth), lines);
 }
 
@@ -564,9 +572,24 @@ fn shade(in: SurfaceVertex, frontFacing: bool, depth: f32, lines: f32) -> Surfac
     if (selected) {
         texels = style.selection.xyz;
     }
-    let t0 = texelColor(texels.x);
-    let t1 = texelColor(texels.y);
-    let t2 = texelColor(texels.z);
+    var t0 = texelColor(texels.x);
+    var t1 = texelColor(texels.y);
+    var t2 = texelColor(texels.z);
+    if (in.field >= 0.0 && !selected) {
+        // A drawing's field, through its map, whose colours start at the look's third texel: in
+        // the style's bands, or a matte finish under its lights, as a painted part is.
+        let x = saturate(in.field) * 255.0;
+        let i = min(u32(x), 254u);
+        let c = mix(texelColor(palette[texels.z + i]), texelColor(palette[texels.z + i + 1u]),
+                    x - f32(i));
+        t0 = c;
+        t1 = c * 0.84;
+        t2 = c * 0.58;
+        if (kPhysical) {
+            t1 = vec3f(0.0, 0.7, 0.0);
+            t2 = mix(c, vec3f(1.0), 0.2);
+        }
+    }
     let n = normalize(in.normal);
 
     // The inside of an open surface, seen from behind, is a little darker than its outside.

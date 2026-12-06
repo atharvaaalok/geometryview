@@ -61,7 +61,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         kit.add(points, triangle, identity);
         marks.meshRequest = kit.write();
         marks.items.push_back({0, 0, std::nullopt, {}});
-        marks.meshes.push_back({0, annotate::Tone::Note, 1, std::nullopt, 1.0f});
+        marks.meshes.push_back(
+            {0, annotate::Tone::Note, 1, std::nullopt, 1.0f, annotate::MarkMesh::kNoField});
     }
     const usize kitItems = marks.items.size();
     std::vector<annotate::DrawnItem> items;
@@ -79,7 +80,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     }
     for (const annotate::MarkMesh& mesh : marks.meshes) {
         if (mesh.mark >= marks.items.size() || mesh.placements == 0 ||
-            !(mesh.opacity >= 0.0f && mesh.opacity <= 1.0f)) {
+            !(mesh.opacity >= 0.0f && mesh.opacity <= 1.0f) ||
+            (mesh.field != annotate::MarkMesh::kNoField && mesh.field >= marks.fields.size())) {
             __builtin_trap();
         }
     }
@@ -89,6 +91,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             !finite(s.b)) {
             std::fprintf(stderr, "segment: mark %u of %zu, pattern %u of %zu\n", s.mark,
                          marks.items.size(), pattern, marks.patterns.size());
+            __builtin_trap();
+        }
+    }
+    for (const annotate::MarkField& field : marks.fields) {
+        if (!(field.low <= field.high) || !std::isfinite(field.low) || !std::isfinite(field.high)) {
             __builtin_trap();
         }
     }

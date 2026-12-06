@@ -157,6 +157,9 @@ enum StateFlags : uint32_t {
     kStateFaceHidden = 1u << 4,
     kStateFaceGhost = 1u << 5,
     kStateFaceSelected = 1u << 6,
+    // Occurrence only, and only in a composed copy: a drawing's mesh coloured by its field, whose
+    // look says where its values and its map are in the palette (LookState::setMeshFields).
+    kStateField = 1u << 7,
     // A closed part with a face hidden or ghosted is opened: its inside shows through the gap, so
     // it draws both sides, as an open surface does, and has no cap where a section cuts it.
     kStateOpened = kStateFaceHidden | kStateFaceGhost,

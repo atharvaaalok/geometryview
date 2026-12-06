@@ -951,6 +951,7 @@ void Core::mergeMarks() {
         requestMeshes();
     } else if (meshes_) {
         ++presentation_; // the same meshes, whose items' tones may have changed
+        ++fieldsVersion_; // and whose values may have
     }
 }
 
@@ -1170,6 +1171,7 @@ void Core::dropMeshes() {
     if (meshes_) {
         meshes_.reset();
         look_.setMeshLooks({}, {});
+        ++fieldsVersion_;
         sceneChanged_ = true;
         ++presentation_;
         requestFrame();
@@ -1211,6 +1213,7 @@ void Core::meshesPacked(const ImportResult& result) {
     meshes_ = std::move(packed);
     sceneChanged_ = true;
     ++presentation_;
+    ++fieldsVersion_;
     requestFrame();
 }
 
@@ -1296,7 +1299,11 @@ void Core::presentMeshes(model::FaceState& state) const {
         const annotate::MarkMesh& mesh = marks_.meshes[meshes_->meshOfOccurrence[o]];
         const u32 mark = mesh.mark;
         if (drawnMark(mark)) {
-            // A drawing's: fainter as its opacity says, none of the kit's focus.
+            // A drawing's: fainter as its opacity says, none of the kit's focus; coloured by its
+            // field, if it has one.
+            if (o < meshFieldOf_.size() && meshFieldOf_[o] != MeshFields::kNone) {
+                state.setField(u32(first + o));
+            }
             const u8 flag = mesh.opacity <= 0.0f  ? kStateHidden
                             : mesh.opacity < 1.0f ? kStateGhost
                                                   : 0;
@@ -1365,6 +1372,17 @@ void Core::syncStateAndLooks() {
             look_.setApplied(applied_.paint, applied_.alpha, faceTones);
             ++presentation_;
         }
+    }
+    // Drawn meshes' fields, found again at their packed vertices only when the fields or the
+    // packed meshes change.
+    if (fieldsAt_ != fieldsVersion_) {
+        fieldsAt_ = fieldsVersion_;
+        MeshFields fields = meshes_
+                                ? meshFields(marks_, *meshes_->document, meshes_->meshOfOccurrence)
+                                : MeshFields{};
+        meshFieldOf_ = fields.ofOccurrence;
+        look_.setMeshFields(std::move(fields));
+        ++presentation_;
     }
     const model::FaceState& own = interaction_.state();
     if (presentedAt_ != presentation_ || composedFrom_ != own.version()) {

@@ -33,7 +33,8 @@ build fuzz_drawings $root/Engine/annotate/drawings.cpp $root/Engine/annotate/str
     $root/Engine/annotate/drawing.cpp $root/Engine/annotate/marks.cpp \
     $root/Engine/render/labels.cpp $root/Engine/annotate/layout.cpp $root/Engine/render/style.cpp \
     $root/Engine/render/looks.cpp $root/Engine/scene/scene.cpp $root/Import/format/blob.cpp \
-    $root/Import/format/mesh_request.cpp $root/Engine/nav/camera.cpp
+    $root/Import/format/mesh_request.cpp $root/Engine/nav/camera.cpp \
+    $root/Engine/render/colour_maps.cpp
 build fuzz_appearances $root/Engine/annotate/appearances.cpp $root/Engine/annotate/read.cpp \
     $root/Engine/annotate/address.cpp $root/Engine/annotate/drawing.cpp \
     $root/Engine/model/face_state.cpp $root/Engine/scene/scene.cpp $root/Import/format/blob.cpp \

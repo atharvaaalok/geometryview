@@ -26,6 +26,7 @@
 #include "webgpu/wgsl.h"
 
 #import <Metal/Metal.h>
+#include <cmath>
 #include <doctest/doctest.h>
 #include <fcntl.h>
 #include <format>
@@ -1222,6 +1223,34 @@ TEST_CASE("the WebGPU renderer draws marks as Metal does") {
 // patterns, opacity and hidden looks, lifted; dots of each shape and a cross; fixed text and the
 // label service's; and a frame, a dot and text on the view, over the outlines. Light, technical and
 // dark, with the kit's layer under them, cut, and in perspective.
+namespace {
+
+// A wavy sheet over [x0, x1] by [y0, y1] at height z, as a drawing's mesh coloured by its height
+// through `map`.
+std::string fieldSheet(double x0, double x1, double y0, double y1, double z, const char* map) {
+    constexpr int kSide = 16;
+    std::string positions, triangles, values;
+    for (int j = 0; j < kSide; ++j) {
+        for (int i = 0; i < kSide; ++i) {
+            const double u = double(i) / (kSide - 1), v = double(j) / (kSide - 1);
+            const double h = 2.5 * std::sin(u * 6.0) * std::cos(v * 4.0);
+            positions += std::format("{}{}, {}, {}", positions.empty() ? "" : ", ",
+                                     x0 + (x1 - x0) * u, y0 + (y1 - y0) * v, z + h);
+            values += std::format("{}{}", values.empty() ? "" : ", ", h);
+            if (i + 1 < kSide && j + 1 < kSide) {
+                const int a = j * kSide + i, b = a + 1, c = a + kSide, d = c + 1;
+                triangles += std::format("{}{}, {}, {}, {}, {}, {}", triangles.empty() ? "" : ", ",
+                                         a, b, d, a, d, c);
+            }
+        }
+    }
+    return std::format(R"({{"kind": "mesh", "positions": [{}], "triangles": [{}],
+        "field": {{"values": [{}], "map": {}, "range": [-2.5, 2.5]}}}})",
+                       positions, triangles, values, map);
+}
+
+} // namespace
+
 TEST_CASE("the WebGPU renderer draws extensions' drawings as Metal does") {
     @autoreleasepool {
         const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
@@ -1248,7 +1277,9 @@ TEST_CASE("the WebGPU renderer draws extensions' drawings as Metal does") {
              "triangles": [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3], "colour": "#20a040",
              "opacity": 0.6},
             {"kind": "mesh", "positions": [-6, -14, 0, 2, -14, 0, -2, -6, 0, -2, -10, 12],
-             "triangles": [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3], "tone": "critical"}]},
+             "triangles": [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3], "tone": "critical"},
+            )" + fieldSheet(30, 50, 34, 50, 22, "\"viridis\"") +
+                                     R"(]},
           {"id": "hud", "look": {"anchor": "view"}, "items": [
             {"kind": "line", "points": [[20, 20], [140, 20], [140, 60], [20, 60]], "closed": true,
              "colour": "#202020", "width": 1.5},

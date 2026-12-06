@@ -130,8 +130,28 @@ tree, isn't framed or counted, and a click on it selects nothing. `width`, `patt
 `hidden` and `lift` don't apply to it, and it can't be on the view. Its triangles are packed into
 pieces the renderer draws, beside the layers' meshes. Together they have room for 2,000,000 points,
 4,000,000 triangles, 200,000 meshes and 2,000,000 placements; a mesh past that room is left out.
-Drawn again with other points or triangles, a mesh is packed again; with only another look, it
-isn't.
+Drawn again with other points or triangles, a mesh is packed again; with only another look or
+field, it isn't.
+
+**A mesh's field** colours it by values at its points, in place of its colour or tone:
+
+```json
+{ "kind": "mesh", "positions": [0, 0, 0, 40, 0, 0, 40, 20, 0, 0, 20, 0], "triangles": [0, 1, 2, 0, 2, 3],
+  "field": { "values": [0, 120, 350, 80], "map": "viridis", "range": [0, 350] } }
+```
+
+| Field | What | Default |
+|---|---|---|
+| `values` | One a point, in the order of `positions`, each within 10³⁰ | (needed) |
+| `map` | A name the welcome's `drawing.maps` lists: `viridis`, `inferno` (both perceptually even), `coolwarm` (diverging) or `grey`; or 2 to 64 colours `"#rrggbb"`, evenly spaced | `viridis` |
+| `range` | `[low, high]`, the values at the map's two ends; values past them take the end's colour | The values' least and greatest |
+
+- **Between points the value is blended,** so a colour on a face lies between its corners'. The
+  map's colours are drawn as they are given, shaded by the style's light; in Blueprint and
+  Technical, whose parts have no colour, a field keeps its colours.
+- **Points at the same place share the first's value:** a mesh is welded where its points meet.
+- **A new time step is a new field:** drawn again with the same positions and triangles and other
+  values, the mesh isn't packed again, and only its values reach the GPU.
 
 **Text is laid out in one of two ways:**
 - **`fixed`** (the default): just where it is put. `offset` moves it, `[right, down]` in points, and

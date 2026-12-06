@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "annotate/strokes.h"
 #include "cache/blob_writer.h"
 #include "format/mesh_request.h"
 #include "import.h"
@@ -496,6 +497,43 @@ TEST_CASE("meshes become a request, packed as parts placed where their frames sa
     CHECK((document.geometry(0)->flags & kDefinitionOpen) == 0); // closed, so capped where cut
     // The same layers, the same request: nothing to pack again.
     CHECK(buildMarks(row.layers, row.scene).meshRequest == marks.meshRequest);
+}
+
+TEST_CASE("packed meshes' vertices know their points, through welds, creases and meshlets") {
+    // A cube's corners, eight points, its twelve triangles: packed, a corner is split once for
+    // each face it is on, and still names its point.
+    std::vector<annotate::Point> points;
+    for (u32 c = 0; c < 8; ++c) {
+        points.push_back({double(c & 1), double(c >> 1 & 1), double(c >> 2 & 1)});
+    }
+    const std::vector<u32> triangles = {0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4,
+                                        2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5};
+    const std::array<annotate::Frame, 1> identity = {{{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}}};
+    annotate::MeshRequestWriter writer;
+    REQUIRE(writer.add(points, triangles, identity));
+    // A second mesh, its points numbered from its own first.
+    REQUIRE(writer.add(std::span(points).first(4), std::vector<u32>{0, 1, 2, 2, 1, 3}, identity));
+    const scene::Document document = packed(writer.write());
+    for (u32 d = 0; d < 2; ++d) {
+        const format::DefinitionRecord* record = document.geometry(d);
+        const scene::Segment* segment = document.geometrySegment(d);
+        REQUIRE(record != nullptr);
+        REQUIRE(segment != nullptr);
+        const format::SegmentView& view = segment->view();
+        REQUIRE(view.vertexSources.size() == view.vertices.size());
+        CHECK(record->vertexCount >= (d == 0 ? 24u : 4u)); // the cube's corners split by face
+        for (u32 v = 0; v < record->vertexCount; ++v) {
+            const u32 point = view.vertexSources[record->firstVertex + v];
+            REQUIRE(point < (d == 0 ? 8u : 4u));
+            const PackedVertex& packedVertex = view.vertices[record->firstVertex + v];
+            const std::array<u16, 3> grid = {packedVertex.x, packedVertex.y, packedVertex.z};
+            for (u32 axis = 0; axis < 3; ++axis) {
+                const float at =
+                    float(grid[axis]) * record->decodeScale[axis] + record->boundsMin[axis];
+                CHECK(at == doctest::Approx(points[point][axis]).epsilon(1e-3));
+            }
+        }
+    }
 }
 
 TEST_CASE("where meshes can't be packed, each is reported unsupported and none is asked for") {

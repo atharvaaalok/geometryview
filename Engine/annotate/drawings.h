@@ -36,6 +36,14 @@ struct DrawLook {
     u32 frameDocument = 0;
 };
 
+/// A mesh's values, one a point, drawn through a colour map from `low` to `high`.
+struct DrawField {
+    std::vector<float> values;
+    render::ColourMap map{};
+    float low = 0.0f;
+    float high = 1.0f;
+};
+
 struct DrawItem {
     enum class Kind : u8 { Line, Point, Text, Mesh };
     enum class Shape : u8 { Disc, Square, Diamond, Cross }; // a point's
@@ -50,6 +58,7 @@ struct DrawItem {
     Align align = Align::Middle;
     std::array<float, 2> offset{}; // a text's, in points, right and down from its point
     bool service = false;          // a text laid out by the label service, else fixed where given
+    std::optional<DrawField> field; // a mesh's
     DrawLook look;
 };
 

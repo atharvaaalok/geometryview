@@ -551,16 +551,18 @@ struct Renderer::State {
         using TS = wgpu::TextureSampleType;
         const Stage geometryStages = Stage::Vertex | Stage::Compute;
         const Stage all = Stage::Vertex | Stage::Fragment | Stage::Compute;
-        sceneLayout = makeLayout(device, {
-                                             bufferLayout(0, all, B::Uniform, true),
-                                             bufferLayout(1, all, B::Uniform),
-                                             bufferLayout(2, geometryStages, B::ReadOnlyStorage),
-                                             bufferLayout(3, geometryStages, B::ReadOnlyStorage),
-                                             bufferLayout(4, geometryStages, B::ReadOnlyStorage),
-                                             bufferLayout(5, geometryStages, B::ReadOnlyStorage),
-                                             bufferLayout(6, Stage::Vertex, B::ReadOnlyStorage),
-                                             bufferLayout(7, Stage::Fragment, B::ReadOnlyStorage),
-                                         });
+        sceneLayout = makeLayout(
+            device, {
+                        bufferLayout(0, all, B::Uniform, true),
+                        bufferLayout(1, all, B::Uniform),
+                        bufferLayout(2, geometryStages, B::ReadOnlyStorage),
+                        bufferLayout(3, geometryStages, B::ReadOnlyStorage),
+                        bufferLayout(4, geometryStages, B::ReadOnlyStorage),
+                        bufferLayout(5, geometryStages, B::ReadOnlyStorage),
+                        bufferLayout(6, Stage::Vertex, B::ReadOnlyStorage),
+                        // The vertex stage reads drawings' fields from it.
+                        bufferLayout(7, Stage::Vertex | Stage::Fragment, B::ReadOnlyStorage),
+                    });
         cullLayout = makeLayout(device, {
                                             bufferLayout(0, Stage::Compute, B::Uniform),
                                             bufferLayout(1, Stage::Compute, B::ReadOnlyStorage),

@@ -527,6 +527,7 @@ PackedDefinition packMesh(const IndexedMesh& mesh, bool numberTriangles) {
     packed.highBits.reserve(wide ? vertexCount : 0);
     packed.triangles.reserve(triangleCount);
     packed.triangleSources.reserve(numberTriangles ? triangleCount : 0);
+    packed.vertexSources.reserve(mesh.sources.empty() ? 0 : vertexCount);
     packed.meshlets.reserve(meshletCount);
     // A packed vertex for each mesh vertex. Meshlets copy shared vertices, and any copy will do,
     // because all of them decode to the same point.
@@ -536,6 +537,11 @@ PackedDefinition packMesh(const IndexedMesh& mesh, bool numberTriangles) {
         const u32 vertexBase = u32(packed.vertices.size());
         for (usize v = 0; v < output.sources.size(); ++v) {
             packedVertex[output.sources[v]] = vertexBase + u32(v);
+        }
+        if (!mesh.sources.empty()) {
+            for (const u32 vertex : output.sources) {
+                packed.vertexSources.push_back(mesh.sources[vertex]);
+            }
         }
         const u32 triangleBase = u32(packed.triangles.size());
         packed.vertices.insert(packed.vertices.end(), output.vertices.begin(),

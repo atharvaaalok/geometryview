@@ -233,6 +233,123 @@ bool drawnPoint(json::Reader& r, Point& out, u32& dimensions) {
     return ok && (count == 2 || count == 3);
 }
 
+// A field's values, and its range's ends, are within this.
+constexpr double kMaxFieldValue = 1e30;
+
+// A colour map: a name, or two to 64 colours evenly spaced.
+bool colourMap(json::Reader& r, render::ColourMap& out, std::string& why) {
+    if (r.peek() == Kind::String) {
+        std::string name;
+        text(r, name);
+        if (const std::optional<render::ColourMap> named = render::namedColourMap(name)) {
+            out = *named;
+            return true;
+        }
+        why = fmt("its field's map, {}, is not viridis, inferno, coolwarm or grey", name);
+        return false;
+    }
+    if (r.peek() != Kind::Array) {
+        r.skip();
+        why = "its field's map is not a name or a list of colours";
+        return false;
+    }
+    std::vector<u32> stops;
+    bool ok = true;
+    r.beginArray();
+    while (r.nextItem()) {
+        std::string color;
+        const std::optional<u32> stop = text(r, color) ? colorNamed(color) : std::nullopt;
+        ok = ok && stop.has_value();
+        if (stop) {
+            stops.push_back(*stop);
+        }
+    }
+    if (!ok || stops.size() < 2 || stops.size() > 64) {
+        why = "its field's map is not 2 to 64 colours like \"#rrggbb\"";
+        return false;
+    }
+    out = render::colourMapThrough(stops);
+    return true;
+}
+
+// A mesh's field: its values, one a point, a map and a range.
+bool field(json::Reader& r, DrawField& out, std::string& why) {
+    if (r.peek() != Kind::Object) {
+        r.skip();
+        why = "its field is not an object";
+        return false;
+    }
+    r.beginObject();
+    out.map = *render::namedColourMap("viridis");
+    std::string name;
+    bool ok = true, hasValues = false;
+    std::optional<std::array<double, 2>> range;
+    while (r.nextMember(name)) {
+        if (name == "values") {
+            if (r.peek() != Kind::Array) {
+                r.skip();
+                ok = false;
+                why = "its field's values are not a list of numbers";
+                continue;
+            }
+            hasValues = true;
+            r.beginArray();
+            while (r.nextItem()) {
+                double value = 0.0;
+                if (finite(r, value) && std::abs(value) <= kMaxFieldValue) {
+                    out.values.push_back(float(value));
+                } else {
+                    ok = false;
+                    why = "its field's values are not numbers within 10^30";
+                }
+            }
+        } else if (name == "map") {
+            std::string reason;
+            if (!colourMap(r, out.map, reason)) {
+                ok = false;
+                why = reason;
+            }
+        } else if (name == "range") {
+            std::vector<double> ends;
+            if (r.peek() == Kind::Array) {
+                r.beginArray();
+                while (r.nextItem()) {
+                    double value = 0.0;
+                    ends.push_back(finite(r, value) && std::abs(value) <= kMaxFieldValue
+                                       ? value
+                                       : std::nan(""));
+                }
+            } else {
+                r.skip();
+            }
+            if (ends.size() == 2 && ends[0] < ends[1]) {
+                range = std::array<double, 2>{ends[0], ends[1]};
+            } else {
+                ok = false;
+                why = "its field's range is not two numbers, the first below the second";
+            }
+        } else {
+            r.skip();
+        }
+    }
+    if (!ok) {
+        return false;
+    }
+    if (!hasValues) {
+        why = "its field has no values";
+        return false;
+    }
+    if (range) {
+        out.low = float((*range)[0]);
+        out.high = float((*range)[1]);
+    } else if (!out.values.empty()) {
+        const auto [low, high] = std::minmax_element(out.values.begin(), out.values.end());
+        out.low = *low;
+        out.high = *high;
+    }
+    return true;
+}
+
 // One item, or why it is skipped.
 bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& why) {
     if (r.peek() != Kind::Object) {
@@ -374,6 +491,13 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
                 }
                 out.triangles.push_back(u32(value));
             }
+        } else if (name == "field") {
+            std::string problem;
+            out.field.emplace();
+            if (!field(r, *out.field, problem)) {
+                ok = false;
+                why = problem;
+            }
         } else if (name == "layout") {
             text(r, layout);
             if (layout != "fixed" && layout != "service") {
@@ -414,7 +538,16 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
             why = "a triangle's index is past its positions";
             return false;
         }
+        if (out.field && out.field->values.size() != count) {
+            why = fmt("its field has {} values, and it has {} points: one a point",
+                      out.field->values.size(), count);
+            return false;
+        }
         return true;
+    }
+    if (out.field) {
+        why = fmt("a {} has no field; a mesh has", kind);
+        return false;
     }
     if (!out.triangles.empty()) {
         why = fmt("a {} has no triangles", kind);
@@ -797,10 +930,17 @@ void Drawings::build(const scene::Scene& scene, Marks& marks, std::vector<DrawnI
                 if (!request.add(item.points, item.triangles, frames)) {
                     break;
                 }
+                u32 fieldOf = MarkMesh::kNoField;
+                if (item.field) {
+                    fieldOf = u32(marks.fields.size());
+                    marks.fields.push_back(
+                        {item.field->values, item.field->map, item.field->low, item.field->high});
+                }
                 marks.meshes.push_back(
                     {mark, tone, u32(frames.size()),
                      look.color ? std::optional<u32>(*look.color & 0x00FFFFFFu) : std::nullopt,
-                     look.opacity * float(look.color.value_or(0xFF000000u) >> 24) / 255.0f});
+                     look.opacity * float(look.color.value_or(0xFF000000u) >> 24) / 255.0f,
+                     fieldOf});
                 Vec3 low =
                     simd_make_double3(item.points[0][0], item.points[0][1], item.points[0][2]);
                 Vec3 high = low;

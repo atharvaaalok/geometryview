@@ -92,6 +92,13 @@ void FaceState::setLit(u32 occurrence, u32 face) {
     version_ = nextVersion();
 }
 
+void FaceState::setField(u32 occurrence) {
+    if (occurrence < words_.size()) {
+        words_[occurrence].flags |= kStateField;
+        version_ = nextVersion();
+    }
+}
+
 void FaceState::setAllBut(std::span<const u8> keep, u8 mask) {
     mask &= kFaceFlags;
     for (usize o = 0; o < words_.size(); ++o) {

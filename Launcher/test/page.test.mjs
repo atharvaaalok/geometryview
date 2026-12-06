@@ -600,7 +600,18 @@ test("protocol 2: a program draws on the model and the view, and hears of its it
     }
     assert.deepEqual(boxed, { drawing: "box", item: 0 });
     assert.deepEqual(await other.request("pick", { x, y: yMiddle }), {});
-    assert.notEqual((await other.request("picture")).png, plain, "the mesh is drawn");
+    const toned = (await other.request("picture")).png;
+    assert.notEqual(toned, plain, "the mesh is drawn");
+    // Coloured by a field over its corners: the same mesh, so nothing is packed again.
+    const values = [0, 1, 2, 3, 4, 5, 6, 7];
+    await client.request("draw.set", { id: "box", items: [
+      { kind: "mesh", ...box, field: { values, map: "inferno" } }] });
+    let fielded = toned;
+    for (const end = Date.now() + 5000; Date.now() < end && fielded === toned;) {
+      await new Promise((done) => setTimeout(done, 50));
+      fielded = (await other.request("picture")).png;
+    }
+    assert.notEqual(fielded, toned, "the field colours the mesh");
     await client.request("draw.set", { id: "box", items: [{ kind: "mesh", ...box, tone: "accent", opacity: 0.5 }] });
     assert.ok(await pickedThere((picked) => picked.part === part.part), "see-through, it is clicked through");
     await client.request("draw.clear", { id: "box" });

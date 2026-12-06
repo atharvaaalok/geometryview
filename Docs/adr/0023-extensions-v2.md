@@ -146,6 +146,24 @@ backdrop, the ink, the studio lights (the tables in `Engine/render/style.h`). It
   pointer passes through it, as through a fainter part.
 - **Hover and pick go to the owner** through the marks' items, as a drawing's strokes do.
 
+**As built (X2, fields):**
+- **Fields are on drawn meshes, not on the model's parts.** A part's packed vertices are welded,
+  split at creases, reordered and copied between meshlets, and a refinement replaces them, so
+  "vertex k of part P" can't be named stably. A field over a part is drawn as the part's own mesh,
+  from `scene.mesh`, with the part hidden by an appearance: the route the deformed shapes already
+  take. The table's "per-vertex scalars" in Appearance is met this way.
+- **Values are a mesh's points', mapped to packed vertices by the importer.** Packing a request
+  records each packed vertex's point (`SectionKind::VertexSources`, which older readers skip), and
+  the core gathers the values there, scaled to the range. A new time step with the same points
+  is not packed again: only the values reach the GPU.
+- **On the GPU, through the palette.** A field mesh's occurrence carries `kStateField`; its look's
+  second texel is where its values start in the palette and its third where its map's 256 colours
+  do, both after every look. The mesh or vertex stage reads its vertex's value, and the fragment
+  stage blends the map's colours, shaded by the style. Neither renderer gains a binding; WebGPU's
+  palette becomes visible to the vertex stage.
+- **Maps:** viridis, inferno, coolwarm and grey, or 2 to 64 stops. turbo is left out: its table is
+  Apache-licensed, and a program can give its stops.
+
 ### 3. Hooks replace a default, within limits
 
 A hook point has a default, which the kit or the core gives. An extension that registers for it

@@ -169,6 +169,9 @@ const kStateHidden = 1u;
 const kStateGhost = 2u;
 const kStateSelected = 4u;
 const kStateLit = 8u; // a composed copy's: an extension lights the part (ADR 0023)
+// A composed copy's: a drawing's mesh coloured by its field, its look saying where its values and
+// its map are in the palette.
+const kStateField = 0x80u;
 const kStateFaceHidden = 16u;
 const kStateFaceGhost = 32u;
 const kStateFaceSelected = 64u;

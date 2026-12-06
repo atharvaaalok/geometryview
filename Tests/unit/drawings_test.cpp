@@ -2,6 +2,7 @@
 // read with a common look and items' own over it, what can't be drawn skipped and said, limits
 // refusing the whole, and the items built into marks with their explicit looks, after the kit's.
 #include "annotate/drawings.h"
+#include "render/colour_maps.h"
 
 #include <doctest/doctest.h>
 
@@ -236,4 +237,61 @@ TEST_CASE("drawings build into marks after what is there, each item its drawing'
     CHECK_FALSE(drawings.clear("c1", "d"));
     CHECK(drawings.clear("c2", ""));
     CHECK(drawings.empty());
+}
+
+TEST_CASE("a mesh's field: a value a point, through a named map or stops, over its range") {
+    const Drawing drawing = read(R"({"id": "d", "items": [
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "field": {"values": [-1, 0, 3]}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "field": {"values": [1, 2, 3], "map": ["#000000", "#ff0000"], "range": [0, 10]}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "field": {"values": [1, 2]}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "field": {"values": [1, 2, 3], "map": "jet"}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "field": {"values": [1, 2, 3], "map": ["#000000"]}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "field": {"values": [1, 2, 3], "range": [5, 5]}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "field": {"values": [1, "two", 3]}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "field": {"map": "grey"}},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "field": {"values": [1, 2]}}]})");
+    REQUIRE(drawing.items.size() == 9);
+    CHECK(drawing.skipped ==
+          std::vector<std::string>{
+              "Item 2: its field has 2 values, and it has 3 points: one a point.",
+              "Item 3: its field's map, jet, is not viridis, inferno, coolwarm or grey.",
+              "Item 4: its field's map is not 2 to 64 colours like \"#rrggbb\".",
+              "Item 5: its field's range is not two numbers, the first below the second.",
+              "Item 6: its field's values are not numbers within 10^30.",
+              "Item 7: its field has no values.",
+              "Item 8: a line has no field; a mesh has.",
+          });
+    // Viridis over the values' own range, without one given.
+    REQUIRE(drawing.items[0].field.has_value());
+    const DrawField& own = *drawing.items[0].field;
+    CHECK(own.values == std::vector<float>{-1, 0, 3});
+    CHECK(own.low == -1.0f);
+    CHECK(own.high == 3.0f);
+    CHECK(own.map == *render::namedColourMap("viridis"));
+    // Stops, red in the low byte, blended evenly; the range as given.
+    const DrawField& given = *drawing.items[1].field;
+    CHECK(given.low == 0.0f);
+    CHECK(given.high == 10.0f);
+    CHECK(given.map[0] == 0xFF000000u);
+    CHECK(given.map[255] == 0xFF0000FFu);
+    CHECK(render::colourAt(given.map, 0.5f) == 0xFF000080u);
+}
+
+TEST_CASE("colour maps: named ones run as matplotlib's, and lookups blend between colours") {
+    const render::ColourMap viridis = *render::namedColourMap("viridis");
+    CHECK(viridis[0] == 0xFF540144u);   // #440154, red in the low byte
+    CHECK(viridis[255] == 0xFF25E7FDu); // #FDE725
+    CHECK(render::colourAt(viridis, -1.0f) == viridis[0]);
+    CHECK(render::colourAt(viridis, 2.0f) == viridis[255]);
+    const render::ColourMap grey = *render::namedColourMap("gray");
+    CHECK(grey[128] == 0xFF808080u);
+    CHECK_FALSE(render::namedColourMap("turbo").has_value());
 }

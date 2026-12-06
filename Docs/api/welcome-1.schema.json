@@ -66,7 +66,7 @@
     "drawing": {
       "description": "Protocol 2: what drawings may be (protocol-2.md, \"Drawing\").",
       "type": "object",
-      "required": ["most", "items", "shapes", "hidden", "patterns", "anchors", "layouts"],
+      "required": ["most", "items", "shapes", "hidden", "patterns", "anchors", "layouts", "maps"],
       "properties": {
         "most": { "type": "integer", "minimum": 1 },
         "items": { "$ref": "#/$defs/names" },
@@ -74,7 +74,8 @@
         "hidden": { "$ref": "#/$defs/names" },
         "patterns": { "$ref": "#/$defs/names" },
         "anchors": { "$ref": "#/$defs/names" },
-        "layouts": { "$ref": "#/$defs/names" }
+        "layouts": { "$ref": "#/$defs/names" },
+        "maps": { "$ref": "#/$defs/names" }
       }
     }
   },
