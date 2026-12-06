@@ -39,7 +39,7 @@ EMSCRIPTEN_KEEPALIVE void gv_gallery_set_entries(GeoGallery* gallery, const char
     }
     std::vector<GeoGalleryEntry> entries(owned.size());
     for (size_t i = 0; i < owned.size(); ++i) {
-        entries[i] = {owned[i].c_str(), folders[i] != 0, uint64_t(bytes[i]), modified[i]};
+        entries[i] = {owned[i].c_str(), folders[i] != 0, uint64_t(bytes[i]), modified[i], false};
     }
     geo_gallery_set_entries(gallery, title, entries.data(), uint32_t(entries.size()));
 }
