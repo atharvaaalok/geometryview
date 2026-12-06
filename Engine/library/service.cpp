@@ -196,6 +196,7 @@ struct Service::Event {
     bool ok = false;
     bool cancelled = false;
     bool fromCache = false;
+    bool transient = false; // failed for a moment, as a network volume can: not kept
     bool missingBlob = false;
     std::string message;
     std::string pngPath;
@@ -558,10 +559,12 @@ void Service::apply(Event& event) {
             maybeEvict();
         } else if (!event.cancelled) {
             state.failed = true;
+            // Kept, so the file isn't tried again each launch; unless it failed for a moment, as
+            // a network volume can, when it is tried again next launch.
             json::Value failure = json::Value::object();
             failure.set("version", scene::Facts::kVersion);
             failure.set("failed", event.message);
-            if (!state.key.empty()) {
+            if (!state.key.empty() && !event.transient) {
                 writeJson(factsPath(state.key), failure);
             }
             listener_.failed(event.path, event.message);
@@ -1002,10 +1005,14 @@ void Service::startImport(const std::string& path, ImportGate::Ticket ticket) {
         Event done;
         done.kind = Event::Kind::ImportDone;
         done.path = path;
-        // Another process importing this file holds its lock; when it lets go the file is cached.
-        const int source = open(path.c_str(), O_RDONLY | O_CLOEXEC);
-        if (source >= 0) {
-            while (flock(source, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK &&
+        // Another process importing this file into the same cache holds its lock; when it lets
+        // go, the file is cached. The lock is in the cache: one on the file itself may not work
+        // on a network volume.
+        const int guard = blobPath.empty() ? -1
+                                           : open(ipc::lockPathFor(blobPath).c_str(),
+                                                  O_RDONLY | O_CREAT | O_CLOEXEC, 0644);
+        if (guard >= 0) {
+            while (flock(guard, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK &&
                    !cancel->cancelled()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
             }
@@ -1045,10 +1052,11 @@ void Service::startImport(const std::string& path, ImportGate::Ticket ticket) {
                 }
             } else {
                 done.message = outcome.message;
+                done.transient = outcome.transient;
             }
         }
-        if (source >= 0) {
-            close(source); // and its lock
+        if (guard >= 0) {
+            close(guard); // and its lock
         }
         ticket.release();
         post(std::move(done));

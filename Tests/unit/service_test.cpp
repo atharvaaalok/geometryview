@@ -4,14 +4,17 @@
 
 #include "drive_fixture.h"
 #include "ipc/cache_eviction.h"
+#include "ipc/import_job.h"
 
 #include <chrono>
 #include <doctest/doctest.h>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <mutex>
 #include <string>
+#include <sys/file.h>
 #include <sys/time.h>
 #include <thread>
 #include <unistd.h>
@@ -393,3 +396,55 @@ TEST_CASE("STEP files waiting to import are laid out from their structure first"
     CHECK(service.stats().imports == 3);
 }
 #endif
+
+TEST_CASE("a network file that fails for a moment is not kept as failed, and imports next launch") {
+    Workspace workspace;
+    setenv("GEOMETRYVIEW_NETWORK_PATHS", (workspace.root / "parts").c_str(), 1);
+    const std::string file = workspace.write("shared.stl", triangleStl(3.0));
+    {
+        // A helper that stops answering, as one reading a stalled volume would.
+        const fs::path stalled = workspace.root / "stalled-helper.sh";
+        std::ofstream(stalled) << "#!/bin/sh\nexec sleep 30\n";
+        fs::permissions(stalled, fs::perms::owner_all);
+        library::ServiceConfig config = workspace.config;
+        config.paths.helper = stalled.string();
+        config.paths.helperSilenceSeconds = 0.5;
+        config.paths.retrySeconds = {0.01, 0.01};
+        FakePainter painter;
+        Recorder recorder;
+        library::Service service(config, painter, recorder);
+        service.want(wantAll({file}));
+        service.waitIdle();
+        CHECK(recorder.failures.contains(file));
+    }
+    // The volume answers again: the next launch imports it.
+    FakePainter painter;
+    Recorder recorder;
+    library::Service service(workspace.config, painter, recorder);
+    service.want(wantAll({file}));
+    service.waitIdle();
+    unsetenv("GEOMETRYVIEW_NETWORK_PATHS");
+    CHECK_FALSE(recorder.failures.contains(file));
+    CHECK(recorder.hasFinalFacts(file));
+    CHECK(service.stats().imports == 1);
+}
+
+TEST_CASE("an import waits while another process holds its lock in the cache") {
+    Workspace workspace;
+    const std::string file = workspace.write("held.stl", triangleStl(4.0));
+    std::string error;
+    const std::string blob = ipc::cachePathFor(file, workspace.config.paths, error);
+    const int held = open(ipc::lockPathFor(blob).c_str(), O_RDONLY | O_CREAT | O_CLOEXEC, 0644);
+    REQUIRE(held >= 0);
+    REQUIRE(flock(held, LOCK_EX) == 0);
+    FakePainter painter;
+    Recorder recorder;
+    library::Service service(workspace.config, painter, recorder);
+    service.want(wantAll({file}));
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    CHECK(service.stats().helpers == 0);
+    close(held); // the other process is done
+    service.waitIdle();
+    CHECK(recorder.hasFinalFacts(file));
+    CHECK(service.stats().imports == 1);
+}

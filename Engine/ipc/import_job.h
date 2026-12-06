@@ -4,23 +4,44 @@
 #include "base/types.h"
 #include "scene/segment.h"
 
+#include <array>
 #include <memory>
 #include <span>
 #include <string>
 
 namespace geo::ipc {
 
+/// Where imports run and are kept, and how patiently.
 struct ImportPaths {
     std::string helper;
     std::string cacheDirectory;
+    /// How long the helper of a file on a network volume may go without a word before it is
+    /// stopped: one reading a volume that stopped answering could wait forever. A local file's
+    /// helper has no limit.
+    double helperSilenceSeconds = 600.0;
+    /// The waits before each new try of an import that failed for a moment, as one reading a
+    /// network volume can. Only one that showed nothing yet is tried again.
+    std::array<double, 2> retrySeconds = {2.0, 10.0};
+    /// A file on a network volume up to this size is copied beside the cache, in one sequential
+    /// read, before the helper reads it: mapped where it is, every page would be a request that can
+    /// stall, and one that fails ends the helper. A larger one is read where it is.
+    u64 networkCopyBytes = u64(1) << 30;
 };
 
 struct ImportOutcome {
     bool ok = false;
     bool fromCache = false;
+    /// It failed for a moment, as reading a network volume can, and may work later: not to be
+    /// remembered as a file that can't be imported.
+    bool transient = false;
     std::string blobPath;
     std::string message;
 };
+
+/// The file importers of `blobPath` lock, so that two processes sharing a cache don't make it
+/// twice. It is in the cache, beside the file it guards: a lock on the source itself may not work
+/// on a network volume.
+std::string lockPathFor(const std::string& blobPath);
 
 /// Receives results as they become available, on the importing thread.
 class ImportListener {
@@ -34,7 +55,9 @@ public:
 /// Returns the cache file for a source, or nothing if the source cannot be examined. The name is
 /// derived from the path, identity, size and modification time, so an edited file gets a new entry,
 /// and from the format version, so an old cache is never misread; an STL file's also from the
-/// mesh import's revision, so it is made again when meshes are imported differently.
+/// mesh import's revision, so it is made again when meshes are imported differently. On a network
+/// volume the identity is the volume's source rather than the file's device and inode numbers,
+/// which change each time the volume is mounted.
 std::string cachePathFor(const std::string& sourcePath, const ImportPaths& paths,
                          std::string& error);
 

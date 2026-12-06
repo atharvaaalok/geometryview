@@ -49,8 +49,10 @@ The gallery needs these to scale to a folder, without slowing down the file a pe
 - `library::ImportGate` counts OCCT workers. A gallery's imports together hold at most the
   performance cores. A file the person opens takes an open ticket, granted at once; while it is
   held, no gallery import starts, and those near the view or prefetched are cancelled.
-- An advisory lock on the source makes a second process wait for the first's import rather than
-  repeat it. A second service on the same cache starts no helper.
+- An advisory lock makes a second process wait for the first's import rather than repeat it. A
+  second service on the same cache starts no helper. (It was on the source; since 2026-12-05 it is
+  a file in the cache, `<key>.geoblob.lock`, which a network volume can't refuse to lock. See the
+  addendum on network volumes.)
 - Memory pressure runs one import at a time on a warning. On a critical warning it cancels
   imports and starts none.
 
@@ -173,5 +175,51 @@ A root that could not be listed (`FTS_DNR`) was taken for an empty folder, and k
   and rescans in the background, as before. `GEOMETRYVIEW_SCAN_DELAY_MS` waits before each folder
   is read, to try a slow disk; `gcli library … --scan-only [--first <folder>]` times a listing.
 - **The browser** shows the folder asked for, by name, and "Reading…" while it walks; it still
-  adds the walk's entries at its end. Streaming them is left for later, as are network volumes'
-  cache keys, a local copy before import, and retrying what a server failed to give.
+  adds the walk's entries at its end. Streaming them is left for later. Network volumes' imports
+  are the next addendum's.
+
+## Addendum (2026-12-05): files on network volumes
+
+A file on a network volume was imported as a local one: keyed by its device and inode numbers,
+which the volume numbers afresh each time it is mounted, so every remount imported the whole
+gallery again; mapped by the helper where it was, so each page was a request to the server, and
+one that failed ended the helper with SIGBUS; locked with `flock`, which NFS may refuse or ignore;
+and, when anything failed, kept as "damaged" for good, though the server might only have been
+slow for a moment.
+
+- **Which volumes.** `ipc::volumeOf` asks `statfs`: a volume without `MNT_LOCAL`, or one whose
+  kind reaches elsewhere though it says it is local (`nfs`, `smbfs`, `afpfs`, `webdav`, `cifs`,
+  `ftp` and FUSE's, as rclone and macFUSE make), is a network volume. External disks, APFS
+  volumes and cloud folders kept on this disk (`~/Library/CloudStorage`) are local.
+  `GEOMETRYVIEW_NETWORK_PATHS`, folders separated by colons, puts files under them on a network
+  volume mounted from "test", for tests and measurement.
+- **A key that survives a remount.** On a network volume the identity hashed is
+  `path|net|<what the volume is mounted from>|size|mtime|kVersion`, with the mesh revision for an
+  STL, rather than the device and inode. The pictures and facts of a gallery are keyed by the
+  cache file's name, so they follow: a remount imports and draws nothing again. A local file's key
+  is byte for byte what it was, so no local cache is made again. The launcher's and the page's keys
+  never used the inode.
+- **Copied before it is read.** A network file of at most 1 GB (`ImportPaths::networkCopyBytes`)
+  is copied into the cache folder in one sequential read (8 MB at a time, with read-ahead on,
+  checking for a cancel between), unlinked as soon as it is made, and the helper is given the copy:
+  it maps a local file, and the server sees one long read rather than page faults in whatever
+  order the parser takes. A larger file is mapped where it is, as before.
+- **A lock in the cache.** The service locks `<key>.geoblob.lock` beside the cache file, not the
+  source. Locks count with their entry in eviction (`kBlobSuffixes`), and are empty.
+- **A helper that stops answering is stopped.** A network file's helper that says nothing for
+  600 s (`ImportPaths::helperSilenceSeconds`) is killed. A local file's helper has no limit, as
+  before: a large STEP file can parse for minutes before its first word, and a local read can't
+  stall.
+- **Failing for a moment is not failing.** An import of a network file is *transient*
+  (`ImportOutcome::transient`) when the source could not be opened or read for a reason that may
+  pass (`EIO`, `ETIMEDOUT`, `ESTALE`, `EAGAIN`, a network or connection error; `ipc::isTransient`),
+  when its helper was stopped for silence, when it ended with SIGBUS reading a file mapped where
+  it was, or when its copy could not be written, as on a full disk. It is tried again after 2 s and after 10 s (`ImportPaths::retrySeconds`), and a cancel
+  during a wait ends it at once. One that showed a segment is not tried again, since its segments
+  would show twice. A transient failure still shows as failed, but is not written down: the next
+  launch tries the file again. Anything else fails as before, and is kept.
+- **What remains.** A read the server never answers holds its import, as any read of that volume
+  does, until the volume answers or macOS's "server connections interrupted" sheet disconnects it;
+  then it fails with an error, transiently. A STEP file's structure pass and its import each copy
+  it; rclone's own cache usually answers the second. The copy shows no progress of its own. The
+  measured costs are in `Docs/measurements/gallery/network-volumes.md`.

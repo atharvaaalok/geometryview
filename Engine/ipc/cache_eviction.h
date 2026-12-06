@@ -16,8 +16,9 @@ u64 cacheBudget(const std::string& directory);
 /// use, since access times are not kept reliably.
 void touchCacheFile(const std::string& path);
 
-/// The files `evictCache` counts: those whose names end in one of these.
-inline constexpr std::string_view kBlobSuffixes[] = {".geoblob"};
+/// The files `evictCache` counts: those whose names end in one of these. The locks imports take
+/// (`<key>.geoblob.lock`, ipc::lockPathFor) go with their entry.
+inline constexpr std::string_view kBlobSuffixes[] = {".geoblob", ".lock"};
 
 /// Deletes the least recently used cache entries until the directory fits in `budget` bytes. An
 /// entry is every file whose name starts with the same key, up to the first dot, and ends in one of
