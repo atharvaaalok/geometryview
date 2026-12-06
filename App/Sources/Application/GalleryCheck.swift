@@ -730,6 +730,9 @@ final class GalleryCheck {
     /// and nothing has changed for 3 s (at most 90 s).
     private func watchSettle(root: URL, folder: URL, mode: String) async -> [String: Any] {
         let start = Date()
+        // What the masthead says as the folder is shown, before anything is listed.
+        let shownTitle = controller.title
+        let shownSubtitle = controller.subtitle
         final class Watch {
             var previous: [String: CGRect] = [:]
             var previousBars: [String] = []
@@ -821,6 +824,10 @@ final class GalleryCheck {
             "implicitAnimations": watch.implicit, "firstFacts": watch.firstFacts ?? -1,
             "firstPart": watch.firstPart ?? -1, "firstChange": watch.firstChange ?? -1,
             "lastChange": watch.lastChange ?? -1,
+            "title": shownTitle, "subtitle": shownSubtitle,
+            "folderAtEnd": controller.gallery.folder, "subtitleAtEnd": controller.subtitle,
+            "firstFilesAfter": controller.firstFilesAfter ?? -1,
+            "listedAfter": controller.listedAfter ?? -1,
         ]
         if let stats {
             out["library"] = [
@@ -835,6 +842,12 @@ final class GalleryCheck {
                 + "\(watch.implicit) implicit animations; first part at "
                 + String(format: "%.2f", watch.firstPart ?? -1) + " s, last change at "
                 + String(format: "%.2f", watch.lastChange ?? -1) + " s"
+        )
+        print(
+            "gallery-settle listing: shown as \"\(shownTitle)\" \"\(shownSubtitle)\", first files at "
+                + String(format: "%.3f", controller.firstFilesAfter ?? -1) + " s, listed at "
+                + String(format: "%.3f", controller.listedAfter ?? -1) + " s; at the end \""
+                + controller.gallery.folder + "\" \"" + controller.subtitle + "\""
         )
         return out
     }

@@ -8,11 +8,13 @@
 #include "gallery/tree.h"
 #include "gallery/view.h"
 
+#include <algorithm>
 #include <cmath>
 #include <doctest/doctest.h>
 #include <format>
 #include <map>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace geo;
@@ -302,8 +304,9 @@ TEST_CASE("the files wanted first are those drawn in view") {
 
 TEST_CASE("the C interface lays out and reports alignment as painted") {
     GeoGallery* g = geo_gallery_create();
-    const GeoGalleryEntry entries[] = {
-        {"a/one.step", false, 10, 0}, {"a/two.step", false, 10, 0}, {"b/three.stl", false, 10, 0}};
+    const GeoGalleryEntry entries[] = {{"a/one.step", false, 10, 0, false},
+                                       {"a/two.step", false, 10, 0, false},
+                                       {"b/three.stl", false, 10, 0, false}};
     geo_gallery_set_entries(g, "Root", entries, 3);
     CHECK(geo_gallery_file_count(g) == 3);
     const uint32_t two = geo_gallery_file_at(g, "a/two.step");
@@ -1422,6 +1425,274 @@ TEST_CASE("a folder being listed says nothing yet; once listed and empty, it say
     g.setListing(false);
     REQUIRE(g.layout());
     CHECK(countText(g, "No STEP or STL files here.") == 1);
+}
+
+namespace {
+
+// Every folder of a tree, by path: what it holds, in order, its count and its colour.
+std::map<std::string, std::string> shape(const Tree& tree) {
+    std::map<std::string, std::string> out;
+    for (u32 f = 0; f < tree.folderCount(); ++f) {
+        const Folder& folder = tree.folder(f);
+        std::string line = std::format("{} files, colour {}:", folder.count, folder.colour);
+        for (const u32 sub : folder.folders) {
+            line += " " + tree.folder(sub).name + "/";
+        }
+        for (const u32 file : folder.files) {
+            line += " " + tree.file(file).name;
+        }
+        out[folder.path] = line;
+    }
+    return out;
+}
+
+// The library as a scan that lists `bearing` first hands it over: the folders around it by
+// name, then it, then the rest, each folder after what is under it.
+std::vector<std::vector<Entry>> listedFirst() {
+    std::vector<std::vector<Entry>> batches;
+    batches.push_back({{"bearing", true, 0, 0, true},
+                       {"drafts", true, 0, 0, true},
+                       {"fastener", true, 0, 0, true},
+                       {"motor", true, 0, 0, true}});
+    std::vector<Entry> bearing, rest;
+    for (const Entry& e : library()) {
+        (e.path.starts_with("bearing/") ? bearing : rest).push_back(e);
+    }
+    bearing.push_back({"bearing", true});
+    // Back to front, in two batches, as a disk lists them.
+    std::reverse(bearing.begin(), bearing.end() - 1);
+    batches.emplace_back(bearing.begin(), bearing.begin() + 20);
+    batches.emplace_back(bearing.begin() + 20, bearing.end());
+    rest.push_back({"fastener/hexnut_iso4032", true});
+    rest.push_back({"fastener", true});
+    rest.push_back({"motor", true});
+    batches.push_back(rest);
+    return batches;
+}
+
+} // namespace
+
+TEST_CASE("a tree grown in pieces is the tree built whole, and keeps every number it gave") {
+    Tree whole;
+    whole.build("Parts", library());
+    std::vector<Entry> shuffled = library();
+    for (usize i = 0; i < shuffled.size(); ++i) { // a fixed shuffle
+        std::swap(shuffled[i], shuffled[(i * 37 + 11) % shuffled.size()]);
+    }
+    Tree grown;
+    grown.build("Parts", {});
+    grown.setListing(true);
+    std::vector<std::string> numbered; // each file's path by its number, as first given
+    for (usize at = 0; at < shuffled.size(); at += 7) {
+        const usize end = std::min(at + 7, shuffled.size());
+        grown.append(std::span(shuffled).subspan(at, end - at));
+        for (u32 f = 0; f < grown.fileCount(); ++f) {
+            if (f < numbered.size()) {
+                CHECK(grown.file(f).path == numbered[f]);
+            } else {
+                numbered.push_back(grown.file(f).path);
+            }
+        }
+    }
+    grown.append(shuffled); // given again: nothing new
+    CHECK(grown.fileCount() == whole.fileCount());
+    grown.setListing(false);
+    CHECK(shape(grown) == shape(whole));
+}
+
+TEST_CASE("folders take turns at the colours among their neighbours, after their parent's") {
+    Tree tree;
+    tree.build("Parts", library());
+    const auto colour = [&](std::string_view path) {
+        return tree.folder(tree.folderAt(path)).colour;
+    };
+    // The root's folders in turn after it, empty ones too; a folder of folders shows its first's.
+    CHECK(colour("") == 0);
+    CHECK(colour("bearing") == 1);
+    CHECK(colour("drafts") == 2);
+    CHECK(colour("fastener/hexnut_iso4032") == 0);
+    CHECK(colour("fastener") == colour("fastener/hexnut_iso4032"));
+    CHECK(colour("motor") == 0);
+}
+
+// A folder opened deep in a slow disk's tree is drawn before the rest is read, in the colours it
+// keeps: its pictures are drawn once.
+TEST_CASE("a folder listed first has its colour for good, and is wanted before the rest") {
+    Gallery whole = measured();
+    Gallery g;
+    g.setViewport(1080.0f, 720.0f);
+    g.setEntries("Parts", {});
+    g.setListing(true);
+    REQUIRE(g.setFolder("bearing"));
+    const auto batches = listedFirst();
+    g.addEntries(batches[0]);
+    g.layout();
+    CHECK(g.wanted().empty());
+    g.addEntries(batches[1]); // its files so far: wanted at once, its colour known
+    REQUIRE(g.tree().folderAt("bearing") == g.folder());
+    g.layout();
+    const std::vector<GeoGalleryWant> first = g.wanted();
+    CHECK_FALSE(first.empty());
+    const i32 colour = i32(whole.tree().folder(whole.tree().folderAt("bearing")).colour);
+    for (const GeoGalleryWant& w : first) {
+        CHECK(w.folder_color == colour);
+    }
+    g.addEntries(batches[2]);
+    g.addEntries(batches[3]);
+    g.setListing(false);
+    CHECK(shape(g.tree()) == shape(whole.tree()));
+    // A folder whose neighbours are not all known yet waits: its colour could still change.
+    Gallery late;
+    late.setViewport(1080.0f, 720.0f);
+    late.setEntries("Parts", {});
+    late.setListing(true);
+    late.setFolder("motor");
+    late.addEntries(std::vector<Entry>{{"motor/nema13.step"}, {"motor", true}});
+    late.layout();
+    CHECK(late.folder() == late.tree().folderAt("motor"));
+    CHECK(late.wanted().empty());
+    late.setListing(false);
+    late.layout();
+    CHECK_FALSE(late.wanted().empty());
+}
+
+TEST_CASE("a folder asked for before it is listed shows its name and Reading…, then itself") {
+    Gallery g;
+    g.setViewport(1080.0f, 720.0f);
+    g.setEntries("Parts", {});
+    g.setListing(true);
+    CHECK(g.subtitle() == "Reading\xE2\x80\xA6");
+    REQUIRE(g.setFolder("fastener/hexnut_iso4032"));
+    CHECK(g.folderPath() == "fastener/hexnut_iso4032");
+    CHECK(g.title() == "Hexnut ISO 4032");
+    CHECK(g.subtitle() == "Reading\xE2\x80\xA6");
+    g.layout();
+    CHECK(countText(g, "0 files") == 0);
+    CHECK(countText(g, "No STEP or STL files here.") == 0);
+    CHECK(countText(g, "Parts") == 0); // never the root's
+    // Something elsewhere comes first: still waiting.
+    g.addEntries(std::vector<Entry>{{"motor/nema13.step"}});
+    CHECK(g.folderPath() == "fastener/hexnut_iso4032");
+    CHECK(g.folder() == 0);
+    // It comes: shown, counting as it fills.
+    g.addEntries(std::vector<Entry>{{"fastener/hexnut_iso4032/M2.step"}});
+    CHECK(g.folder() == g.tree().folderAt("fastener/hexnut_iso4032"));
+    CHECK(g.expectedFolder().empty());
+    CHECK(g.subtitle() == "Reading\xE2\x80\xA6 1 file");
+    g.addEntries(std::vector<Entry>{{"fastener/hexnut_iso4032/M4.step"}});
+    CHECK(g.subtitle() == "Reading\xE2\x80\xA6 2 files");
+    g.setListing(false);
+    CHECK(g.subtitle() == "2 files");
+    g.setUnreadable(3, "x: Permission denied");
+    CHECK(g.subtitle() == "2 files \xC2\xB7 3 unreadable");
+    // One asked for that never comes: the folder in view, once all is listed.
+    Gallery none;
+    none.setEntries("Parts", {});
+    none.setListing(true);
+    REQUIRE(none.setFolder("gone"));
+    none.addEntries(std::vector<Entry>{{"a.step"}});
+    none.setListing(false);
+    CHECK(none.folder() == 0);
+    CHECK(none.folderPath().empty());
+    CHECK(none.title() == "Parts");
+    CHECK(none.subtitle() == "1 file");
+    CHECK_FALSE(none.setFolder("gone")); // and with nothing being listed, there is none
+}
+
+TEST_CASE("what arrives while a folder is in view keeps its place, its pictures and selection") {
+    Gallery g = measured();
+    REQUIRE(g.setFolder("motor"));
+    g.layout();
+    const u32 file = g.tree().fileAt("motor/nema16.step");
+    REQUIRE(file != kNone);
+    const Picture picture = *g.tree().file(file).picture;
+    g.setListing(true);
+    CHECK(g.addEntries(std::vector<Entry>{{"motor/nema99.step"}, {"bearing/0999.step"}}));
+    CHECK(g.folder() == g.tree().folderAt("motor"));
+    CHECK(g.tree().fileAt("motor/nema16.step") == file);
+    CHECK(*g.tree().file(file).picture == picture);
+    CHECK(g.tree().folder(g.folder()).count == 4);
+    CHECK(g.layout());
+    CHECK_FALSE(g.addEntries(std::vector<Entry>{{"motor/nema99.step"}})); // nothing new
+    // A folder listed whole with nothing new: its folders' colours settle, so it counts.
+    Gallery listing;
+    listing.setEntries("Parts", {});
+    listing.setListing(true);
+    listing.addEntries(std::vector<Entry>{{"a/b/x.step"}});
+    CHECK_FALSE(listing.tree().folder(listing.tree().folderAt("a/b")).settled);
+    CHECK(listing.addEntries(std::vector<Entry>{{"a", true, 0, 0, true}}));
+    CHECK(listing.addEntries(std::vector<Entry>{{"a", true}}));
+    CHECK(listing.tree().folder(listing.tree().folderAt("a/b")).settled);
+    CHECK_FALSE(listing.addEntries(std::vector<Entry>{{"a", true}}));
+}
+
+TEST_CASE("a folder that cannot be listed says why, in place of its contents") {
+    Gallery g;
+    g.setViewport(1080.0f, 720.0f);
+    g.setEntries("Library", {});
+    g.setListing(true);
+    g.setFolder("bearings");
+    g.setListingFailure("This folder could not be read: Operation not permitted.");
+    g.setListing(false);
+    CHECK(g.subtitle() == "Could not be read");
+    REQUIRE(g.layout());
+    CHECK(countText(g, "could not be read") == 1);
+    CHECK(countText(g, "Operation not permitted.") == 1);
+    CHECK(countText(g, "0 files") == 0);
+    CHECK(countText(g, "No STEP or STL files here.") == 0);
+    // Listed after all: the failure goes.
+    g.setEntries("Library", std::vector<Entry>{{"a.step"}});
+    CHECK(g.listingFailure().empty());
+    CHECK(g.subtitle() == "1 file");
+}
+
+TEST_CASE("a tree half listed lays out in every view, no two texts on one line overlapping") {
+    const auto batches = listedFirst();
+    for (const u32 view : {u32(GeoViewPlates), u32(GeoViewSheet), u32(GeoViewLadders),
+                           u32(GeoViewAtlas), u32(GeoViewCatalogue)}) {
+        for (const char* folder : {"", "bearing"}) {
+            for (usize upTo = 1; upTo <= batches.size(); ++upTo) {
+                CAPTURE(view);
+                CAPTURE(folder);
+                CAPTURE(upTo);
+                Gallery g;
+                g.setViews(0b11111);
+                g.setViewport(1080.0f, 720.0f);
+                g.setEntries("Parts", {});
+                g.setListing(true);
+                g.setFolder(folder);
+                g.setView(view);
+                for (usize b = 0; b < upTo; ++b) {
+                    g.addEntries(batches[b]);
+                }
+                measure(g);
+                g.layout();
+                const std::string& buffer = g.display().textBuffer();
+                std::vector<std::tuple<float, float, float>> spans;
+                for (const GeoGalleryItem& item : g.display().items()) {
+                    if (item.kind != GeoItemText || (item.flags & GeoItemFixed) != 0) {
+                        continue;
+                    }
+                    const std::string text = buffer.substr(item.text, item.text_length);
+                    const float used =
+                        float(characters(text)) * (0.6f * item.font_size + item.tracking);
+                    const float left = item.align == 1   ? item.x + (item.width - used) / 2.0f
+                                       : item.align == 2 ? item.x + item.width - used
+                                                         : item.x;
+                    spans.emplace_back(item.baseline, left, left + used);
+                }
+                for (usize a = 0; a < spans.size(); ++a) {
+                    for (usize b = a + 1; b < spans.size(); ++b) {
+                        const auto [ya, la, ra] = spans[a];
+                        const auto [yb, lb, rb] = spans[b];
+                        if (std::fabs(ya - yb) <= 0.5f) {
+                            CHECK((ra <= lb + 0.5f || rb <= la + 0.5f));
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 TEST_CASE("a file being read shows its bar; a changed one its Δ until seen, and nothing moves") {

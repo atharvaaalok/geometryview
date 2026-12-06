@@ -12,6 +12,14 @@ final class GalleryController {
     private(set) var root: URL?
     /// A scan of the root is under way.
     private(set) var scanning = false
+    /// The scan listing the root for the first time, folder in view first, as it finds it.
+    private var run: ScanRun?
+    /// When the folder shown was asked for, while it is being listed, for the checks.
+    private var askedAt: Date?
+    /// Seconds from asking for a folder to its first files, and to it listed whole, for the
+    /// checks.
+    private(set) var firstFilesAfter: Double?
+    private(set) var listedAfter: Double?
 
     /// What is known by path relative to the root, kept across a new scan of the same folder.
     private var facts: [String: LibraryFacts] = [:]
@@ -192,26 +200,32 @@ final class GalleryController {
             library?.reset()
             detailPaths = []
             watcher.watch([root.path])
+            run?.stop()
+            run = nil
+            firstFilesAfter = nil
+            listedAfter = nil
             if let kept = library?.keptListing(root) {
                 load(kept)
+                scanning = true
+                Task { [weak self] in
+                    let entries = await self?.library?.scan(root)
+                    // Another root shown meanwhile: its own scan tells it.
+                    guard self?.root == root else {
+                        return
+                    }
+                    self?.scanning = false
+                    if let entries {
+                        self?.rescanned(entries)
+                    }
+                    self?.scheduleReload()
+                }
             } else {
-                // Nothing kept: until the scan lists it, the folder says nothing, not "0 files".
+                // Nothing kept: the folder asked for shows at once, by name, "Reading…", and
+                // fills in as it is listed, first, before the rest of the root.
                 load([])
                 gallery.setListing(true)
-            }
-            scanning = true
-            Task { [weak self] in
-                let entries = await self?.library?.scan(root)
-                // Another root shown meanwhile: its own scan tells it.
-                guard self?.root == root else {
-                    return
-                }
-                self?.scanning = false
-                self?.gallery.setListing(false)
-                if let entries {
-                    self?.rescanned(entries)
-                }
-                self?.scheduleReload()
+                gallery.setFolder(relative)
+                list(root, first: relative)
             }
         }
         gallery.setFolder(relative)
@@ -221,6 +235,102 @@ final class GalleryController {
         onChanged?()
         onSearchChanged?()
         scheduleWant()
+    }
+
+    /// Stops listing the root, as it is disconnected: shown again, it is listed afresh.
+    func stopListing() {
+        guard let run else {
+            return
+        }
+        run.stop()
+        self.run = nil
+        scanning = false
+        root = nil
+    }
+
+    /// Lists a root not seen before, `first` first, adding what is found as it is.
+    private func list(_ root: URL, first: String) {
+        guard let library else {
+            return
+        }
+        scanning = true
+        askedAt = Date()
+        run = library.scan(
+            root,
+            first: first,
+            found: { [weak self] batch in
+                guard let self, self.root == root else {
+                    return
+                }
+                self.found(batch)
+            },
+            listed: { [weak self] folder in
+                guard let self, self.root == root else {
+                    return
+                }
+                // The folder in view listed whole: what waited for it arrives together.
+                if folder == self.gallery.folder {
+                    if let askedAt = self.askedAt, self.listedAfter == nil {
+                        self.listedAfter = Date().timeIntervalSince(askedAt)
+                    }
+                    self.settleSoon()
+                }
+            },
+            done: { [weak self] outcome in
+                guard let self, self.root == root else {
+                    return
+                }
+                self.run = nil
+                self.scanning = false
+                if let failure = outcome.failure {
+                    self.gallery.setListingFailure(Self.explained(failure))
+                }
+                self.gallery.setUnreadable(outcome.unreadable, problem: outcome.problem)
+                self.gallery.setListing(false)
+                if self.listedAfter == nil, let askedAt = self.askedAt {
+                    self.listedAfter = Date().timeIntervalSince(askedAt)
+                }
+                self.view.reload()
+                self.onFolderChanged?()
+                self.onChanged?()
+                self.scheduleWant()
+                self.scheduleReload()
+            }
+        )
+    }
+
+    /// What a scan found, added as it comes.
+    private func found(_ batch: [ScanEntry]) {
+        for entry in batch where !entry.pending {
+            entries[entry.path] = entry
+        }
+        let shown = gallery.folder
+        guard gallery.addEntries(batch) else {
+            return
+        }
+        let inShown = { (entry: ScanEntry) in
+            !entry.folder && (shown.isEmpty || entry.path.hasPrefix(shown + "/"))
+        }
+        if firstFilesAfter == nil, let askedAt, batch.contains(where: inShown) {
+            firstFilesAfter = Date().timeIntervalSince(askedAt)
+        }
+        view.reload()
+        if gallery.folder != shown {
+            view.scrollToTop()
+        }
+        onFolderChanged?()
+        onChanged?()
+        scheduleWant()
+    }
+
+    /// A scan's failure, with what to do about it where there is something.
+    static func explained(_ failure: String) -> String {
+        if failure.contains("Operation not permitted") || failure.contains("Permission denied") {
+            return failure
+                + " Connect the folder again, or allow GeometryView in System Settings ›"
+                + " Privacy & Security › Files & Folders."
+        }
+        return failure
     }
 
     /// Shows a folder of the root in view as Back and Forward go to it: into or out of it, with

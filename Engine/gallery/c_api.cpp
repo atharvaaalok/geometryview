@@ -38,6 +38,26 @@ void geo_gallery_set_entries(GeoGallery* gallery, const char* title, const GeoGa
     gallery->gallery.setEntries(title != nullptr ? title : "", list);
 }
 
+bool geo_gallery_add_entries(GeoGallery* gallery, const GeoGalleryEntry* entries, uint32_t count) {
+    std::vector<gallery::Entry> list;
+    list.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        if (entries[i].path != nullptr) {
+            list.push_back({entries[i].path, entries[i].folder, entries[i].bytes,
+                            entries[i].modified, entries[i].pending});
+        }
+    }
+    return gallery->gallery.addEntries(list);
+}
+
+void geo_gallery_set_listing_failure(GeoGallery* gallery, const char* message) {
+    gallery->gallery.setListingFailure(message != nullptr ? message : "");
+}
+
+void geo_gallery_set_unreadable(GeoGallery* gallery, uint32_t count, const char* problem) {
+    gallery->gallery.setUnreadable(count, problem != nullptr ? problem : "");
+}
+
 uint32_t geo_gallery_file_count(const GeoGallery* gallery) {
     return gallery->gallery.tree().fileCount();
 }
@@ -109,13 +129,13 @@ bool geo_gallery_go_to_folder(GeoGallery* gallery, const char* path) {
 
 const char* geo_gallery_folder(const GeoGallery* gallery) {
     auto* g = const_cast<GeoGallery*>(gallery);
-    g->folderPath = gallery->gallery.tree().folder(gallery->gallery.folder()).path;
+    g->folderPath = gallery->gallery.folderPath();
     return g->folderPath.c_str();
 }
 
 const char* geo_gallery_folder_title(const GeoGallery* gallery) {
     auto* g = const_cast<GeoGallery*>(gallery);
-    g->title = gallery->gallery.tree().titleOf(gallery->gallery.folder());
+    g->title = gallery->gallery.title();
     return g->title.c_str();
 }
 

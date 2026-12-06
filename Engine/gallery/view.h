@@ -22,6 +22,12 @@ namespace geo::gallery {
 class Gallery {
 public:
     void setEntries(std::string_view title, std::span<const Entry> entries);
+    /// Adds what a scan found since setEntries, as a scan that reads the folder opened first hands
+    /// it over: the folder in view, what is selected and peeked, and the search stay, and the
+    /// layout starts afresh only where the folder in view gained something. A folder asked for
+    /// before it was listed is shown once it is. Returns whether anything changed: something
+    /// added, or a folder come to know its folders, so pictures may be wanted.
+    bool addEntries(std::span<const Entry> entries);
     Tree& tree() { return tree_; }
     const Tree& tree() const { return tree_; }
 
@@ -99,13 +105,29 @@ public:
     void setViewport(float width, float height);
     void setScroll(float top) { scroll_ = top; }
 
+    /// Shows a folder by its path. One not listed yet, while the gallery is still listing, is
+    /// remembered and shown as soon as it is (its name and "Reading…" meanwhile). Returns false
+    /// if there is none and nothing is being listed.
     bool setFolder(std::string_view path);
     /// Shows a folder as Back and Forward go to it: into or out of it, with the motion, when it is
     /// beside the folder in view, as a click or Esc would; at once from anywhere else. Returns
     /// false if there is none.
     bool goTo(std::string_view path);
     u32 folder() const { return folder_; }
+    /// The folder asked for, not listed yet, or empty.
+    const std::string& expectedFolder() const { return expected_; }
+    /// The path of the folder in view, or of the one asked for while it is not listed yet.
+    std::string folderPath() const;
+    /// The folder in view's heading, or the name of the one asked for.
+    std::string title() const;
     std::string subtitle() const;
+    /// Why the folder could not be listed at all, said where its contents would be; empty when
+    /// it could. Set again when it is listed.
+    void setListingFailure(std::string message);
+    const std::string& listingFailure() const { return listingFailure_; }
+    /// How many folders and files under the root could not be read and were left out, and why the
+    /// first could not: the subtitle says how many.
+    void setUnreadable(u32 count, std::string problem);
 
     /// Lays out if anything changed. Returns whether it did.
     bool layout();
@@ -151,12 +173,10 @@ public:
     /// Whether the folder is still being listed: an empty one says nothing until it is. A gallery
     /// given no entries yet says nothing either; setEntries ends it, so a front end that shows an
     /// empty stand-in while it lists a folder sets it again.
-    void setListing(bool listing) {
-        if (listing != listing_) {
-            listing_ = listing;
-            dirty_ = true;
-        }
-    }
+    /// While listing, pictures are wanted only for files whose folder's colour is for good, and
+    /// the subtitle says "Reading…"; ending it makes everything listed known, and a folder asked
+    /// for and never found gives way to the one in view.
+    void setListing(bool listing);
     bool listing() const { return listing_; }
     void setPeekTurnable(bool turnable) {
         turnable = turnable && peek_ != kNone;
@@ -203,6 +223,10 @@ private:
     u32 peek_ = kNone;
     bool peekTurnable_ = false; // its turntable's frames have come
     bool listing_ = true;       // nothing listed yet, or the folder is still being listed
+    std::string expected_;      // a folder asked for before it was listed
+    std::string listingFailure_;
+    u32 unreadable_ = 0;
+    std::string unreadableProblem_;
     // What the layouts keep until a natural moment: covers' picks, groups' scales, covers' rows.
     Kept kept_;
     // Arrivals waiting for settle(), while batching.

@@ -1,5 +1,7 @@
 #include "gallery/view.h"
 
+#include "gallery/names.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -9,6 +11,7 @@ namespace geo::gallery {
 
 void Gallery::setEntries(std::string_view title, std::span<const Entry> entries) {
     tree_.build(title, entries);
+    listingFailure_.clear();
     freshStart();     // what was kept names files of the old tree
     waitingFacts_.clear(); // and so does what waits
     waitingPictures_.clear();
@@ -22,6 +25,83 @@ void Gallery::setEntries(std::string_view title, std::span<const Entry> entries)
     hoverKind_ = GeoTargetNone;
     expanded_.clear();
     dirty_ = true;
+    // A folder asked for before: shown if it is there; if not, it is not there.
+    if (!expected_.empty()) {
+        const std::string expected = std::move(expected_);
+        expected_.clear();
+        setFolder(expected);
+    }
+}
+
+bool Gallery::addEntries(std::span<const Entry> entries) {
+    bool learned = false;
+    const std::vector<u32> grown = tree_.append(entries, &learned);
+    if (grown.empty()) {
+        // A folder listed whole with nothing new can still settle the colours of what is in it.
+        dirty_ = dirty_ || learned;
+        return learned;
+    }
+    listingFailure_.clear();
+    // The folder in view, or one under it, gained something: its layout starts afresh, and the
+    // search looks again.
+    for (const u32 folder : grown) {
+        for (u32 f = folder; f != kNone; f = tree_.folder(f).parent) {
+            if (f == folder_) {
+                freshStart();
+                findMatches();
+                dirty_ = true;
+                break;
+            }
+        }
+    }
+    // Counts shown on plates and in the subtitle change wherever something arrived.
+    dirty_ = true;
+    if (!expected_.empty() && tree_.folderAt(expected_) != kNone) {
+        const std::string expected = std::move(expected_);
+        expected_.clear();
+        setFolder(expected);
+    }
+    return true;
+}
+
+std::string Gallery::folderPath() const {
+    return expected_.empty() ? tree_.folder(folder_).path : expected_;
+}
+
+std::string Gallery::title() const {
+    if (expected_.empty()) {
+        return tree_.titleOf(folder_);
+    }
+    const usize slash = expected_.rfind('/');
+    return folderTitle(slash == std::string::npos ? expected_ : expected_.substr(slash + 1));
+}
+
+void Gallery::setListing(bool listing) {
+    if (listing == listing_) {
+        return;
+    }
+    listing_ = listing;
+    tree_.setListing(listing);
+    dirty_ = true;
+    if (!listing && !expected_.empty()) {
+        expected_.clear(); // never found
+        findMatches();
+    }
+}
+
+void Gallery::setListingFailure(std::string message) {
+    if (message != listingFailure_) {
+        listingFailure_ = std::move(message);
+        dirty_ = true;
+    }
+}
+
+void Gallery::setUnreadable(u32 count, std::string problem) {
+    if (count != unreadable_ || problem != unreadableProblem_) {
+        unreadable_ = count;
+        unreadableProblem_ = std::move(problem);
+        dirty_ = true;
+    }
 }
 
 void Gallery::setFacts(u32 file, Facts facts) {
@@ -210,7 +290,19 @@ void Gallery::setViewport(float width, float height) {
 bool Gallery::setFolder(std::string_view path) {
     const u32 folder = tree_.folderAt(path);
     if (folder == kNone) {
-        return false;
+        if (!listing_) {
+            return false;
+        }
+        // Not listed yet: remembered, and shown when it is. Its name shows meanwhile.
+        if (path != expected_) {
+            expected_ = std::string(path);
+            dirty_ = true;
+        }
+        return true;
+    }
+    if (!expected_.empty()) {
+        expected_.clear();
+        dirty_ = true;
     }
     if (folder != folder_) {
         viewOf_[folder_] = view_;
@@ -262,10 +354,23 @@ void Gallery::select(u32 file) {
 }
 
 std::string Gallery::subtitle() const {
+    if (!listingFailure_.empty()) {
+        return "Could not be read";
+    }
+    // Never "0 files" while there may be files still to find: what is found so far, if any.
     const Folder& f = tree_.folder(folder_);
+    if (!expected_.empty() || (listing_ && f.count == 0)) {
+        return "Reading\xE2\x80\xA6";
+    }
     std::string out = count(f.count, "file");
     if (!f.folders.empty()) {
         out += " \xC2\xB7 " + count(f.folders.size(), "folder");
+    }
+    if (listing_) {
+        return "Reading\xE2\x80\xA6 " + out;
+    }
+    if (unreadable_ > 0) {
+        out += " \xC2\xB7 " + std::to_string(unreadable_) + " unreadable";
     }
     return out;
 }
@@ -276,6 +381,11 @@ bool Gallery::layout() {
     }
     dirty_ = false;
     display_.clear();
+    // A folder asked for and not listed yet: nothing, rather than the folder around it.
+    if (!expected_.empty() && listingFailure_.empty()) {
+        result_ = {};
+        return true;
+    }
     LayoutInput input;
     input.tree = &tree_;
     input.folder = folder_;
@@ -300,7 +410,8 @@ bool Gallery::layout() {
         input.matches = nullptr;
     }
     input.laddersShared = laddersShared_;
-    input.listing = listing_;
+    input.listing = listing_ || !expected_.empty();
+    input.listingFailure = &listingFailure_;
     input.kept = &kept_;
     switch (view_) {
     case GeoViewSheet:
@@ -1069,6 +1180,11 @@ std::vector<GeoGalleryWant> Gallery::wanted() const {
         return i32(tree_.folder(tree_.file(file).folder).colour);
     };
     const auto add = [&](u32 file, u32 band, double order) {
+        // While listing, a file whose folder's colour may yet change waits: its picture is drawn
+        // in that colour.
+        if (!tree_.folder(tree_.file(file).folder).settled) {
+            return;
+        }
         if (seen.insert(file).second) {
             out.push_back({file, band, order, colourOf(file)});
         }

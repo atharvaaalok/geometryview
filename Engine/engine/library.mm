@@ -202,7 +202,8 @@ bool deliver(std::span<const library::ScanEntry> entries, GeoScanCallback callba
     std::vector<GeoScanEntry> out;
     out.reserve(entries.size());
     for (const library::ScanEntry& entry : entries) {
-        out.push_back({entry.path.c_str(), entry.bytes, entry.modified, entry.folder, entry.files});
+        out.push_back({entry.path.c_str(), entry.bytes, entry.modified, entry.folder, entry.files,
+                       entry.pending});
     }
     return callback(context, out.data(), u32(out.size()));
 }
@@ -338,23 +339,43 @@ GeoLibraryStats geo_library_stats(GeoLibrary* library) {
             stats.lookups, stats.failures, stats.cancelled};
 }
 
-bool geo_library_scan(GeoLibrary* library, const char* root, GeoScanCallback callback,
-                      void* context, GeoScanSummary* summary, char* error,
-                      uint32_t error_capacity) {
+namespace {
+
+// Scans for geo_library_scan and geo_library_scan_from, keeping a whole listing.
+bool scanRoot(GeoLibrary* library, const char* root, library::ScanOptions options,
+              GeoScanCallback callback, GeoScanListedCallback listed, void* context,
+              GeoScanSummary* summary, char* error, uint32_t error_capacity) {
     library::Listing listing;
     listing.root = root;
-    const library::ScanResult result =
-        library::scan(root, [&](std::span<const library::ScanEntry> batch) {
-            listing.entries.insert(listing.entries.end(), batch.begin(), batch.end());
+    if (listed != nullptr) {
+        options.listed = [&](std::string_view folder) {
+            listed(context, std::string(folder).c_str());
+        };
+    }
+    if (const char* delay = getenv("GEOMETRYVIEW_SCAN_DELAY_MS")) {
+        options.delaySeconds = std::max(0.0, atof(delay)) / 1000.0;
+    }
+    const library::ScanResult result = library::scan(
+        root,
+        [&](std::span<const library::ScanEntry> batch) {
+            for (const library::ScanEntry& entry : batch) {
+                if (!entry.pending) {
+                    listing.entries.push_back(entry);
+                }
+            }
             return callback == nullptr || deliver(batch, callback, context);
-        });
+        },
+        {}, options);
     if (summary != nullptr) {
-        *summary = {result.files, result.folders, result.truncated, result.stopped};
+        *summary = {result.files, result.folders, result.truncated, result.stopped,
+                    result.unreadable};
     }
     if (!result.error.empty()) {
         copyError(result.error, error, error_capacity);
         return false;
     }
+    copyError(result.problem, error, error_capacity);
+    // A listing kept is shown at once next time: only a whole one, of a folder that could be read.
     if (!result.stopped) {
         listing.truncated = result.truncated;
         listing.scanned = double(time(nullptr));
@@ -364,6 +385,24 @@ bool geo_library_scan(GeoLibrary* library, const char* root, GeoScanCallback cal
         rename(temporary.c_str(), path.c_str());
     }
     return true;
+}
+
+} // namespace
+
+bool geo_library_scan(GeoLibrary* library, const char* root, GeoScanCallback callback,
+                      void* context, GeoScanSummary* summary, char* error,
+                      uint32_t error_capacity) {
+    return scanRoot(library, root, {}, callback, nullptr, context, summary, error, error_capacity);
+}
+
+bool geo_library_scan_from(GeoLibrary* library, const char* root, const char* first,
+                           GeoScanCallback callback, GeoScanListedCallback listed, void* context,
+                           GeoScanSummary* summary, char* error, uint32_t error_capacity) {
+    library::ScanOptions options;
+    options.first = first != nullptr ? first : "";
+    options.named = true;
+    return scanRoot(library, root, std::move(options), callback, listed, context, summary, error,
+                    error_capacity);
 }
 
 bool geo_library_kept_listing(GeoLibrary* library, const char* root, GeoScanCallback callback,

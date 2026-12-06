@@ -131,6 +131,7 @@ typedef struct GeoScanEntry {
     double modified; // seconds since 1970
     bool folder;
     uint32_t files; // a folder's STEP and STL files, at any depth
+    bool pending;   // a folder known by name, not read yet: it comes again once it is
 } GeoScanEntry;
 
 /// Receives entries in batches; returns false to stop.
@@ -140,13 +141,29 @@ typedef struct GeoScanSummary {
     uint32_t files, folders;
     bool truncated; // at 20,000 files or a depth of 32
     bool stopped;
+    uint32_t unreadable; // folders and files under the root that could not be read, left out
 } GeoScanSummary;
 
 /// Lists a folder's STEP and STL files and its folders, in batches as they are found, and keeps
 /// the listing for next time. Blocks: call it off the main thread. Returns false with the reason
-/// in `error` if the folder cannot be read.
+/// in `error` if the folder cannot be read; true otherwise, with `error` saying why the first of
+/// any unreadable folders under it could not be read, or empty.
 bool geo_library_scan(GeoLibrary* library, const char* root, GeoScanCallback callback,
                       void* context, GeoScanSummary* summary, char* error, uint32_t error_capacity);
+
+/// Told when a scan has listed a folder whole, with everything under it: its path relative to
+/// the root, "" for the root.
+typedef void (*GeoScanListedCallback)(void* context, const char* folder);
+
+/// As geo_library_scan, but lists `first`, a folder under the root by its path relative to it,
+/// first and whole, then each folder around it out to the root, telling `listed` as each is done:
+/// what a person opened shows before a slow disk has been read through. Empty or null `first`
+/// lists the root in one go. Before anything else, it gives the folders in each folder it will
+/// list in turn by name, as pending entries, so where each stands is known from the start.
+/// GEOMETRYVIEW_SCAN_DELAY_MS waits that long before each folder is read, to try a slow disk.
+bool geo_library_scan_from(GeoLibrary* library, const char* root, const char* first,
+                           GeoScanCallback callback, GeoScanListedCallback listed, void* context,
+                           GeoScanSummary* summary, char* error, uint32_t error_capacity);
 
 /// The listing kept from a folder's last scan, in one batch, so a gallery shows it at once.
 /// Returns false if there is none.

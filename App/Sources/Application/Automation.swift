@@ -12,7 +12,8 @@ enum Automation {
     static let isRunning: Bool = {
         let flags: Set<String> = [
             "--snapshot", "--chrome-check", "--chrome-layout", "--exercise", "--gallery-check",
-            "--gallery-layout", "--gallery-walk", "--network-probe", "--programs-check",
+            "--gallery-layout", "--gallery-walk", "--gallery-settle", "--gallery-poster",
+            "--gallery-watch", "--network-probe", "--programs-check",
         ]
         return CommandLine.arguments.contains(where: flags.contains)
     }()

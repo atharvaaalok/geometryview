@@ -160,6 +160,59 @@ final class LibraryHandle {
         }.value
     }
 
+    /// Lists `first`, a folder of `root` by its path relative to it, then each folder around it,
+    /// on a thread of its own: a folder on a network volume can hold a read for as long as the
+    /// server takes. Hands each batch to the main queue as it is found, tells when a folder is
+    /// listed whole, and at the end what could not be read. Stop the run to end it early.
+    func scan(
+        _ root: URL,
+        first: String,
+        found: @escaping @MainActor ([ScanEntry]) -> Void,
+        listed: @escaping @MainActor (String) -> Void,
+        done: @escaping @MainActor (ScanOutcome) -> Void
+    ) -> ScanRun {
+        let run = ScanRun(found: found, listed: listed)
+        let library = UnsafeSendable(value: library)
+        let thread = Thread {
+            var summary = GeoScanSummary()
+            var error = [CChar](repeating: 0, count: 512)
+            let context = Unmanaged.passUnretained(run).toOpaque()
+            let ok = geo_library_scan_from(
+                library.value,
+                root.path,
+                first,
+                deliverScan,
+                tellListed,
+                context,
+                &summary,
+                &error,
+                512
+            )
+            let bytes = error.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+            let message = String(decoding: bytes, as: UTF8.self)
+            let outcome = ScanOutcome(
+                failure: ok ? nil : message,
+                unreadable: summary.unreadable,
+                problem: ok ? message : "",
+                files: summary.files,
+                truncated: summary.truncated,
+                stopped: summary.stopped
+            )
+            // After every batch it handed over, in order.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if !run.isStopped {
+                        done(outcome)
+                    }
+                }
+            }
+        }
+        thread.name = "GeometryView scan"
+        thread.qualityOfService = .userInitiated
+        thread.start()
+        return run
+    }
+
     /// The listing kept from a folder's last scan, at once.
     func keptListing(_ root: URL) -> [ScanEntry]? {
         let collector = ScanCollector()
@@ -183,6 +236,98 @@ private struct UnsafeSendable<T>: @unchecked Sendable {
 
 private final class ScanCollector: @unchecked Sendable {
     var entries: [ScanEntry] = []
+}
+
+/// How a scan ended: why it could not list the folder at all, or how many folders and files under
+/// it it could not read, and why the first could not.
+struct ScanOutcome: Sendable {
+    let failure: String?
+    let unreadable: UInt32
+    let problem: String
+    let files: UInt32
+    let truncated: Bool
+    let stopped: Bool
+}
+
+/// A scan under way on its own thread. Stopped, it hands over nothing more and ends at its next
+/// batch.
+final class ScanRun: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+    fileprivate let found: @MainActor ([ScanEntry]) -> Void
+    fileprivate let listed: @MainActor (String) -> Void
+
+    fileprivate init(
+        found: @escaping @MainActor ([ScanEntry]) -> Void,
+        listed: @escaping @MainActor (String) -> Void
+    ) {
+        self.found = found
+        self.listed = listed
+    }
+
+    func stop() {
+        lock.lock()
+        stopped = true
+        lock.unlock()
+    }
+
+    var isStopped: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopped
+    }
+}
+
+private func deliverScan(
+    context: UnsafeMutableRawPointer?,
+    entries: UnsafePointer<GeoScanEntry>?,
+    count: UInt32
+)
+    -> Bool
+{
+    guard let context else {
+        return false
+    }
+    let run = Unmanaged<ScanRun>.fromOpaque(context).takeUnretainedValue()
+    if run.isStopped {
+        return false
+    }
+    guard let entries else {
+        return true
+    }
+    let batch = (0..<Int(count)).map { i in
+        let e = entries[i]
+        return ScanEntry(
+            path: String(cString: e.path),
+            folder: e.folder,
+            bytes: e.bytes,
+            modified: e.modified,
+            pending: e.pending
+        )
+    }
+    DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+            if !run.isStopped {
+                run.found(batch)
+            }
+        }
+    }
+    return true
+}
+
+private func tellListed(context: UnsafeMutableRawPointer?, folder: UnsafePointer<CChar>?) {
+    guard let context, let folder else {
+        return
+    }
+    let run = Unmanaged<ScanRun>.fromOpaque(context).takeUnretainedValue()
+    let path = String(cString: folder)
+    DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+            if !run.isStopped {
+                run.listed(path)
+            }
+        }
+    }
 }
 
 private func collectScan(
