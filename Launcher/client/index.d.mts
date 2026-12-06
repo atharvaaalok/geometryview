@@ -79,6 +79,20 @@ export interface Item {
   view?: { frame?: Box; from?: Point; section?: Plane[] };
   /** Whether a focus shows what it names that the person hid. True unless false. */
   reveal?: boolean;
+  /** (0.10) The places `}` and `{` step through, in this order, in place of the parts it names. */
+  places?: Place[];
+}
+
+/** (0.10) A place an item gives: a frame, or tones of its own, or both. */
+export interface Place {
+  title?: string;
+  frame?: Box;
+  /** From the place toward the eye; else the item's view's, else as the view looks then. */
+  from?: Point;
+  /** In place of the item's view's section; `[]` for none. */
+  section?: Plane[];
+  /** What it tones while it is the place shown, in place of the item's own emphasis. */
+  emphasis?: Emphasis[];
 }
 
 export interface AnnotationLayer {
@@ -193,6 +207,12 @@ export interface Camera {
 export interface Focus {
   layer?: string;
   item?: string;
+  /** (0.10) The place framed, from 1, and how many the item has, once at one. */
+  place?: number;
+  places?: number;
+  /** (0.10) The place's title, if it gives one. */
+  title?: string;
+  /** As 0.9 named `place` and `places`. */
   placement?: number;
   placements?: number;
 }
@@ -212,7 +232,9 @@ export interface Methods {
     Record<string, never>,
     { layers: Array<{ id: string; title?: string; shown: boolean; resolved?: number; items?: number; closed?: true }> },
   ];
-  focus: [{ layer?: string; item?: string }, Focus];
+  focus: [{ layer?: string; item?: string; place?: number }, Focus];
+  "focus.step": [{ by?: "item" | "place"; direction?: 1 | -1 }, Focus];
+  "focus.context": [{ context: "quiet" | "glass" | "hidden" }, Record<string, never>];
   "camera.get": [Record<string, never>, Camera];
   "camera.set": [Partial<Pick<Camera, "eye" | "target" | "up" | "height" | "fov" | "projection">> & { fly?: boolean }, Record<string, never>];
   "camera.frame": [{ box: Box; from?: Point; fly?: boolean }, Record<string, never>];

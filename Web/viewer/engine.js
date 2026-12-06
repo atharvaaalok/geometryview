@@ -369,6 +369,12 @@ export class Engine {
     this.#module._geo_web_focus_step(step);
   }
 
+  // Frames the focused item's place `place`, from 1: one it gives, else a placement of a part it
+  // names; 0 the whole item. A FocusChanged event follows, with {place, places, title?}.
+  focusPlace(place) {
+    this.#module._geo_web_focus_place(place);
+  }
+
   // The detail card's content width, and what the card covers while an item is focused, in points:
   // the focused item is framed and labelled clear of it. Its content comes with DetailChanged.
   setDetail(width, { left = 0, top = 0, right = 0, bottom = 0 } = {}) {

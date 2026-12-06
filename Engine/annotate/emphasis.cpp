@@ -12,6 +12,12 @@ u8 stronger(u8 a, u8 b) {
 
 } // namespace
 
+bool tonesNow(const Item& item, const Emphasis& emphasis, i32 place) {
+    const bool own =
+        place >= 0 && usize(place) < item.places.size() && item.places[usize(place)].ownEmphasis;
+    return !own || emphasis.place == u32(place) + 1;
+}
+
 // Kept out of line: inlined into the core, it would be built for speed rather than size.
 [[gnu::noinline]] Composed compose(const LayerSet& layers, const scene::Scene& scene,
                                    const Focus* focus) {
@@ -50,8 +56,11 @@ u8 stronger(u8 a, u8 b) {
                 if (r.status != Status::Ok || (focus != nullptr && focus->item != outcome.item)) {
                     continue; // never toned, nor guessed at; or not the item focused
                 }
-                const Emphasis& emphasis =
-                    shown.layer.items[outcome.item].emphasis[outcome.emphasis];
+                const Item& item = shown.layer.items[outcome.item];
+                const Emphasis& emphasis = item.emphasis[outcome.emphasis];
+                if (!tonesNow(item, emphasis, focus != nullptr ? focus->place : -1)) {
+                    continue;
+                }
                 const u8 code = toneCode(emphasis.tone);
                 if (!emphasis.target.faces.empty()) {
                     for (const FaceRef& face : r.faces) {

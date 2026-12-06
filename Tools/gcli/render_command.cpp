@@ -19,6 +19,7 @@
 #include "import.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -198,6 +199,14 @@ bool applyFlags(const std::vector<std::string>& args, usize from, Shot& shot, bo
             shot.annotations.assign(std::istreambuf_iterator<char>(in), {});
         } else if (flag == "--focus") {
             shot.focus = value;
+        } else if (flag == "--place") {
+            char* end = nullptr;
+            const unsigned long place = std::strtoul(value.c_str(), &end, 10);
+            if (value.empty() || !std::isdigit(u8(value[0])) || *end != '\0' || place > 1u << 20) {
+                error = "--place takes a whole number: 1 for the first place, 0 for none";
+                return false;
+            }
+            o.focus_place = u32(place);
         } else if (flag == "--context") {
             if (value == "quiet") {
                 o.focus_context = GeoFocusQuiet;
@@ -373,15 +382,15 @@ int drawShots(const char* shaders, std::vector<Shot>& shots, bool sameScale, boo
 }
 
 int usage() {
-    std::println(
-        stderr,
-        "usage: gcli render <metallib> <blob> <png> [--size WxH] [--az A] "
-        "[--el E] [--perspective] [--style S] [--colour C] [--section x0.5,z-0.3] "
-        "[--isolate a,b] [--annotations layer.json [--focus ITEM] [--context quiet|glass|hidden]] "
-        "[--plane px,py,pz,nx,ny,nz]... [--overlay] [--transparent] [--supersample N] "
-        "[--world-per-pixel X] [--line-scale X] [--pixels-per-point X] "
-        "[--first-color N] [--shadow on|off] [--grain X] [--wobble X] "
-        "[--triangles] [--report] [--check-layout]");
+    std::println(stderr,
+                 "usage: gcli render <metallib> <blob> <png> [--size WxH] [--az A] "
+                 "[--el E] [--perspective] [--style S] [--colour C] [--section x0.5,z-0.3] "
+                 "[--isolate a,b] [--annotations layer.json [--focus ITEM [--place N]] "
+                 "[--context quiet|glass|hidden]] "
+                 "[--plane px,py,pz,nx,ny,nz]... [--overlay] [--transparent] [--supersample N] "
+                 "[--world-per-pixel X] [--line-scale X] [--pixels-per-point X] "
+                 "[--first-color N] [--shadow on|off] [--grain X] [--wobble X] "
+                 "[--triangles] [--report] [--check-layout]");
     std::println(stderr, "       gcli render <metallib> --batch [--same-scale] [--flags] < shots "
                          "(each line: <blob> <png> [--flags])");
     return 2;

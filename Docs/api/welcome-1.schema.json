@@ -29,7 +29,8 @@
         "targets": { "$ref": "#/$defs/names" },
         "tones": { "$ref": "#/$defs/names" },
         "roles": { "$ref": "#/$defs/names" },
-        "contexts": { "$ref": "#/$defs/names" }
+        "contexts": { "$ref": "#/$defs/names" },
+        "features": { "$ref": "#/$defs/names" }
       }
     },
     "events": { "$ref": "#/$defs/names" },

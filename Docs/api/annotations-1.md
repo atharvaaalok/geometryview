@@ -52,8 +52,8 @@ A design-review note on a gearbox: two parts toned, a point marked, and a view t
 |---|---|
 | The Mac app | The layer beside a model, `motor.annotations.json` beside `motor.step`, shows with it where the app may read the model's folder, one connected in the Library, and again whenever it changes. A layer file opened or dropped shows over what is open, and is followed too. |
 | The browser | A layer file opened (⌘O) or dropped shows over what is open. |
-| `gcli render` | `--annotations layer.json`, with `--focus ID` and `--context quiet\|glass\|hidden` to focus an item, and `--report` to print how its targets resolved. |
-| AI apps (MCP) | `render_view` and `open_in_viewer` take the document whole as `annotations`, or its path as `annotations_file`, with `focus` and `context`. Their answer gives the report. |
+| `gcli render` | `--annotations layer.json`, with `--focus ID` and `--context quiet\|glass\|hidden` to focus an item, `--place N` (0.10) to frame its place `N`, and `--report` to print how its targets resolved. |
+| AI apps (MCP) | `render_view` and `open_in_viewer` take the document whole as `annotations`, or its path as `annotations_file`, with `focus`, `context` and (0.10) `place`. Their answer gives the report. |
 | C API | `geo_engine_set_annotations` and `geo_engine_focus`; pictures take `annotations`, `focus` and `focus_context` in `GeoRenderOptions`. |
 
 **To check a layer** in every picture its users might see it in, `gcli annotate-check` (or
@@ -116,6 +116,7 @@ An item is one thing to a person: listed, hovered, focused and stepped through.
 | `shapes` | | Shapes to draw |
 | `view` | | How to see it when it is focused |
 | `reveal` | | Whether parts the person hid but the item names show while it is focused. `true` if absent. |
+| `places` | | (0.10) The places to step through while it is focused, in its order: see Views. 256 at most. |
 
 ## Tones
 
@@ -263,7 +264,14 @@ no pattern for them. They are the layer's, not the model's:
 ## Pins and labels
 
 **An item with a `label` or an `anchor` has a pin:** at its anchor, else the centre of its shapes,
-else the centre of what it names, every placement of it. Its label goes beside the pin.
+else the centre of what it names, else the centre of each of its places. Its label goes beside the
+pin.
+
+**An item drawn at many placements has a pin at each** (0.10): one whose shapes are all in one
+part's frame, at each placement of that part, and one that names one part, placed several times, at
+each placement. Its label goes beside one of them, the first on the view in the order of the tree,
+and stays there as the view turns, as labels do. Its pins never count one another: crowded
+together, they show as one pin, and a count (below) counts items, not pins.
 
 **A pin shows its tone by its shape** as well as its colour, so tones read apart without colour too:
 
@@ -292,8 +300,9 @@ the cards leave clear, out of the view cube's and the scale bar's way:
   first, then in the order of the layers and their items.
 - **Longer than 40 characters,** a label is cut to 39 and ends in `…`.
 
-**Pins that crowd become a count:** pins nearer one another than 2 points, edge to edge, are drawn
-as one disc in the strongest tone among them, with their number, and no labels. Choosing a count
+**Pins that crowd become a count:** pins of different items nearer one another than 2 points, edge
+to edge, are drawn as one disc in the strongest tone among them, with the number of items, and no
+labels. Choosing a count
 brings the view nearer, looking the same way, by as much as parts its pins, at most 8 times a
 click. Choosing a count of items on one spot, which no nearer view parts, focuses its first item,
 and `]` steps through the rest.
@@ -344,10 +353,28 @@ The `view` of an item says how to see it when it is focused:
 **Stepping** goes to the next or the previous item (`]` and `[`), through the shown layers in their
 order as one list, and wraps around. A hidden layer's items are passed over.
 
-**Places.** While an item is focused, `}` and `{` (⇧] and ⇧[) frame each place it names in turn:
-every placement of a part it names, or each of the parts and bodies its targets name, in the order
-of the tree, wrapping around. Each is framed from where the view looks now. An item that names one
+**Places.** While an item is focused, `}` and `{` (⇧] and ⇧[) frame each of its places in turn,
+wrapping around: the places it gives, in its order, else every placement of a part it names, or
+each of the parts and bodies its targets name, in the order of the tree. An item that names one
 place has nothing to step through. The Mac app's keys can be changed in Settings.
+
+**The places an item gives** (0.10), `places`, say where to look, one at a time: a repeated fault,
+each pair of parts that touch, each step of a procedure.
+
+| Field | |
+|---|---|
+| `title` | What is there, 120 characters at most. The detail card shows it: `Place 2 of 4 · Left pair`. |
+| `frame` | `{min, max}`: the box to fit, as the view's. If absent, the box of what the place tones. |
+| `from` | A direction from the place towards the eye. If absent, the item's view's, else from where the view looks then, so the places are seen alike. |
+| `section` | In place of the item's view's section while at the place; `[]` cuts nothing. |
+| `emphasis` | `[{target, tone}]`: what to tone while at the place, in place of all the item tones. |
+
+A place gives a `frame` or `emphasis`, or both; one that gives neither is skipped, and listed. Before
+the item is focused, and while it is focused as a whole, it tones all it names, its places'
+included, so the item reads whole first. At a place that gives `emphasis`, only that place's are
+toned; at one that gives only a frame, all the item's. An item that has nothing to frame but its
+places goes to its first when it is focused. A viewer before 0.10 ignores `places`: give the item
+`emphasis` of its own too, for the overview, if it must be read there.
 
 **The focus ends** when the person leaves it (Esc, once no card is open), or when its layer is
 hidden, removed, or set again without the item. A layer set again with the item keeps its focus.
@@ -366,7 +393,9 @@ From the top:
 - **Its tone and layer,** after a dot in the tone's colour (`CAUTION · REVIEW`), and its place among
   the shown layers' items (`2 OF 13`).
 - **Its `title`,** up to three lines; a longer one is cut and ends in `…`.
-- **Which place is framed** (`Placement 2 of 4`), once `}` or `{` has stepped to one.
+- **Which place is framed,** once `}` or `{` has stepped to one: `Place 2 of 4`, with the place's
+  title after a `·` if it gives one, for the places an item gives; `Placement 2 of 4` for a part's
+  placements. Two lines at most.
 - **Its `body`,** below a rule: wrapped between words, its line breaks kept, nothing else read into
   it.
 - **What it tones,** below a rule, each emphasis after a dot in its tone's colour:

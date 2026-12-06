@@ -281,10 +281,11 @@ struct Spot {
     simd_float2 at;
     u32 pin;  // in Marks::pins
     u32 head; // the spot, in rank order, heading its count: itself if it heads one
-    u32 members;
+    u32 members; // the items in its count; 1 for a pin
     bool focused;
     Aabb anchors;
     simd_float2 low, high; // a count's: the pixels its pins span
+    u32 pins = 1;          // the pins it stands for: its own, its item's merged in, its count's
 };
 
 // The sizes, in pixels, of what is laid out, at the view's scale.
@@ -429,6 +430,39 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
     // drawn over them, and a count of them, wider than a pin, would show round it and take the
     // places its label turns between.
     const float join = 2.0f * s.pin + s.crowd, leave = join * kCrowdLeave;
+    // An item with a pin at each placement: its pins that come too close stand as one, the first
+    // in rank, so a count counts items, never one item's pins.
+    bool siblings = false;
+    for (usize p = 1; p < marks.pins.size() && !siblings; ++p) {
+        siblings = marks.pins[p].mark == marks.pins[p - 1].mark;
+    }
+    if (siblings) {
+        Grid alone(clear, join); // the spots kept, by where they are
+        usize n = 0;
+        for (usize k = 0; k < spots.size(); ++k) {
+            const Spot spot = spots[k];
+            const u32 mark = marks.pins[spot.pin].mark;
+            u32 into = ~0u;
+            alone.any(around(spot.at, join), [&](u32 h) {
+                const simd_float2 d = spots[h].at - spot.at;
+                if (marks.pins[spots[h].pin].mark == mark && d.x * d.x + d.y * d.y < join * join) {
+                    into = h;
+                    return true;
+                }
+                return false;
+            });
+            if (into != ~0u) {
+                Spot& one = spots[into];
+                ++one.pins;
+                one.anchors = {simd_min(one.anchors.min, spot.anchors.min),
+                               simd_max(one.anchors.max, spot.anchors.max)};
+                continue;
+            }
+            alone.add(around(spot.at, 0.0f), u32(n));
+            spots[n++] = spot;
+        }
+        spots.resize(n);
+    }
     if (!spots.empty() && spots.front().focused) { // in rank, the focused pin comes first
         const simd_float2 focus = spots.front().at;
         std::erase_if(spots, [&](const Spot& spot) {
@@ -524,6 +558,7 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         spots[k].head = h;
         if (h != k) {
             ++spots[h].members;
+            spots[h].pins += spots[k].pins;
             spots[h].anchors = {simd_min(spots[h].anchors.min, spots[k].anchors.min),
                                 simd_max(spots[h].anchors.max, spots[k].anchors.max)};
             const simd_float2 at = spots[k].at, low = spots[h].low, high = spots[h].high;
@@ -533,6 +568,24 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         if (history != nullptr) {
             history->places[marks.pins[spots[k].pin].mark].head =
                 h == k ? 0 : marks.pins[spots[h].pin].mark + 1;
+        }
+    }
+
+    // A count of one item's far-apart pins, with others' or alone, counts that item once.
+    if (siblings) {
+        std::vector<std::pair<u32, u32>> items; // (head, mark), each once
+        for (u32 k = 0; k < spots.size(); ++k) {
+            items.push_back({spots[k].head, marks.pins[spots[k].pin].mark});
+        }
+        std::sort(items.begin(), items.end());
+        items.erase(std::unique(items.begin(), items.end()), items.end());
+        for (u32 k = 0; k < spots.size(); ++k) {
+            if (spots[k].head == k) {
+                spots[k].members = 0;
+            }
+        }
+        for (const auto& [head, mark] : items) {
+            ++spots[head].members;
         }
     }
 
@@ -705,10 +758,16 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         return true;
     };
     std::vector<u8> tried(drawn.size(), 0);
+    std::vector<u8> labelled(siblings ? marks.items.size() : 0, 0); // an item's label, once
     for (usize i = 0; i < drawn.size(); ++i) {
         const Spot& spot = spots[drawn[i].spot];
         const MarkPin& pin = marks.pins[spot.pin];
         tried[i] = spot.members > 1 || pin.label.empty() ? 1 : 0;
+        if (siblings && tried[i] == 0 && pin.mark < labelled.size()) {
+            // Beside the first of its item's pins on the view, in rank: the first in tree order.
+            tried[i] = labelled[pin.mark];
+            labelled[pin.mark] = 1;
+        }
         if (tried[i] == 0 && (spot.focused || view.markHover == pin.mark + 1)) {
             label(drawn[i], false);
             tried[i] = 1;
@@ -768,7 +827,7 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         const float zoom =
             count && spread >= 1.0f ? std::clamp(4.0f * join / spread, 1.5f, kCountZoom) : 0.0f;
         out.hits.push_back({around(spot.at, d.radius + s.halo).rect(), pin.mark, spot.members,
-                            spot.anchors, false, zoom});
+                            spot.anchors, false, zoom, spot.pins});
         if (count) {
             const std::string digits = std::to_string(spot.members);
             texts.push_back({std::vector<u32>(digits.begin(), digits.end()), spot.at,

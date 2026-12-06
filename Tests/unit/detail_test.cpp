@@ -41,6 +41,8 @@ annotate::Detail sample() {
                 "Add 1\xC2\xB0 at least.",
         .placement = 0,
         .placements = 0,
+        .given = false,
+        .placeTitle = {},
         .names = {{annotate::Tone::Caution, "cover \xC3\x97 2 \xC2\xB7 face #41", false},
                   {annotate::Tone::Note, "#21 \xE2\x80\xBA #45: not found", true}},
         .moreNames = 0,
@@ -148,6 +150,26 @@ TEST_CASE("a detail card cuts a long title at three lines, and counts names past
     CHECK(std::none_of(out.items().begin(), out.items().end(), [](const GeoGalleryItem& item) {
         return item.kind == GeoItemRect && item.radius == 0.0f;
     }));
+
+    // Places the item gives are places, with their titles, cut at two lines.
+    d.title = "Pairs";
+    d.given = true;
+    for (const auto& [placeTitle, said] : std::vector<std::pair<std::string, std::string>>{
+             {"", "Place 2 of 4"}, {"Left pair", "Place 2 of 4 \xC2\xB7 Left pair"}}) {
+        d.placeTitle = placeTitle;
+        Display placed;
+        annotate::layoutDetail(d, render::StyleName::Blueprint, annotate::kDetailWidth, placed);
+        CHECK(texts(placed).back() == said);
+    }
+    const std::string longTitle(200, 'p');
+    d.placeTitle = longTitle;
+    Display wrapped;
+    annotate::layoutDetail(d, render::StyleName::Blueprint, annotate::kDetailWidth, wrapped);
+    all = texts(wrapped);
+    REQUIRE(all.size() >= 2);
+    CHECK(all[all.size() - 2].starts_with("Place 2 of 4 \xC2\xB7"));
+    CHECK(all.back().starts_with("ppp"));
+    CHECK(all.back().ends_with("\xE2\x80\xA6"));
 }
 
 TEST_CASE("a detail card comes out the same, byte for byte, natively and in WebAssembly") {

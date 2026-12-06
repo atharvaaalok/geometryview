@@ -65,6 +65,9 @@ struct LabelHit {
     /// A count's: how many times nearer the view must come for its pins to stand apart, at most
     /// kCountZoom; 0 where they lie on one spot, which no nearer view parts.
     float zoom = 0.0f;
+    /// The pins it stands for: more than `count` where an item with a pin at each placement has
+    /// some close together, which stand as one.
+    u32 pins = 1;
 };
 
 /// The most a click on a count brings the view nearer.

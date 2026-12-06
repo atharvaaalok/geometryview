@@ -285,6 +285,67 @@ TEST_CASE("a shape in a part's frame is drawn at every placement of the part") {
     CHECK(marks.items[0].bounds->max.x == doctest::Approx(44.0));
 }
 
+TEST_CASE("an item drawn at every placement of a part has a pin at each, all with its label") {
+    Row row;
+    row.set(layerText("s", std::format(R"(
+        {{"id": "a", "title": "A", "label": "every bolt", "shapes": [
+          {{"kind": "point", "at": [2, 2, 6], "in": {{"part": "#{}"}}}},
+          {{"kind": "box", "min": [0, 0, 0], "max": [4, 4, 12], "in": {{"part": "#{}"}}}}]}},
+        {{"id": "b", "title": "B", "label": "mixed", "shapes": [
+          {{"kind": "point", "at": [2, 2, 6], "in": {{"part": "#{}"}}}},
+          {{"kind": "point", "at": [100, 0, 0]}}]}},
+        {{"id": "c", "title": "C", "label": "anchored", "anchor": [1, 2, 3], "shapes": [
+          {{"kind": "point", "at": [2, 2, 6], "in": {{"part": "#{}"}}}}]}})",
+                                       row.bolt, row.bolt, row.bolt, row.bolt)));
+    const Marks marks = buildMarks(row.layers, row.scene);
+    std::vector<MarkPin> a, b, c;
+    for (const MarkPin& pin : marks.pins) {
+        (pin.mark == 0 ? a : pin.mark == 1 ? b : c).push_back(pin);
+    }
+    // At the middle of the shapes at each placement, in the placements' order.
+    REQUIRE(a.size() == 3);
+    for (u32 k = 0; k < 3; ++k) {
+        CHECK(a[k].anchor.x == doctest::Approx(2.0 + 20.0 * k));
+        CHECK(a[k].anchor.y == doctest::Approx(2.0));
+        CHECK(a[k].anchor.z == doctest::Approx(6.0));
+        CHECK(a[k].label == shownLabel("every bolt"));
+    }
+    // Shapes placed differently share no placements: one pin amid them all, as an anchor gives.
+    REQUIRE(b.size() == 1);
+    CHECK(b[0].anchor.x == doctest::Approx((2.0 + 100.0) / 2));
+    REQUIRE(c.size() == 1);
+    CHECK(c[0].anchor.x == doctest::Approx(1.0));
+}
+
+TEST_CASE("an item naming one part placed several times has a pin at each placement") {
+    Row row;
+    row.set(layerText("s", std::format(R"(
+        {{"id": "a", "title": "A", "label": "bolts",
+          "emphasis": [{{"target": {{"part": "#{}"}}, "tone": "caution"}}]}},
+        {{"id": "b", "title": "B", "label": "bolt and plate",
+          "emphasis": [{{"target": {{"part": "#{}"}}, "tone": "caution"}},
+                       {{"target": {{"occurrence": ["#1", "#14"]}}, "tone": "partner"}}]}},
+        {{"id": "c", "title": "C", "label": "one bolt",
+          "emphasis": [{{"target": {{"occurrence": ["#1", "#12"]}}, "tone": "note"}}],
+          "places": [{{"frame": {{"min": [0, 0, 0], "max": [1, 1, 1]}},
+                       "emphasis": [{{"target": {{"part": "#{}"}}, "tone": "note"}}]}}]}})",
+                                       row.bolt, row.bolt, row.bolt)));
+    const Marks marks = buildMarks(row.layers, row.scene);
+    std::vector<MarkPin> a, b, c;
+    for (const MarkPin& pin : marks.pins) {
+        (pin.mark == 0 ? a : pin.mark == 1 ? b : c).push_back(pin);
+    }
+    REQUIRE(a.size() == 3);
+    for (u32 k = 0; k < 3; ++k) {
+        CHECK(a[k].anchor.x == doctest::Approx(2.0 + 20.0 * k)); // each bolt's middle
+        CHECK(a[k].anchor.z == doctest::Approx(6.0));
+    }
+    REQUIRE(b.size() == 1); // more than the one part: one pin amid them
+    // A place's targets are named only there: its pin is the item's own bolt's.
+    REQUIRE(c.size() == 1);
+    CHECK(c[0].anchor.x == doctest::Approx(22.0));
+}
+
 TEST_CASE("an assembly whose parts lie apart is no frame: the report says so, and nothing draws") {
     Row row;
     const json::Value report = row.set(layerText("s", R"(

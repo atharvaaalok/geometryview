@@ -251,6 +251,52 @@ test("each session's layers are its own: two review layers are two, and none cha
   }
 });
 
+test("focus at a place, steps through a program's own items or places, and its context", async () => {
+  const page = fakePage({
+    annotations: ({ text }) => ({ layer: JSON.parse(text).id, items: JSON.parse(text).items.length }),
+    focus: ({ layer, item, place }) => ({ layer, item, ...(place ? { place, places: 2 } : {}) }),
+    "focus.step": ({ by, direction, within }) => ({ layer: within?.[0] ?? "c0:x", item: `${by} ${direction}` }),
+  });
+  viewer.bridge.attach(page.connection);
+  const client = await connect({ home });
+  const other = await connect({ home });
+  try {
+    // Nothing of its own to step through: nothing asked of the page.
+    assert.deepEqual(await client.request("focus.step", {}), {});
+    await client.request("layers.set", { schema: "geometryview.annotations/1", id: "pairs", title: "Pairs",
+                                         items: [{ id: "p", title: "P" }] });
+    await other.request("layers.set", { schema: "geometryview.annotations/1", id: "theirs", title: "Theirs",
+                                        items: [{ id: "q", title: "Q" }] });
+
+    assert.deepEqual(await client.request("focus", { layer: "pairs", item: "p", place: 2 }),
+                     { layer: "pairs", item: "p", place: 2, places: 2 });
+    for (const place of [-1, 1.5, "2", true]) {
+      await assert.rejects(client.request("focus", { layer: "pairs", item: "p", place }),
+                           (error) => error.code === -32602, String(place));
+    }
+
+    // Items through this session's layers alone, by the viewer's ids, and answered by its own.
+    assert.deepEqual(await client.request("focus.step", { direction: -1 }), { layer: "pairs", item: "item -1" });
+    const stepped = page.asked.filter((a) => a.method === "focus.step").at(-1).params;
+    assert.equal(stepped.within.length, 1);
+    assert.match(stepped.within[0], /^c\d+:pairs$/);
+    assert.deepEqual(await client.request("focus.step", { by: "place" }), { layer: "pairs", item: "place 1" });
+    await assert.rejects(client.request("focus.step", { by: "part" }), (error) => error.code === -32602);
+    await assert.rejects(client.request("focus.step", { direction: 2 }), (error) => error.code === -32602);
+
+    assert.deepEqual(await client.request("focus.context", { context: "glass" }), {});
+    assert.deepEqual(page.asked.at(-1), { method: "focus.context", params: { context: "glass" } });
+    await assert.rejects(client.request("focus.context", { context: "ghost" }), (error) => error.code === -32602);
+
+    // A picture's place is the focused item's.
+    await assert.rejects(client.request("picture", { layer: "pairs", place: 1 }), (error) => error.code === -32602);
+  } finally {
+    client.close();
+    other.close();
+    page.detach();
+  }
+});
+
 test("events go only to those subscribed, and the page sends only what someone asked for", async () => {
   const page = fakePage({ annotations: ({ text }) => ({ layer: JSON.parse(text).id }) });
   viewer.bridge.attach(page.connection);

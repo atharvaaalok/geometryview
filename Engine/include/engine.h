@@ -168,7 +168,8 @@ typedef enum GeoAction {
     GeoActionLeaveFocus = 19,       // leave a focused annotation item, as geo_engine_focus does
     GeoActionNextItem = 20,         // focus the next annotation item, as geo_engine_focus_step
     GeoActionPreviousItem = 21,
-    GeoActionNextPlacement = 22, // frame the next node the focused item names: a part's placement
+    GeoActionNextPlacement = 22, // frame the focused item's next place: one it gives, else a part's
+                                 // placement
     GeoActionPreviousPlacement = 23,
 } GeoAction;
 
@@ -375,6 +376,12 @@ void geo_engine_focus(GeoEngine* engine, const char* layer, const char* item);
 /// Focuses the next item (`step` 1) or the one before (-1), through the shown layers in order,
 /// from the first or the last when none is focused.
 void geo_engine_focus_step(GeoEngine* engine, int32_t step);
+
+/// Frames the focused item's place `place`, from 1: each place it gives, in order, else each
+/// placement of a part it names, in tree order, as GeoActionNextPlacement steps through them. 0
+/// frames the item as a whole. Announced by GeoEventFocusChanged with `place`, `places`, and the
+/// place's `title` if it gives one, even where it has no such place.
+void geo_engine_focus_place(GeoEngine* engine, uint32_t place);
 
 /// How a focused item shows what it doesn't name. Quiet unless set.
 void geo_engine_set_focus_context(GeoEngine* engine, GeoFocusContext context);
@@ -690,6 +697,10 @@ typedef struct GeoRenderOptions {
     // `section` or `section_planes` set one, and shows the rest in `focus_context`.
     const char* focus;
     GeoFocusContext focus_context;
+    // The focused item's place to frame, from 1, as geo_engine_focus_place takes it: one it gives,
+    // with its frame, direction, section and tones, else a placement of a part it names, from the
+    // azimuth and elevation. 0 frames the item whole.
+    uint32_t focus_place;
     // Up to six planes that cut the model, as geo_engine_set_section_planes takes them. They
     // replace `section`'s cuts. Null, or a count of 0, for none.
     const GeoPlane* section_planes;

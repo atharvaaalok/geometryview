@@ -152,6 +152,27 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     assert.ok(await until(() => events.some((e) => e.event === "focus" && e.focus.item === "a"), 2000));
     assert.deepEqual(await program.request("focus", {}), {});
 
+    // Places the item gives: one at once, stepped through, and one it hasn't refused. Items stepped
+    // through the program's own layer; the context set.
+    const half = described.min.map((v, k) => (v + described.max[k]) / 2);
+    await program.request("layers.patch", { id: "review", items: { set: [
+      { id: "a", title: "Housing", emphasis: [{ target: { occurrence: housing.path }, tone: "caution" }],
+        places: [{ title: "Low corner", frame: { min: described.min, max: half } }, { frame: { min: half, max: described.max } }] },
+      { id: "b", title: "Again", emphasis: [{ target: { occurrence: housing.path }, tone: "note" }] }] } });
+    const atPlace = (place, title) => ({ layer: "review", item: "a", place, places: 2, placement: place,
+                                         placements: 2, ...(title ? { title } : {}) });
+    assert.deepEqual(await program.request("focus", { layer: "review", item: "a", place: 1 }), atPlace(1, "Low corner"));
+    assert.deepEqual(await program.request("focus.step", { by: "place" }), atPlace(2));
+    assert.deepEqual(await program.request("focus.step", { by: "place", direction: -1 }), atPlace(1, "Low corner"));
+    await assert.rejects(program.request("focus", { layer: "review", item: "a", place: 3 }),
+                         (error) => error.code === -32602 && /no place 3/.test(error.message));
+    assert.deepEqual(await program.request("focus.step", {}), { layer: "review", item: "b" });
+    assert.deepEqual(await program.request("focus.step", {}), { layer: "review", item: "a" });
+    assert.deepEqual(await program.request("focus.context", { context: "glass" }), {});
+    await program.request("focus.context", { context: "quiet" });
+    await program.request("focus", {});
+    await program.request("layers.patch", { id: "review", items: { remove: ["b"] } });
+
     // The camera: read, set and heard, framed.
     const camera = await program.request("camera.get");
     assert.ok(camera.viewport.width > 0 && camera.eye.length === 3);

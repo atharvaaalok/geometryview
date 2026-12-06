@@ -146,6 +146,7 @@ struct Command {
         SetSectionPlanes,
         Focus,
         FocusStep,
+        FocusPlace,
         SetFocusContext,
         ShowAnnotations,
         SetDetail,
@@ -593,6 +594,9 @@ struct GeoEngine final : engine::Host {
             case Command::Kind::FocusStep:
                 core->focusStep(command->step);
                 break;
+            case Command::Kind::FocusPlace:
+                core->focusPlace(u32(command->step));
+                break;
             case Command::Kind::SetFocusContext:
                 core->setFocusContext(command->context);
                 break;
@@ -937,6 +941,13 @@ void geo_engine_focus_step(GeoEngine* engine, int32_t step) {
     Command command{};
     command.kind = Command::Kind::FocusStep;
     command.step = step;
+    engine->post(command);
+}
+
+void geo_engine_focus_place(GeoEngine* engine, uint32_t place) {
+    Command command{};
+    command.kind = Command::Kind::FocusPlace;
+    command.step = i32(std::min<uint32_t>(place, INT32_MAX));
     engine->post(command);
 }
 

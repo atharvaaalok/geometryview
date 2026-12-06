@@ -5,6 +5,7 @@
 #include "annotate/focus.h"
 #include "annotate/layout.h"
 #include "annotate/marks.h"
+#include "base/fmt.h"
 #include "core/look_state.h"
 #include "model/face_state.h"
 #include "model/visibility.h"
@@ -145,7 +146,9 @@ bool prepareOffscreen(render::Backend& backend,
     annotate::LayerSet layers;
     annotate::Composed toned;
     const annotate::Item* focused = nullptr;
+    const annotate::Place* place = nullptr; // the focused item's, if one it gives is asked for
     std::optional<Aabb> focusBox; // what a focus fits in view
+    std::optional<Aabb> placementBox; // a placement of a part it names, if one is asked for
     annotate::Marks marks;
     u32 markFocus = 0;
     std::shared_ptr<scene::Document> meshes; // the layer's, packed
@@ -169,6 +172,28 @@ bool prepareOffscreen(render::Backend& backend,
             error = std::string("The annotation layer has no item ") + options.focus + ".";
             return false;
         }
+        if (options.focus_place > 0 && !focusing) {
+            error = "A place needs a focus.";
+            return false;
+        }
+        if (focus && options.focus_place > 0) {
+            const u32 number = options.focus_place;
+            if (number <= focused->places.size()) {
+                place = &focused->places[number - 1];
+                focus->place = i32(number - 1);
+            } else if (focused->places.empty()) {
+                const annotate::LayerSet::Shown& shown = layers.layers()[focus->layer];
+                const std::vector<u32> nodes =
+                    annotate::placementNodes(shown, focus->item, out.scene);
+                if (number <= nodes.size()) {
+                    placementBox = annotate::nodeBox(out.scene, shown.document, nodes[number - 1]);
+                }
+            }
+            if (place == nullptr && !placementBox) {
+                error = fmt("The item {} has no place {}.", options.focus, number);
+                return false;
+            }
+        }
         toned = annotate::compose(layers, out.scene, focus ? &*focus : nullptr);
         marks = annotate::buildMarks(layers, out.scene);
         std::optional<Aabb> marked;
@@ -177,8 +202,11 @@ bool prepareOffscreen(render::Backend& backend,
             marked = marks.items[*mark].bounds;
             markFocus = *mark + 1;
         }
-        if (focused != nullptr) {
-            focusBox = annotate::focusBox(*focused, out.scene, toned, marked);
+        if (placementBox) {
+            focusBox = placementBox;
+        } else if (focused != nullptr) {
+            focusBox = annotate::focusBox(*focused, out.scene, toned, place ? std::nullopt : marked,
+                                          place);
         }
         annotate::present(state, toned,
                           {.focused = focused != nullptr,
@@ -233,8 +261,8 @@ bool prepareOffscreen(render::Backend& backend,
     nav::Camera camera;
     camera.perspective = options.perspective;
     camera.lookAt(fitted.center() + direction, fitted.center(), simd_make_double3(0.0, 0.0, 1.0));
-    if (focusBox) {
-        annotate::lookFrom(*focused, *focusBox, camera);
+    if (focusBox && !placementBox) {
+        annotate::lookFrom(*focused, *focusBox, camera, place);
     }
     nav::fit(camera, fitted, viewport, kFitMargin);
     if (options.world_per_pixel > 0.0 && !options.perspective) {
@@ -269,7 +297,7 @@ bool prepareOffscreen(render::Backend& backend,
             section.flip[axis] = options.section.flip[axis];
         }
         if (!section.any() && focused != nullptr) {
-            section = annotate::focusSection(*focused);
+            section = annotate::focusSection(*focused, place);
         }
     }
     // Across the whole file, as the live view places it, whatever is isolated.
@@ -335,6 +363,7 @@ GeoRenderOptions geo_default_render_options(void) {
             .annotations_length = 0,
             .focus = nullptr,
             .focus_context = GeoFocusQuiet,
+            .focus_place = 0,
             .section_planes = nullptr,
             .section_plane_count = 0,
             .pack_meshes = nullptr,

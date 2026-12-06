@@ -88,10 +88,17 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     for (u32 i = 0; i < layer.items.size(); ++i) {
         const annotate::Item& item = layer.items[i];
         marks.items.push_back({0, i, std::nullopt});
+        std::vector<u32> label = render::codePoints(item.label);
+        label.resize(std::min<usize>(label.size(), annotate::kPinLabelLength));
         if (item.anchor) {
-            std::vector<u32> label = render::codePoints(item.label);
-            label.resize(std::min<usize>(label.size(), annotate::kPinLabelLength));
-            marks.pins.push_back({vec(*item.anchor), std::move(label), i, item.markTone()});
+            marks.pins.push_back({vec(*item.anchor), label, i, item.markTone()});
+        }
+        // A pin at each place's frame, one item's many pins together, as at its placements.
+        for (const annotate::Place& place : item.places) {
+            if (place.view.frame) {
+                marks.pins.push_back({(vec(place.view.frame->min) + vec(place.view.frame->max)) * 0.5,
+                                      label, i, item.markTone()});
+            }
         }
         for (const annotate::Shape& shape : item.shapes) {
             if (shape.kind == annotate::Shape::Kind::Dimension && shape.points.size() == 2) {
@@ -132,6 +139,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
                                 .body = item.body,
                                 .placement = i % 3,
                                 .placements = 2,
+                                .given = !item.places.empty(),
+                                .placeTitle = item.places.empty() ? std::string_view()
+                                                                  : item.places[0].title,
                                 .names = {{item.markTone(), item.label, i % 2 == 1}},
                                 .moreNames = i % 4};
         card.clear();

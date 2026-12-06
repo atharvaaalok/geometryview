@@ -332,6 +332,50 @@ bool emphasis(json::Reader& r, Emphasis& out, std::string& why) {
     return ok;
 }
 
+// Reads a member of a view, `name`, if it is one: frame, from or section. Whether it was; with a
+// reason in `why`, and `ok` false, if it breaks the rules. `whose` names it in the reason: "its
+// view's " for an item's view, "its " for a place.
+bool viewMember(json::Reader& r, std::string_view name, ItemView& out, bool& ok, std::string& why,
+                std::string_view whose) {
+    if (name == "frame") {
+        Box frame;
+        if (box(r, frame)) {
+            out.frame = frame;
+        } else {
+            ok = false;
+            why = fmt("{}frame is not {{min, max}} with min no greater than max", whose);
+        }
+    } else if (name == "from") {
+        Point from{};
+        if (point(r, from) && nonZero(from)) {
+            out.from = from;
+        } else {
+            ok = false;
+            why = fmt("{}from is not a direction", whose);
+        }
+    } else if (name == "section") {
+        if (r.peek() != Kind::Array) {
+            r.skip();
+            ok = false;
+            why = fmt("{}section is not a list of planes", whose);
+            return true;
+        }
+        r.beginArray();
+        while (r.nextItem()) {
+            Plane cut;
+            if (plane(r, cut) && out.section.size() < kMaxPlanes) {
+                out.section.push_back(cut);
+            } else {
+                ok = false;
+                why = fmt("{}section is not up to six planes {{point, normal}}", whose);
+            }
+        }
+    } else {
+        return false;
+    }
+    return true;
+}
+
 bool view(json::Reader& r, ItemView& out, std::string& why) {
     if (r.peek() != Kind::Object) {
         r.skip();
@@ -342,42 +386,72 @@ bool view(json::Reader& r, ItemView& out, std::string& why) {
     bool ok = true;
     std::string name;
     while (r.nextMember(name)) {
-        if (name == "frame") {
-            Box frame;
-            if (box(r, frame)) {
-                out.frame = frame;
-            } else {
+        if (!viewMember(r, name, out, ok, why, "its view's ")) {
+            r.skip();
+        }
+    }
+    return ok;
+}
+
+// Reads a place: its title, its view's members, and its emphasis, which go to `placed` with the
+// place's number. At most `room` emphasis, the item's allowance left.
+bool place(json::Reader& r, Place& out, u32 number, std::vector<Emphasis>& placed, u32 room,
+           std::vector<std::string>& dropped, std::string& why) {
+    // `number` is its place among the places kept, from 1; `out.index`, in the document.
+    if (r.peek() != Kind::Object) {
+        r.skip();
+        why = "it is not an object";
+        return false;
+    }
+    r.beginObject();
+    bool ok = true;
+    std::string name;
+    const usize first = placed.size();
+    while (r.nextMember(name)) {
+        if (name == "title") {
+            const TextFault fault = sizedText(r, out.title, 1, 120);
+            if (fault != TextFault::None) {
                 ok = false;
-                why = "its view's frame is not {min, max} with min no greater than max";
+                why = textProblem(fault, "title", "not 1 to 120 characters");
             }
-        } else if (name == "from") {
-            Point from{};
-            if (point(r, from) && nonZero(from)) {
-                out.from = from;
-            } else {
-                ok = false;
-                why = "its view's from is not a direction";
-            }
-        } else if (name == "section") {
+        } else if (name == "emphasis") {
             if (r.peek() != Kind::Array) {
                 r.skip();
                 ok = false;
-                why = "its view's section is not a list of planes";
+                why = "its emphasis is not a list";
                 continue;
             }
             r.beginArray();
+            u32 count = 0;
             while (r.nextItem()) {
-                Plane cut;
-                if (plane(r, cut) && out.section.size() < kMaxPlanes) {
-                    out.section.push_back(cut);
-                } else {
+                Emphasis read;
+                read.index = count++;
+                read.place = number;
+                std::string reason;
+                if (placed.size() - first >= room) {
+                    r.skip();
                     ok = false;
-                    why = "its view's section is not up to six planes {point, normal}";
+                    why = "its item has more than 4,096 emphasis, its places' included";
+                } else if (emphasis(r, read, reason)) {
+                    placed.push_back(std::move(read));
+                } else {
+                    dropped.push_back(
+                        fmt("places[{}].emphasis[{}]: {}", out.index, count - 1, reason));
                 }
             }
+            out.ownEmphasis = placed.size() > first;
+        } else if (viewMember(r, name, out.view, ok, why, "its ")) {
+            out.ownSection = out.ownSection || name == "section";
         } else {
             r.skip();
         }
+    }
+    if (ok && !out.view.frame && !out.ownEmphasis) {
+        ok = false;
+        why = "it has neither a frame nor emphasis";
+    }
+    if (!ok) {
+        placed.resize(first);
     }
     return ok;
 }
@@ -659,6 +733,7 @@ void item(json::Reader& r, u32 index, Layer& layer, Counts& counts) {
     Item out;
     std::string problem, name;
     std::vector<std::string> dropped; // emphasis skipped, each with its reason
+    std::vector<Emphasis> placed;     // the places' emphasis, after the item's own
     bool hasId = false, hasTitle = false;
     const auto check = [&](bool ok, std::string_view why) {
         if (!ok && problem.empty()) {
@@ -729,6 +804,31 @@ void item(json::Reader& r, u32 index, Layer& layer, Counts& counts) {
                     }
                 }
             }
+        } else if (name == "places") {
+            if (r.peek() != Kind::Array) {
+                r.skip();
+                check(false, "its places are not a list");
+                continue;
+            }
+            r.beginArray();
+            u32 count = 0;
+            while (r.nextItem()) {
+                if (++count > kMaxPlaces) {
+                    r.skip();
+                    check(false, "it has more than 256 places");
+                    continue;
+                }
+                Place read;
+                read.index = count - 1;
+                std::string why;
+                if (place(r, read, u32(out.places.size()) + 1, placed,
+                          u32(kMaxPerItem - std::min<usize>(placed.size(), kMaxPerItem)), dropped,
+                          why)) {
+                    out.places.push_back(std::move(read));
+                } else {
+                    dropped.push_back(fmt("places[{}]: {}", count - 1, why));
+                }
+            }
         } else if (name == "view") {
             std::string why;
             check(view(r, out.view, why), why);
@@ -746,6 +846,10 @@ void item(json::Reader& r, u32 index, Layer& layer, Counts& counts) {
     }
     check(hasId, "it has no id");
     check(hasTitle, "it has no title");
+    check(out.emphasis.size() + placed.size() <= kMaxPerItem,
+          "it has more than 4,096 emphasis, its places' included");
+    out.emphasis.insert(out.emphasis.end(), std::make_move_iterator(placed.begin()),
+                        std::make_move_iterator(placed.end()));
     const std::string who =
         hasId && validId(out.id) ? fmt("Item {}", out.id) : fmt("items[{}]", index);
     if (!problem.empty()) {

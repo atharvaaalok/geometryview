@@ -320,6 +320,7 @@ export async function render(blob, view) {
     await writeFile(layer, view.annotations);
     args.push("--annotations", layer, "--report");
     if (view.focus) args.push("--focus", view.focus, "--context", view.context ?? "quiet");
+    if (view.focus && view.place) args.push("--place", String(view.place));
   }
   try {
     const { stdout } = await withSlot(() => run(gcli, args, { maxBuffer: 1 << 24 }));
@@ -359,7 +360,7 @@ export function joiningApplication() {
 /// layer's own file if it has one, which the app then follows as it changes, or else its text kept
 /// in a file of the launcher's.
 export async function openInViewer(path, { isolate = [], style, colour, triangles, annotations,
-                                           layerFile, focus, context } = {}) {
+                                           layerFile, focus, context, place } = {}) {
   const application = viewerApplication();
   if (!application) {
     throw new Error("The GeometryView app was not found on this Mac.");
@@ -379,6 +380,7 @@ export async function openInViewer(path, { isolate = [], style, colour, triangle
       query.set("layer", String(JSON.parse(annotations).id ?? ""));
       query.set("focus", focus);
       query.set("context", context ?? "quiet");
+      if (place) query.set("place", String(place));
     }
     await run("open", ["-a", application, `geometryview://show?${query}`]);
   }

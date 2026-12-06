@@ -1666,31 +1666,109 @@ TEST_CASE("keys step through the items, and through the placements of a part") {
         return simd_length(simd_cross(center, u.forward)) < 0.5f;
     };
     const simd_float3 looking = view().forward;
-    for (const auto& [x, said] : std::vector<std::pair<double, const char*>>{
-             {2.0, R"({"layer": "row", "item": "bolts", "placement": 1, "placements": 3})"},
-             {22.0, R"({"layer": "row", "item": "bolts", "placement": 2, "placements": 3})"},
-             {42.0, R"({"layer": "row", "item": "bolts", "placement": 3, "placements": 3})"},
-             {2.0, R"({"layer": "row", "item": "bolts", "placement": 1, "placements": 3})"}}) {
+    for (
+        const auto& [x, said] : std::vector<std::pair<double, const char*>>{
+            {2.0,
+             R"({"layer": "row", "item": "bolts", "place": 1, "places": 3, "placement": 1, "placements": 3})"},
+            {22.0,
+             R"({"layer": "row", "item": "bolts", "place": 2, "places": 3, "placement": 2, "placements": 3})"},
+            {42.0,
+             R"({"layer": "row", "item": "bolts", "place": 3, "places": 3, "placement": 3, "placements": 3})"},
+            {2.0,
+             R"({"layer": "row", "item": "bolts", "place": 1, "places": 3, "placement": 1, "placements": 3})"}}) {
         rig.core.perform(GeoActionNextPlacement);
         CHECK(focusEvents(rig.host).back() == said);
         CHECK(centred(x));
         CHECK(simd_distance(view().forward, looking) < 1e-4f);
     }
     rig.core.perform(GeoActionPreviousPlacement);
-    CHECK(focusEvents(rig.host).back() ==
-          R"({"layer": "row", "item": "bolts", "placement": 3, "placements": 3})");
+    CHECK(
+        focusEvents(rig.host).back() ==
+        R"({"layer": "row", "item": "bolts", "place": 3, "places": 3, "placement": 3, "placements": 3})");
     CHECK(centred(42.0));
 
-    // The plate is one placement: nothing to step through. The next item starts again.
+    // The plate is one placement: nothing to step through, though it answers, so a program
+    // asking waits for nothing. The next item starts again.
     const usize said = focusEvents(rig.host).size();
     rig.core.perform(GeoActionNextItem);
     CHECK(focusEvents(rig.host).back() == R"({"layer": "row", "item": "plate"})");
     rig.core.perform(GeoActionNextPlacement);
-    CHECK(focusEvents(rig.host).size() == said + 1);
+    CHECK(focusEvents(rig.host).size() == said + 2);
+    CHECK(focusEvents(rig.host).back() == R"({"layer": "row", "item": "plate"})");
     rig.core.perform(GeoActionPreviousItem);
     rig.core.perform(GeoActionPreviousPlacement);
+    CHECK(
+        focusEvents(rig.host).back() ==
+        R"({"layer": "row", "item": "bolts", "place": 3, "places": 3, "placement": 3, "placements": 3})");
+    unlink(blob.c_str());
+}
+
+TEST_CASE("an item's own places are stepped through in its order, each framed as it says") {
+    Rig rig;
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    const auto around = [](double x) {
+        return std::format(R"({{"min": [{}, 0, 4], "max": [{}, 4, 8]}})", x - 2, x + 2);
+    };
+    rig.core.setAnnotations(std::format(R"({{"schema": "geometryview.annotations/1", "id": "row",
+        "title": "Row", "items": [
+          {{"id": "pairs", "title": "Pairs",
+            "emphasis": [{{"target": {{"names": ["row", "plate"]}}, "tone": "note"}}],
+            "places": [
+              {{"title": "Last bolt", "frame": {}, "from": [0, -1, 0],
+                "emphasis": [{{"target": {{"part": "#{}"}}, "tone": "critical"}}]}},
+              {{"frame": {}}}]}},
+          {{"id": "where", "title": "Where", "places": [{{"title": "Middle", "frame": {}}}]}}]}})",
+                                        around(42), bolt, around(2), around(22)));
+    REQUIRE(annotationReports(rig.host).back()["targets"]["ok"].asNumber() == 2);
+    const auto centred = [&](double x) {
+        rig.core.settleCamera();
+        rig.core.requestFrame();
+        const std::optional<engine::Frame> frame = rig.core.frame();
+        REQUIRE(frame.has_value());
+        const FrameUniforms& u = frame->view.uniforms;
+        const simd_float3 center = simd_make_float3(float(x), 2.0f, 6.0f) - u.eye;
+        return simd_length(simd_cross(center, u.forward)) < 0.5f;
+    };
+    const auto at = [](int place, const char* title) {
+        return std::format(R"({{"layer": "row", "item": "pairs", "place": {0}, "places": 2, )"
+                           R"("placement": {0}, "placements": 2{1}}})",
+                           place, title ? std::format(R"(, "title": "{}")", title) : "");
+    };
+
+    // Focused whole: all it tones. Then its places, in its order, each from its own direction or
+    // from where the view looks then.
+    rig.core.focus("row", "pairs");
+    CHECK(focusEvents(rig.host).back() == R"({"layer": "row", "item": "pairs"})");
+    rig.core.perform(GeoActionNextPlacement);
+    CHECK(focusEvents(rig.host).back() == at(1, "Last bolt"));
+    CHECK(centred(42.0));
+    rig.core.requestFrame();
+    const simd_float3 forward = rig.core.frame()->view.uniforms.forward;
+    CHECK(simd_distance(forward, simd_make_float3(0, 1, 0)) < 1e-3f); // from -y, toward +y
+    rig.core.perform(GeoActionNextPlacement);
+    CHECK(focusEvents(rig.host).back() == at(2, nullptr));
+    CHECK(centred(2.0));
+    rig.core.perform(GeoActionNextPlacement);
+    CHECK(focusEvents(rig.host).back() == at(1, "Last bolt"));
+
+    // A place by its number; one it hasn't answers as it is; 0 the whole item again.
+    rig.core.focusPlace(2);
+    CHECK(focusEvents(rig.host).back() == at(2, nullptr));
+    const usize said = focusEvents(rig.host).size();
+    rig.core.focusPlace(3);
+    CHECK(focusEvents(rig.host).size() == said + 1);
+    CHECK(focusEvents(rig.host).back() == at(2, nullptr));
+    rig.core.focusPlace(0);
+    CHECK(focusEvents(rig.host).back() == R"({"layer": "row", "item": "pairs"})");
+
+    // An item with nothing to frame but its places goes to its first at once.
+    rig.core.focus("row", "where");
     CHECK(focusEvents(rig.host).back() ==
-          R"({"layer": "row", "item": "bolts", "placement": 3, "placements": 3})");
+          R"({"layer": "row", "item": "where", "place": 1, "places": 1, "placement": 1, )"
+          R"("placements": 1, "title": "Middle"})");
+    CHECK(centred(22.0));
     unlink(blob.c_str());
 }
 

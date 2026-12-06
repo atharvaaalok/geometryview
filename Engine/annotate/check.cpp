@@ -77,7 +77,7 @@ LayoutProblems checkLayout(const Marks& marks, const LabelView& view, const Labe
             }
         } else {
             hit.count > 1 ? ++problems.counts : ++problems.pins;
-            counted += hit.count;
+            counted += hit.pins;
             if (!contains(clear, centre, 0.0f)) {
                 ++problems.outside;
             }
@@ -110,10 +110,15 @@ LayoutProblems checkLayout(const Marks& marks, const LabelView& view, const Labe
                                 float((0.5 - ndc.y * 0.5) * view.viewport.height));
     };
     // The focused pin, which those that would crowd with it are left out under.
+    // With a pin at each placement, the first in order that is on the view, as the layout ranks.
     std::optional<simd_float2> focus;
     for (const MarkPin& p : marks.pins) {
-        if (view.markFocus == p.mark + 1) {
-            focus = onScreen(p.anchor);
+        if (view.markFocus == p.mark + 1 && !focus) {
+            const std::optional<simd_float2> at = onScreen(p.anchor);
+            if (at && at->x >= x0 + reach && at->x <= x1 - reach && at->y >= y0 + reach &&
+                at->y <= y1 - reach) {
+                focus = at;
+            }
         }
     }
     const float join = 2.0f * reach + kCrowdPoints * view.pixelsPerPoint;

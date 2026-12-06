@@ -56,11 +56,12 @@ void findOverlaps(std::span<const LayerSet::Shown> before, LayerSet::Shown& show
         for (u32 i = 0; i < report.outcomes.size(); ++i) {
             const Outcome& outcome = report.outcomes[i];
             const Resolution& r = outcome.resolution;
-            if (r.status != Status::Ok) {
-                continue;
+            const Emphasis& emphasis = layer.layer.items[outcome.item].emphasis[outcome.emphasis];
+            if (r.status != Status::Ok || emphasis.place != 0) {
+                continue; // a place's tones show only there, alone: they meet nothing
             }
             bool met = false;
-            if (!layer.layer.items[outcome.item].emphasis[outcome.emphasis].target.faces.empty()) {
+            if (!emphasis.target.faces.empty()) {
                 for (const FaceRef& face : r.faces) {
                     met = met || (face.occurrence < span &&
                                   (covering.before(face.occurrence + 1) > 0 ||
@@ -207,8 +208,10 @@ std::string reportJson(const Layer& layer, u32 document, const Report& report) {
 
     out.key("problems").open('[');
     usize listed = 0, more = 0, unread = 0;
-    // A target of an item's emphasis, or the frame `in` of one of its shapes.
-    const auto problem = [&](u32 item, const char* what, u32 index, const Resolution& r) {
+    // A target of an item's emphasis, or of one of its places', or the frame `in` of one of its
+    // shapes. `place` is the place's number, from 1; 0 for none.
+    const auto problem = [&](u32 item, const char* what, u32 index, const Resolution& r,
+                             u32 place = 0) {
         unread += r.unreadFaces.size();
         if (r.status == Status::Ok) {
             return;
@@ -220,6 +223,9 @@ std::string reportJson(const Layer& layer, u32 document, const Report& report) {
         ++listed;
         out.item().open('{');
         out.key("item").text(layer.items[item].id);
+        if (place != 0) {
+            out.key("place").number(layer.items[item].places[place - 1].index);
+        }
         out.key(what).number(index);
         out.key("status").text(statusName(r.status));
         if (r.missingFaces.empty() && r.status != Status::Unsupported) {
@@ -234,8 +240,8 @@ std::string reportJson(const Layer& layer, u32 document, const Report& report) {
         out.close('}');
     };
     for (const Outcome& outcome : report.outcomes) {
-        problem(outcome.item, "emphasis",
-                layer.items[outcome.item].emphasis[outcome.emphasis].index, outcome.resolution);
+        const Emphasis& emphasis = layer.items[outcome.item].emphasis[outcome.emphasis];
+        problem(outcome.item, "emphasis", emphasis.index, outcome.resolution, emphasis.place);
     }
     for (const ShapeOutcome& outcome : report.shapes) {
         problem(outcome.item, "shape", layer.items[outcome.item].shapes[outcome.shape].index,
