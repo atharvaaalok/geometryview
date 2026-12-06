@@ -118,3 +118,20 @@ fragment OverlayOutput quadFragment(QuadVertex in [[stage_in]],
     const float alpha = in.color.a * coverage;
     return {float4(in.color.rgb, alpha), 0u, 0.0, float4(0.0, 0.0, 0.0, alpha), uint2(0)};
 }
+
+// A detail view's finished frame, copied pixel for pixel into its square of the view.
+struct DetailVertex {
+    float4 position [[position]];
+};
+
+vertex DetailVertex detailVertex(uint vertexId [[vertex_id]],
+                                 constant DetailUniforms& u [[buffer(0)]]) {
+    const float2 corner = float2(vertexId & 1, vertexId >> 1);
+    return {toClip(mix(u.rect.xy, u.rect.zw, corner), u.viewport)};
+}
+
+fragment float4 detailFragment(DetailVertex in [[stage_in]],
+                               constant DetailUniforms& u [[buffer(0)]],
+                               texture2d<float> view [[texture(0)]]) {
+    return view.read(uint2(in.position.xy - u.rect.xy));
+}

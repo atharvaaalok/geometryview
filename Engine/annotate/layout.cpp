@@ -1,5 +1,6 @@
 #include "annotate/layout.h"
 
+#include "base/fmt.h"
 #include "render/labels.h"
 
 #include <algorithm>
@@ -368,9 +369,146 @@ const LabelHit* LabelLayout::hitAt(float x, float y) const {
     return nullptr;
 }
 
+namespace {
+
+// The magnification as the caption writes it: whole from ten, else to a tenth, without ".0".
+std::string timesText(float magnification) {
+    std::string text = magnification >= 9.95f ? fmt("{:.0f}", double(magnification))
+                                              : fmt("{:.1f}", double(magnification));
+    if (text.ends_with(".0")) {
+        text.resize(text.size() - 2);
+    }
+    return text;
+}
+
+// A detail view's frame and caption, and the ring and letter at its spot, from the bottom.
+void detailGlyphs(const DetailPlacement& d, const Sizes& s, const Inks& inks, float scale,
+                  LabelLayout& out) {
+    const u32 ink = inks.outline(1.0f);
+    const auto line = [&](simd_float2 a, simd_float2 b, float half, u32 halo) {
+        out.glyphs.push_back({.origin = a,
+                              .end = b,
+                              .scale = half,
+                              .haloWidth = halo != 0 ? s.halo : 0.0f,
+                              .cell = kLabelLine,
+                              .ink = ink,
+                              .halo = halo,
+                              .bounds = 0});
+    };
+    // The ring, of segments turned by a fixed step, so the same bits everywhere.
+    if (d.ring > 0.0f) {
+        constexpr int kSegments = 64;
+        constexpr double kCos = 0.99518472667219688624, kSin = 0.09801714032956060199; // 2π/64
+        const u32 halo = inks.sheet(d.spot.y, 0.8f);
+        double x = 1.0, y = 0.0;
+        simd_float2 from = d.spot + simd_make_float2(d.ring, 0.0f);
+        for (int k = 0; k < kSegments; ++k) {
+            const double nx = x * kCos - y * kSin, ny = x * kSin + y * kCos;
+            x = nx;
+            y = ny;
+            const simd_float2 to = d.spot + simd_make_float2(float(x) * d.ring, float(y) * d.ring);
+            line(from, to, 0.6f * scale, halo);
+            from = to;
+        }
+    }
+    // The square's frame.
+    const float half = 0.5f * scale;
+    const simd_float2 tl = {d.rect.x + half, d.rect.y + half},
+                      br = {d.rect.z - half, d.rect.w - half};
+    line(tl, simd_make_float2(br.x, tl.y), half, 0);
+    line(simd_make_float2(br.x, tl.y), br, half, 0);
+    line(br, simd_make_float2(tl.x, br.y), half, 0);
+    line(simd_make_float2(tl.x, br.y), tl, half, 0);
+
+    const float capHalf = 0.5f * kCapHeight * s.em;
+    const auto text = [&](std::string_view utf8, simd_float2 centre, u32 halo) {
+        const std::vector<u32> codes = render::codePoints(utf8);
+        const float halfWidth = 0.5f * float(codes.size()) * render::kLabelAdvance * s.em;
+        out.missing += render::setLabelText(codes, {centre.x - halfWidth, centre.y + capHalf}, s.em,
+                                            ink, halo, out.glyphs);
+    };
+    if (d.ring > 0.0f) {
+        const float reach = d.ring * kRoot + s.gap;
+        const simd_float2 corner = d.spot + simd_make_float2(reach, -reach);
+        text(d.letter, against(corner, simd_make_float2(kRoot, -kRoot), d.letter.size(), s),
+             inks.sheet(corner.y, 1.0f));
+    }
+    const std::string caption = fmt("DETAIL {} ×{}", d.letter, timesText(d.magnification));
+    const usize count = render::codePoints(caption).size();
+    const simd_float2 corner = {d.rect.x + 6.0f * scale, d.rect.y + 6.0f * scale};
+    text(caption, against(corner, simd_make_float2(1.0f, 1.0f), count, s),
+         inks.sheet(corner.y, 1.0f));
+}
+
+} // namespace
+
+std::optional<DetailPlacement> placeDetail(const DetailView& detail, const LabelView& view) {
+    const float scale = view.pixelsPerPoint;
+    const float width = float(view.viewport.width), height = float(view.viewport.height);
+    const Rect clear{float(view.insets.left), float(view.insets.top),
+                     width - float(view.insets.right), height - float(view.insets.bottom)};
+    const float margin = 12.0f * scale;
+    const float shorter = std::min(clear.x1 - clear.x0, clear.y1 - clear.y0);
+    const float side = std::floor(std::min(kDetailShare * shorter, kDetailMost * scale));
+    if (side < kDetailLeast * scale || side + 2.0f * margin > shorter) {
+        return std::nullopt;
+    }
+    const Projection project(view.camera, view.viewport);
+    const Vec3 at = simd_make_double3(detail.at[0], detail.at[1], detail.at[2]);
+    const Projection::Point spot = project(at);
+    if (project.behind(spot)) {
+        return std::nullopt;
+    }
+    // The pixels a model unit spans at the spot, and so how much larger the square shows it.
+    const double halfHeight = view.camera.perspective ? spot.depth * tangent(view.camera.fovY * 0.5)
+                                                      : view.camera.orthoHalfHeight;
+    const double perUnit = view.viewport.height / (2.0 * halfHeight);
+    const double magnification = double(side) / (detail.size * perUnit);
+    if (!(magnification > 1.0)) {
+        return std::nullopt;
+    }
+    // The corner farthest from the spot, among those clear of the cube and the scale bar; the
+    // bottom left first where two are as far.
+    const float x0 = std::ceil(clear.x0 + margin), x1 = std::floor(clear.x1 - margin) - side;
+    const float y0 = std::ceil(clear.y0 + margin), y1 = std::floor(clear.y1 - margin) - side;
+    const std::array<Rect, 4> corners = {
+        Rect{x0, y1, x0 + side, y1 + side}, Rect{x1, y1, x1 + side, y1 + side},
+        Rect{x0, y0, x0 + side, y0 + side}, Rect{x1, y0, x1 + side, y0 + side}};
+    const Rect* best = nullptr;
+    float farthest = -1.0f;
+    for (const Rect& corner : corners) {
+        const bool blocked = std::any_of(view.keepOut.begin(), view.keepOut.end(), [&](auto& r) {
+            return r.z > r.x && r.w > r.y && corner.overlaps({r.x, r.y, r.z, r.w});
+        });
+        const float dx = 0.5f * (corner.x0 + corner.x1) - spot.pixel.x;
+        const float dy = 0.5f * (corner.y0 + corner.y1) - spot.pixel.y;
+        if (!blocked && dx * dx + dy * dy > farthest) {
+            farthest = dx * dx + dy * dy;
+            best = &corner;
+        }
+    }
+    if (best == nullptr) {
+        return std::nullopt;
+    }
+    DetailPlacement out;
+    out.camera = view.camera;
+    out.camera.perspective = false;
+    out.camera.orthoHalfHeight = 0.5 * detail.size;
+    out.camera.position = at - view.camera.forward() * view.camera.focusDistance;
+    out.rect = best->rect();
+    out.magnification = float(magnification);
+    out.spot = spot.pixel;
+    const float ring = float(0.5 * detail.size * perUnit);
+    if (clear.holds(spot.pixel) && !best->holds(spot.pixel)) {
+        out.ring = std::max(ring, 3.0f * scale);
+    }
+    out.letter = detail.letter;
+    return out;
+}
+
 LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory* history) {
     LabelLayout out;
-    if (marks.texts.empty() && marks.pins.empty()) {
+    if (marks.texts.empty() && marks.pins.empty() && view.detail == nullptr) {
         return out;
     }
     const Sizes s(view.pixelsPerPoint);
@@ -396,7 +534,12 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
     };
     Taken taken(clear, std::max(4.0f * s.em, 32.0f));
     std::vector<Rect> kept; // the areas kept out of, with their pins
-    for (const simd_float4& r : view.keepOut) {
+    std::array<simd_float4, 3> keepOut = {view.keepOut[0], view.keepOut[1], simd_float4{}};
+    if (view.detail != nullptr) {
+        keepOut[2] = view.detail->rect;
+        detailGlyphs(*view.detail, s, inks, view.pixelsPerPoint, out);
+    }
+    for (const simd_float4& r : keepOut) {
         if (r.z > r.x && r.w > r.y) {
             taken.add({r.x, r.y, r.z, r.w});
             kept.push_back({r.x - s.pin, r.y - s.pin, r.z + s.pin, r.w + s.pin});

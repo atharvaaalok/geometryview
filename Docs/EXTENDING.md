@@ -51,7 +51,9 @@ A layer of many items reads better when each shows little until it is focused: g
 `"show": {"overview": "pin"}` and each item shows its pin alone until it is chosen. An item's
 `places` list where `}` and `{` take the view, one at a time, each lighting what it gives. Numbers
 an item states go in its `facts`, `[{"key": "Wall", "value": "1.8 mm"}]`, rows of its card that
-Copy puts on the clipboard; its `group` lists it under a heading. All four are read from 0.10;
+Copy puts on the clipboard; its `group` lists it under a heading. A feature too small to judge in
+its part's frame gets a detail view, `"view": {"detail": {"at": [x, y, z], "size": 4}}`: while the
+item is focused, a corner of the view shows those 4 mm enlarged. All five are read from 0.10;
 `annotations-1.md` has them under Items, Disclosure and Views.
 
 Targets name parts as the file names them. A click tells you its occurrence's path, `pick`'s `path`

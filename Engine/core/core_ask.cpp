@@ -84,8 +84,7 @@ std::optional<std::string> Core::pickJson(double x, double y, u64 since) {
         return std::string("{}");
     }
     // Reading first moves a renderer's probe there, so the next frames are read where it waits.
-    const std::optional<render::PixelHit> pixel =
-        renderer_.readPixel(int(x), int(y), depthDecoder_);
+    const std::optional<render::PixelHit> pixel = pixelAt(x, y);
     if (!renderer_.canRead(int(x), int(y), since)) {
         return std::nullopt;
     }

@@ -106,7 +106,8 @@ public:
     }
     bool deferIds = false;
     std::vector<std::function<void()>> pendingIds;
-    std::vector<u8> renderOffscreen(const render::ViewState&, const render::Overlay* overlay) override {
+    std::vector<u8> renderOffscreen(const render::ViewState&, const render::Overlay* overlay,
+                                    const render::DetailFrame*) override {
         ++offscreenRenders;
         offscreenOverlay = overlay != nullptr && overlay->visible;
         return std::vector<u8>(usize(width) * height * 4);
@@ -1234,6 +1235,60 @@ TEST_CASE("an item that doesn't reveal leaves what you hid hidden, in every cont
     CHECK(rig.core.focused().has_value());
     CHECK((rig.renderer.words[2].flags & kStateHidden) == 0);
     unlink(blob.c_str());
+}
+
+TEST_CASE("a focused item's detail view comes with its frames, and picks pass over its square") {
+    Rig rig;
+    openDrive(rig);
+    rig.core.resize(1600, 1200, 2.0f); // a square of 0.3 of 1200: 360 pixels
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "focus",
+        "title": "F", "items": [{"id": "winding", "title": "W",
+          "emphasis": [{"target": {"names": ["drive", "winding"]}, "tone": "caution"}],
+          "view": {"detail": {"at": [0, 0, 0], "size": 0.001, "letter": "C"}}}]})");
+    std::optional<engine::Frame> frame = rig.core.frame();
+    REQUIRE(frame.has_value());
+    CHECK(!frame->detail); // not until it is focused
+
+    rig.core.focus("focus", "winding");
+    frame = rig.core.frame();
+    REQUIRE(frame.has_value());
+    REQUIRE(frame->detail);
+    const render::DetailFrame& detail = *frame->detail;
+    CHECK(detail.side() == 360);
+    CHECK(detail.rect.x >= 0.0f);
+    CHECK(detail.rect.z <= 1600.0f);
+    CHECK(detail.rect.w <= 1200.0f);
+    CHECK(detail.view.uniforms.viewport.x == 360.0f);
+    CHECK(detail.view.uniforms.perspective == 0);
+    CHECK(detail.view.uniforms.halfHeight == doctest::Approx(0.0005f));
+    CHECK(detail.view.uniforms.shadowVisibility == 0.0f);
+    CHECK(detail.view.uniforms.markFocus == frame->view.uniforms.markFocus);
+    CHECK(simd_length(detail.view.uniforms.forward - frame->view.uniforms.forward) < 1e-5f);
+    // Its frame and ring among the labels.
+    const auto lines = [&] {
+        return std::count_if(rig.renderer.labels.begin(), rig.renderer.labels.end(),
+                             [](const LabelGlyph& g) { return g.cell == kLabelLine; });
+    };
+    CHECK(lines() >= 4);
+
+    // What is under the square is not picked: a click there selects nothing, one beside it does.
+    const auto click = [&](float x, float y, double at) {
+        rig.core.pointer({GeoPointerDown, GeoButtonLeft, x, y, 0, 0, at});
+        rig.core.pointer({GeoPointerUp, GeoButtonLeft, x, y, 0, 0, at + 0.05});
+    };
+    rig.renderer.pixel = render::PixelHit{1, 10.0};
+    click(0.5f * (detail.rect.x + detail.rect.z), 0.5f * (detail.rect.y + detail.rect.w), 20.0);
+    CHECK(rig.host.summary.selection.occurrences == 0);
+    click(800.0f, 600.0f, 21.0);
+    CHECK(rig.host.summary.selection.occurrences == 1);
+    rig.renderer.pixel.reset();
+
+    // Left, it goes, with its labels.
+    rig.core.perform(GeoActionLeaveFocus);
+    frame = rig.core.frame();
+    REQUIRE(frame.has_value());
+    CHECK(!frame->detail);
+    CHECK(lines() == 0);
 }
 
 TEST_CASE("your own section comes back after a focus, and replaces the focus's when you set one") {

@@ -374,6 +374,7 @@ The `view` of an item says how to see it when it is focused:
 | `frame` | `{min, max}`: the box to fit in the clear part of the view. If absent, the box of its shapes and targets, at least a tenth of the file's largest side across, so a point is seen with what is round it. |
 | `from` | A direction from the item towards the eye. Need not be of unit length. |
 | `section` | Up to six planes `{point, normal}` that cut the model. Each removes the side its normal points to. Six make a box. |
+| `detail` | (0.10) `{at, size, letter?}`: a detail view of a small region while it is focused. See below. |
 
 **Focusing an item:**
 - flies to fit its box in the clear part of the view (an item of shapes alone, the box of its
@@ -404,6 +405,7 @@ each pair of parts that touch, each step of a procedure.
 | `from` | A direction from the place towards the eye. If absent, the item's view's, else from where the view looks then, so the places are seen alike. |
 | `section` | In place of the item's view's section while at the place; `[]` cuts nothing. |
 | `emphasis` | `[{target, tone}]`: what to tone while at the place, in place of all the item tones. |
+| `detail` | A detail view while at the place, in place of the item's view's. |
 
 A place gives a `frame` or `emphasis`, or both; one that gives neither is skipped, and listed. Before
 the item is focused, and while it is focused as a whole, it tones all it names, its places'
@@ -411,6 +413,25 @@ included, so the item reads whole first. At a place that gives `emphasis`, only 
 toned; at one that gives only a frame, all the item's. An item that has nothing to frame but its
 places goes to its first when it is focused. A viewer before 0.10 ignores `places`: give the item
 `emphasis` of its own too, for the overview, if it must be read there.
+
+**A detail view** (0.10), `detail`, shows a small region enlarged while its item is focused: a
+thread, a fillet, a gap between two parts that the whole view shows too small to judge.
+
+| Field | |
+|---|---|
+| `at` | `[x, y, z]`: the middle of the region, in the file's units. |
+| `size` | How much of the model, across, the square shows: above 0, at most 1e9. |
+| `letter` | One to three letters or digits that name it, `A` if absent. |
+
+The view keeps a square in its clear corner farthest from the spot, three tenths of the view's
+shorter side across, between 96 and 360 points. It looks the way the view does, at the spot, in the
+view's style, with its section and context, and with no shadow; it says `DETAIL A ×2.5`, its
+magnification at the time. A ring and the letter mark the spot in the view. The square follows the
+camera as the person turns the view; labels keep out of it, and what is under it can't be picked or
+hovered. A view too small for the square, a spot behind the eye, or a `size` the view already shows
+as large shows none. Pictures of a focused item include it where they have room: at 2 pixels a point,
+640 pixels on the shorter side. Nothing is drawn, and nothing costs
+anything, while no focused item has one. A viewer before 0.10 ignores `detail`.
 
 **The focus ends** when the person leaves it (Esc, once no card is open), or when its layer is
 hidden, removed, or set again without the item. A layer set again with the item keeps its focus.

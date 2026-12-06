@@ -50,6 +50,12 @@ template <typename T> struct FrameRing {
         std::memcpy(static_cast<u8*>(buffer.contents) + offset, records, sizeof(T) * n);
         return buffer.gpuAddress + offset;
     }
+    // Copies one record into place `index` of this frame's slot and returns its GPU address.
+    u64 writeAt(u64 frame, usize index, const T& record) {
+        const usize offset = ((frame % kFramesInFlight) * count + index) * sizeof(T);
+        std::memcpy(static_cast<u8*>(buffer.contents) + offset, &record, sizeof(T));
+        return buffer.gpuAddress + offset;
+    }
 };
 
 } // namespace
@@ -71,7 +77,13 @@ struct Renderer::State {
     id<MTL4ArgumentTable> surfaceTable, tileTable, overlayTable, compositeTable, markTable,
         labelTable;
 
-    FrameRing<FrameUniforms> frameUniforms;
+    // A focused item's detail view (ADR 0022 #7): its own targets, made for the first frame that
+    // has one and let go with the first that doesn't, and its copy into the frame.
+    Targets detailTargets;
+    id<MTL4ArgumentTable> detailTable;
+    FrameRing<DetailUniforms> detailUniforms;
+
+    FrameRing<FrameUniforms> frameUniforms; // the view's, then a detail view's
     FrameRing<StyleUniforms> styleUniforms;
     FrameRing<OverlayUniforms> overlayUniforms;
     FrameRing<OverlayQuad> overlayQuads;
@@ -160,8 +172,9 @@ struct Renderer::State {
         classifyTable = [context.device newArgumentTableWithDescriptor:classify error:&error];
         markTable = [context.device newArgumentTableWithDescriptor:surface error:&error];
         labelTable = [context.device newArgumentTableWithDescriptor:overlay error:&error];
+        detailTable = [context.device newArgumentTableWithDescriptor:overlay error:&error];
         if (!surfaceTable || !tileTable || !overlayTable || !compositeTable || !classifyTable ||
-            !markTable || !labelTable) {
+            !markTable || !labelTable || !detailTable) {
             reportFailure("Could not create argument tables", error);
             return false;
         }
@@ -456,10 +469,32 @@ struct Renderer::State {
     // all of it with their dashed lines, then the overlay.
     // It ends by copying sample 0 of the ids and depths out of tile memory for picking.
     // Points every table at this frame's uniforms and the current scene.
-    void bindFrame(const render::ViewState& view) {
+    // The textures the tile and composite stages read: the view's targets, or a detail view's.
+    void bindTargets(const Targets& t) {
+        [tileTable setTexture:t.pickIds.gpuResourceID atIndex:kTexturePickIds];
+        [tileTable setTexture:t.pickDepths.gpuResourceID atIndex:kTexturePickDepths];
+        [tileTable setTexture:t.tags.gpuResourceID atIndex:kTextureTags];
+        [compositeTable setTexture:t.pickDepths.gpuResourceID atIndex:kTexturePickDepths];
+        [compositeTable setTexture:t.tags.gpuResourceID atIndex:kTextureTags];
+        [compositeTable setTexture:t.occlusion.gpuResourceID atIndex:kTextureAo];
+        [compositeTable setTexture:t.shadowMask.gpuResourceID atIndex:kTextureShadow];
+    }
+
+    // Waits for every frame committed before this one, so targets they read can be replaced.
+    void settle() {
+        if (context.frameCount > 1) {
+            const bool finished =
+                [context.frameFinished waitUntilSignaledValue:context.frameCount - 1
+                                                    timeoutMS:kFrameTimeoutMs];
+            GEO_ASSERT(finished);
+        }
+    }
+
+    // `record` 0 for the view's uniforms, 1 for a detail view's, in this frame's slot.
+    void bindFrame(const render::ViewState& view, usize record = 0) {
         section = view.uniforms.sectionPlaneCount > 0;
         const u64 frame = context.frameCount;
-        frameAddress = frameUniforms.write(frame, &view.uniforms);
+        frameAddress = frameUniforms.writeAt(frame, record, view.uniforms);
         styleAddress = styleUniforms.write(frame, &style);
         for (id<MTL4ArgumentTable> table :
              {surfaceTable, compositeTable, tileTable, classifyTable, markTable}) {
@@ -501,7 +536,7 @@ struct Renderer::State {
     }
 
     void encodeMain(id<MTL4RenderCommandEncoder> encoder, const render::ViewState& view,
-                    const render::Overlay* overlay) {
+                    const render::Overlay* overlay, const Targets& t) {
         // The previous frame's composite may still read what this pass's tiles write, and the
         // sheet reads the shadow mask just drawn.
         [encoder barrierAfterQueueStages:MTLStageFragment
@@ -531,13 +566,11 @@ struct Renderer::State {
             // range of their own, so they always lie under the mechanism.
             [encoder setRenderPipelineState:pipelines.shellBack[physical][section]];
             [encoder setDepthStencilState:pipelines.depthWrite];
-            [encoder setViewport:MTLViewport{0, 0, double(targets.width), double(targets.height),
-                                             1e-6, 1e-4}];
+            [encoder setViewport:MTLViewport{0, 0, double(t.width), double(t.height), 1e-6, 1e-4}];
             [encoder setCullMode:MTLCullModeFront];
             drawBatches(encoder, tables.closedBatches());
             drawTwoSided(encoder);
-            [encoder
-                setViewport:MTLViewport{0, 0, double(targets.width), double(targets.height), 0, 1}];
+            [encoder setViewport:MTLViewport{0, 0, double(t.width), double(t.height), 0, 1}];
         }
 
         // The sheet only where nothing was drawn, so hidden-surface removal skips it elsewhere.
@@ -611,35 +644,27 @@ struct Renderer::State {
         [commandBuffer beginCommandBufferWithAllocator:allocator];
     }
 
-    void encodeFrame(id<MTLTexture> target, const render::ViewState& view,
-                     const render::Overlay* overlay) {
-        beginFrame();
-        bindFrame(view);
-        encodeTriangleQuery();
-        if (castsShadow(view)) {
-            encodeShadow();
+    // Ambient occlusion from the tiles' depth, into `t`'s half-size texture.
+    void encodeOcclusion(const Targets& t) {
+        if (style.ao <= 0.0f) {
+            return;
         }
-        id<MTL4RenderCommandEncoder> encoder =
-            [commandBuffer renderCommandEncoderWithDescriptor:targets.mainPass(target)];
-        encodeMain(encoder, view, overlay);
-        [encoder endEncoding];
+        // Reads the tiles' depth, and writes what the previous frame's composite read.
+        id<MTL4ComputeCommandEncoder> compute = [commandBuffer computeCommandEncoder];
+        [compute barrierAfterQueueStages:MTLStageTile | MTLStageFragment
+                            beforeStages:MTLStageDispatch
+                       visibilityOptions:MTL4VisibilityOptionDevice];
+        [compute setComputePipelineState:pipelines.ambientOcclusion];
+        [compute setArgumentTable:compositeTable];
+        [compute dispatchThreads:MTLSizeMake(t.occlusion.width, t.occlusion.height, 1)
+            threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+        [compute endEncoding];
+    }
 
-        if (style.ao > 0.0f) {
-            // Reads the tiles' depth, and writes what the previous frame's composite read.
-            id<MTL4ComputeCommandEncoder> compute = [commandBuffer computeCommandEncoder];
-            [compute barrierAfterQueueStages:MTLStageTile | MTLStageFragment
-                                beforeStages:MTLStageDispatch
-                           visibilityOptions:MTL4VisibilityOptionDevice];
-            [compute setComputePipelineState:pipelines.ambientOcclusion];
-            [compute setArgumentTable:compositeTable];
-            [compute dispatchThreads:MTLSizeMake(targets.occlusion.width, targets.occlusion.height,
-                                                 1)
-                threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
-            [compute endEncoding];
-        }
-
+    // The composite pass into `target`, its outlines, occlusion and shadow over the main pass.
+    id<MTL4RenderCommandEncoder> beginComposite(Targets& t, id<MTLTexture> target) {
         id<MTL4RenderCommandEncoder> composite =
-            [commandBuffer renderCommandEncoderWithDescriptor:targets.compositePass(target)];
+            [commandBuffer renderCommandEncoderWithDescriptor:t.compositePass(target)];
         [composite barrierAfterQueueStages:MTLStageTile | MTLStageFragment | MTLStageDispatch
                               beforeStages:MTLStageFragment
                          visibilityOptions:MTL4VisibilityOptionDevice];
@@ -647,6 +672,69 @@ struct Renderer::State {
         [composite setArgumentTable:compositeTable
                            atStages:MTLRenderStageVertex | MTLRenderStageFragment];
         [composite drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        return composite;
+    }
+
+    // A detail view's whole frame into its own targets, before the view's: no shadow, overlay,
+    // labels or triangle test of its own. Its targets are made, or remade at a new size, once
+    // the frames before have finished with them.
+    void encodeDetail(const render::DetailFrame& detail) {
+        const u32 side = detail.side();
+        if (detailTargets.width != side) {
+            settle();
+            detailTargets.resize(context, side, side);
+        }
+        bindTargets(detailTargets);
+        bindFrame(detail.view, 1);
+        id<MTLTexture> finished = detailTargets.offscreenColor;
+        id<MTL4RenderCommandEncoder> encoder =
+            [commandBuffer renderCommandEncoderWithDescriptor:detailTargets.mainPass(finished)];
+        encodeMain(encoder, detail.view, nullptr, detailTargets);
+        [encoder endEncoding];
+        encodeOcclusion(detailTargets);
+        [beginComposite(detailTargets, finished) endEncoding];
+        bindTargets(targets);
+    }
+
+    // The detail view's frame, copied into its square of the view.
+    void encodeDetailCopy(id<MTL4RenderCommandEncoder> encoder, const render::DetailFrame& d) {
+        const DetailUniforms u{d.rect,
+                               simd_make_float2(float(targets.width), float(targets.height)),
+                               simd_make_float2(0.0f, 0.0f)};
+        [detailTable setAddress:detailUniforms.write(context.frameCount, &u) atIndex:0];
+        [detailTable setTexture:detailTargets.offscreenColor.gpuResourceID atIndex:0];
+        [encoder setArgumentTable:detailTable
+                         atStages:MTLRenderStageVertex | MTLRenderStageFragment];
+        [encoder setRenderPipelineState:pipelines.detail];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+    }
+
+    void encodeFrame(id<MTLTexture> target, const render::ViewState& view,
+                     const render::Overlay* overlay, const render::DetailFrame* detail) {
+        beginFrame();
+        if (detail != nullptr && detail->side() > 0) {
+            encodeDetail(*detail);
+        } else {
+            detail = nullptr;
+            if (detailTargets.width != 0) {
+                settle();
+                detailTargets.release(context);
+            }
+        }
+        bindFrame(view);
+        encodeTriangleQuery();
+        if (castsShadow(view)) {
+            encodeShadow();
+        }
+        id<MTL4RenderCommandEncoder> encoder =
+            [commandBuffer renderCommandEncoderWithDescriptor:targets.mainPass(target)];
+        encodeMain(encoder, view, overlay, targets);
+        [encoder endEncoding];
+        encodeOcclusion(targets);
+        id<MTL4RenderCommandEncoder> composite = beginComposite(targets, target);
+        if (detail != nullptr) {
+            encodeDetailCopy(composite, *detail);
+        }
         encodeLabels(composite);
         [composite endEncoding];
         [commandBuffer endCommandBuffer];
@@ -713,7 +801,8 @@ std::unique_ptr<Renderer> Renderer::create(id<MTLDevice> device, const char* lib
 
     s.style =
         render::makeStyleUniforms(render::styleNamed(render::StyleName::Illustration), {}, 2.0f);
-    s.frameUniforms.create(s.context);
+    s.frameUniforms.create(s.context, 2);
+    s.detailUniforms.create(s.context);
     s.styleUniforms.create(s.context);
     s.overlayUniforms.create(s.context);
     s.overlayQuads.create(s.context, kOverlayMaxQuads);
@@ -957,19 +1046,13 @@ void Renderer::syncState(const model::FaceState& state) {
 void Renderer::resize(u32 width, u32 height) {
     State& s = *state_;
     s.targets.resize(s.context, width, height);
-    [s.tileTable setTexture:s.targets.pickIds.gpuResourceID atIndex:kTexturePickIds];
-    [s.tileTable setTexture:s.targets.pickDepths.gpuResourceID atIndex:kTexturePickDepths];
-    [s.tileTable setTexture:s.targets.tags.gpuResourceID atIndex:kTextureTags];
-    [s.compositeTable setTexture:s.targets.pickDepths.gpuResourceID atIndex:kTexturePickDepths];
-    [s.compositeTable setTexture:s.targets.tags.gpuResourceID atIndex:kTextureTags];
-    [s.compositeTable setTexture:s.targets.occlusion.gpuResourceID atIndex:kTextureAo];
-    [s.compositeTable setTexture:s.targets.shadowMask.gpuResourceID atIndex:kTextureShadow];
+    s.bindTargets(s.targets);
 }
 
 void Renderer::render(id<CAMetalDrawable> drawable, const render::ViewState& view,
-                      const render::Overlay* overlay) {
+                      const render::Overlay* overlay, const render::DetailFrame* detail) {
     State& s = *state_;
-    s.encodeFrame(drawable.texture, view, overlay);
+    s.encodeFrame(drawable.texture, view, overlay, detail);
     if (view.serial != 0) {
         s.drawnSerial = view.serial;
         s.drawnFrame = s.context.frameCount;
@@ -982,9 +1065,10 @@ void Renderer::render(id<CAMetalDrawable> drawable, const render::ViewState& vie
 }
 
 std::vector<u8> Renderer::renderOffscreen(const render::ViewState& view,
-                                          const render::Overlay* overlay) {
+                                          const render::Overlay* overlay,
+                                          const render::DetailFrame* detail) {
     State& s = *state_;
-    s.encodeFrame(s.targets.offscreenColor, view, overlay);
+    s.encodeFrame(s.targets.offscreenColor, view, overlay, detail);
     s.commitAndSignal();
     [s.context.queue signalEvent:s.context.frameFinished value:s.context.frameCount];
     const bool finished = [s.context.frameFinished waitUntilSignaledValue:s.context.frameCount

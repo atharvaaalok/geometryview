@@ -60,13 +60,16 @@ public:
     /// Allocates targets for this size, if it changed. Sizes are in pixels.
     void resize(u32 width, u32 height) override;
 
-    /// Draws a frame. The overlay, if given, is drawn over the model.
+    /// Draws a frame. The overlay, if given, is drawn over the model, and the detail view, if
+    /// given, into its square.
     void render(id<CAMetalDrawable> drawable, const render::ViewState& view,
-                const render::Overlay* overlay = nullptr);
+                const render::Overlay* overlay = nullptr,
+                const render::DetailFrame* detail = nullptr);
 
     /// Renders and returns BGRA pixels, for tests and `gcli render`. Blocks until done.
     std::vector<u8> renderOffscreen(const render::ViewState& view,
-                                    const render::Overlay* overlay = nullptr) override;
+                                    const render::Overlay* overlay = nullptr,
+                                    const render::DetailFrame* detail = nullptr) override;
 
     /// Mean GPU time per frame so far, from Metal's commit feedback, which is gathered only when
     /// tracing. Safe to call from any thread.

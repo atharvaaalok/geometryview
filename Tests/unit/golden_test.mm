@@ -517,6 +517,39 @@ TEST_CASE("an item's disclosure matches its golden images") {
     }
 }
 
+// The focus layer's core with a detail view of the winding's top: framed in a corner, its ring and
+// letter at the spot; then in Technical, cut through the spot, where the detail is cut alike.
+TEST_CASE("a detail view matches its golden images") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        std::string layer = test::driveFocus();
+        const std::string core = R"({"id": "core", "title": "Core",)";
+        const usize at = layer.find(core);
+        REQUIRE(at != std::string::npos);
+        layer.insert(at + core.size(),
+                     R"( "view": {"detail": {"at": [19, 7, 26], "size": 6, "letter": "B"}},)");
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = 640; // a square needs 96 points at least: 120 here
+        options.height = 400;
+        options.overlay = false;
+        options.pixels_per_point = 1.0f;
+        options.look.color_mode = GeoColorParts;
+        options.look.style = GeoStyleIllustration;
+        options.look.cast_shadow = true;
+        options.annotations = layer.data();
+        options.annotations_length = layer.size();
+        options.focus = "core";
+        checkGolden(blob, "detail.png", options);
+        options.look.style = GeoStyleTechnical;
+        options.look.cast_shadow = false;
+        const GeoPlane cut{{19.0, 7.0, 26.0}, {0.0, -1.0, 0.0}};
+        options.section_planes = &cut;
+        options.section_plane_count = 1;
+        checkGolden(blob, "detail-section.png", options);
+        unlink(blob.c_str());
+    }
+}
+
 // Meshes drawn as parts are, in three styles; focused, in glass; and cut through the ball, which,
 // closed, is capped.
 TEST_CASE("annotation meshes match their golden images") {

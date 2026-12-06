@@ -468,6 +468,45 @@ struct Renderer::State {
     wgpu::BindGroup capGroup; // the surface group's slots, with the section's counts
     wgpu::BindGroup occlusionGroup, compositeGroup;
 
+    // A focused item's detail view (ADR 0022 #7): targets for its size, swapped in for the view's
+    // while its frame is drawn, made for the first frame that has one and let go with the first
+    // that doesn't; its finished frame; and what copies that into the view's.
+    struct Sized {
+        u32 width = 0, height = 0;
+        wgpu::Texture color, ids, depthCopy, ink, tags, depth, shadowMask, occlusionTexture, accum;
+        wgpu::Texture parityLow, parityHigh, offscreen;
+        wgpu::BindGroup sheetGroup, resolveGroup, capGroup, occlusionGroup, compositeGroup;
+    };
+    Sized detailSized;
+    wgpu::Texture detailColor;
+    wgpu::ShaderModule detailModule;
+    wgpu::RenderPipeline detailCopy;
+    wgpu::Buffer detailUniforms, detailUnread; // the latter for the group's quads, which it skips
+    wgpu::BindGroup detailGroup;
+
+    void swapSized(Sized& other) {
+        using std::swap;
+        swap(width, other.width);
+        swap(height, other.height);
+        swap(color, other.color);
+        swap(ids, other.ids);
+        swap(depthCopy, other.depthCopy);
+        swap(ink, other.ink);
+        swap(tags, other.tags);
+        swap(depth, other.depth);
+        swap(shadowMask, other.shadowMask);
+        swap(occlusionTexture, other.occlusionTexture);
+        swap(accum, other.accum);
+        swap(parityLow, other.parityLow);
+        swap(parityHigh, other.parityHigh);
+        swap(offscreen, other.offscreen);
+        swap(sheetGroup, other.sheetGroup);
+        swap(resolveGroup, other.resolveGroup);
+        swap(capGroup, other.capGroup);
+        swap(occlusionGroup, other.occlusionGroup);
+        swap(compositeGroup, other.compositeGroup);
+    }
+
     wgpu::Buffer buffer(u64 size, wgpu::BufferUsage usage, const char* label) {
         wgpu::BufferDescriptor descriptor{};
         descriptor.label = label;
@@ -1969,11 +2008,123 @@ struct Renderer::State {
         pass.End();
     }
 
+    // What copies a detail view's frame into the view's, made with the first.
+    GEO_FOR_SIZE bool ensureDetailCopy() {
+        if (detailCopy) {
+            return true;
+        }
+        detailModule = makeModule(device, wgsl::kDetail, "detail");
+        if (!detailModule) {
+            return false;
+        }
+        wgpu::ColorTargetState target{};
+        target.format = outputFormat;
+        wgpu::FragmentState fragment{};
+        fragment.module = detailModule;
+        fragment.entryPoint = "detailFragment";
+        fragment.targetCount = 1;
+        fragment.targets = &target;
+        wgpu::RenderPipelineDescriptor descriptor{};
+        descriptor.label = "detail view";
+        descriptor.layout = overlayPipelineLayout; // the scene's group, unread, then the copy's
+        descriptor.vertex.module = detailModule;
+        descriptor.vertex.entryPoint = "detailVertex";
+        descriptor.primitive.topology = wgpu::PrimitiveTopology::TriangleStrip;
+        descriptor.fragment = &fragment;
+        detailCopy = device.CreateRenderPipeline(&descriptor);
+        detailUniforms =
+            buffer(sizeof(DetailUniforms), U::Uniform | U::CopyDst, "detail view uniforms");
+        detailUnread = buffer(sizeof(OverlayQuad), U::Storage, "detail view, unread");
+        return bool(detailCopy);
+    }
+
+    // A detail view's whole frame, `count` samples, into detailColor, submitted before the
+    // view's: with the targets of its size swapped in, and no shadow, overlay, probe or timing.
+    // The queue runs it, and the writes before it, ahead of the view's own.
+    void encodeDetail(const render::DetailFrame& detail, u32 count) {
+        const u32 side = detail.side();
+        if (!ensureDetailCopy()) {
+            return;
+        }
+        swapSized(detailSized);
+        capGroup = nullptr; // its slots may be the scene's before
+        resize(side, side);
+        if (!detailColor || detailColor.GetWidth() != side) {
+            detailColor = texture(side, side, outputFormat,
+                                  Usage::RenderAttachment | Usage::TextureBinding, "detail view");
+            wgpu::BindGroupEntry sampler{};
+            sampler.binding = 3;
+            sampler.sampler = linearClamp;
+            detailGroup = makeGroup(device, overlayLayout,
+                                    {bufferEntry(0, detailUniforms), bufferEntry(1, detailUnread),
+                                     textureEntry(2, detailColor), sampler});
+        }
+        const render::ViewState& view = detail.view;
+        for (u32 s = 0; s < count; ++s) {
+            writeFrame(s, view.uniforms, count > 1 ? kSamplePositions[s] : nullptr);
+        }
+        writeFrame(kViewSlot, view.uniforms, nullptr);
+        resetCounters(false);
+        wgpu::CommandEncoder encoder = device.CreateCommandEncoder();
+        encodeCull(encoder, drawsCreases(view) || drawsGhostLines());
+        for (u32 n = 0; n < count; ++n) {
+            const u32 s = (n + 1) % count;
+            encodeMain(encoder, s, view, nullptr);
+            encodeResolve(encoder, n == 0, n + 1);
+        }
+        encodeOcclusion(encoder);
+        wgpu::RenderPassColorAttachment output{};
+        output.view = detailColor.CreateView();
+        output.loadOp = wgpu::LoadOp::Clear;
+        output.storeOp = wgpu::StoreOp::Store;
+        output.clearValue = {0, 0, 0, 1};
+        wgpu::RenderPassDescriptor descriptor{};
+        descriptor.colorAttachmentCount = 1;
+        descriptor.colorAttachments = &output;
+        wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&descriptor);
+        encodeComposite(pass);
+        pass.End();
+        const wgpu::CommandBuffer commands = encoder.Finish();
+        queue.Submit(1, &commands);
+        swapSized(detailSized);
+    }
+
+    void releaseDetail() {
+        detailSized = {};
+        detailColor = nullptr;
+        detailGroup = nullptr;
+    }
+
+    // Ambient occlusion from sample 0's depth, at half size.
+    void encodeOcclusion(const wgpu::CommandEncoder& encoder) {
+        if (style.ao <= 0.0f) {
+            return;
+        }
+        wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
+        const u32 offset = u32(kViewSlot * kUniformStride);
+        pass.SetPipeline(occlusion);
+        pass.SetBindGroup(0, sceneGroup, 1, &offset);
+        pass.SetBindGroup(1, occlusionGroup);
+        pass.DispatchWorkgroups(((width + 1) / 2 + 7) / 8, ((height + 1) / 2 + 7) / 8);
+        pass.End();
+    }
+
+    // The accumulated colour, inked, shaded and outlined, over the sheet, into the pass's target.
+    void encodeComposite(wgpu::RenderPassEncoder& pass) {
+        const u32 offset = u32(kViewSlot * kUniformStride);
+        pass.SetPipeline(composite[render::drawsOutlines(style)]);
+        pass.SetBindGroup(0, sceneGroup, 1, &offset);
+        pass.SetBindGroup(1, compositeGroup);
+        pass.Draw(3);
+    }
+
     // Draws `count` samples, or with a `step` from 0 to 3, the step-th of a still view's four,
     // one a frame: samples 1, 2, 3 and then 0, each joining the running mean, so the fourth step
-    // leaves what four samples in one frame do.
+    // leaves what four samples in one frame do. A detail view is drawn whole, with four samples
+    // at the first step, which the steps after reuse, as nothing has changed.
     void encodeFrame(const wgpu::Texture& target, const render::ViewState& view, u32 count,
-                     const render::Overlay* overlay, u32 step = kNoStep) {
+                     const render::Overlay* overlay, u32 step = kNoStep,
+                     const render::DetailFrame* detail = nullptr) {
 #ifndef __EMSCRIPTEN__
         instance.ProcessEvents(); // earlier frames' readbacks
 #endif
@@ -1981,6 +2132,17 @@ struct Renderer::State {
             drawnSerial = view.serial;
         }
         ensureGroups();
+        queue.WriteBuffer(styleBuffer, 0, &style, sizeof(style));
+        if (detail != nullptr && detail->side() > 0) {
+            if (step == kNoStep || step == 0 || !detailColor) {
+                encodeDetail(*detail, step == kNoStep ? count : 4);
+            }
+        } else {
+            detail = nullptr;
+            if (detailColor) {
+                releaseDetail();
+            }
+        }
         queue.WriteBuffer(styleBuffer, 0, &style, sizeof(style));
         if (step != kNoStep) {
             count = 1;
@@ -2021,15 +2183,7 @@ struct Renderer::State {
                 encodeResolve(encoder, n == 0, n + 1);
             }
         }
-        if (style.ao > 0.0f) {
-            wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
-            const u32 offset = u32(kViewSlot * kUniformStride);
-            pass.SetPipeline(occlusion);
-            pass.SetBindGroup(0, sceneGroup, 1, &offset);
-            pass.SetBindGroup(1, occlusionGroup);
-            pass.DispatchWorkgroups(((width + 1) / 2 + 7) / 8, ((height + 1) / 2 + 7) / 8);
-            pass.End();
-        }
+        encodeOcclusion(encoder);
         wgpu::RenderPassColorAttachment output{};
         output.view = target.CreateView();
         output.loadOp = wgpu::LoadOp::Clear;
@@ -2046,11 +2200,16 @@ struct Renderer::State {
             descriptor.timestampWrites = &end;
         }
         wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&descriptor);
-        const u32 offset = u32(kViewSlot * kUniformStride);
-        pass.SetPipeline(composite[render::drawsOutlines(style)]);
-        pass.SetBindGroup(0, sceneGroup, 1, &offset);
-        pass.SetBindGroup(1, compositeGroup);
-        pass.Draw(3);
+        encodeComposite(pass);
+        if (detail != nullptr && detailGroup) {
+            const DetailUniforms u{
+                detail->rect, simd_make_float2(float(target.GetWidth()), float(target.GetHeight())),
+                simd_make_float2(0.0f, 0.0f)};
+            queue.WriteBuffer(detailUniforms, 0, &u, sizeof(u));
+            pass.SetPipeline(detailCopy);
+            pass.SetBindGroup(1, detailGroup);
+            pass.Draw(4);
+        }
         encodeLabels(pass, target.GetWidth(), target.GetHeight());
         pass.End();
         Readback* probeReadback = encodeProbe(encoder);
@@ -2386,17 +2545,17 @@ struct Renderer::State {
 
     // Draws the offscreen frame and copies it into a buffer to map.
     OffscreenCopy encodeOffscreen(const render::ViewState& view, const render::Overlay* overlay,
-                                  bool inSteps) {
+                                  bool inSteps, const render::DetailFrame* detail = nullptr) {
         if (!offscreen) {
             offscreen = texture(width, height, outputFormat,
                                 Usage::RenderAttachment | Usage::CopySrc, "offscreen");
         }
         if (inSteps) {
             for (u32 step = 0; step < 4; ++step) {
-                encodeFrame(offscreen, view, 1, overlay, step);
+                encodeFrame(offscreen, view, 1, overlay, step, detail);
             }
         } else {
-            encodeFrame(offscreen, view, 4, overlay);
+            encodeFrame(offscreen, view, 4, overlay, kNoStep, detail);
         }
         OffscreenCopy r;
         r.width = width;
@@ -2825,24 +2984,27 @@ void Renderer::requestOccurrenceIds(const render::ViewState& view, u32 size,
 }
 
 void Renderer::render(const wgpu::Texture& target, const render::ViewState& view,
-                      const render::Overlay* overlay) {
-    state_->encodeFrame(target, view, state_->samples, overlay);
+                      const render::Overlay* overlay, const render::DetailFrame* detail) {
+    state_->encodeFrame(target, view, state_->samples, overlay, kNoStep, detail);
 }
 
 void Renderer::renderStep(const wgpu::Texture& target, const render::ViewState& view,
-                          const render::Overlay* overlay, u32 step) {
-    state_->encodeFrame(target, view, 1, overlay, std::min(step, 3u));
+                          const render::Overlay* overlay, u32 step,
+                          const render::DetailFrame* detail) {
+    state_->encodeFrame(target, view, 1, overlay, std::min(step, 3u), detail);
 }
 
 std::vector<u8> Renderer::renderOffscreen(const render::ViewState& view,
-                                          const render::Overlay* overlay) {
-    return renderOffscreen(view, overlay, false);
+                                          const render::Overlay* overlay,
+                                          const render::DetailFrame* detail) {
+    return renderOffscreen(view, overlay, false, detail);
 }
 
 std::vector<u8> Renderer::renderOffscreen(const render::ViewState& view,
-                                          const render::Overlay* overlay, bool inSteps) {
+                                          const render::Overlay* overlay, bool inSteps,
+                                          const render::DetailFrame* detail) {
     State& s = *state_;
-    const OffscreenCopy r = s.encodeOffscreen(view, overlay, inSteps);
+    const OffscreenCopy r = s.encodeOffscreen(view, overlay, inSteps, detail);
     s.wait(r.buffer.MapAsync(wgpu::MapMode::Read, 0, usize(r.buffer.GetSize()),
                              wgpu::CallbackMode::WaitAnyOnly,
                              [](wgpu::MapAsyncStatus, wgpu::StringView) {}));
@@ -2850,9 +3012,10 @@ std::vector<u8> Renderer::renderOffscreen(const render::ViewState& view,
 }
 
 void Renderer::renderOffscreenAsync(const render::ViewState& view, const render::Overlay* overlay,
-                                    std::function<void(std::vector<u8>)> done) {
+                                    std::function<void(std::vector<u8>)> done,
+                                    const render::DetailFrame* detail) {
     State& s = *state_;
-    OffscreenCopy r = s.encodeOffscreen(view, overlay, false);
+    OffscreenCopy r = s.encodeOffscreen(view, overlay, false, detail);
     const usize size = usize(r.buffer.GetSize());
     wgpu::Buffer buffer = r.buffer;
     buffer.MapAsync(

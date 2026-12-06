@@ -335,12 +335,65 @@ bool emphasis(json::Reader& r, Emphasis& out, std::string& why) {
     return ok;
 }
 
-// Reads a member of a view, `name`, if it is one: frame, from or section. Whether it was; with a
-// reason in `why`, and `ok` false, if it breaks the rules. `whose` names it in the reason: "its
-// view's " for an item's view, "its " for a place.
+// A detail view, {at, size, letter?}: false, with why, if it breaks the rules.
+bool detail(json::Reader& r, DetailView& out, std::string& why) {
+    if (r.peek() != Kind::Object) {
+        r.skip();
+        why = "is not {at, size}";
+        return false;
+    }
+    r.beginObject();
+    bool at = false, size = false, ok = true;
+    std::string name;
+    while (r.nextMember(name)) {
+        if (name == "at") {
+            at = point(r, out.at);
+            if (!at) {
+                ok = false;
+                why = "at is not a point";
+            }
+        } else if (name == "size") {
+            size = finite(r, out.size) && out.size > 0.0 && out.size <= kMaxCoordinate;
+            if (!size) {
+                ok = false;
+                why = "size is not a number above 0 and at most 1e9";
+            }
+        } else if (name == "letter") {
+            const TextFault fault = sizedText(r, out.letter, 1, 3);
+            const bool plain = std::ranges::all_of(out.letter, [](char c) {
+                return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+            });
+            if (fault != TextFault::None || !plain) {
+                ok = false;
+                why = fault == TextFault::NotString ? "letter is not a string"
+                                                    : "letter is not 1 to 3 letters or digits";
+            }
+        } else {
+            r.skip();
+        }
+    }
+    if (ok && (!at || !size)) {
+        ok = false;
+        why = !at ? "has no at" : "has no size";
+    }
+    return ok;
+}
+
+// Reads a member of a view, `name`, if it is one: frame, from, section or detail. Whether it was;
+// with a reason in `why`, and `ok` false, if it breaks the rules. `whose` names it in the reason:
+// "its view's " for an item's view, "its " for a place.
 bool viewMember(json::Reader& r, std::string_view name, ItemView& out, bool& ok, std::string& why,
                 std::string_view whose) {
-    if (name == "frame") {
+    if (name == "detail") {
+        DetailView read;
+        std::string reason;
+        if (detail(r, read, reason)) {
+            out.detail = std::move(read);
+        } else {
+            ok = false;
+            why = fmt("{}detail {}", whose, reason);
+        }
+    } else if (name == "frame") {
         Box frame;
         if (box(r, frame)) {
             out.frame = frame;

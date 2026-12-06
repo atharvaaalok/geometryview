@@ -1,7 +1,7 @@
-# ADR 0022: What extensions need next: places, pins, disclosure, hover, facts and groups
+# ADR 0022: What extensions need next: places, pins, disclosure, hover, facts, groups and details
 
-Status: accepted (2026-12-06), for places, pins, disclosure, hover previews, card facts, groups
-and the list's search. Detail views follow in this record as they land.
+Status: accepted (2026-12-06), for places, pins, disclosure, hover previews, card facts, groups,
+the list's search and detail views.
 
 ## Context
 
@@ -32,6 +32,10 @@ person couldn't see what an item was about before choosing it, and a program nev
 Numbers an item stated (a stress and its limit, a feed, an author) had to be run into its body as
 text, aligned by hand and copied by selecting nothing, since the card is drawn. A layer of many
 items was one long list, with no headings and no way to find one.
+
+A finding on a small feature (a thread, a fillet, a gap of a tenth of a millimetre) was framed with
+its part, where the feature is a few pixels. Framing the feature alone loses where it is. ADR 0020
+left detail views for later.
 
 ## Decisions
 
@@ -120,6 +124,30 @@ nothing to step still answers, so no program waits for nothing. Pictures take `p
   title, label, group or id has the text, in every layer, folded or not, with their headings.
   Return focuses each in turn. The list's JSON gains `group` and `label` for it.
 
+**7. Detail views: `view.detail {at, size, letter?}`,** on an item's view or, in place of it, a
+place. The name is not "inset", which the code uses for the cards' margins.
+- **Where:** a square three tenths of the clear view's shorter side, 96 to 360 points, 12 in from
+  the edges, in the corner farthest from the spot that the cube and scale bar leave clear.
+  `annotate::placeDetail` decides it with the labels' own projection, so the page and the Mac agree
+  to the pixel. None for a view too small, a spot behind the eye, or a `size` the view already shows
+  at least as large; a magnifier that shrinks would mislead.
+- **What:** the view's own camera direction, orthographic, `size` across, at the spot, with the
+  view's style, section, context, hover and focus; no shadow, no labels, no overlay.
+  `render::detailFrame` copies the main view's state, so a new state can't be forgotten in one of
+  the two.
+- **Drawn** as a frame of its own into a second, small set of targets, then copied into the square
+  after the composite, before the labels:
+  - **Metal:** in the same command buffer, with its own argument table and uniform slot; the
+    targets are made for the first frame with one and let go with the first without.
+  - **WebGPU:** the size-dependent targets and groups are swapped for the detail's while its frame
+    is encoded and submitted, ahead of the view's. A still view's four steps draw it whole at the
+    first and reuse it after.
+- **The labels** lay out its frame, `DETAIL A ×2.5` caption, and the ring and letter at the spot,
+  as glyphs, and keep pins and values out of the square. Nothing under it is picked or hovered: the
+  core's one pixel read answers nothing there.
+- **Pictures** draw it for a focused item, as the live view does.
+- **0.9 viewers ignore `detail`.** The welcome's `annotations.features` lists `detail`.
+
 ## Consequences
 
 - Layers made for 0.10 read in 0.9 without their places. An item whose tones are all in its places
@@ -132,3 +160,7 @@ nothing to step still answers, so no program waits for nothing. Pictures take `p
   the frame it is asked in.
 - Disclosure costs a flag test per stroke in the vertex shader and a comparison per pin and value
   in the layout; with the defaults nothing else changes, and the goldens are as they were.
+- A detail view costs nothing while no focused item has one: a pointer test per frame, no targets.
+  Shown, on PLE120 at 2880×1800 with a 540-pixel square, Metal's frame takes about 0.1 ms more
+  (median 1.84–1.91 → 2.00–2.02 ms; fastest 1.18 → 1.24) and Dawn's within its noise (wall median
+  1.32–1.47 → 1.34–1.51 ms), inside the budget of 0.5. The page's engine grew 1.3% (16 KB).

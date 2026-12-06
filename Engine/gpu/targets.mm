@@ -82,8 +82,9 @@ void Targets::resize(const GpuContext& context, u32 newWidth, u32 newHeight) {
                    MTLStorageModePrivate, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
     depthMsaa = makeTarget(device, width, height, kDepthFormat, kSampleCount,
                            MTLStorageModeMemoryless, target);
-    offscreenColor =
-        makeTarget(device, width, height, kColorFormat, 1, MTLStorageModeShared, target);
+    // Shader read too, for a detail view's finished frame, copied into the view's.
+    offscreenColor = makeTarget(device, width, height, kColorFormat, 1, MTLStorageModeShared,
+                                target | MTLTextureUsageShaderRead);
     makeLinear(context, width, height, kIdFormat, pickIdBuffer, pickIds, pickIdRowBytes);
     makeLinear(context, width, height, kDepthCopyFormat, pickDepthBuffer, pickDepths,
                pickDepthRowBytes);
@@ -93,6 +94,14 @@ void Targets::resize(const GpuContext& context, u32 newWidth, u32 newHeight) {
     }
     [context.residency commit];
     [context.residency requestResidency];
+}
+
+void Targets::release(const GpuContext& context) {
+    for (id<MTLAllocation> allocation : resident()) {
+        [context.residency removeAllocation:allocation];
+    }
+    [context.residency commit];
+    *this = Targets{};
 }
 
 MTL4RenderPassDescriptor* Targets::shadowPass() {

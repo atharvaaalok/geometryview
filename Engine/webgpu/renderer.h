@@ -53,7 +53,8 @@ public:
     void requestOccurrenceIds(const render::ViewState& view, u32 size,
                               std::function<void(render::OccurrenceIds)> done) override;
     std::vector<u8> renderOffscreen(const render::ViewState& view,
-                                    const render::Overlay* overlay = nullptr) override;
+                                    const render::Overlay* overlay = nullptr,
+                                    const render::DetailFrame* detail = nullptr) override;
 
     std::shared_ptr<scene::Placement> place(u64 size) override;
     void write(scene::Placement& placement, u64 offset, std::span<const u8> bytes) override;
@@ -61,9 +62,11 @@ public:
     /// copied, segment by segment.
     void expect(u64 size) override;
 
-    /// Draws a frame into `target`, which must be the size last given to `resize`.
+    /// Draws a frame into `target`, which must be the size last given to `resize`, with a detail
+    /// view in its square if one is given.
     void render(const wgpu::Texture& target, const render::ViewState& view,
-                const render::Overlay* overlay = nullptr);
+                const render::Overlay* overlay = nullptr,
+                const render::DetailFrame* detail = nullptr);
 
     /// Jittered samples per frame, from 1 to 4. Offscreen renders always take 4.
     void setSamples(u32 samples);
@@ -71,17 +74,19 @@ public:
     /// Draws step `step`, from 0 to 3, of a still view's four samples, one a frame, so a frame
     /// costs one sample: after step 3, `target` holds what `render` with four samples draws.
     void renderStep(const wgpu::Texture& target, const render::ViewState& view,
-                    const render::Overlay* overlay, u32 step);
+                    const render::Overlay* overlay, u32 step,
+                    const render::DetailFrame* detail = nullptr);
     /// An offscreen render drawn in those four steps rather than at once, for tests.
     std::vector<u8> renderOffscreen(const render::ViewState& view, const render::Overlay* overlay,
-                                    bool inSteps);
+                                    bool inSteps, const render::DetailFrame* detail = nullptr);
 
     /// Renders as renderOffscreen does but hands the pixels to `done` once the GPU has drawn
     /// them, rather than waiting: the browser cannot wait. `done` gets no pixels if the readback
     /// failed, and is never called once the renderer is gone. Natively it runs from
     /// Instance::ProcessEvents.
     void renderOffscreenAsync(const render::ViewState& view, const render::Overlay* overlay,
-                              std::function<void(std::vector<u8>)> done);
+                              std::function<void(std::vector<u8>)> done,
+                              const render::DetailFrame* detail = nullptr);
 
     /// The overlay's text: coverage, one byte per pixel, kAtlasWidth by kAtlasHeight, as the
     /// host draws it, and a glyph's advance in atlas pixels. Until it is given, no overlay draws.
