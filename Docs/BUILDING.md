@@ -107,6 +107,12 @@ The `asan` and `tsan` presets run the same tests under sanitizers, and the `wasm
 `wasm-threads` presets have their own `ctest` suites. Tests that need a model look in `test-models/`
 (or `GEOMETRYVIEW_FIXTURES`), and skip when it is missing.
 
+GitHub runs the launcher's tests on a Mac and on Linux, the `wasm-release` suite on Linux (the
+readers, annotation layers and their layout, the gallery and the cards; no GPU, no OCCT), the
+layering check, and clang-format on the lines a change touches (`.github/workflows/test.yml`).
+Everything that needs a Mac's GPU (Metal, the golden images, the app and page end to end) is run
+here before each merge.
+
 `Tests/golden` holds an image of every style and colour mode. After a deliberate change to how
 things look, `GEOMETRYVIEW_UPDATE_GOLDENS=1 build/debug/Tests/geo_tests -tc="*golden*"` rewrites
 them, to be checked by eye before committing.

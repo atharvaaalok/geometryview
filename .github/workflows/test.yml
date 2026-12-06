@@ -1,5 +1,6 @@
 # The launcher's tests, on a Mac and on Linux: the tool server, the viewer's pure logic and the
-# file formats it shares. Tests that need a build or the test models skip.
+# file formats it shares. Tests that need a build or the test models skip. Then the engine's
+# portable unit tests, built as WebAssembly, and the formatting of the C++ a change touches.
 name: Tests
 
 on:
@@ -23,3 +24,46 @@ jobs:
           node-version: 22
       - run: npm test
         working-directory: Launcher
+
+  # The portable unit tests (Tests/CMakeLists.txt's wasm list) built with Emscripten and run under
+  # Node: the readers, layers and their layout (whose hash is held equal to the Mac's), the
+  # gallery, the cards and the import formats. They need no GPU and no OCCT. Metal, goldens and the
+  # app's end-to-end tests need a Mac's GPU, so they stay local and run before every merge.
+  wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Emscripten, as Docs/BUILDING.md pins it
+        run: |
+          git clone --quiet --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 7.0.0
+          "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.0
+          echo "$RUNNER_TEMP/emsdk/upstream/emscripten" >> "$GITHUB_PATH"
+      - run: pipx install ninja
+      - run: cmake --preset wasm-release
+      - run: cmake --build --preset wasm-release --target geo_tests
+      - run: ctest --test-dir build/wasm-release --output-on-failure
+      - name: Includes follow the layers, and portable code stays portable
+        run: python3 Tools/check_layers.py
+
+  # The C++ a change touches, as clang-format 23 lays it out (.clang-format). Lines it leaves alone
+  # are not held to it.
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: pipx install clang-format==23.1.5
+      - name: Changed lines
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git cat-file -e "$BASE^{commit}" 2>/dev/null || BASE=HEAD~1
+          git clang-format -h > /dev/null
+          git clang-format --diff --extensions cpp,h,mm,metal "$BASE" -- Engine Import Tests Tools \
+            > format.diff || true
+          if grep -q '^@@' format.diff; then cat format.diff; exit 1; fi
