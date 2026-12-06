@@ -1,7 +1,8 @@
 #!/bin/bash
 # Builds GeometryView for other people's Macs: the app, signed with a Developer ID, notarized and
 # stapled, zipped for a GitHub release; and the native engine, signed and notarized the same way,
-# packed into the Claude Desktop extension. Results go in build/release-dist.
+# packed into the Claude Desktop extension and zipped on its own for `geometryview annotate-check`
+# (Docs/EXTENDING.md). Results go in build/release-dist.
 #
 #   Tools/release/mac_release.sh           the real thing (needs the setup below)
 #   Tools/release/mac_release.sh --check   builds and signs ad hoc, verifies, stops before notarizing
@@ -52,6 +53,8 @@ codesign --verify --deep --strict --verbose=2 "$app"
 # The native engine the launcher runs, unsandboxed: gcli, the OCCT worker and the shaders.
 native=build/release-dist/native
 cp build/release/Tools/gcli build/release/Import/geometryview-occt-worker build/release/shaders/default.metallib "$native/"
+# The release it came from: the launcher runs a downloaded engine only with its own version.
+node -p 'require("./Launcher/package.json").version' > "$native/VERSION"
 codesign --force --sign "$identity" --options runtime $timestamp "$native/gcli" "$native/geometryview-occt-worker"
 codesign --verify --strict --verbose=2 "$native/gcli" "$native/geometryview-occt-worker"
 
@@ -75,6 +78,8 @@ ditto -c -k --keepParent "$app" build/release-dist/GeometryView-mac.zip
 # Notarize the engine: bare executables can't be stapled, so Gatekeeper checks them online.
 ditto -c -k "$native" build/release-dist/submit-native.zip
 xcrun notarytool submit build/release-dist/submit-native.zip --keychain-profile "$profile" --wait
+# On its own, as `native` to unzip into ~/.geometryview, where the launcher looks.
+ditto -c -k --keepParent "$native" build/release-dist/geometryview-native-mac.zip
 GEOMETRYVIEW_PACK_NATIVE="$PWD/$native" node Launcher/scripts/pack.mjs
 cp Launcher/dist/geometryview.mcpb build/release-dist/geometryview-mac.mcpb
 rm -f build/release-dist/submit-app.zip build/release-dist/submit-native.zip

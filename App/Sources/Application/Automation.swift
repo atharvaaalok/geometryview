@@ -127,14 +127,27 @@ enum Automation {
         let targets = Set(panel.items.filter { $0.target_kind != 0 }.map(\.target))
         report("programs view: \(targets.count) controls, \(Int(panel.height.rounded())) high")
         Task {
-            window.contentView?.layoutSubtreeIfNeeded()
-            let location = view.convert(
-                NSPoint(
-                    x: CGFloat(control.x + control.width / 2),
-                    y: CGFloat(control.y + control.height / 2)
-                ),
-                to: nil
-            )
+            // The card may still be moving into place as the panel first shows: the click waits
+            // until the control's centre is the panel's, as a person's would land on what they see.
+            var location = NSPoint.zero
+            var waited = 0
+            while waited <= 2000 {
+                window.contentView?.layoutSubtreeIfNeeded()
+                location = view.convert(
+                    NSPoint(
+                        x: CGFloat(control.x + control.width / 2),
+                        y: CGFloat(control.y + control.height / 2)
+                    ),
+                    to: nil
+                )
+                // hitTest takes its superview's coordinates: the window's, for the content view.
+                if window.contentView?.hitTest(location) === view {
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+                waited += 50
+            }
+            report("programs control in place after \(waited) ms")
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let event = NSEvent.mouseEvent(
                     with: type,

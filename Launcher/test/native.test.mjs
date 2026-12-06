@@ -3,10 +3,10 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { canRunNative, joiningApplication, viewerApplication } from "../src/native.mjs";
+import { canRunNative, findNative, joiningApplication, viewerApplication } from "../src/native.mjs";
 
 test("the native engine runs on Apple silicon with macOS 26 or later only", () => {
   assert.equal(canRunNative("darwin", "arm64", "25.0.0"), true);   // macOS 26
@@ -54,4 +54,36 @@ test("programs drive the Mac app only where it has its network service", (t) => 
   assert.equal(joiningApplication(), null);
   mkdirSync(join(app, "Contents/XPCServices/GeometryViewNetwork.xpc"), { recursive: true });
   assert.equal(joiningApplication(), app);
+});
+
+test("the release's engine downloaded into GeometryView's folder is used only if it is this version's", () => {
+  const home = mkdtempSync(join(tmpdir(), "geometryview-native-"));
+  const nowhere = join(home, "nowhere");
+  const find = (env = {}) => findNative({ env, home, bundled: nowhere, source: nowhere, version: "0.8.0" });
+  try {
+    // None: how to get this version's, by its own URL.
+    let found = find();
+    assert.equal(found.directory, undefined);
+    assert.match(found.problem, /The native engine was not found/);
+    assert.match(found.problem, /releases\/download\/v0\.8\.0\/geometryview-native-mac\.zip/);
+
+    // Another version's: named, and not used.
+    const native = join(home, "native");
+    mkdirSync(native);
+    writeFileSync(join(native, "gcli"), "");
+    writeFileSync(join(native, "VERSION"), "0.7.9\n");
+    found = find();
+    assert.equal(found.directory, undefined);
+    assert.match(found.problem, /GeometryView 0\.7\.9's engine, and this is 0\.8\.0/);
+
+    // This version's: used. GEOMETRYVIEW_NATIVE_DIR still comes first.
+    writeFileSync(join(native, "VERSION"), "0.8.0\n");
+    assert.equal(find().directory, native);
+    const own = join(home, "own");
+    mkdirSync(own);
+    writeFileSync(join(own, "gcli"), "");
+    assert.equal(find({ GEOMETRYVIEW_NATIVE_DIR: own }).directory, own);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

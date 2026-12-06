@@ -210,19 +210,20 @@ final class Programs {
             return [String: Any]()
 
         case "open":
-            guard let path = params["path"] as? String else {
+            guard let given = params["path"] as? String else {
                 throw Self.invalid("open needs a path.")
             }
+            let path = Self.samePath(given)
             expected[path] = (params["add"] as? Bool) ?? false
             ready.remove(path)
             failures[path] = nil
             return [String: Any]()
 
         case "opened":
-            guard let path = params["path"] as? String else {
+            guard let given = params["path"] as? String else {
                 throw Self.invalid("opened needs a path.")
             }
-            if let failure = await opened(path) {
+            if let failure = await opened(Self.samePath(given)) {
                 throw Failure(code: -32603, message: failure)
             }
             return [String: Any]()
@@ -330,9 +331,7 @@ final class Programs {
     }
 
     func claim(_ url: URL) -> Opening? {
-        let path = url.resolvingSymlinksInPath().path
-        guard let add = expected.removeValue(forKey: path) ?? expected.removeValue(forKey: url.path)
-        else {
+        guard let add = expected.removeValue(forKey: Self.samePath(url.path)) else {
             return nil
         }
         return add ? .add : .open
@@ -352,7 +351,19 @@ final class Programs {
     }
 
     private var openPaths: [String] {
-        (host?.openFiles ?? []).map { $0.resolvingSymlinksInPath().path }
+        (host?.openFiles ?? []).map { Self.samePath($0.path) }
+    }
+
+    /// A path in the one form the launcher's and the app's are compared in. The launcher sends the
+    /// file's real path, /private/tmp/… for a file in /tmp, while the app's own URLs, resolved,
+    /// drop /private, and a sandbox may not let it resolve a file it hasn't been granted yet.
+    static func samePath(_ path: String) -> String {
+        let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+        let system = ["/private/tmp/", "/private/var/", "/private/etc/"]
+        if system.contains(where: { resolved.hasPrefix($0) }) {
+            return String(resolved.dropFirst("/private".count))
+        }
+        return resolved
     }
 
     private func describe() async throws -> [String: Any] {

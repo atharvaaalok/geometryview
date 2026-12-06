@@ -4,31 +4,48 @@
 
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, open, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { cpus, homedir, release, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { runHome } from "./run-file.mjs";
 
 const run = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
+const kVersion = JSON.parse(readFileSync(join(here, "../package.json"), "utf8")).version;
 
 /// Where gcli, the OCCT worker and the shader library are: GEOMETRYVIEW_NATIVE_DIR if set, else the
-/// copy bundled beside this package, else the repository's release build.
-function nativeDirectory() {
-  const candidates = [
-    process.env.GEOMETRYVIEW_NATIVE_DIR,
-    join(here, "../native"),
-    join(here, "../../build/release"),
-  ].filter(Boolean);
-  for (const directory of candidates) {
-    if (existsSync(join(directory, "gcli")) || existsSync(join(directory, "Tools/gcli"))) {
-      return directory;
-    }
+/// copy bundled beside this package (the Mac's Claude Desktop extension), else the repository's
+/// release build, else the release's engine downloaded into ~/.geometryview/native, if it is this
+/// version's: an engine of another version may read and write another cache format.
+export function findNative({ env = process.env, home = runHome(), bundled = join(here, "../native"),
+                             source = join(here, "../../build/release"), version = kVersion } = {}) {
+  const downloaded = join(home, "native");
+  const has = (directory) => existsSync(join(directory, "gcli")) || existsSync(join(directory, "Tools/gcli"));
+  for (const directory of [env.GEOMETRYVIEW_NATIVE_DIR, bundled, source].filter(Boolean)) {
+    if (has(directory)) return { directory };
   }
-  throw new Error("The native engine was not found. Build it with `cmake --build --preset " +
-                  "release`, or set GEOMETRYVIEW_NATIVE_DIR.");
+  let found = null;
+  try {
+    found = readFileSync(join(downloaded, "VERSION"), "utf8").trim();
+  } catch {}
+  if (found === version && has(downloaded)) return { directory: downloaded };
+  const url = `https://github.com/atharvaaalok/geometryview/releases/download/v${version}/geometryview-native-mac.zip`;
+  const why = found ? `${downloaded} is GeometryView ${found}'s engine, and this is ${version}.`
+                    : "The native engine was not found.";
+  return {
+    problem: `${why} Download ${version}'s, into ${home}:\n` +
+             `  curl -fL ${url} -o /tmp/geometryview-native.zip && ditto -x -k /tmp/geometryview-native.zip ${home}\n` +
+             "or build it from source (`cmake --build --preset release`), or set GEOMETRYVIEW_NATIVE_DIR.",
+  };
+}
+
+function nativeDirectory() {
+  const { directory, problem } = findNative();
+  if (!directory) throw new Error(problem);
+  return directory;
 }
 
 /// Whether this machine can run the native engine, which needs Metal 4: Apple silicon and macOS 26

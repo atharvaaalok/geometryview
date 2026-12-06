@@ -6,7 +6,7 @@
 //
 //   node review-pins.mjs model.step
 //
-// In the viewer's Programs view: "Pin the next click" (P) drops a pin where you click next, in the
+// In the viewer's Programs view: "Pin the next click" (N) drops a pin where you click next, in the
 // tone chosen; clicking a pin focuses it; "Take the last pin away" undoes one. Type a line here and
 // press Enter to give the newest pin a note. Ctrl-C stops it; the pins stay in the file.
 
@@ -106,8 +106,8 @@ async function main() {
   };
   const { commands } = await viewer.request("commands.set", {
     commands: [
-      { id: "pin", title: "Pin the next click", key: "p" },
-      { id: "undo", title: "Take the last pin away", key: "shift+p" },
+      { id: "pin", title: "Pin the next click", key: "n" },
+      { id: "undo", title: "Take the last pin away", key: "shift+n" },
     ],
   });
   for (const command of commands) {
@@ -139,7 +139,7 @@ async function main() {
     await keep(`${item.title}, at ${item.shapes[0].at.join(", ")} mm. Type a note for it, or click on.`);
   });
   await viewer.subscribe(["pick"]);
-  console.log("Press P in the viewer, then click where the pin goes. Ctrl-C to stop.");
+  console.log("Press N in the viewer, then click where the pin goes. Ctrl-C to stop.");
 
   const lines = createInterface({ input: process.stdin });
   lines.on("line", async (line) => {

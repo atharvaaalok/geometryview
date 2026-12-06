@@ -9,9 +9,9 @@
 // from Launch Services when done.
 
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { after, before, test } from "node:test";
@@ -120,7 +120,11 @@ test("a program drives the Mac app through the launcher, and hears what happens 
   program.on("focus", (focus) => events.push({ event: "focus", focus }));
   try {
     // The app joins when asked, the file reaches it as the person's do, and it is described.
-    const described = await program.request("open", { path: model, where: "app" });
+    // From the temporary folder, whose real path starts /private/var, which the app's own paths
+    // of it don't: the two must still be known for the same file.
+    const inTemp = join(folder, basename(model));
+    copyFileSync(model, inTemp);
+    const described = await program.request("open", { path: inTemp, where: "app" });
     assert.equal(viewer.bridge.kind, "mac");
     assert.deepEqual(described.names, ["ple120_gearbox.step"]);
     assert.ok(described.parts > 0 && described.bodies > 0 && described.faces > 0 && described.triangles > 0);
@@ -219,6 +223,10 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     assert.ok(await until(() => used.length === 2, 5000), JSON.stringify(used) + said().slice(-400));
     assert.deepEqual(used, [{ command: "thin", panel: "checks", value: true }, { command: "next" }]);
     assert.match(said(), /programs' keys: checker n/);
+    const waited = /programs control in place after (\d+) ms/.exec(said());
+    assert.ok(waited && Number(waited[1]) < 2000, said().slice(-400));
+    test.diagnostic?.(`app: the panel's control was in place after ${waited[1]} ms`);
+    console.log(`# app: the panel's control was in place after ${waited[1]} ms`);
   } finally {
     checker.close();
   }
