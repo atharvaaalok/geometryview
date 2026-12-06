@@ -229,6 +229,16 @@ ByteCounts countBytes(const u8* data, usize size, u8 previous) {
     return result;
 }
 
+// The offset just past the comment that starts at `at` ("/*"), or `end` if it doesn't close before.
+usize commentEnd(std::span<const u8> file, usize at, usize end) {
+    for (usize j = at + 2; j + 1 < end; ++j) {
+        if (file[j] == '*' && file[j + 1] == '/') {
+            return j + 2;
+        }
+    }
+    return end;
+}
+
 // Replaces comments with spaces, keeping every byte offset. This is the rare path.
 void blankComments(u8* data, usize size) {
     bool inString = false;
@@ -249,7 +259,8 @@ void blankComments(u8* data, usize size) {
 }
 
 // Finds the DATA statement. Scanned statement by statement, so text in the header's strings cannot
-// be mistaken for it. Returns the offset just past it, or nothing.
+// be mistaken for it, nor a comment's text; a comment may stand before any statement, as some CAD
+// systems write one before DATA. Returns the offset just past it, or nothing.
 bool findData(std::span<const u8> file, usize& dataStart, bool& unsupportedSection) {
     usize statement = 0;
     bool inString = false;
@@ -257,11 +268,12 @@ bool findData(std::span<const u8> file, usize& dataStart, bool& unsupportedSecti
         const u8 c = file[i];
         if (c == '\'') {
             inString = !inString;
-        } else if (c == ';' && !inString) {
-            usize first = statement;
-            while (first < i && isSpace(file[first])) {
-                ++first;
-            }
+        } else if (inString) {
+            continue;
+        } else if (c == '/' && i + 1 < file.size() && file[i + 1] == '*') {
+            i = commentEnd(file, i, file.size()) - 1;
+        } else if (c == ';') {
+            const usize first = skipBlanks(file, statement, i);
             const std::string_view text(reinterpret_cast<const char*>(file.data() + first),
                                         i - first);
             if (text.starts_with("DATA")) {
@@ -548,6 +560,19 @@ void resolveReferences(Part21& index) {
 }
 
 } // namespace
+
+usize skipBlanks(std::span<const u8> file, usize from, usize to) {
+    while (from < to) {
+        if (isSpace(file[from])) {
+            ++from;
+        } else if (file[from] == '/' && from + 1 < to && file[from + 1] == '*') {
+            from = commentEnd(file, from, to);
+        } else {
+            break;
+        }
+    }
+    return from;
+}
 
 bool indexPart21(std::span<const u8> file, Part21& index, std::vector<u8>& scratch,
                  std::string& error) {

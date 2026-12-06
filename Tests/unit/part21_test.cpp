@@ -1,4 +1,5 @@
 #include "step/part21.h"
+#include "step/step_import.h"
 
 #include <doctest/doctest.h>
 #include <format>
@@ -132,6 +133,44 @@ TEST_CASE("a file with no data section is rejected") {
     std::string error;
     CHECK_FALSE(indexPart21(bytes("this is not a step file"), result, scratch, error));
     CHECK_FALSE(error.empty());
+}
+
+TEST_CASE("a comment may stand before DATA and anywhere in the header, as CAD systems write one") {
+    // CATIA V5 writes one between the header and DATA. A comment's quotes, semicolons and "DATA;"
+    // are not the file's, and "/*" inside a string starts no comment.
+    const std::string file = R"(ISO-10303-21;
+/* it's a comment before the header; */
+HEADER;
+FILE_DESCRIPTION((''),'2;1'); /* DATA; inside a comment is not the section */
+FILE_NAME('a /* is text in a string','',(''),(''),'','','');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));
+ENDSEC;
+/* file written by a CAD system */
+DATA;
+#1 = PRODUCT('a');
+ENDSEC;
+END-ISO-10303-21;
+)";
+    std::vector<u8> scratch;
+    const Part21 p = index(file, scratch);
+    REQUIRE(p.recordCount() == 1);
+    CHECK(p.ids[0] == 1);
+
+    // A comment that never closes hides the DATA after it.
+    Part21 result;
+    std::string error;
+    const std::string unclosed =
+        "ISO-10303-21;\nHEADER;\nENDSEC;\n/* never closed\nDATA;\n#1 = PRODUCT('a');\n";
+    CHECK_FALSE(indexPart21(bytes(unclosed), result, scratch, error));
+}
+
+TEST_CASE("a file may begin with a comment before its signature") {
+    const std::string commented =
+        "/* written by a CAD system */\n" + document("#1 = PRODUCT('a');\n");
+    CHECK(import::looksLikeStep(bytes(commented)));
+    CHECK(import::looksLikeStep(bytes(document("#1 = PRODUCT('a');\n"))));
+    CHECK_FALSE(import::looksLikeStep(bytes("/* a comment */ this is not a step file")));
+    CHECK_FALSE(import::looksLikeStep(bytes("/* never closed ISO-10303-21;")));
 }
 
 TEST_CASE("large files split across chunks without losing records or string state") {

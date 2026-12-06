@@ -131,6 +131,10 @@ struct Part21 {
     }
 };
 
+/// The first offset in [from, to) that is neither whitespace nor inside a comment, or `to`.
+/// ISO 10303-21 allows a comment wherever whitespace may be.
+usize skipBlanks(std::span<const u8> file, usize from, usize to);
+
 /// Indexes `file`, which must outlive `index`. If the file contains comments, they are blanked in
 /// `scratch`, which then backs the index and must outlive it too.
 bool indexPart21(std::span<const u8> file, Part21& index, std::vector<u8>& scratch,
