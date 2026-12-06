@@ -62,7 +62,9 @@ export function welcome(version, surface = "browser") {
       tones: ["critical", "caution", "accent", "note", "partner", "reference"],
       roles: ["feature", "limit", "measure", "result"],
       contexts: kContexts,
-      features: ["places", "show"], // what this viewer reads past 0.9's schema, each optional
+      // What this viewer reads past 0.9's schema, or does with a layer, each optional: `hover`
+      // events name the item hovered.
+      features: ["places", "show", "hover"],
     },
     methods: kMethods,
     events: [...kEvents, ...kOwnEvents],

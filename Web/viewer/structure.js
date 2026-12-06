@@ -220,6 +220,8 @@ export class StructureCard {
   #swatches = { colors: new Uint32Array(0), bases: new Uint32Array(0) };
   #selected = null; // { document, node } of the selection's focus row
   #highlighted = null; // from the pointer in the view
+  #highlightedItem = null; // the annotation item hovered in the view, {layer, item}
+  #pointerNote = ""; // the item whose row is under the pointer, as "layer\nitem"
   #pointerRow = -1;
   // The annotation layers, in place of the tree while their segment is chosen.
   annotations = new AnnotationRows();
@@ -251,6 +253,7 @@ export class StructureCard {
     this.#notes = new VirtualList({ role: "list", rowHeight, count: () => this.annotations.rows.length,
                                     row: (index) => this.#noteRow(index) });
     this.#notes.element.classList.add("notes");
+    this.#notes.element.addEventListener("pointerleave", () => this.#hoverNote(null, null));
     this.#context = segmented(["Quiet", "Glass", "Hidden"], {
       selected: 0, help: "How the rest shows while an item is focused",
       onChange: (i) => onContext?.(i),
@@ -429,6 +432,7 @@ export class StructureCard {
         this.annotations.toggle(row.layer);
         this.#notes.render();
       });
+      element.addEventListener("pointerenter", () => this.#hoverNote(null, null));
       return element;
     }
     // An item: its tone's mark and its title. Choosing it focuses it, and again leaves it.
@@ -445,12 +449,33 @@ export class StructureCard {
     } else if (item.problem) {
       element.append(el("span.mark.problem", { title: "A target did not resolve" }, [iconNode("alert", 12)]));
     }
+    const lit = this.#highlightedItem;
+    element.classList.toggle("highlighted", Boolean(lit && lit.layer === layer.id && lit.item === item.id));
     element.addEventListener("click", () => {
       if (!layer.shown) return;
       if (focused) this.#engine.perform(Actions.LeaveFocus);
       else this.#engine.focus(layer.id, item.id);
     });
+    // Under the pointer, the view shows it as its focus would.
+    element.addEventListener("pointerenter", () => this.#hoverNote(layer.id, item.id));
     return element;
+  }
+
+  // The item whose row is under the pointer, or none.
+  #hoverNote(layer, item) {
+    const key = item === null ? "" : `${layer}\n${item}`;
+    if (key === this.#pointerNote) return;
+    this.#pointerNote = key;
+    this.#engine.hoverItem(layer ?? "", item ?? "");
+  }
+
+  // The annotation item hovered in the view, or none: its row is lit.
+  highlightItem(layer, item) {
+    const next = item ? { layer, item } : null;
+    const lit = this.#highlightedItem;
+    if (next?.layer === lit?.layer && next?.item === lit?.item) return;
+    this.#highlightedItem = next;
+    if (this.showingAnnotations) this.#notes.render();
   }
 
   reset() {

@@ -13,6 +13,8 @@ enum EngineEvent: Sendable {
     case selectionChanged(document: UInt32, node: UInt32?)
     /// The part under the pointer and the face within it, or nil.
     case hoverChanged(document: UInt32, node: UInt32?, face: UInt32)
+    /// The annotation item hovered, its pin, label, marks, meshes or list row: no part then is.
+    case itemHovered(layer: String, item: String)
     /// The colours standing for each part changed, with the style or the colour mode.
     case looksChanged
     /// What is hidden or ghosted changed. The counts are of bodies with anything hidden, and with
@@ -231,6 +233,11 @@ final class EngineHandle {
     /// Focuses item `item` of layer `layer`; an empty item leaves the focus.
     func focus(layer: String, item: String) {
         geo_engine_focus(engine, layer, item)
+    }
+
+    /// The item whose list row is under the pointer, or nil for none.
+    func hoverItem(layer: String?, item: String?) {
+        geo_engine_hover_item(engine, layer ?? "", item ?? "")
     }
 
     func setFocusContext(_ context: GeoFocusContext) {
@@ -516,6 +523,13 @@ private func receiveEngineEvent(context: UnsafeMutableRawPointer?, event: Unsafe
             document: event.document,
             node: event.node == UInt32.max ? nil : event.node
         )
+    case GeoEventHoverChanged where !message.isEmpty:
+        let fields = (try? JSONSerialization.jsonObject(with: Data(message.utf8))) as? [String: Any]
+        if let layer = fields?["layer"] as? String, let item = fields?["item"] as? String {
+            translated = .itemHovered(layer: layer, item: item)
+        } else {
+            translated = .hoverChanged(document: 0, node: nil, face: 0)
+        }
     case GeoEventHoverChanged:
         translated = .hoverChanged(
             document: event.document,

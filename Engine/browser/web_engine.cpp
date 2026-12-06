@@ -724,6 +724,11 @@ EMSCRIPTEN_KEEPALIVE void geo_web_focus(const char* layer, const char* item) {
     web.core->focus(layer, item);
 }
 
+/// The item whose list row is under the pointer; empty for none (geo_engine_hover_item).
+EMSCRIPTEN_KEEPALIVE void geo_web_hover_item(const char* layer, const char* item) {
+    web.core->hoverItem(layer, item);
+}
+
 /// Focuses the next annotation item (1) or the one before (-1).
 EMSCRIPTEN_KEEPALIVE void geo_web_focus_step(int step) {
     web.core->focusStep(step);

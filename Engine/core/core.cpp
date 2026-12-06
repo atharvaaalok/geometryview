@@ -130,15 +130,16 @@ u32 Core::markAt(double x, double y) const {
     }
     const std::optional<render::PixelHit> pixel =
         renderer_.readPixel(int(x), int(y), depthDecoder_);
-    if (!pixel) {
-        return 0;
-    }
-    if (const std::optional<u32> mesh = meshAt(pixel->id)) {
+    return pixel ? markOf(pixel->id) : 0;
+}
+
+// The annotation mark a pick id falls on, a line's or a mesh's, as markAt gives it.
+u32 Core::markOf(u32 id) const {
+    if (const std::optional<u32> mesh = meshAt(id)) {
         return marks_.meshes[*mesh].mark + 1;
     }
-    return pixel->id >= kMarkIdBase && pixel->id < kCubeIdBase &&
-                   pixel->id - kMarkIdBase < marks_.items.size()
-               ? pixel->id - kMarkIdBase + 1
+    return id >= kMarkIdBase && id < kCubeIdBase && id - kMarkIdBase < marks_.items.size()
+               ? id - kMarkIdBase + 1
                : 0;
 }
 
@@ -174,13 +175,18 @@ std::optional<u32> Core::meshAt(u32 id) const {
 std::optional<nav::SurfaceHit> Core::pickAt(double x, double y) {
     const std::optional<render::PixelHit> pixel =
         renderer_.readPixel(int(x), int(y), depthDecoder_);
-    if (!pixel || pixel->id >= kMarkIdBase || meshAt(pixel->id)) {
+    return pixel ? surfaceOf(*pixel, x, y) : std::nullopt;
+}
+
+std::optional<nav::SurfaceHit> Core::surfaceOf(const render::PixelHit& pixel, double x,
+                                               double y) const {
+    if (pixel.id >= kMarkIdBase || meshAt(pixel.id)) {
         return std::nullopt;
     }
     const double ndcX = 2.0 * x / viewport_.width - 1.0;
     const double ndcY = 1.0 - 2.0 * y / viewport_.height;
-    return nav::SurfaceHit{pixel->id, camera_.unproject(ndcX, ndcY, pixel->viewDepth, viewport_),
-                           pixel->viewDepth};
+    return nav::SurfaceHit{pixel.id, camera_.unproject(ndcX, ndcY, pixel.viewDepth, viewport_),
+                           pixel.viewDepth};
 }
 
 // What hover lights up: a tree row the pointer is over, or else the surface under the pointer.
@@ -191,18 +197,82 @@ void Core::refreshHover() {
         hover_ = range;
         requestFrame();
     }
-    // The app labels what is under the pointer, so it hears when that changes, not per frame.
+    // The app labels what is under the pointer, so it hears when that changes, not per frame:
+    // an item, a part, or nothing.
     std::optional<std::pair<model::NodeRef, u32>> part;
-    if (!hoveredNode_) {
+    if (!hoveredNode_ && !hoveredItem_) {
         part = interaction_.partAt(hoveredId_);
     }
-    if (part != hoveredPart_) {
-        hoveredPart_ = part;
-        if (part) {
-            emit(GeoEventHoverChanged, "", part->first.document, part->first.node, part->second);
-        } else {
-            emit(GeoEventHoverChanged, "", 0, GEO_NO_NODE);
+    hoveredPart_ = part;
+    std::string said;
+    if (hoveredItem_) {
+        said = "{\"layer\": ";
+        json::writeString(said, hoveredItem_->layer);
+        said += ", \"item\": ";
+        json::writeString(said, hoveredItem_->item);
+        said += "}";
+    } else if (part) {
+        said = fmt("{} {} {}", part->first.document, part->first.node, part->second);
+    }
+    if (said == saidHover_) {
+        return;
+    }
+    saidHover_ = said;
+    if (hoveredItem_) {
+        emit(GeoEventHoverChanged, said.c_str());
+    } else if (part) {
+        emit(GeoEventHoverChanged, "", part->first.document, part->first.node, part->second);
+    } else {
+        emit(GeoEventHoverChanged, "", 0, GEO_NO_NODE);
+    }
+}
+
+// The item hovered: its row in the list, else what of it is under the pointer, its pin or label,
+// its marks or its meshes. While nothing is focused it shows as its focus would: recomposed when
+// it changes, never per frame. Whether it changed, and so must be said.
+bool Core::refreshItemHover() {
+    std::optional<Focused> next;
+    u32 rowMark = 0;
+    if (hoveredRow_) {
+        if (const std::optional<annotate::Focus> found =
+                findItem(hoveredRow_->layer, hoveredRow_->item)) {
+            next = hoveredRow_;
+            if (const std::optional<u32> mark = marks_.find(u32(found->layer), found->item)) {
+                rowMark = *mark + 1;
+            }
         }
+    } else if (markHover_ != 0 && markHover_ <= marks_.items.size()) {
+        const annotate::MarkItem& mark = marks_.items[markHover_ - 1];
+        const annotate::Layer& layer = layers_.layers()[mark.layer].layer;
+        next = Focused{layer.id, layer.items[mark.item].id};
+    }
+    if (rowMark != rowMark_) {
+        rowMark_ = rowMark;
+        requestFrame(); // its label shows
+    }
+    if (next == hoveredItem_) {
+        return false;
+    }
+    hoveredItem_ = std::move(next);
+    previewWaits_ = false;
+    if (!focused_) {
+        emphasisDirty_ = true;
+        requestFrame();
+    }
+    return true;
+}
+
+void Core::hoverItem(std::string_view layer, std::string_view item) {
+    std::optional<Focused> row;
+    if (!item.empty()) {
+        row = Focused{std::string(layer), std::string(item)};
+    }
+    if (row == hoveredRow_) {
+        return;
+    }
+    hoveredRow_ = std::move(row);
+    if (refreshItemHover()) {
+        refreshHover();
     }
 }
 
@@ -214,29 +284,39 @@ void Core::updateHover() {
     }
     u32 id = 0;
     u32 cube = 0;
-    u32 label = 0;
+    u32 mark = 0; // an item's pin or label, marks or meshes
     std::optional<nav::SurfaceHit> surface;
     if (cursorInside_) {
-        cube = cubeFaceAt(cursorX_, cursorY_);
+        const std::optional<render::PixelHit> pixel =
+            renderer_.readPixel(int(cursorX_), int(cursorY_), depthDecoder_);
+        if (pixel && overlayShown_ && pixel->id >= kCubeIdBase) {
+            cube = pixel->id - kCubeIdBase + 1;
+        }
         if (const annotate::LabelHit* over = labels_.hitAt(float(cursorX_), float(cursorY_))) {
-            label = over->count == 1 ? over->mark + 1 : 0; // a label is no surface to light up
-        } else if ((surface = pickAt(cursorX_, cursorY_))) {
-            id = surface->id;
+            mark = over->count == 1 ? over->mark + 1 : 0; // a label is no surface to light up
+        } else if (pixel) {
+            mark = markOf(pixel->id);
+            if (mark == 0 && (surface = surfaceOf(*pixel, cursorX_, cursorY_))) {
+                id = surface->id;
+            }
         }
     }
     if (triangleMode()) {
         hoverTriangle(cube == 0 ? surface : std::nullopt);
     }
-    if (label != markHover_) {
-        markHover_ = label;
-        requestFrame();
-    }
     if (cube != cubeHover_) {
         cubeHover_ = cube;
         requestFrame();
     }
-    if (id != hoveredId_) {
-        hoveredId_ = id;
+    // Both before either is said, so passing from an item to a part is said once.
+    bool changed = id != hoveredId_;
+    hoveredId_ = id;
+    if (mark != markHover_) {
+        markHover_ = mark;
+        requestFrame();
+        changed = refreshItemHover() || changed;
+    }
+    if (changed) {
         refreshHover();
     }
 }
@@ -838,8 +918,12 @@ void Core::closeAll() {
     hover_ = {0, 0};
     // The app labels what was under the pointer: it hears that nothing is, before anything else
     // about the file closed.
-    if (hoveredPart_) {
-        hoveredPart_.reset();
+    hoveredPart_.reset();
+    hoveredRow_.reset();
+    hoveredItem_.reset();
+    markHover_ = rowMark_ = 0;
+    if (!saidHover_.empty()) {
+        saidHover_.clear();
         emit(GeoEventHoverChanged, "", 0, GEO_NO_NODE);
     }
     // See-through and section belong to the file they were set on: the next starts without.
@@ -919,6 +1003,9 @@ void Core::refreshMarks() {
     marks_ = layers_.empty() ? annotate::Marks{} : annotate::buildMarks(layers_, scene_);
     labelHistory_ = {}; // the items' places have changed
     markHover_ = 0;
+    if (refreshItemHover()) {
+        refreshHover();
+    }
     if (had || !marks_.empty()) {
         renderer_.syncMarks(marks_.segments);
     }
@@ -927,7 +1014,7 @@ void Core::refreshMarks() {
     } else if (meshes_) {
         ++presentation_; // the same meshes, whose items' tones may have changed
     }
-    updateMarkFocus();
+    updateMarkFocus(lookFocus());
 }
 
 void Core::syncLabels(const render::ViewState& view) {
@@ -940,7 +1027,7 @@ void Core::syncLabels(const render::ViewState& view) {
         .pixelsPerPoint = pixelsPerPoint_,
         .sectionPlanes = {view.uniforms.sectionPlanes, view.uniforms.sectionPlaneCount},
         .markFocus = markFocus_,
-        .markHover = markHover_,
+        .markHover = markHover_ != 0 ? markHover_ : rowMark_,
         .style = look_.settings().style,
         .insets = insets_,
         .keepOut = overlayShown_ ? render::overlayAreas(viewport_, pixelsPerPoint_, overlayLayout())
@@ -1047,7 +1134,7 @@ scene::Scene Core::drawnScene() const {
 }
 
 // Each mesh occurrence's tone code: its item's tone, or, while another item is focused and the
-// context is quiet, the quiet look.
+// context is quiet, or another is hovered, the quiet look.
 std::vector<u8> Core::meshTones() const {
     std::vector<u8> tones;
     if (!meshes_) {
@@ -1056,8 +1143,8 @@ std::vector<u8> Core::meshTones() const {
     tones.reserve(meshes_->meshOfOccurrence.size());
     for (const u32 m : meshes_->meshOfOccurrence) {
         const annotate::MarkMesh& mesh = marks_.meshes[m];
-        const bool quiet =
-            focused_ && markFocus_ != mesh.mark + 1 && focusContext_ == GeoFocusQuiet;
+        const bool quiet = (focused_ ? focusContext_ == GeoFocusQuiet : previewing_) &&
+                           markFocus_ != mesh.mark + 1;
         tones.push_back(quiet ? 0 : annotate::toneCode(mesh.tone));
     }
     return tones;
@@ -1091,9 +1178,9 @@ void Core::presentMeshes(model::FaceState& state) const {
 }
 
 // While an item is focused, the marks of the others step back, or show as their aside says.
-void Core::updateMarkFocus() {
+void Core::updateMarkFocus(const std::optional<annotate::Focus>& focus) {
     u32 next = 0;
-    if (const std::optional<annotate::Focus> focus = findFocus()) {
+    if (focus) {
         const std::optional<u32> mark = marks_.find(u32(focus->layer), focus->item);
         next = mark ? *mark + 1 : u32(kMarkFocusElsewhere);
     }
@@ -1157,19 +1244,37 @@ std::optional<annotate::Focus> Core::findFocus() const {
     if (!focused_) {
         return std::nullopt;
     }
+    std::optional<annotate::Focus> found = findItem(focused_->layer, focused_->item);
+    if (found && !layers_.layers()[found->layer].layer.items[found->item].places.empty()) {
+        found->place = placement_;
+    }
+    return found;
+}
+
+// An item of a shown layer, by ids, as a focus on the whole of it.
+std::optional<annotate::Focus> Core::findItem(std::string_view layer, std::string_view item) const {
     const std::vector<annotate::LayerSet::Shown>& shown = layers_.layers();
     for (usize l = 0; l < shown.size(); ++l) {
-        if (shown[l].layer.id != focused_->layer || !shown[l].report || shown[l].hidden) {
+        if (shown[l].layer.id != layer || !shown[l].report || shown[l].hidden) {
             continue;
         }
         const std::vector<annotate::Item>& items = shown[l].layer.items;
         for (u32 i = 0; i < items.size(); ++i) {
-            if (items[i].id == focused_->item) {
-                return annotate::Focus{l, i, items[i].places.empty() ? -1 : placement_};
+            if (items[i].id == item) {
+                return annotate::Focus{l, i, -1};
             }
         }
     }
     return std::nullopt;
+}
+
+// The item shown as focused: the focus, else the item hovered, unless it was just left.
+std::optional<annotate::Focus> Core::lookFocus() const {
+    if (focused_) {
+        return findFocus();
+    }
+    return hoveredItem_ && !previewWaits_ ? findItem(hoveredItem_->layer, hoveredItem_->item)
+                                          : std::nullopt;
 }
 
 // Composes what the shown layers tone, or what the focused item names; a focus whose item has gone
@@ -1180,6 +1285,11 @@ void Core::recompose() {
     if (focused_ && !focus) {
         endFocus();
     }
+    // While nothing is focused, the item hovered shows as its focus would, where the view is.
+    previewing_ = false;
+    if (!focused_ && (focus = lookFocus())) {
+        previewing_ = true;
+    }
     focusReveals_ = !focus || layers_.layers()[focus->layer].layer.items[focus->item].reveal;
     annotate::Composed next = layers_.empty()
                                   ? annotate::Composed{}
@@ -1189,7 +1299,7 @@ void Core::recompose() {
         look_.setTones(composed_.tones);
     }
     ++presentation_;
-    updateMarkFocus();
+    updateMarkFocus(focus);
 }
 
 // The person's state and looks for the renderer, with what the layers tone, or the focus shows,
@@ -1206,8 +1316,8 @@ void Core::syncStateAndLooks() {
         presentedAt_ = presentation_;
         composedFrom_ = own.version();
         const annotate::Presentation shown{
-            .focused = focused_.has_value(),
-            .context = annotate::Context(focusContext_),
+            .focused = focused_.has_value() || previewing_,
+            .context = annotate::Context(focused_ ? focusContext_ : GeoFocusQuiet),
             .reveal = focusReveals_,
         };
         const bool wasPresenting = presenting_;
@@ -1568,6 +1678,7 @@ void Core::endFocus() {
     if (!focused_) {
         return;
     }
+    previewWaits_ = hoveredItem_ == focused_; // left from its pin: shown as it is, until left
     focused_.reset();
     applyInsets();
     focusSection_ = {};

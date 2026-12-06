@@ -145,6 +145,7 @@ struct Command {
         ClearAnnotations,
         SetSectionPlanes,
         Focus,
+        HoverItem,
         FocusStep,
         FocusPlace,
         SetFocusContext,
@@ -290,6 +291,7 @@ struct GeoEngine final : engine::Host {
             std::free(command.planes.planes);
             break;
         case Command::Kind::Focus:
+        case Command::Kind::HoverItem:
             std::free(command.focus.layer);
             std::free(command.focus.item);
             break;
@@ -584,6 +586,11 @@ struct GeoEngine final : engine::Host {
                 break;
             case Command::Kind::Focus:
                 core->focus(command->focus.layer, command->focus.item);
+                std::free(command->focus.layer);
+                std::free(command->focus.item);
+                break;
+            case Command::Kind::HoverItem:
+                core->hoverItem(command->focus.layer, command->focus.item);
                 std::free(command->focus.layer);
                 std::free(command->focus.item);
                 break;
@@ -932,6 +939,14 @@ void geo_engine_clear_annotations(GeoEngine* engine, const char* id) {
 void geo_engine_focus(GeoEngine* engine, const char* layer, const char* item) {
     Command command{};
     command.kind = Command::Kind::Focus;
+    command.focus.layer = strdup(layer != nullptr ? layer : "");
+    command.focus.item = strdup(item != nullptr ? item : "");
+    engine->post(command);
+}
+
+void geo_engine_hover_item(GeoEngine* engine, const char* layer, const char* item) {
+    Command command{};
+    command.kind = Command::Kind::HoverItem;
     command.focus.layer = strdup(layer != nullptr ? layer : "");
     command.focus.item = strdup(item != nullptr ? item : "");
     engine->post(command);

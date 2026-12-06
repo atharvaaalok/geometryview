@@ -170,6 +170,7 @@ public:
     void emit(const GeoEvent& event) override {
         events.push_back(event.kind);
         messages.push_back(event.message);
+        nodes.push_back(event.node);
         if (event.kind == GeoEventAnswer) {
             answers.push_back({event.done, GeoQuestion(event.total), event.message});
         }
@@ -248,6 +249,7 @@ public:
     std::vector<ByteRead> byteReads;
     std::vector<GeoEventKind> events;
     std::vector<std::string> messages;
+    std::vector<u32> nodes;
     struct Answer {
         u32 ask;
         GeoQuestion question;
@@ -1769,6 +1771,135 @@ TEST_CASE("an item's own places are stepped through in its order, each framed as
           R"({"layer": "row", "item": "where", "place": 1, "places": 1, "placement": 1, )"
           R"("placements": 1, "title": "Middle"})");
     CHECK(centred(22.0));
+    unlink(blob.c_str());
+}
+
+// What each hover event said, in order: an item's {"layer": ..., "item": ...}, "part" for a part,
+// or empty for nothing.
+std::vector<std::string> hoverEvents(const FakeHost& host) {
+    std::vector<std::string> said;
+    for (usize e = 0; e < host.events.size(); ++e) {
+        if (host.events[e] == GeoEventHoverChanged) {
+            said.push_back(!host.messages[e].empty()      ? host.messages[e]
+                           : host.nodes[e] != GEO_NO_NODE ? "part"
+                                                          : "");
+        }
+    }
+    return said;
+}
+
+TEST_CASE("an item hovered in the list shows as its focus would, where the view is") {
+    Rig rig;
+    const std::string blob = openDrive(rig);
+    rig.core.setAnnotations(driveFocusLayer());
+    std::optional<engine::Frame> frame = rig.core.frame();
+    REQUIRE(frame.has_value());
+    const simd_float3 forward = frame->view.uniforms.forward;
+    const u32 base = rig.renderer.toneLooks;
+    REQUIRE(rig.renderer.looks[5] == base + 4); // the gizmo, a partner while nothing is focused
+
+    // Its row under the pointer: its tones, the rest quiet, as its focus; said once.
+    rig.core.hoverItem("focus", "winding");
+    rig.core.hoverItem("focus", "winding");
+    CHECK(hoverEvents(rig.host) == std::vector<std::string>{focusOn("winding")});
+    frame = rig.core.frame();
+    REQUIRE(frame.has_value());
+    for (u32 o = 0; o < 6; ++o) {
+        CHECK(rig.renderer.looks[o] == (o == 2 ? base + 1 : base + 6));
+    }
+    // Nothing focused, nothing moved, and no section: it is only a look.
+    CHECK(focusEvents(rig.host).empty());
+    CHECK(simd_distance(frame->view.uniforms.forward, forward) < 1e-4f);
+    CHECK(frame->view.uniforms.sectionPlaneCount == 0);
+
+    // Off it, the layer's own look again.
+    rig.core.hoverItem("", "");
+    CHECK(hoverEvents(rig.host).back().empty());
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.looks[5] == base + 4);
+    CHECK(rig.renderer.looks[2] == base + 1);
+
+    // An item of no layer shown is no item to hover.
+    const usize said = hoverEvents(rig.host).size();
+    rig.core.hoverItem("focus", "nothing");
+    CHECK(hoverEvents(rig.host).size() == said);
+
+    // While another is focused, it is said, and the focus keeps its look; left, the item still
+    // hovered shows.
+    rig.core.focus("focus", "front");
+    rig.core.hoverItem("focus", "winding");
+    CHECK(hoverEvents(rig.host).back() == focusOn("winding"));
+    rig.core.requestFrame();
+    REQUIRE(rig.core.frame().has_value());
+    for (u32 o = 0; o < 6; ++o) {
+        CHECK(rig.renderer.looks[o] == base + 6);
+    }
+    rig.core.perform(GeoActionLeaveFocus);
+    rig.core.requestFrame();
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.looks[2] == base + 1);
+    CHECK(rig.renderer.looks[5] == base + 6);
+    unlink(blob.c_str());
+}
+
+TEST_CASE("an item's marks or pin under the pointer show it as its focus would, said once") {
+    Rig rig;
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    rig.core.resize(800, 600, 2.0f);
+    rig.core.setAnnotations(std::format(R"({{"schema": "geometryview.annotations/1", "id": "row",
+        "title": "Row", "items": [
+          {{"id": "axes", "title": "Axes", "shapes": [
+            {{"kind": "axis", "from": [2, 2, 0], "to": [2, 2, 12], "in": {{"part": "#{}"}}}}]}},
+          {{"id": "plate", "title": "Plate", "label": "Plate",
+            "emphasis": [{{"target": {{"names": ["row", "plate"]}}, "tone": "caution"}}]}}]}})",
+                                        bolt));
+    REQUIRE(rig.core.frame().has_value());
+    const auto move = [&](double x, double y, double at) {
+        rig.core.pointer({GeoPointerMove, GeoButtonLeft, float(x), float(y), 0, 0, at});
+        rig.core.requestFrame();
+        return rig.core.frame();
+    };
+    // On a mark: its item, the others beside it.
+    rig.renderer.pixel = render::PixelHit{kMarkIdBase + 0, 10.0};
+    std::optional<engine::Frame> frame = move(20, 20, 1.0);
+    REQUIRE(frame.has_value());
+    CHECK(hoverEvents(rig.host) == std::vector<std::string>{R"({"layer": "row", "item": "axes"})"});
+    CHECK(frame->view.uniforms.markFocus == 1);
+    const u32 base = rig.renderer.toneLooks;
+    CHECK(rig.renderer.looks[0] == base + 6); // the plate's tone waits
+
+    // From the mark to a part: said once, as the part.
+    rig.renderer.pixel = render::PixelHit{1, 10.0};
+    frame = move(30, 20, 2.0);
+    REQUIRE(frame.has_value());
+    REQUIRE(hoverEvents(rig.host).size() == 2);
+    CHECK(hoverEvents(rig.host).back() == "part");
+    CHECK(frame->view.uniforms.markFocus == 0);
+
+    // A click on the mark focuses it, and another leaves it: under the pointer still, the item
+    // doesn't show as if focused again until the pointer has left it.
+    rig.renderer.pixel = render::PixelHit{kMarkIdBase + 0, 10.0};
+    REQUIRE(move(20, 20, 3.0).has_value());
+    const auto click = [&](double at) {
+        rig.core.pointer({GeoPointerDown, GeoButtonLeft, 20, 20, 0, 0, at});
+        rig.core.pointer({GeoPointerUp, GeoButtonLeft, 20, 20, 0, 0, at + 0.05});
+        rig.core.requestFrame();
+        return rig.core.frame();
+    };
+    REQUIRE(click(4.0).has_value());
+    CHECK(focusEvents(rig.host).back() == R"({"layer": "row", "item": "axes"})");
+    frame = click(5.0);
+    REQUIRE(frame.has_value());
+    CHECK(focusEvents(rig.host).back().empty());
+    CHECK(frame->view.uniforms.markFocus == 0);
+    rig.renderer.pixel.reset();
+    REQUIRE(move(25, 25, 6.0).has_value());
+    rig.renderer.pixel = render::PixelHit{kMarkIdBase + 0, 10.0};
+    frame = move(20, 20, 7.0);
+    REQUIRE(frame.has_value());
+    CHECK(frame->view.uniforms.markFocus == 1);
     unlink(blob.c_str());
 }
 

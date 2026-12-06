@@ -423,11 +423,15 @@ function handle(kind, document, node, done, total, message) {
       structure.reveal(document, node);
       refreshSelection();
       break;
-    case Events.HoverChanged:
+    case Events.HoverChanged: {
+      // An annotation item hovered says {layer, item}; then no part is.
+      const item = message ? JSON.parse(message) : null;
       hovered = node === 0xFFFFFFFF ? null : { document, node, face: done };
       showHover();
       structure.highlight(document, node);
+      structure.highlightItem(item?.layer, item?.item);
       break;
+    }
     case Events.TrianglesChanged: {
       // The hovered triangle shows in the chip; the card only when the selection changed.
       const last = done > 0 ? engine.triangle(done - 1) : null;
@@ -1873,7 +1877,12 @@ function bridgeHandlers() {
           }
           break;
         case Events.HoverChanged:
-          emit("hover", event.node === 0xFFFFFFFF ? {} : { ...placed(event.document, event.node), face: event.done });
+          if (event.message) {
+            const { layer, item } = JSON.parse(event.message);
+            emit("hover", { layer, item });
+          } else {
+            emit("hover", event.node === 0xFFFFFFFF ? {} : { ...placed(event.document, event.node), face: event.done });
+          }
           break;
         case Events.TrianglesChanged: {
           // In triangle mode: the triangle under the pointer, as `hover` with `triangle`, and what

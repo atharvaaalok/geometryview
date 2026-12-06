@@ -118,6 +118,7 @@ test("a program drives the Mac app through the launcher, and hears what happens 
   program.on("camera", (camera) => events.push({ event: "camera", at: performance.now(), camera }));
   program.on("pick", (pick) => events.push({ event: "pick", pick }));
   program.on("focus", (focus) => events.push({ event: "focus", focus }));
+  program.on("hover", (hover) => events.push({ event: "hover", hover }));
   try {
     // The app joins when asked, the file reaches it as the person's do, and it is described.
     // From the temporary folder, whose real path starts /private/var, which the app's own paths
@@ -171,6 +172,12 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     assert.deepEqual(await program.request("focus.context", { context: "glass" }), {});
     await program.request("focus.context", { context: "quiet" });
     await program.request("focus", {});
+    // The check passes the pointer over the second item's row, then off the list: heard as that
+    // item hovered, then nothing.
+    assert.ok(await until(() => said().includes("programs passed over an item"), 5000), said().slice(-400));
+    const hovers = () => events.filter((e) => e.event === "hover").map((e) => e.hover);
+    assert.ok(await until(() => hovers().some((h) => h.layer === "review" && h.item === "b") &&
+                                Object.keys(hovers().at(-1)).length === 0, 2000), JSON.stringify(hovers()));
     await program.request("layers.patch", { id: "review", items: { remove: ["b"] } });
 
     // The camera: read, set and heard, framed.

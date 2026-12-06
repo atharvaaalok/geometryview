@@ -142,6 +142,10 @@ pins and labels, faded.
 - **An item shown as a pin has one,** with no `label` or `anchor`: amid its shapes, else amid what
   it names. So it can be found, and chosen.
 - **A label held back** shows while the pointer is on its pin.
+- **Hovering an item** (0.10), its pin, label, marks or meshes, or its row in the list, shows it as
+  its focus would while nothing is focused: its tones, all of its marks, the rest as beside a
+  focus. The view stays where it is, and the item's look goes when the pointer does. Programs hear
+  it as `hover` with `{layer, item}` (`protocol-1.md`).
 - **The list** lists every item, as it always does; choosing one there focuses it.
 - **A viewer before 0.10** ignores `show`, and shows everything.
 

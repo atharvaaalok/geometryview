@@ -102,6 +102,9 @@ public:
     const annotate::LayerSet& annotations() const { return layers_; }
     /// Focuses an item of a shown layer (geo_engine_focus); an empty `item` leaves the focus.
     void focus(std::string_view layer, std::string_view item);
+    /// The item whose row in the Annotations list is under the pointer (geo_engine_hover_item);
+    /// an empty `item` for none. While nothing is focused it shows as its focus would.
+    void hoverItem(std::string_view layer, std::string_view item);
     /// Focuses the next item, or the one before, through the shown layers in order.
     void focusStep(i32 step);
     /// Frames the focused item's next place, or the one before: each place it gives, in order, else
@@ -207,8 +210,12 @@ private:
               u32 done = 0, u32 total = 0);
     u32 cubeFaceAt(double x, double y) const;
     u32 markAt(double x, double y) const;
+    u32 markOf(u32 id) const;
     std::optional<nav::SurfaceHit> pickAt(double x, double y);
+    std::optional<nav::SurfaceHit> surfaceOf(const render::PixelHit& pixel, double x,
+                                             double y) const;
     void refreshHover();
+    bool refreshItemHover();
     void updateHover();
     void flyTo(nav::StandardView view);
     void flyTo(const nav::Camera& target);
@@ -255,11 +262,13 @@ private:
     /// Lays the labels out for the view, and gives the renderer them if they changed.
     void syncLabels(const render::ViewState& view);
     scene::Scene drawnScene() const;
-    void updateMarkFocus();
+    void updateMarkFocus(const std::optional<annotate::Focus>& focus);
+    std::optional<annotate::Focus> lookFocus() const;
     void clickMark(u32 mark);
     void clickLabel(const annotate::LabelHit& hit);
     void recompose();
     std::optional<annotate::Focus> findFocus() const;
+    std::optional<annotate::Focus> findItem(std::string_view layer, std::string_view item) const;
     void endFocus();
     void leaveFocus();
     void syncStateAndLooks();
@@ -461,14 +470,22 @@ private:
     u32 markFocus_ = 0; // the focused item's place among marks_.items, plus one; 0 for none
     annotate::LabelLayout labels_; // as the renderer has them
     annotate::LabelHistory labelHistory_;
-    u32 markHover_ = 0; // the pin or label under the pointer: its item's mark plus one
+    u32 markHover_ = 0; // the item under the pointer, its pin, label, marks or meshes: mark + 1
+    u32 rowMark_ = 0;   // the item whose list row is under the pointer: its mark plus one, or 0
     bool emphasisDirty_ = false;
     // The item focused, by ids, so a layer sent again keeps its focus; the view and section
     // there were before it; its own section, until you set one.
     struct Focused {
         std::string layer, item;
+        bool operator==(const Focused&) const = default;
     };
     std::optional<Focused> focused_;
+    // The item hovered, by ids: its row in the list, else what of it is under the pointer; and
+    // whether it shows as its focus would, which it does while nothing is focused.
+    std::optional<Focused> hoveredRow_, hoveredItem_;
+    bool previewing_ = false;
+    bool previewWaits_ = false; // the item just left, still hovered: not shown again until it isn't
+    std::string saidHover_;     // what the last GeoEventHoverChanged said, to say each change once
     i32 placement_ = -1; // of the focused item's places, the one framed; -1 for the whole item
     u32 placements_ = 0; // how many there are, once stepped through
     GeoFocusContext focusContext_ = GeoFocusQuiet;
