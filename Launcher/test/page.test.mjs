@@ -311,6 +311,36 @@ test("the Annotations card lists the layers, focuses, hides and steps through th
     await page.evaluate(`${rows}[0].click()`);
     assert.equal(await page.until(`${rows}.length === 4`), true);
 
+    // Groups head their items, after those of none; the search keeps what has its text, and
+    // Return focuses each in turn. A focused item's facts are rows of its card, with Copy.
+    await page.evaluate(`geometryView.setAnnotations(${JSON.stringify(JSON.stringify({
+      schema: "geometryview.annotations/1", id: "card", title: "Card",
+      items: [
+        { id: "two", title: "Two parts", group: "Pairs", emphasis: [
+          { target: { occurrence: pathOf(parts[0]) }, tone: "caution" },
+          { target: { occurrence: pathOf(parts[1]) }, tone: "caution" }] },
+        { id: "one", title: "One part", label: "Lonely", tone: "critical",
+          facts: [{ key: "Mass", value: "12 g" }, { key: "Count", value: 3 }],
+          emphasis: [{ target: { occurrence: pathOf(parts[2]) }, tone: "critical" }] },
+        { id: "gone", title: "Gone", group: "Pairs", emphasis: [{ target: { names: ["nothing here"] }, tone: "note" }] },
+      ],
+    }))})`);
+    assert.equal(await page.until(`${rows}.length === 5`), true);
+    assert.deepEqual(await page.evaluate(`${rows}.map((r) => (r.classList.contains("heading") ? "# " : "") + r.querySelector(".name").textContent)`),
+                     ["Card", "One part", "# Pairs", "Two parts", "Gone"]);
+    const search = `document.querySelector(".structure .notes-search input")`;
+    await page.evaluate(`(() => { const s = ${search}; s.value = "lonely"; s.dispatchEvent(new Event("input")); })()`);
+    assert.equal(await page.until(`${rows}.length === 2`), true);
+    assert.equal(await page.evaluate(`document.querySelector(".structure .notes-search .match").textContent`), "1 found");
+    await page.evaluate(`${search}.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }))`);
+    assert.equal(await page.until(`document.querySelector(".tree.notes .row.selected")?.querySelector(".name").textContent === "One part"`), true);
+    assert.equal(await page.until(`[...document.querySelectorAll(".detail-content .g-text")].some((t) => t.textContent === "12 g")`), true);
+    assert.equal(await page.evaluate(`document.querySelector(".detail-content [data-target]") !== null`), true);
+    assert.equal(await page.evaluate(`geometryView.detailFacts()`), "Mass\t12 g\nCount\t3\n");
+    await page.evaluate(`(() => { const s = ${search}; s.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); })()`);
+    assert.equal(await page.until(`${rows}.length === 5`), true);
+    await page.key("Escape", "Escape");
+
     // The footer's context is remembered; Parts shows the tree again.
     await page.evaluate(`[...document.querySelectorAll(".structure .footer.context button")][1].click()`);
     assert.equal(await page.evaluate(`localStorage.getItem("annotations.context")`), "glass");

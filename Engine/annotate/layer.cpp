@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <span>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace geo::annotate {
@@ -763,6 +765,50 @@ bool shape(json::Reader& r, Shape& out, std::string& why) {
     return false;
 }
 
+// A fact: {key, value}, its key 1 to 60 characters, its value a string of 120 at most or a number.
+bool fact(json::Reader& r, Fact& out, std::string& why) {
+    if (r.peek() != Kind::Object) {
+        r.skip();
+        why = "it is not an object";
+        return false;
+    }
+    r.beginObject();
+    bool hasKey = false, hasValue = false;
+    std::string name;
+    while (r.nextMember(name)) {
+        if (name == "key") {
+            hasKey = true;
+            const TextFault fault = sizedText(r, out.key, 1, 60);
+            if (fault != TextFault::None && why.empty()) {
+                why = textProblem(fault, "key", "not 1 to 60 characters");
+            }
+        } else if (name == "value") {
+            hasValue = true;
+            if (r.peek() == Kind::Number) {
+                double value = 0.0;
+                if (finite(r, value)) {
+                    // Whole numbers whole, as JSON writes them; others in their shortest form.
+                    out.value = value == std::trunc(value) && std::abs(value) < 1e21
+                                    ? fmt("{:.0f}", value)
+                                    : fmt("{}", value);
+                } else if (why.empty()) {
+                    why = "its value is not a finite number";
+                }
+            } else if (const TextFault fault = sizedText(r, out.value, 0, 120);
+                       fault != TextFault::None && why.empty()) {
+                why = fault == TextFault::NotString ? "its value is not a string or a number"
+                                                    : "its value is longer than 120 characters";
+            }
+        } else {
+            r.skip();
+        }
+    }
+    if (why.empty() && (!hasKey || !hasValue)) {
+        why = !hasKey ? "it has no key" : "it has no value";
+    }
+    return why.empty();
+}
+
 // Reads item `index`, adding it to the layer, or listing why it is skipped.
 void item(json::Reader& r, u32 index, Layer& layer, Counts& counts) {
     if (r.peek() != Kind::Object) {
@@ -875,6 +921,32 @@ void item(json::Reader& r, u32 index, Layer& layer, Counts& counts) {
             check(view(r, out.view, why), why);
         } else if (name == "show") {
             show(r, out.show, out.showGiven, dropped);
+        } else if (name == "group") {
+            const TextFault fault = sizedText(r, out.group, 0, 60);
+            check(fault == TextFault::None,
+                  textProblem(fault, "group", "longer than 60 characters"));
+        } else if (name == "facts") {
+            if (r.peek() != Kind::Array) {
+                r.skip();
+                check(false, "its facts are not a list");
+                continue;
+            }
+            r.beginArray();
+            u32 count = 0;
+            while (r.nextItem()) {
+                if (++count > kMaxFacts) {
+                    r.skip();
+                    check(false, "it has more than 32 facts");
+                    continue;
+                }
+                Fact read;
+                std::string why;
+                if (fact(r, read, why)) {
+                    out.facts.push_back(std::move(read));
+                } else {
+                    dropped.push_back(fmt("facts[{}]: {}", count - 1, why));
+                }
+            }
         } else if (name == "reveal") {
             const bool ok = r.peek() == Kind::Bool;
             if (ok) {
@@ -1090,6 +1162,20 @@ bool readLayer(std::string_view document, Layer& layer, std::string& error,
         }
     }
     layer.items = std::move(unique);
+    // The list's order: the items of no group, then each group's, in the order they first come.
+    std::unordered_map<std::string_view, u32> rank; // a group's, from 1
+    std::vector<u32> ranks(layer.items.size(), 0);
+    for (u32 i = 0; i < layer.items.size(); ++i) {
+        if (const std::string& group = layer.items[i].group; !group.empty()) {
+            ranks[i] = rank.try_emplace(group, u32(rank.size()) + 1).first->second;
+        }
+    }
+    layer.order.resize(layer.items.size());
+    std::iota(layer.order.begin(), layer.order.end(), 0u);
+    if (!rank.empty()) {
+        std::stable_sort(layer.order.begin(), layer.order.end(),
+                         [&](u32 a, u32 b) { return ranks[a] < ranks[b]; });
+    }
     return true;
 }
 

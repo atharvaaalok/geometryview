@@ -288,6 +288,11 @@ final class EngineHandle {
     }
 
     /// The focused item's detail card as last laid out, or nil while nothing is focused.
+    /// The focused item's facts as the detail card's Copy gives them: a line each, tab-separated.
+    func detailFacts() -> String {
+        String(cString: geo_engine_detail_facts(engine))
+    }
+
     func detail() -> DisplayPanel? {
         var panel = GeoPanel()
         guard geo_engine_detail(engine, &panel) else {

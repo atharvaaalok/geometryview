@@ -157,12 +157,15 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     // through the program's own layer; the context set.
     const half = described.min.map((v, k) => (v + described.max[k]) / 2);
     await program.request("layers.patch", { id: "review", items: { set: [
+      { id: "b", title: "Again", group: "Checks", emphasis: [{ target: { occurrence: housing.path }, tone: "note" }] },
       { id: "a", title: "Housing", emphasis: [{ target: { occurrence: housing.path }, tone: "caution" }],
-        places: [{ title: "Low corner", frame: { min: described.min, max: half } }, { frame: { min: half, max: described.max } }] },
-      { id: "b", title: "Again", emphasis: [{ target: { occurrence: housing.path }, tone: "note" }] }] } });
+        places: [{ title: "Low corner", frame: { min: described.min, max: half } }, { frame: { min: half, max: described.max } }],
+        facts: [{ key: "Wall", value: "2.5 mm" }, { key: "Count", value: 3 }] }] } });
     const atPlace = (place, title) => ({ layer: "review", item: "a", place, places: 2, placement: place,
                                          placements: 2, ...(title ? { title } : {}) });
     assert.deepEqual(await program.request("focus", { layer: "review", item: "a", place: 1 }), atPlace(1, "Low corner"));
+    // Its card's Copy, which the check presses: its facts, a line each, tab-separated.
+    assert.ok(await until(() => said().includes("facts copied: Wall\\t2.5 mm\\nCount\\t3\\n"), 5000), said().slice(-400));
     assert.deepEqual(await program.request("focus.step", { by: "place" }), atPlace(2));
     assert.deepEqual(await program.request("focus.step", { by: "place", direction: -1 }), atPlace(1, "Low corner"));
     await assert.rejects(program.request("focus", { layer: "review", item: "a", place: 3 }),
@@ -175,6 +178,9 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     // The check passes the pointer over the second item's row, then off the list: heard as that
     // item hovered, then nothing.
     assert.ok(await until(() => said().includes("programs passed over an item"), 5000), said().slice(-400));
+    // Items of no group first, then each group's under its heading; the search keeps what has it.
+    assert.ok(said().includes("annotations listed: Review|Housing|# Checks|Again"), said().slice(-400));
+    assert.ok(said().includes("annotations searched: Review|# Checks|Again"), said().slice(-400));
     const hovers = () => events.filter((e) => e.event === "hover").map((e) => e.hover);
     assert.ok(await until(() => hovers().some((h) => h.layer === "review" && h.item === "b") &&
                                 Object.keys(hovers().at(-1)).length === 0, 2000), JSON.stringify(hovers()));

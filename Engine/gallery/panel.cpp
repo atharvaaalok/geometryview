@@ -123,6 +123,19 @@ usize Panel::text(std::string_view text, const TextStyle& style, u32 colour, usi
     return set.size();
 }
 
+void Panel::value(std::string_view key, std::string_view value) {
+    constexpr float kGap = 10.0f; // between the key and its value
+    const float baseline = y_ + ascentOf(kPanelText);
+    const float keyRoom = 0.5f * width_;
+    const std::string keySet = setText(key, kPanelText, keyRoom);
+    const float used = textWidth(keySet, kPanelText);
+    out_.text(keySet, kPanelText, chrome::kMuted, 0.0f, baseline, keyRoom);
+    const float room = std::max(1.0f, width_ - used - kGap);
+    out_.text(setText(value, kPanelText, room), kPanelText, chrome::kInk, width_ - room, baseline,
+              room, 2);
+    y_ += lineHeightOf(kPanelText);
+}
+
 void Panel::dot(u32 fill, const TextStyle& line, float indent) {
     // As the Structure card's list marks an item: 10 points across, ringed in ink, on the middle
     // of the line.

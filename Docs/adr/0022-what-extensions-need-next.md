@@ -1,7 +1,7 @@
-# ADR 0022: What extensions need next: places, pins at every placement, disclosure, hover
+# ADR 0022: What extensions need next: places, pins, disclosure, hover, facts and groups
 
-Status: accepted (2026-12-06), for places, pins, disclosure and hover previews. Card facts and
-groups, and detail views follow in this record as they land.
+Status: accepted (2026-12-06), for places, pins, disclosure, hover previews, card facts, groups
+and the list's search. Detail views follow in this record as they land.
 
 ## Context
 
@@ -28,6 +28,10 @@ leave things out of the layer, and then a focus had nothing to show either.
 Hovering an item lit nothing: its pin only put its label first, its marks, meshes and list row did
 nothing, and the `hover` event named parts only, though the client's types had an item form. A
 person couldn't see what an item was about before choosing it, and a program never heard it.
+
+Numbers an item stated (a stress and its limit, a feed, an author) had to be run into its body as
+text, aligned by hand and copied by selecting nothing, since the card is drawn. A layer of many
+items was one long list, with no headings and no way to find one.
 
 ## Decisions
 
@@ -95,6 +99,26 @@ nothing to step still answers, so no program waits for nothing. Pictures take `p
 - **`hover` says `{layer, item}`,** once per change: GeoEventHoverChanged with the JSON as its
   message and no node. Passing from an item to a part is said once, as the part. The welcome's
   `annotations.features` lists `hover`, and the item's row is lit in the list.
+
+**6. Facts, groups and the list's search.**
+- **`facts: [{key, value}]`,** 32 at most, keys 1 to 60 characters, values a string of 120 at most
+  or a number, written as JSON writes it (whole numbers whole). A fact that breaks this is skipped
+  with its reason; more than 32, or not a list, skips the item, as too many places do.
+- **In the card,** under the body, a row each: the key muted on the left in half the width at most,
+  the value on the right, each cut short with `…`. The row is the one programs' value rows use,
+  moved into `gallery::Panel::value`, so the two can't drift apart.
+- **Copy is a control the engine lays out,** a pill beside `FACTS` with target `GeoTargetDetail`
+  0, so both surfaces draw it alike and route only its click; the text it copies, a line each with a
+  tab between key and value, comes with the card (`Host::publishDetail`,
+  `geo_engine_detail_facts`), since the engine can't reach a clipboard.
+- **`group`,** 60 characters at most, a heading in the list. The engine settles the list's order
+  once, as it reads the layer (`Layer::order`): items of no group first, then each group's, the
+  groups in the order they first come, each in the document's. It lists them so, and `]` and `[`
+  and the card's `N OF M` follow it, so the keys go down the list as it is seen. Without groups the
+  order is the document's.
+- **The search** is the list's own, at its top, apart from the parts': it keeps the items whose
+  title, label, group or id has the text, in every layer, folded or not, with their headings.
+  Return focuses each in turn. The list's JSON gains `group` and `label` for it.
 
 ## Consequences
 

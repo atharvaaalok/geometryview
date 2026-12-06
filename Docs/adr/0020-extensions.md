@@ -429,7 +429,7 @@ It also shows what goes wrong when the work lives in one front end:
   direction. The focus message says which place of how many.
 - **Keys:** `]` and `[` step through the items, `}` and `{` through the places. In the Mac app they
   can be changed in Settings like the others.
-- **Not yet:** searching the list.
+- **Searching the list** came in 0.10 (ADR 0022): by title, label, group and id.
 
 **9. Several layers at once.**
 - **Each layer is shown or hidden on its own.**

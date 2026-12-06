@@ -1,0 +1,6 @@
+{"schema": "geometryview.annotations/1", "id": "facts", "title": "Facts",
+ "items": [
+  {"id": "a", "title": "A", "group": "Load case 2", "facts": [{"key": "Max stress", "value": "212 MPa"}, {"key": "SF", "value": 1.25}, {"key": "N", "value": 2e6}, {"key": "Neg", "value": -0.0}, {"key": "Big", "value": 1e300}, {"key": "Tab\tkey", "value": "line\nbreak"}]},
+  {"id": "b", "title": "B"},
+  {"id": "c", "title": "C", "group": "Load case 1", "facts": [{"key": "x", "value": [1]}, {"value": 1}, "f"]},
+  {"id": "d", "title": "D", "group": "Load case 2"}]}

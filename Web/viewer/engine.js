@@ -389,6 +389,11 @@ export class Engine {
 
   // The focused item's detail card as last laid out: { items, height, text(item) }, the items a
   // display list's (display-list.js); null while nothing is focused.
+  // The focused item's facts as the detail card's Copy gives them: a line each, tab-separated.
+  detailFacts() {
+    return this.#module.UTF8ToString(this.#module._geo_web_detail_facts());
+  }
+
   detail() {
     const m = this.#module;
     const out = m._malloc(5 * 4);

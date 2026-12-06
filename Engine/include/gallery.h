@@ -53,6 +53,8 @@ typedef enum GeoGalleryTargetKind {
     GeoTargetPage = 6,      // a page of Catalogue's book, turned to on a click
     GeoTargetProgram =
         7, // a command or a panel's control a program declared (geo_engine_use_program)
+    GeoTargetDetail =
+        8, // the detail card's Copy (0): its facts, tab-separated (geo_engine_detail_facts)
 } GeoGalleryTargetKind;
 
 typedef struct GeoGalleryItem {

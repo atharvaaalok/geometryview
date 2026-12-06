@@ -49,8 +49,10 @@ and `[` step through them, and Esc leaves the focus.
 
 A layer of many items reads better when each shows little until it is focused: give the layer
 `"show": {"overview": "pin"}` and each item shows its pin alone until it is chosen. An item's
-`places` list where `}` and `{` take the view, one at a time, each lighting what it gives. Both are
-read from 0.10; `annotations-1.md` has them under Disclosure and Views.
+`places` list where `}` and `{` take the view, one at a time, each lighting what it gives. Numbers
+an item states go in its `facts`, `[{"key": "Wall", "value": "1.8 mm"}]`, rows of its card that
+Copy puts on the clipboard; its `group` lists it under a heading. All four are read from 0.10;
+`annotations-1.md` has them under Items, Disclosure and Views.
 
 Targets name parts as the file names them. A click tells you its occurrence's path, `pick`'s `path`
 (below), and `gcli tree` and the protocol's `structure` list every part's. More layers to start

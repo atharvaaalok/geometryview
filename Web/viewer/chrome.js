@@ -320,8 +320,12 @@ export class DetailCard {
   #content = el("div.detail-content");
   #ascents = new Map();
 
-  constructor() {
+  // `onCopy`: its one control, the facts' Copy (GeoTargetDetail 0), pressed.
+  constructor({ onCopy } = {}) {
     this.element = el("section.card.detail", { hidden: true, "aria-label": "Detail" }, [this.#content]);
+    this.#content.addEventListener("click", (e) => {
+      if (e.target.closest?.("[data-target]")) onCopy?.();
+    });
   }
 
   /** The panel to show, from its top, or none: the card hides. */

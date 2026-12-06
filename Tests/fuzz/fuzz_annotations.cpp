@@ -143,16 +143,18 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
                                 .count = u32(layer.items.size()),
                                 .title = item.title,
                                 .body = item.body,
+                                .facts = item.facts,
                                 .placement = i % 3,
                                 .placements = 2,
                                 .given = !item.places.empty(),
-                                .placeTitle = item.places.empty() ? std::string_view()
-                                                                  : item.places[0].title,
+                                .placeTitle =
+                                    item.places.empty() ? std::string_view() : item.places[0].title,
                                 .names = {{item.markTone(), item.label, i % 2 == 1}},
                                 .moreNames = i % 4};
         card.clear();
         sum += usize(annotate::layoutDetail(detail, render::StyleName::Blueprint,
                                             annotate::kDetailWidth, card));
+        sum += annotate::factsText(item.facts).size();
         for (const GeoGalleryItem& line : card.items()) {
             if (!(line.x >= 0.0f && line.x + line.width <= annotate::kDetailWidth + 0.01f)) {
                 __builtin_trap();

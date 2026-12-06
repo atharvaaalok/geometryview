@@ -68,8 +68,11 @@ in. A layer with the same `id` as one shown replaces it. A file closed takes its
 gains a switch, Parts or Annotations, and shows the list:
 - each layer, with its title, its number of items, and an eye that hides or shows it. Choosing the
   layer's row folds its items away;
+- a search at the top (0.10): it keeps the items whose title, label, group or id has what is typed,
+  in every layer, folded or not. Return focuses each in turn; Escape clears it;
 - each item, with a round mark in its tone's colour and its title, and a warning mark where one of
-  its targets did not resolve;
+  its targets did not resolve. Items of a `group` (0.10) are listed under its heading, after those
+  of none;
 - choosing an item focuses it, and choosing it again leaves it. The item focused is marked as
   selected, and while the view frames one of the places it names, the row says which of how many;
 - at the foot, how the rest shows around a focused item: quiet, glass or hidden. The viewer
@@ -119,6 +122,8 @@ An item is one thing to a person: listed, hovered, focused and stepped through.
 | `reveal` | | Whether parts the person hid but the item names show while it is focused. `true` if absent. |
 | `places` | | (0.10) The places to step through while it is focused, in its order: see Views. 256 at most. |
 | `show` | | (0.10) How much it shows until it is focused, in place of its layer's: see Disclosure. |
+| `group` | | (0.10) The heading the list shows it under, 60 characters at most. Items with no group come first, then each group's, the groups in the order they first come; `]` and `[` step through them in that order. |
+| `facts` | | (0.10) `[{key, value}]`, 32 at most: rows of the detail card, under its body. `key` is 1 to 60 characters; `value` a string of 120 at most, or a number, written as JSON writes it. A fact that breaks this is skipped, and the report says why. |
 
 ## Disclosure
 
@@ -429,6 +434,9 @@ From the top:
   placements. Two lines at most.
 - **Its `body`,** below a rule: wrapped between words, its line breaks kept, nothing else read into
   it.
+- **Its `facts`** (0.10), below a rule under `FACTS`: a row each, the key on the left in grey, the
+  value on the right, each cut short with `…` where it doesn't fit. **Copy** beside `FACTS` puts
+  them on the clipboard, a line each, the key and the value apart by a tab.
 - **What it tones,** below a rule, each emphasis after a dot in its tone's colour:
   - what it named: the part's name, `× 3` for three placements of one part, `and 2 more` for
     several parts; then `· face #41`, or `· 3 faces`;

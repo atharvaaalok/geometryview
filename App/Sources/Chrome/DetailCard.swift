@@ -152,10 +152,13 @@ final class DetailCard: StickerCard {
     private let panelView = PanelView()
     private let scroll = NSScrollView()
     private var height: NSLayoutConstraint!
+    /// Its one control, the facts' Copy (GeoTargetDetail 0); other clicks pass on to the view.
+    var onCopy: (() -> Void)?
 
     override init(radius: CGFloat = Metrics.radiusCard, shadow: CGFloat = Metrics.shadowCard) {
         super.init(radius: radius, shadow: shadow)
         scroll.documentView = panelView
+        panelView.onTarget = { [weak self] _ in self?.onCopy?() }
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true

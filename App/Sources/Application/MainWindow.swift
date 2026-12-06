@@ -403,6 +403,15 @@ final class MainWindow: NSWindow {
         libraryCard.onConnect = { [weak self] in self?.connectFolder(nil) }
         libraryCard.onHide = { [weak self] in self?.setSidebarHidden(true) }
         structure.onHide = { [weak self] in self?.setSidebarHidden(true) }
+        // The detail card's Copy: the focused item's facts, a line each, tab-separated.
+        detail.onCopy = { [weak self] in
+            guard let facts = self?.engine.detailFacts(), !facts.isEmpty else {
+                return
+            }
+            let pasteboard = Automation.pasteboard
+            pasteboard.clearContents()
+            pasteboard.setString(facts, forType: .string)
+        }
         structure.annotations.toneColor = { [weak self] tone in
             self.map {
                 let style = GeoStyle(rawValue: UInt32($0.look.style.rawValue))
@@ -1772,6 +1781,7 @@ final class MainWindow: NSWindow {
     private func showDetail() {
         let panel = inGallery ? nil : engine.detail()
         detail.show(panel)
+        Automation.copyFacts(detail, panel: panel)
         selectionAtTop?.isActive = panel == nil
         selectionBelowDetail?.isActive = panel != nil
     }

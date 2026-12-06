@@ -37,6 +37,31 @@ float layoutDetail(const Detail& detail, render::StyleName style, float width,
         panel.text(detail.body, kPanelText, chrome::kInk);
     }
 
+    // What it states: a row each, its key on the left and its value on the right, and Copy on the
+    // heading's right, a small pill.
+    if (!detail.facts.empty()) {
+        panel.rule();
+        panel.block();
+        const float top = panel.height();
+        panel.kind("Facts");
+        constexpr float kPill = 20.0f, kPillPad = 8.0f;
+        constexpr std::string_view kCopy = "Copy";
+        const float pillWidth = textWidth(kCopy, kPanelSmall) + 2.0f * kPillPad;
+        const float middle = top + 0.5f * lineHeightOf(kPanelKind);
+        out.target(GeoTargetDetail, 0);
+        out.rect(width - pillWidth, middle - 0.5f * kPill, pillWidth, kPill, chrome::kPaper,
+                 chrome::kInk, kPanelRule, 0.5f * kPill);
+        out.text(kCopy, kPanelSmall, chrome::kInk, width - pillWidth + kPillPad,
+                 middle - 0.5f * lineHeightOf(kPanelSmall) + ascentOf(kPanelSmall),
+                 pillWidth - 2.0f * kPillPad);
+        out.target(GeoTargetNone, 0);
+        panel.space(0.5f * (kPill - lineHeightOf(kPanelKind)));
+        for (const Fact& fact : detail.facts) {
+            panel.space(4.0f);
+            panel.value(fact.key, fact.value);
+        }
+    }
+
     // What it tones: each emphasis's names, or what it asked for and why nothing answered.
     if (!detail.names.empty()) {
         panel.rule();
@@ -55,6 +80,22 @@ float layoutDetail(const Detail& detail, render::StyleName style, float width,
         }
     }
     return panel.height();
+}
+
+std::string factsText(std::span<const Fact> facts) {
+    std::string out;
+    const auto add = [&](std::string_view text) {
+        for (const char c : text) {
+            out += c == '\t' || c == '\n' || c == '\r' ? ' ' : c;
+        }
+    };
+    for (const Fact& fact : facts) {
+        add(fact.key);
+        out += '\t';
+        add(fact.value);
+        out += '\n';
+    }
+    return out;
 }
 
 } // namespace geo::annotate

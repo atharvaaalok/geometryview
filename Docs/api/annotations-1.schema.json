@@ -201,6 +201,15 @@
         "section": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/plane" } }
       }
     },
+    "fact": {
+      "description": "Read from 0.10; a 0.9 viewer ignores it. A row of the detail card.",
+      "type": "object",
+      "required": ["key", "value"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "value": { "oneOf": [{ "type": "string", "maxLength": 120 }, { "type": "number" }] }
+      }
+    },
     "show": {
       "description": "Read from 0.10; a 0.9 viewer ignores it. How much an item shows until it is focused.",
       "type": "object",
@@ -235,7 +244,9 @@
         "view": { "$ref": "#/$defs/view" },
         "reveal": { "type": "boolean" },
         "places": { "type": "array", "maxItems": 256, "items": { "$ref": "#/$defs/place" } },
-        "show": { "$ref": "#/$defs/show" }
+        "show": { "$ref": "#/$defs/show" },
+        "group": { "description": "Read from 0.10.", "type": "string", "maxLength": 60 },
+        "facts": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/fact" } }
       }
     }
   }

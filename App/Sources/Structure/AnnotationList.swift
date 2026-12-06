@@ -7,8 +7,13 @@ import GeometryViewEngine
 /// the pointer previews it in the view, and an item hovered there lights its row. The page's list
 /// (structure.js) is the same.
 @MainActor
-final class AnnotationList: NSView, NSTableViewDataSource, NSTableViewDelegate {
+final class AnnotationList: NSView, NSTableViewDataSource, NSTableViewDelegate,
+    NSTextFieldDelegate
+{
     private let engine: EngineHandle
+    private let searchBox = SearchBox(placeholder: "Search annotations")
+    /// The match Return last focused, among the rows the search keeps.
+    private var matchIndex = -1
     private(set) var rows = AnnotationRows()
     private let table = TreeTableView()
     private let scroll = NSScrollView()
@@ -51,10 +56,17 @@ final class AnnotationList: NSView, NSTableViewDataSource, NSTableViewDelegate {
         scroll.scrollerStyle = .overlay
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
+        searchBox.field.delegate = self
+        searchBox.translatesAutoresizingMaskIntoConstraints = false
+        ChromeLayout.name(searchBox, "annotations.search")
+        addSubview(searchBox)
         NSLayoutConstraint.activate([
+            searchBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            searchBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            searchBox.topAnchor.constraint(equalTo: topAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.topAnchor.constraint(equalTo: searchBox.bottomAnchor, constant: 8),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
@@ -108,7 +120,9 @@ final class AnnotationList: NSView, NSTableViewDataSource, NSTableViewDelegate {
         let row = rows.rows[index]
         let layer = rows.layers[row.layer]
         guard let item = row.item else {
-            fold(index)
+            if row.heading == nil {
+                fold(index)
+            }
             return
         }
         guard layer.shown else {
@@ -140,7 +154,9 @@ final class AnnotationList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     private func fold(_ index: Int) {
-        guard index >= 0, index < rows.rows.count, rows.rows[index].item == nil else {
+        guard index >= 0, index < rows.rows.count, rows.rows[index].item == nil,
+            rows.rows[index].heading == nil
+        else {
             return
         }
         rows.toggle(rows.rows[index].layer)
@@ -157,6 +173,66 @@ final class AnnotationList: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     @objc private func scrolled() {
         table.syncPointer()
+    }
+
+    // MARK: Search
+
+    func controlTextDidChange(_ notification: Notification) {
+        searchChanged()
+    }
+
+    /// Searches the list for `text`, as typing it does.
+    func search(for text: String) {
+        searchBox.field.stringValue = text
+        searchChanged()
+    }
+
+    /// The rows as the list shows them, a group's heading after `# `, for the app's checks.
+    var listed: [String] {
+        rows.rows.map { row in
+            let layer = rows.layers[row.layer]
+            if let heading = row.heading {
+                return "# " + heading
+            }
+            return row.item.map { layer.items[$0].title } ?? layer.title
+        }
+    }
+
+    private func searchChanged() {
+        rows.search(searchBox.field.stringValue)
+        matchIndex = -1
+        searchBox.match.stringValue =
+            rows.query.isEmpty ? "" : rows.found == 0 ? "no match" : "\(rows.found) found"
+        table.reloadData()
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        searchBox.editingEnded()
+    }
+
+    /// Escape clears the search, as on the page; Return focuses each item it keeps in turn.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector)
+        -> Bool
+    {
+        if selector == #selector(NSResponder.cancelOperation(_:)) {
+            search(for: "")
+            return true
+        }
+        let found = rows.rows.indices.filter { rows.rows[$0].item != nil }
+        guard selector == #selector(NSResponder.insertNewline(_:)), !rows.query.isEmpty,
+            !found.isEmpty
+        else {
+            return false
+        }
+        matchIndex = (matchIndex + 1) % found.count
+        let row = rows.rows[found[matchIndex]]
+        let layer = rows.layers[row.layer]
+        if layer.shown, let item = row.item {
+            engine.focus(layer: layer.id, item: layer.items[item].id)
+        }
+        searchBox.match.stringValue = "\(matchIndex + 1) of \(found.count)"
+        table.scrollRowToVisible(found[matchIndex])
+        return true
     }
 
     // MARK: Table
@@ -189,7 +265,20 @@ final class AnnotationList: NSView, NSTableViewDataSource, NSTableViewDelegate {
             ?? TreeCell()
         let row = rows.rows[index]
         let layer = rows.layers[row.layer]
-        if let item = row.item.map({ layer.items[$0] }) {
+        if let heading = row.heading {
+            // A group's heading: its name, muted, and how many it holds.
+            cell.configure(
+                name: heading,
+                depth: 1,
+                mark: .none,
+                isDocument: false,
+                disclosure: .none,
+                count: "\(layer.items.filter { $0.group == heading }.count)",
+                state: nil,
+                actions: [],
+                tone: .message
+            )
+        } else if let item = row.item.map({ layer.items[$0] }) {
             // An item: its tone's mark and title, and while focused on one of the places it
             // names, which.
             var count = ""
@@ -200,7 +289,7 @@ final class AnnotationList: NSView, NSTableViewDataSource, NSTableViewDelegate {
             }
             cell.configure(
                 name: item.title,
-                depth: 1,
+                depth: item.group.isEmpty ? 1 : 2,
                 mark: .tone(toneColor?(item.tone)),
                 isDocument: false,
                 disclosure: .none,
