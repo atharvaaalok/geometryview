@@ -99,6 +99,7 @@ typedef struct GeoGalleryEntry {
     bool folder;
     uint64_t bytes;
     double modified;
+    bool pending; // a folder known by name while the folder beside it is listed; not read yet
 } GeoGalleryEntry;
 
 typedef struct GeoGalleryFacts {
@@ -215,6 +216,16 @@ void geo_gallery_destroy(GeoGallery* gallery);
 /// the folder in view are cleared.
 void geo_gallery_set_entries(GeoGallery* gallery, const char* title, const GeoGalleryEntry* entries,
                              uint32_t count);
+/// Adds what a scan found since, as it finds it: files and folders known already stay as they
+/// are, with their numbers, and the folder in view, what is selected and peeked, and the search
+/// stay. A folder asked for before it was listed is shown once it is. Returns whether anything
+/// changed: something added, or a folder listed whole, so pictures may be wanted.
+bool geo_gallery_add_entries(GeoGallery* gallery, const GeoGalleryEntry* entries, uint32_t count);
+/// Why the folder could not be listed at all, said in place of its contents, or null once it can
+/// be. Entries given clear it.
+void geo_gallery_set_listing_failure(GeoGallery* gallery, const char* message);
+/// How many folders and files under the root could not be read, for the subtitle.
+void geo_gallery_set_unreadable(GeoGallery* gallery, uint32_t count, const char* problem);
 uint32_t geo_gallery_file_count(const GeoGallery* gallery);
 const char* geo_gallery_file_path(const GeoGallery* gallery, uint32_t file);
 /// A file by its path, or UINT32_MAX.
@@ -231,7 +242,9 @@ void geo_gallery_set_viewport(GeoGallery* gallery, float width, float height);
 /// The part of the content in view, for which files are wanted first.
 void geo_gallery_set_scroll(GeoGallery* gallery, float top);
 
-/// Shows a folder by its path ("" for the root). Returns false if there is none.
+/// Shows a folder by its path ("" for the root). While the gallery is listing, a folder not listed
+/// yet is remembered and shown once it is; meanwhile geo_gallery_folder gives its path and the
+/// title its name. Returns false if there is none and nothing is being listed.
 bool geo_gallery_set_folder(GeoGallery* gallery, const char* path);
 const char* geo_gallery_folder(const GeoGallery* gallery);
 /// Shows a folder as Back and Forward go to it: into or out of it, with the motion, when it is

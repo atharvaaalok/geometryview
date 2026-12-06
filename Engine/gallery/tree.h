@@ -23,6 +23,7 @@ struct Entry {
     bool folder = false;
     u64 bytes = 0;
     double modified = 0.0;
+    bool pending = false; // a folder known by name, its contents not read yet
 };
 
 /// What the library measured of a file.
@@ -75,8 +76,18 @@ struct Folder {
     u32 parent = kNone;
     std::vector<u32> folders;
     std::vector<u32> files;
-    u32 count = 0;  // files under it, at any depth
-    u32 colour = 0; // mustard, mint, tomato, blush: its own if it holds files, else its first
+    u32 count = 0; // files under it, at any depth
+    // Mustard, mint, tomato, blush. Each folder takes the colour after its parent's turn, moved
+    // on by where it stands among its parent's folders, so neighbours differ; one without files
+    // of its own shows its first folder's. Only the folders around it decide it, never what is in
+    // them, so a folder listed first, beside folders known by name, has its colour for good, and
+    // its pictures are drawn once.
+    u32 colour = 0;
+    u32 turn = 0; // the colour its own files take, whether it has any or not
+    /// Its folders are all known: listed whole, or named beside a folder listed first.
+    bool known = true;
+    /// Its colour is for good: every folder around it, out to the root, knows its folders.
+    bool settled = true;
 };
 
 class Tree {
@@ -87,6 +98,16 @@ public:
     /// Builds the tree from a scan: folders from the paths of files and of folders listed alone.
     /// Folders and files are ordered as names read, numbers by value.
     void build(std::string_view title, std::span<const Entry> entries);
+    /// Adds what a scan found since, as build would have with everything: files and folders it
+    /// has already are left as they are, and every file and folder keeps its index. A folder
+    /// added knows its folders once its own entry comes, after everything under it, or once the
+    /// folders in it are named by pending entries. Returns the folders that gained a file or
+    /// folder, each once; `learned` says whether any folder came to know its folders, which can
+    /// settle colours with nothing added.
+    std::vector<u32> append(std::span<const Entry> entries, bool* learned = nullptr);
+    /// Being listed: what is there has not been read whole, and colours wait (true); or listed,
+    /// all of it known (false).
+    void setListing(bool listing);
 
     const Folder& folder(u32 index) const { return folders_[index]; }
     const File& file(u32 index) const { return files_[index]; }
@@ -114,6 +135,8 @@ public:
 
 private:
     u32 addFolder(std::string_view path);
+    /// Counts and colours, again from the root.
+    void measure();
 
     std::string title_;
     std::vector<Folder> folders_;

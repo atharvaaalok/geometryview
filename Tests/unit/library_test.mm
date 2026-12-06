@@ -2,6 +2,7 @@
 // by the engine's thumbnailer, and its listing kept.
 #include "library.h"
 
+#include <algorithm>
 #include <doctest/doctest.h>
 #include <filesystem>
 #include <format>
@@ -147,6 +148,87 @@ TEST_CASE("a folder scanned, wanted and drawn through the library's C interface"
     Entries kept;
     REQUIRE(geo_library_kept_listing(library, folder.c_str(), collect, &kept));
     CHECK(kept.paths == entries.paths);
+    geo_library_destroy(library);
+    fs::remove_all(root);
+}
+
+TEST_CASE("a folder listed first through the C interface; a failure is said, and never kept") {
+    char pattern[] = "/tmp/geolibraryXXXXXX";
+    REQUIRE(mkdtemp(pattern) != nullptr);
+    const fs::path root = pattern;
+    fs::create_directories(root / "cache");
+    fs::create_directories(root / "lib" / "bearings" / "ball");
+    fs::create_directories(root / "lib" / "anchors");
+    fs::create_directories(root / "lib" / "shut");
+    std::ofstream(root / "lib" / "bearings" / "ball" / "b.stl") << triangleStl(10.0);
+    std::ofstream(root / "lib" / "anchors" / "a.stl") << triangleStl(10.0);
+    std::ofstream(root / "lib" / "shut" / "s.stl") << triangleStl(10.0);
+    fs::permissions(root / "lib" / "shut", fs::perms::none);
+
+    GeoLibraryDescriptor descriptor{};
+    descriptor.shader_library_path = GEO_TEST_SHADER_LIBRARY;
+    descriptor.import_helper_path = GEO_TEST_HELPER_PATH;
+    const std::string cache = (root / "cache").string();
+    descriptor.cache_directory = cache.c_str();
+    descriptor.callback = [](void*, const GeoLibraryEvent*) {};
+    GeoLibrary* library = geo_library_create(&descriptor);
+    REQUIRE(library != nullptr);
+
+    struct Run {
+        Entries entries;
+        std::vector<bool> pending;
+        std::vector<std::pair<std::string, size_t>> listed;
+    } run;
+    const GeoScanCallback collectRun = [](void* context, const GeoScanEntry* entries,
+                                          uint32_t count) {
+        Run& r = *static_cast<Run*>(context);
+        for (uint32_t i = 0; i < count; ++i) {
+            r.entries.paths.push_back(entries[i].path);
+            r.entries.folders.push_back(entries[i].folder);
+            r.pending.push_back(entries[i].pending);
+        }
+        return true;
+    };
+    const GeoScanListedCallback told = [](void* context, const char* folder) {
+        Run& r = *static_cast<Run*>(context);
+        r.listed.emplace_back(folder, r.entries.paths.size());
+    };
+    GeoScanSummary summary{};
+    char error[256] = {};
+    const std::string folder = (root / "lib").string();
+    REQUIRE(geo_library_scan_from(library, folder.c_str(), "bearings/ball", collectRun, told, &run,
+                                  &summary, error, sizeof(error)));
+    CHECK(summary.files == 2);
+    CHECK(summary.unreadable == 1);
+    CHECK(std::string(error) == "shut: Permission denied");
+    REQUIRE(run.listed.size() == 3);
+    CHECK(run.listed[0].first == "bearings/ball");
+    CHECK(run.listed[2].first == "");
+    // By name first: the root's folders and the bearings' one.
+    const size_t named = size_t(std::count(run.pending.begin(), run.pending.end(), true));
+    CHECK(named == 4);
+    for (size_t i = 0; i < named; ++i) {
+        CHECK(run.pending[i]);
+    }
+    CHECK(run.entries.paths[named] == "bearings/ball/b.stl");
+    // What is kept is the listing alone, without the names given first.
+    Entries kept;
+    REQUIRE(geo_library_kept_listing(library, folder.c_str(), collect, &kept));
+    CHECK(kept.paths.size() == run.entries.paths.size() - named);
+    fs::permissions(root / "lib" / "shut", fs::perms::owner_all);
+
+    // A root that cannot be read: said, and nothing kept, so it is never shown as empty.
+    const fs::path locked = root / "locked";
+    fs::create_directories(locked / "inner");
+    std::ofstream(locked / "inner" / "x.stl") << triangleStl(10.0);
+    fs::permissions(locked, fs::perms::owner_write | fs::perms::owner_exec);
+    Entries none;
+    CHECK_FALSE(
+        geo_library_scan(library, locked.c_str(), collect, &none, &summary, error, sizeof(error)));
+    CHECK(std::string(error) == "This folder could not be read: Permission denied.");
+    CHECK_FALSE(geo_library_kept_listing(library, locked.c_str(), collect, &none));
+    fs::permissions(locked, fs::perms::owner_all);
+
     geo_library_destroy(library);
     fs::remove_all(root);
 }

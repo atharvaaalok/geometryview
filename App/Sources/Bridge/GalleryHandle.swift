@@ -7,6 +7,8 @@ struct ScanEntry: Sendable {
     let folder: Bool
     let bytes: UInt64
     let modified: Double
+    /// A folder known by name beside the one listed first, not read yet: it comes again once it is.
+    var pending = false
 }
 
 /// The gallery's layout core (gallery.h) on the Swift side: the folder tree, the folder in view and
@@ -32,10 +34,44 @@ final class GalleryHandle {
                 path: paths[index],
                 folder: entry.folder,
                 bytes: entry.bytes,
-                modified: entry.modified
+                modified: entry.modified,
+                pending: entry.pending
             )
         }
         geo_gallery_set_entries(gallery, title, &list, UInt32(list.count))
+    }
+
+    /// Adds what a scan found since: the folder in view, what is selected and the search stay, and
+    /// a folder asked for before it was listed is shown once it is. Returns whether anything was
+    /// added.
+    @discardableResult
+    func addEntries(_ entries: [ScanEntry]) -> Bool {
+        let paths = entries.map { strdup($0.path) }
+        defer {
+            for path in paths {
+                free(path)
+            }
+        }
+        var list = entries.enumerated().map { index, entry in
+            GeoGalleryEntry(
+                path: paths[index],
+                folder: entry.folder,
+                bytes: entry.bytes,
+                modified: entry.modified,
+                pending: entry.pending
+            )
+        }
+        return geo_gallery_add_entries(gallery, &list, UInt32(list.count))
+    }
+
+    /// Why the folder could not be listed, said in place of its contents; nil once it can be.
+    func setListingFailure(_ message: String?) {
+        geo_gallery_set_listing_failure(gallery, message)
+    }
+
+    /// How many folders and files under the root could not be read, for the subtitle.
+    func setUnreadable(_ count: UInt32, problem: String) {
+        geo_gallery_set_unreadable(gallery, count, problem)
     }
 
     var fileCount: UInt32 { geo_gallery_file_count(gallery) }

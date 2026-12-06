@@ -1,12 +1,16 @@
 // The gallery's scan: every STEP and STL file under a folder, in batches, bounded.
+#include "base/time.h"
 #include "library/scan.h"
 
 #include <algorithm>
 #include <doctest/doctest.h>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <map>
+#include <set>
 #include <string>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
 
@@ -141,6 +145,176 @@ TEST_CASE("a scan of what is not a folder says why") {
     CHECK(result.error == "This folder could not be found.");
     result = library::scan((tree.root / "gear.step").string(), [](auto) { return true; });
     CHECK(result.error == "This is not a folder.");
+}
+
+// A folder opened deep in a large tree on a slow disk shows before the rest has been read: it is
+// listed first and whole, then each folder around it, each told when done.
+TEST_CASE("a scan lists a folder first, then each around it, telling as each is done") {
+    Tree tree;
+    tree.file("anchors/a1.step");
+    tree.file("bearings/ball/b1.step");
+    tree.file("bearings/ball/b2.stl");
+    tree.file("bearings/roller/r1.step");
+    tree.file("bearings/catalog.stp");
+    tree.file("bolts/m6/m6x20.step");
+    tree.file("top.step");
+    tree.folder("bearings/empty");
+
+    library::ScanResult plainResult;
+    const auto plain = byPath(scanAll(tree, plainResult));
+
+    std::vector<ScanEntry> entries;
+    std::vector<std::pair<std::string, usize>> listed; // each folder told, and entries by then
+    library::ScanOptions options;
+    options.first = "bearings/ball";
+    options.named = true;
+    usize batches = 0;
+    options.listed = [&](std::string_view folder) {
+        listed.emplace_back(std::string(folder), entries.size());
+    };
+    const library::ScanResult result = library::scan(
+        tree.root.string(),
+        [&](std::span<const ScanEntry> batch) {
+            // The folders around it by name come first, in one batch, and only then.
+            const bool named = std::all_of(batch.begin(), batch.end(),
+                                           [](const ScanEntry& e) { return e.pending; });
+            CHECK(named == (batches++ == 0));
+            entries.insert(entries.end(), batch.begin(), batch.end());
+            return true;
+        },
+        {}, options);
+    CHECK(result.error.empty());
+    CHECK(result.files == plainResult.files);
+    CHECK(result.folders == plainResult.folders);
+    // By name: every folder in the folders listed in turn, and nothing more.
+    std::set<std::string> named;
+    for (const ScanEntry& entry : entries) {
+        if (entry.pending) {
+            CHECK(entry.folder);
+            named.insert(entry.path);
+        }
+    }
+    CHECK(named == std::set<std::string>{"anchors", "bearings", "bolts", "bearings/ball",
+                                         "bearings/empty", "bearings/roller"});
+    std::erase_if(entries, [](const ScanEntry& e) { return e.pending; });
+    for (auto& [folder, at] : listed) {
+        at -= named.size();
+    }
+    // The same entries, each once, with the same counts.
+    CHECK(byPath(entries) == plain);
+    CHECK(entries.size() == plain.size());
+    // The folder first: everything under it before anything else.
+    REQUIRE(listed.size() == 3);
+    CHECK(listed[0].first == "bearings/ball");
+    CHECK(listed[1].first == "bearings");
+    CHECK(listed[2].first == "");
+    const usize firstDone = listed[0].second;
+    CHECK(firstDone == 3); // its two files and itself
+    for (usize i = 0; i < firstDone; ++i) {
+        CHECK(entries[i].path.starts_with("bearings/ball"));
+    }
+    // Then the rest of the folder around it, then the root's.
+    for (usize i = firstDone; i < listed[1].second; ++i) {
+        CHECK(entries[i].path.starts_with("bearings"));
+        CHECK_FALSE(entries[i].path.starts_with("bearings/ball"));
+    }
+    CHECK(listed[2].second == entries.size());
+
+    // Not a folder of the root: the root in one go.
+    for (const char* elsewhere : {"missing", "top.step", "../x", "/tmp"}) {
+        CAPTURE(elsewhere);
+        listed.clear();
+        entries.clear();
+        options.first = elsewhere;
+        options.named = false;
+        library::scan(
+            tree.root.string(),
+            [&](std::span<const ScanEntry> batch) {
+                entries.insert(entries.end(), batch.begin(), batch.end());
+                return true;
+            },
+            {}, options);
+        REQUIRE(listed.size() == 1);
+        CHECK(listed[0].first == "");
+        CHECK(byPath(entries) == plain);
+    }
+}
+
+// Before, a folder that could not be read was left out without a word, and a root that could not
+// be listed, as a network volume the app may not read, came back as an empty folder: "0 files".
+TEST_CASE("a scan counts what it cannot read, and a root it cannot read is an error") {
+    if (geteuid() == 0) {
+        return; // permissions bind no one here
+    }
+    Tree tree;
+    tree.file("open/a.step");
+    tree.file("shut/b.step");
+    tree.file("shut/deeper/c.step");
+    fs::permissions(tree.root / "shut", fs::perms::none);
+    library::ScanResult result;
+    auto entries = byPath(scanAll(tree, result));
+    fs::permissions(tree.root / "shut", fs::perms::owner_all);
+    CHECK(result.error.empty());
+    CHECK(result.files == 1);
+    CHECK(entries.contains("open/a.step"));
+    CHECK(result.unreadable == 1);
+    CHECK(result.problem == "shut: Permission denied");
+
+    fs::permissions(tree.root, fs::perms::owner_write | fs::perms::owner_exec);
+    result = library::scan(tree.root.string(), [](auto) { return true; });
+    fs::permissions(tree.root, fs::perms::owner_all);
+    CHECK(result.error == "This folder could not be read: Permission denied.");
+    CHECK(result.files == 0);
+}
+
+TEST_CASE("a scan follows a link it is given as its root, and no link under it") {
+    Tree tree;
+    tree.file("real/a.step");
+    tree.file("real/b.stl");
+    const fs::path link = tree.root / "linked";
+    fs::create_directory_symlink(tree.root / "real", link);
+    library::ScanResult result;
+    const std::vector<ScanEntry> entries = [&] {
+        std::vector<ScanEntry> out;
+        result = library::scan(link.string(), [&](std::span<const ScanEntry> batch) {
+            out.insert(out.end(), batch.begin(), batch.end());
+            return true;
+        });
+        return out;
+    }();
+    CHECK(result.files == 2);
+    CHECK(byPath(entries).contains("a.step"));
+    // From the top, the link is not followed: its files once, under the real folder.
+    const auto all = byPath(scanAll(tree, result));
+    CHECK(result.files == 2);
+    CHECK_FALSE(all.contains("linked/a.step"));
+}
+
+// On a disk that takes a while per folder, the folder opened is whole long before the rest.
+TEST_CASE("a folder listed first is whole before a slow disk has been read through") {
+    Tree tree;
+    for (int f = 0; f < 24; ++f) {
+        tree.file(std::format("family{:02}/part.step", f));
+    }
+    tree.file("family17/deep/one/two/part.step");
+    library::ScanOptions options;
+    options.first = "family17/deep/one";
+    options.delaySeconds = 0.01;
+    const double start = nowSeconds();
+    double firstDone = 0.0;
+    options.listed = [&](std::string_view folder) {
+        if (folder == "family17/deep/one") {
+            firstDone = nowSeconds() - start;
+        }
+    };
+    const library::ScanResult result =
+        library::scan(tree.root.string(), [](auto) { return true; }, {}, options);
+    const double whole = nowSeconds() - start;
+    CHECK(result.files == 25);
+    CAPTURE(firstDone);
+    CAPTURE(whole);
+    CHECK(firstDone > 0.0);
+    CHECK(firstDone < whole / 5.0); // two folders read of 29
 }
 
 TEST_CASE("a listing reads back what it writes") {

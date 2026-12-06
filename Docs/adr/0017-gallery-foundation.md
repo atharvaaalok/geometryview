@@ -133,3 +133,45 @@ though nothing in them had changed; a folder opened just after 0.5.0 was install
 keeps the key 0.5.0 gave (`"0.5.0|1"`); in the browser, which keyed pictures by the cache file's
 version alone and so never drew them again, drawing 1 adds nothing to the key. A golden test holds
 each drawing to the thumbnail goldens: new goldens need a new drawing.
+
+## Addendum (2026-12-05): the folder opened first, live, and a scan that says what it cannot read
+
+A folder connected from a network volume (an rclone NFS mount of an S3 bucket) showed the root's
+title, "0 files" and nothing else when one of its folders was opened. The gallery waited for a
+walk of the whole connected folder, one request to the server per folder, before it showed
+anything, and dropped the folder asked for, since it was not in the empty tree it stood in for.
+A root that could not be listed (`FTS_DNR`) was taken for an empty folder, and kept as its listing.
+
+- **The folder opened is listed first.** `library::scan` takes `ScanOptions::first`: it lists that
+  folder whole, then each folder around it out to the root, leaving out what it listed, telling
+  `listed` as each is done (`geo_library_scan_from`). Before anything, it names the folders in
+  each of those folders, as pending entries in one batch, so every folder's place among its
+  neighbours is known from the start. A whole rescan (`geo_library_scan`) is as before.
+- **The walk reads folders in bulk.** `fts` gave way to a walk of its own that reads each folder
+  with `getattrlistbulk`: names, kinds, sizes and times many at once, one call rather than a
+  `stat` for each file, which on NFS is a `READDIRPLUS` rather than a request per file. It never
+  follows a link under the root, but follows a root that is one. Locally it is as fast as `fts`
+  was (24–26 ms against 25–27 ms for 15,208 entries; `Docs/measurements/gallery/deep-folder.md`).
+- **What cannot be read is said.** A root that cannot be read is an error, shown in place of its
+  contents with what to do about it, and nothing is kept. A folder or file under it that cannot
+  be read is left out, listed as an empty folder where it is one, and counted: the subtitle says
+  "· 3 unreadable". A scan stops at its 20,000th file rather than walking on.
+- **The gallery grows in place.** `Tree::append` and `Gallery::addEntries` add what a scan finds as
+  it finds it: every file keeps its number, and the folder in view, what is selected and peeked,
+  and the search stay. A folder asked for before it is listed is remembered: the masthead shows
+  its name and "Reading…" at once, and its contents as they come ("Reading… 120 files").
+- **Colours depend only on the folders around a folder.** A folder's colour was its turn among
+  every family in the tree before it, so a folder listed first would change colour as the rest
+  came, and pictures, which are drawn in their folder's colour, would be drawn twice. A folder's
+  turn is now its parent's moved on by one and by where it stands among its parent's folders:
+  neighbours still differ. While a tree is listed, a file is wanted only once every folder around
+  its own knows its folders (`Folder::settled`), so each picture is drawn once, in its colour for
+  good. Pictures are drawn again once, as `kPictureDrawing` 3 draws them again anyway.
+- **The Mac app** runs a first listing on a thread of its own (a hard mount can hold a read for as
+  long as the server takes), hands each batch to the main queue, settles when the folder in view
+  is listed whole, and stops if the folder is disconnected. A folder with a kept listing shows it
+  and rescans in the background, as before. `GEOMETRYVIEW_SCAN_DELAY_MS` waits before each folder
+  is read, to try a slow disk; `gcli library … --scan-only [--first <folder>]` times a listing.
+- **The browser** shows the folder asked for, by name, and "Reading…" while it walks; it still
+  adds the walk's entries at its end. Streaming them is left for later, as are network volumes'
+  cache keys, a local copy before import, and retrying what a server failed to give.

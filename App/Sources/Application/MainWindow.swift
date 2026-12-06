@@ -469,6 +469,14 @@ final class MainWindow: NSWindow {
             }
             libraryCard.reload()
             watchFiles()
+            // A folder disconnected while it is listed: listed no further.
+            if let root = galleryController.root,
+                !library.roots.contains(where: {
+                    $0.url.standardizedFileURL == root.standardizedFileURL
+                })
+            {
+                galleryController.stopListing()
+            }
         }
         watchFiles()
         toolBar.onShowSection = { [weak self] in self?.toggleSectionCard() }

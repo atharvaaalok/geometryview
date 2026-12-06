@@ -57,6 +57,9 @@ struct LayoutInput {
     bool laddersShared = false;
     /// The folder is still being listed: a folder with nothing yet says nothing, not "0 files".
     bool listing = false;
+    /// Why the folder could not be listed, said in place of its contents; null or empty when it
+    /// could.
+    const std::string* listingFailure = nullptr;
     /// What the layouts keep until a natural moment; none to lay out afresh.
     Kept* kept = nullptr;
 };

@@ -888,6 +888,19 @@ public:
                  middle + 16.0f, width, 1);
         return y + h;
     }
+
+    // A folder that could not be listed: why, where its contents would be.
+    float unreadable(u32 folder, const std::string& why, float y, float width, float height) {
+        const float h = std::max(160.0f, height * 0.5f);
+        out.rect(kContentLeft + 22.0f, y + 22.0f, width - 44.0f, h - 44.0f, 0, palette.rule, 1.5f,
+                 10.0f, GeoItemDashed);
+        constexpr TextStyle kHeading{12.5f, 600, 0.06f, true};
+        const float middle = y + h / 2.0f;
+        out.text(tree.titleOf(folder) + " \xC2\xB7 could not be read", kHeading, palette.on,
+                 kContentLeft, middle - 2.0f, width, 1);
+        out.text(why, kSectionMeta, palette.muted, kContentLeft, middle + 16.0f, width, 2);
+        return y + h;
+    }
 };
 
 } // namespace
@@ -1021,6 +1034,8 @@ LayoutResult layoutPlates(const LayoutInput& input, Display& display) {
         }
     } else if (!folder.files.empty()) {
         y = painter.files(input.folder, y, width, leftGroup);
+    } else if (input.listingFailure != nullptr && !input.listingFailure->empty()) {
+        y = painter.unreadable(input.folder, *input.listingFailure, y, width, input.height);
     } else if (!input.listing) {
         y = painter.empty(input.folder, y, width, input.height);
     }
