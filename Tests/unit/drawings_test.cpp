@@ -386,3 +386,60 @@ TEST_CASE("a legend's values are short, and a drawing has 16 legends at most") {
     }
     CHECK(refusal(many + "]}") == "The drawing has more than 16 legends.");
 }
+
+TEST_CASE("a mesh given by its id alone keeps the points and triangles of the last version's") {
+    const scene::Scene scene;
+    Drawings drawings;
+    const std::string first = drawings.set("c1", read(R"({"id": "sim", "items": [
+        {"kind": "mesh", "id": "sheet", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0],
+         "triangles": [0, 1, 2], "field": {"values": [0, 1, 2]}},
+        {"kind": "point", "id": "probe", "at": [0, 0, 0]}]})"),
+                                           scene);
+    CHECK(first.starts_with(R"({"drawing": "sim", "items": 2, "drawn": 2)"));
+    Marks before;
+    std::vector<DrawnItem> items;
+    drawings.build(scene, before, items);
+
+    // The next step: the values alone. Its id says which; unknown, it is skipped, as is a field
+    // of another length, and an id given twice.
+    const std::string next = drawings.set("c1", read(R"({"id": "sim", "items": [
+        {"kind": "mesh", "id": "sheet", "field": {"values": [2, 1, 0]}, "colour": "#ff0000"},
+        {"kind": "mesh", "id": "wing", "field": {"values": [1, 2, 3]}},
+        {"kind": "mesh", "id": "probe"},
+        {"kind": "point", "id": "sheet", "at": [0, 0, 0]}]})"),
+                                          scene);
+    CAPTURE(next);
+    CHECK(next ==
+          R"({"drawing": "sim", "items": 4, "drawn": 1, "skipped": [)"
+          R"("Item 1: it has no positions, and the drawing's last version has no mesh wing.", )"
+          R"("Item 2: it has no positions, and the drawing's last version has no mesh probe.", )"
+          R"("Item 3: its id, sheet, is another item's."]})");
+    Marks after;
+    items.clear();
+    drawings.build(scene, after, items);
+    REQUIRE(after.meshes.size() == 1);
+    CHECK(after.meshRequest == before.meshRequest); // the same points: nothing to pack again
+    REQUIRE(after.fields.size() == 1);
+    CHECK(after.fields[0].values == std::vector<float>{2, 1, 0});
+    CHECK(after.meshes[0].color == 0x0000FFu); // red in the low byte
+
+    // Kept again: the arrays carry on from version to version. A field of the wrong length
+    // skips it, and then there is none to keep.
+    drawings.set("c1", read(R"({"id": "sim", "items": [{"kind": "mesh", "id": "sheet"}]})"), scene);
+    Marks third;
+    drawings.build(scene, third, items);
+    CHECK(third.meshRequest == before.meshRequest);
+    const std::string wrong =
+        drawings.set("c1", read(R"({"id": "sim", "items": [{"kind": "mesh", "id": "sheet",
+                    "field": {"values": [1, 2]}}]})"),
+                     scene);
+    CHECK(wrong.find("Item 0: its field has 2 values, and it has 3 points: one a point.") !=
+          std::string::npos);
+    const std::string gone = drawings.set(
+        "c1", read(R"({"id": "sim", "items": [{"kind": "mesh", "id": "sheet"}]})"), scene);
+    CHECK(gone.find("has no mesh sheet") != std::string::npos);
+    // Another owner's drawing of the same id is not this one's last version.
+    const std::string other = drawings.set(
+        "c2", read(R"({"id": "sim", "items": [{"kind": "mesh", "id": "sheet"}]})"), scene);
+    CHECK(other.find("has no mesh sheet") != std::string::npos);
+}

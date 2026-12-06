@@ -37,6 +37,24 @@ const kMethods = ["open", "describe", "structure", "layers.set", "layers.patch",
 // Version 2's own (ADR 0023): drawing on the model and the view, and showing its parts, each
 // drawing and appearance its session's.
 const kMethods2 = ["draw.set", "draw.clear", "appearance.set", "appearance.clear"];
+
+// A drawing as the viewer keeps it, for pictures drawn elsewhere: a mesh given by its id alone has
+// the positions and triangles it had in the drawing's `last` version, as the engine gives it them.
+function withKeptMeshes(params, last) {
+  const kept = (item) => item?.kind === "mesh" && typeof item.id === "string" &&
+    item.positions === undefined && item.triangles === undefined;
+  if (!params.items.some(kept)) return params;
+  const meshes = new Map((last?.items ?? [])
+    .filter((item) => item?.kind === "mesh" && typeof item.id === "string" && item.positions !== undefined)
+    .map((item) => [item.id, item]));
+  return {
+    ...params,
+    items: params.items.map((item) => {
+      const was = kept(item) ? meshes.get(item.id) : undefined;
+      return was ? { ...item, positions: was.positions, triangles: was.triangles } : item;
+    }),
+  };
+}
 // The groups version 2 offers so far (Docs/api/protocol-2.md): version 1's, appearance and drawing.
 const kGroups = ["scene", "appearance", "drawing", "views", "events", "ui", "pictures"];
 const kDrawingIdLength = 64;
@@ -624,7 +642,7 @@ export class Clients {
         }
         const report = await this.#page("drawing.set", { owner: this.#owner(session), params });
         if (report?.error) throw new ProtocolError(Codes.InvalidParams, report.error);
-        session.drawings.set(params.id, params);
+        session.drawings.set(params.id, withKeptMeshes(params, session.drawings.get(params.id)));
         const { owner, ...rest } = report ?? {};
         return rest;
       }

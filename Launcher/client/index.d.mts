@@ -253,8 +253,10 @@ export interface DrawField {
 }
 
 /** (api/2) An item of a drawing. */
-export type DrawItem = DrawLook &
-  (
+export type DrawItem = DrawLook & {
+  /** 1 to 64 letters, digits and . _ : -, unique in its drawing. */
+  id?: string;
+} & (
     | { kind: "line"; points: DrawnPoint[]; closed?: boolean }
     | { kind: "point"; at: DrawnPoint; shape?: "disc" | "square" | "diamond" | "cross"; size?: number }
     | {
@@ -273,6 +275,14 @@ export type DrawItem = DrawLook &
         /** Three indices into the points a triangle, counter-clockwise seen from outside. */
         triangles: number[];
         /** Values at its points, drawn through a colour map in place of its colour. */
+        field?: DrawField;
+      }
+    | {
+        /** A mesh kept from the drawing's last version by its id: its points and triangles. */
+        kind: "mesh";
+        id: string;
+        positions?: undefined;
+        triangles?: undefined;
         field?: DrawField;
       }
     | {

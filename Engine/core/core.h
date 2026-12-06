@@ -259,6 +259,7 @@ private:
     void publishPrograms();
     void requestMeshes();
     void dropMeshes();
+    void forgetDrawnMeshes();
     void meshesPacked(const ImportResult& result);
     std::optional<u32> meshAt(u32 id) const;
     struct MeshLooks {
@@ -516,12 +517,25 @@ private:
     // tree, framing, the facts, see-through and the person's own state all leave it out. The one
     // drawn, and one packing; a new request drops the one drawn, whose meshes are no longer
     // marks_.meshes.
+    // Packed meshes, drawn as the marks they were packed for were last: while the next are packed,
+    // the marks may have moved on, and these stay drawn as they were, so a new time step's shapes
+    // replace the last's without a frame of neither.
     struct MeshDocument {
         u64 token = 0;
         std::shared_ptr<scene::Document> document;
-        std::vector<u32> meshOfOccurrence; // a place in marks_.meshes
+        std::vector<u32> meshOfOccurrence; // a place in `marks`
         double askedAt = 0.0;              // host time, for the trace
+        std::vector<annotate::MarkMesh> marks;
+        std::vector<annotate::MarkField> fields;
+        u32 kitItems = 0; // the kit's items then: a mesh of a later item was a drawing's
+        std::string blobPath;
     };
+    /// Takes the marks' meshes as the drawn ones', theirs being the same request.
+    void meshesAsMarks();
+    /// Whether the drawn mesh `m` is a drawing's.
+    bool drawnMesh(u32 m) const {
+        return meshes_->marks[m].mark >= meshes_->kitItems && drawnMark(meshes_->marks[m].mark);
+    }
     std::optional<MeshDocument> meshes_, meshesPacking_;
     u64 fieldsVersion_ = 0;        // drawn meshes' fields, as they change
     u64 fieldsAt_ = 0;             // as the looks have them

@@ -49,6 +49,10 @@ struct DrawItem {
     enum class Shape : u8 { Disc, Square, Diamond, Cross }; // a point's
     enum class Align : u8 { Start, Middle, End };           // a text's, along its line
     Kind kind = Kind::Line;
+    std::string id; // its own, if it has one: unique in its drawing
+    // A mesh given by its id alone: its points and triangles are those it had in the drawing's
+    // last version, found as the drawing replaces it.
+    bool kept = false;
     std::vector<Point> points;  // a line's, two or more; a point's or a text's, one; a mesh's
     std::vector<u32> triangles; // a mesh's: three indices into its points a triangle
     bool closed = false;       // a line's: back to its first point
@@ -104,9 +108,9 @@ struct DrawnItem {
 /// Every extension's drawings, by owner and id, in the order they were first set.
 class Drawings {
 public:
-    /// Shows `drawing` for `owner`, in place of its drawing with the same id. Returns its report,
-    /// as JSON: its id, its items, those drawn, the frames that didn't resolve against `scene`,
-    /// and what was skipped.
+    /// Shows `drawing` for `owner`, in place of its drawing with the same id: a mesh given by its
+    /// id alone takes that one's points and triangles. Returns its report, as JSON: its id, its
+    /// items, those drawn, the frames that didn't resolve against `scene`, and what was skipped.
     std::string set(std::string owner, Drawing drawing, const scene::Scene& scene);
     /// Takes away `owner`'s drawing `id`, or all of its drawings for an empty id. Whether any went.
     bool clear(std::string_view owner, std::string_view id);
@@ -131,6 +135,9 @@ private:
         std::string owner;
         Drawing drawing;
     };
+    /// Gives `drawing`'s kept meshes the points and triangles of `last`'s with their ids, moving
+    /// them out of it; skips, and says, those it can't.
+    static void keep(Drawing& drawing, Drawing* last);
     /// The placements of an item's frame, or none where it doesn't resolve, with how it fared.
     std::vector<std::array<float, 12>> placements(const DrawLook& look, const scene::Scene& scene,
                                                   Resolution* fared) const;

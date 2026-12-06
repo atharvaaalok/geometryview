@@ -816,10 +816,14 @@ TEST_CASE("meshes are packed by the host and drawn after the files, but are none
     REQUIRE(rig.core.frame().has_value());
     CHECK(rig.host.meshes.size() == 1);
     CHECK(rig.renderer.sceneOccurrences == 2);
+    const u32 drawnSyncs = rig.renderer.sceneSyncs;
     rig.core.setAnnotations(meshLayer("m", 9.0));
     REQUIRE(rig.core.frame().has_value());
     REQUIRE(rig.host.meshes.size() == 2);
-    CHECK(rig.renderer.sceneOccurrences == 1); // the old meshes are no longer the layer's
+    // The old meshes stay drawn, as they were, until the new are packed: no frame of neither.
+    CHECK(rig.renderer.sceneOccurrences == 2);
+    CHECK(rig.renderer.sceneSyncs == drawnSyncs);
+    CHECK(rig.renderer.looks[1] == rig.renderer.toneLooks + u32(annotate::Tone::Critical));
     rig.core.setAnnotations(meshLayer("m", 12.0));
     REQUIRE(rig.core.frame().has_value());
     REQUIRE(rig.host.meshes.size() == 3);
@@ -828,10 +832,11 @@ TEST_CASE("meshes are packed by the host and drawn after the files, but are none
     // A late result for the pack given up is ignored: nothing to draw again.
     packFor(rig, rig.host.meshes[1].first, rig.host.meshes[1].second);
     CHECK_FALSE(rig.core.frame().has_value());
-    CHECK(rig.renderer.sceneOccurrences == 1);
+    CHECK(rig.renderer.sceneSyncs == drawnSyncs);
     packFor(rig, rig.host.meshes[2].first, rig.host.meshes[2].second);
     REQUIRE(rig.core.frame().has_value());
     CHECK(rig.renderer.sceneOccurrences == 2);
+    CHECK(rig.renderer.sceneSyncs == drawnSyncs + 1);
 
     // Taken away, the meshes go, and the renderer is given your own state again.
     rig.core.clearAnnotations("m");
@@ -3258,4 +3263,145 @@ TEST_CASE("a drawing's mesh is coloured by its field: its values at its packed v
          "triangles": [0, 1, 2, 0, 2, 3]}]})");
     REQUIRE(rig.core.frame().has_value());
     CHECK((rig.renderer.words[1].flags & kStateField) == 0);
+}
+
+TEST_CASE("a new pack's meshes replace the last's when packed, keep its cache file, or both go") {
+    Rig rig;
+    rig.core.resize(64, 48, 1.0f);
+    rig.openMesh();
+    REQUIRE(rig.core.frame().has_value());
+    rig.core.setAnnotations(meshLayer("m", 5.0));
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(rig.host.meshes.size() == 1);
+    packFor(rig, rig.host.meshes[0].first, rig.host.meshes[0].second);
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.sceneOccurrences == 2);
+    // Packed, the cache is kept to its budget, sparing the open file's and the meshes' own.
+    REQUIRE_FALSE(rig.host.evictions.empty());
+    CHECK(std::find(rig.host.evictions.back().begin(), rig.host.evictions.back().end(),
+                    "/cache/mesh.geoblob") != rig.host.evictions.back().end());
+
+    // Another pack, failed: the last meshes aren't the layer's, and go too.
+    rig.core.setAnnotations(meshLayer("m", 9.0));
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(rig.host.meshes.size() == 2);
+    CHECK(rig.renderer.sceneOccurrences == 2);
+    rig.core.importFinished(rig.host.meshes[1].first, {false, false, "no room", ""});
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.sceneOccurrences == 1);
+    CHECK(rig.renderer.words.size() == 1);
+
+    // A layer with fewer items, while the last meshes are still drawn: never past its items.
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "m", "title": "M",
+        "items": [{"id": "spot", "title": "S", "shapes": [{"kind": "point", "at": [0, 0, 0]}]},
+                  {"id": "late", "title": "L", "shapes": [{"kind": "mesh",
+          "positions": [0, 0, 0, 2, 0, 0, 0, 2, 0], "triangles": [0, 1, 2]}]}]})");
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(rig.host.meshes.size() == 3);
+    packFor(rig, rig.host.meshes[2].first, rig.host.meshes[2].second);
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(rig.renderer.words.size() == 2);
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "m", "title": "M",
+        "items": [{"id": "only", "title": "O", "shapes": [{"kind": "mesh",
+          "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2]}]}]})");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.sceneOccurrences == 2);
+    CHECK((rig.renderer.words[1].flags & kStateHidden) != 0); // its item is gone
+    rig.renderer.pixel = render::PixelHit{rig.renderer.annotationIds, 10.0};
+    rig.core.pointer({GeoPointerMove, GeoButtonNone, 20, 20, 0, 0, 20.0}); // over it: no item
+    rig.core.frame();
+    rig.core.pointer({GeoPointerDown, GeoButtonLeft, 20, 20, 0, 0, 21.0});
+    rig.core.pointer({GeoPointerUp, GeoButtonLeft, 20, 20, 0, 0, 21.05});
+    rig.core.frame();
+}
+
+TEST_CASE("a time step of a field over a large mesh: values alone, or the shape too") {
+    // A sheet of 300 by 300 points, 178,802 triangles: a solver's surface, drawn as a drawing.
+    constexpr u32 kSide = 300;
+    const auto drawingAt = [&](double lift, double phase) {
+        std::string positions, values, triangles;
+        positions.reserve(kSide * kSide * 30);
+        for (u32 j = 0; j < kSide; ++j) {
+            for (u32 i = 0; i < kSide; ++i) {
+                const double h = std::sin(i * 0.05 + phase) * std::cos(j * 0.04);
+                positions += std::format("{}{}, {}, {}", positions.empty() ? "" : ", ", i * 0.5,
+                                         j * 0.5, lift * h);
+                values += std::format("{}{:.4f}", values.empty() ? "" : ", ", h);
+                if (i + 1 < kSide && j + 1 < kSide) {
+                    const u32 a = j * kSide + i, b = a + 1, c = a + kSide, d = c + 1;
+                    triangles += std::format("{}{}, {}, {}, {}, {}, {}",
+                                             triangles.empty() ? "" : ", ", a, b, d, a, d, c);
+                }
+            }
+        }
+        return std::format(R"({{"id": "sim", "items": [{{"kind": "mesh", "id": "sheet",
+            "positions": [{}], "triangles": [{}], "field": {{"values": [{}], "map": "coolwarm",
+            "range": [-1, 1]}}}}]}})",
+                           positions, triangles, values);
+    };
+    using Clock = std::chrono::steady_clock;
+    const auto ms = [](Clock::time_point from) {
+        return std::chrono::duration<double, std::milli>(Clock::now() - from).count();
+    };
+    Rig rig;
+    rig.core.resize(640, 480, 1.0f);
+    rig.openMesh();
+    REQUIRE(rig.core.frame().has_value());
+
+    const std::string first = drawingAt(4.0, 0.0);
+    Clock::time_point start = Clock::now();
+    rig.core.setDrawing("c1", 1, first);
+    REQUIRE(rig.core.frame().has_value());
+    const double read = ms(start);
+    REQUIRE(rig.host.meshes.size() == 1);
+    start = Clock::now();
+    packFor(rig, rig.host.meshes[0].first, rig.host.meshes[0].second);
+    const double packed = ms(start);
+    start = Clock::now();
+    REQUIRE(rig.core.frame().has_value());
+    const double shown = ms(start);
+    REQUIRE(rig.renderer.words.size() == 2);
+    CHECK((rig.renderer.words[1].flags & kStateField) != 0);
+
+    // Values alone: read, found at the packed vertices, and the palette sent; nothing packed.
+    const std::string next = drawingAt(4.0, 0.3);
+    std::string values = drawingAt(4.0, 0.0);
+    {
+        // The same positions, the next values.
+        const usize from = next.find("\"values\"");
+        values = values.substr(0, values.find("\"values\"")) + next.substr(from);
+    }
+    start = Clock::now();
+    rig.core.setDrawing("c1", 2, values);
+    REQUIRE(rig.core.frame().has_value());
+    const double step = ms(start);
+    CHECK(rig.host.meshes.size() == 1);
+
+    // Values alone, the mesh kept by its id: a tenth of the text, and of the time.
+    const std::string kept =
+        R"({"id": "sim", "items": [{"kind": "mesh", "id": "sheet", "field": )" +
+        next.substr(next.find("{\"values\""));
+    start = Clock::now();
+    rig.core.setDrawing("c1", 4, kept);
+    REQUIRE(rig.core.frame().has_value());
+    const double keptStep = ms(start);
+    CHECK(rig.host.meshes.size() == 1);
+    CHECK((rig.renderer.words[1].flags & kStateField) != 0);
+
+    // The shape too: read, packed again, and the last drawn until it is.
+    start = Clock::now();
+    rig.core.setDrawing("c1", 3, next);
+    REQUIRE(rig.core.frame().has_value());
+    const double reread = ms(start);
+    REQUIRE(rig.host.meshes.size() == 2);
+    CHECK(rig.renderer.sceneOccurrences == 2);
+    start = Clock::now();
+    packFor(rig, rig.host.meshes[1].first, rig.host.meshes[1].second);
+    REQUIRE(rig.core.frame().has_value());
+    const double repacked = ms(start);
+    MESSAGE(std::format("a {:.1f} MB drawing of {} points: read {:.1f} ms, packed {:.1f} ms, "
+                        "shown {:.1f} ms; a step of values {:.1f} ms, or {:.1f} ms in {:.2f} MB "
+                        "with the mesh kept; of shape {:.1f} ms read, {:.1f} ms packed and shown",
+                        double(first.size()) / 1e6, kSide * kSide, read, packed, shown, step,
+                        keptStep, double(kept.size()) / 1e6, reread, repacked));
 }

@@ -130,14 +130,16 @@ u32 Core::markAt(double x, double y) const {
 // The annotation mark a pick id falls on, a line's or a mesh's, as markAt gives it.
 u32 Core::markOf(u32 id) const {
     if (const std::optional<u32> mesh = meshAt(id)) {
-        return marks_.meshes[*mesh].mark + 1;
+        const u32 mark = meshes_->marks[*mesh].mark;
+        return mark < marks_.items.size() ? mark + 1 : 0;
     }
     return id >= kMarkIdBase && id < kCubeIdBase && id - kMarkIdBase < marks_.items.size()
                ? id - kMarkIdBase + 1
                : 0;
 }
 
-// The mesh a pick id falls on, as its place in marks_.meshes: the meshes' ids follow the scene's.
+// The mesh a pick id falls on, as its place in the drawn meshes' marks: their ids follow the
+// scene's.
 std::optional<u32> Core::meshAt(u32 id) const {
     if (!meshes_ || id == 0 || id >= kMarkIdBase) {
         return std::nullopt;
@@ -949,9 +951,8 @@ void Core::mergeMarks() {
     }
     if (marks_.meshRequest != meshRequest_) {
         requestMeshes();
-    } else if (meshes_) {
-        ++presentation_; // the same meshes, whose items' tones may have changed
-        ++fieldsVersion_; // and whose values may have
+    } else if (meshes_ && !meshesPacking_) {
+        meshesAsMarks(); // the same meshes, whose looks and values may have changed
     }
 }
 
@@ -1150,15 +1151,22 @@ void Core::syncLabels(const render::ViewState& view) {
     renderer_.syncLabels(labels_.glyphs);
 }
 
-// Asks the host to pack the marks' meshes, dropping those drawn, which are no longer the marks'.
+// Asks the host to pack the marks' meshes. Those drawn stay, as they were, until these are packed;
+// with no meshes asked for, they go now.
 void Core::requestMeshes() {
-    dropMeshes();
-    meshRequest_ = marks_.meshRequest;
-    if (meshRequest_.empty()) {
+    if (marks_.meshRequest.empty()) {
+        dropMeshes();
         return;
     }
-    meshesPacking_ =
-        MeshDocument{nextToken_++, std::make_shared<scene::Document>(), {}, host_.now()};
+    if (meshesPacking_) {
+        host_.cancelImport(meshesPacking_->token);
+        meshesPacking_.reset();
+    }
+    meshRequest_ = marks_.meshRequest;
+    meshesPacking_.emplace();
+    meshesPacking_->token = nextToken_++;
+    meshesPacking_->document = std::make_shared<scene::Document>();
+    meshesPacking_->askedAt = host_.now();
     meshesPacking_->document->setAnnotation(true);
     host_.packMeshes(meshesPacking_->token, meshRequest_);
 }
@@ -1168,6 +1176,11 @@ void Core::dropMeshes() {
         host_.cancelImport(meshesPacking_->token);
         meshesPacking_.reset();
     }
+    forgetDrawnMeshes();
+    meshRequest_.clear();
+}
+
+void Core::forgetDrawnMeshes() {
     if (meshes_) {
         meshes_.reset();
         look_.setMeshLooks({}, {});
@@ -1176,7 +1189,14 @@ void Core::dropMeshes() {
         ++presentation_;
         requestFrame();
     }
-    meshRequest_.clear();
+}
+
+void Core::meshesAsMarks() {
+    meshes_->marks = marks_.meshes;
+    meshes_->fields = marks_.fields;
+    meshes_->kitItems = kitItems_;
+    ++presentation_;
+    ++fieldsVersion_;
 }
 
 // The meshes asked for are packed: drawn from now on, if the document is the one asked for, a part
@@ -1201,6 +1221,7 @@ void Core::meshesPacked(const ImportResult& result) {
                          result.ok ? "the packed document is not the one asked for"
                                    : result.message.c_str());
         }
+        forgetDrawnMeshes(); // the last request's, no longer the marks'
         return;
     }
     if (traceLaunch_) {
@@ -1210,11 +1231,13 @@ void Core::meshesPacked(const ImportResult& result) {
             marks_.meshes.size(), packed.meshOfOccurrence.size(),
             (host_.now() - packed.askedAt) * 1000.0, result.fromCache ? ", from the cache" : "");
     }
+    packed.blobPath = result.blobPath;
     meshes_ = std::move(packed);
+    meshesAsMarks();
     sceneChanged_ = true;
-    ++presentation_;
-    ++fieldsVersion_;
     requestFrame();
+    // A new time step is a new pack, and a new cache file: kept to the cache's budget.
+    evictCache();
 }
 
 // Brings the renderer's scene up to date, before the state that goes with it: the marks first,
@@ -1258,8 +1281,8 @@ Core::MeshLooks Core::meshLooks() const {
     }
     out.paint.reserve(meshes_->meshOfOccurrence.size());
     for (const u32 m : meshes_->meshOfOccurrence) {
-        const annotate::MarkMesh& mesh = marks_.meshes[m];
-        if (drawnMark(mesh.mark)) {
+        const annotate::MarkMesh& mesh = meshes_->marks[m];
+        if (drawnMesh(m)) {
             // A drawing's: its own colour or tone, at its own opacity, whatever the kit focuses.
             out.paint.push_back(mesh.color ? annotate::Applied::kPaintColor | *mesh.color
                                            : annotate::Applied::kPaintTone |
@@ -1296,9 +1319,10 @@ void Core::presentMeshes(model::FaceState& state) const {
     state.resize(faces);
     const u8 context = drawingFocus_.meshContext;
     for (usize o = 0; o < meshes_->meshOfOccurrence.size(); ++o) {
-        const annotate::MarkMesh& mesh = marks_.meshes[meshes_->meshOfOccurrence[o]];
+        const u32 m = meshes_->meshOfOccurrence[o];
+        const annotate::MarkMesh& mesh = meshes_->marks[m];
         const u32 mark = mesh.mark;
-        if (drawnMark(mark)) {
+        if (drawnMesh(m)) {
             // A drawing's: fainter as its opacity says, none of the kit's focus; coloured by its
             // field, if it has one.
             if (o < meshFieldOf_.size() && meshFieldOf_[o] != MeshFields::kNone) {
@@ -1312,8 +1336,9 @@ void Core::presentMeshes(model::FaceState& state) const {
             }
             continue;
         }
-        const u8 flag = annotate::shownNow(marks_.items[mark], mark, drawingFocus_.markFocus) !=
-                                annotate::Shown::All
+        const u8 flag = mark >= marks_.items.size() ||
+                                annotate::shownNow(marks_.items[mark], mark,
+                                                   drawingFocus_.markFocus) != annotate::Shown::All
                             ? kStateHidden
                         : drawingFocus_.markFocus != mark + 1 ? context
                                                               : 0;
@@ -1377,9 +1402,9 @@ void Core::syncStateAndLooks() {
     // packed meshes change.
     if (fieldsAt_ != fieldsVersion_) {
         fieldsAt_ = fieldsVersion_;
-        MeshFields fields = meshes_
-                                ? meshFields(marks_, *meshes_->document, meshes_->meshOfOccurrence)
-                                : MeshFields{};
+        MeshFields fields = meshes_ ? meshFields(meshes_->marks, meshes_->fields,
+                                                 *meshes_->document, meshes_->meshOfOccurrence)
+                                    : MeshFields{};
         meshFieldOf_ = fields.ofOccurrence;
         look_.setMeshFields(std::move(fields));
         ++presentation_;
@@ -1503,6 +1528,9 @@ void Core::evictCache() {
         if (!open.blobPath.empty()) {
             keep.push_back(open.blobPath);
         }
+    }
+    if (meshes_ && !meshes_->blobPath.empty()) {
+        keep.push_back(meshes_->blobPath);
     }
     host_.evictCache(std::move(keep));
 }

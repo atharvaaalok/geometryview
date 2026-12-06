@@ -150,8 +150,9 @@ backdrop, the ink, the studio lights (the tables in `Engine/render/style.h`). It
 - **Fields are on drawn meshes, not on the model's parts.** A part's packed vertices are welded,
   split at creases, reordered and copied between meshlets, and a refinement replaces them, so
   "vertex k of part P" can't be named stably. A field over a part is drawn as the part's own mesh,
-  from `scene.mesh`, with the part hidden by an appearance: the route the deformed shapes already
-  take. The table's "per-vertex scalars" in Appearance is met this way.
+  with the part hidden by an appearance: the route the deformed shapes already take. A program
+  has that mesh from its own solver, or, once the geometry queries are built, from `scene.mesh`
+  (below). The table's "per-vertex scalars" in Appearance is met this way.
 - **Values are a mesh's points', mapped to packed vertices by the importer.** Packing a request
   records each packed vertex's point (`SectionKind::VertexSources`, which older readers skip), and
   the core gathers the values there, scaled to the range. A new time step with the same points
@@ -163,6 +164,17 @@ backdrop, the ink, the studio lights (the tables in `Engine/render/style.h`). It
   palette becomes visible to the vertex stage.
 - **Maps:** viridis, inferno, coolwarm and grey, or 2 to 64 stops. turbo is left out: its table is
   Apache-licensed, and a program can give its stops.
+- **A time step (X2's measure):** on the page, a 90,000-point sheet's step took 464 ms through
+  the launcher, its values alone 109 ms. Two changes made those 246 ms and 16 ms:
+  - **Meshes kept by id:** a mesh drawn again by its id alone keeps its last version's points and
+    triangles, so a step sends its values alone. The launcher's copy, for the Mac's pictures,
+    takes them too.
+  - **Numbers read without strtod where it is exact** (Clinger's fast path): WebAssembly's strtod
+    was some twenty times slower than the native engine's whole read.
+  A new shape is packed again (76 ms natively, about 190 ms in WebAssembly, for 179,000
+  triangles), and the last stays drawn until it is. `scene.mesh` is left to the geometry queries:
+  on the page a part's vertices are only on the GPU, and reading them back needs the file's cache,
+  which those queries need too.
 - **The legend is a drawing item,** `kind: "legend"`, built in `Drawings::build` from strokes and
   text on the view: 128 abutting strokes of the map's colours, an outline, ticks and values. It
   needs nothing new from the renderers, and it reads as drawn in the style, wobble included.

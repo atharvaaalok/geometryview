@@ -8,7 +8,10 @@
 #include "render/labels.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace geo::annotate {
 namespace {
@@ -390,6 +393,11 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
             }
         } else if (name == "kind") {
             hasKind = text(r, kind);
+        } else if (name == "id") {
+            if (!text(r, out.id) || !validId(out.id)) {
+                ok = false;
+                why = "its id is not 1 to 64 letters, digits and . _ : -";
+            }
         } else if (name == "points") {
             if (r.peek() != Kind::Array) {
                 r.skip();
@@ -640,6 +648,10 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
             why = "a mesh is drawn in the model, not on the view";
             return false;
         }
+        if (out.points.empty() && out.triangles.empty() && !out.id.empty()) {
+            out.kept = true; // its last version's points and triangles, found as it is set
+            return true;
+        }
         if (out.points.size() < 3 || out.triangles.empty() || out.triangles.size() % 3 != 0) {
             why = "a mesh has three positions or more, and three indices a triangle";
             return false;
@@ -804,6 +816,8 @@ bool readDrawing(std::string_view text, Drawing& out, std::string& error,
     r.beginObject();
     bool hasId = false, hasItems = false;
     u32 points = 0, texts = 0, triangles = 0, legends = 0;
+    std::unordered_set<std::string> ids; // the items'
+
     std::string name;
     while (r.nextMember(name)) {
         if (name == "id") {
@@ -827,7 +841,12 @@ bool readDrawing(std::string_view text, Drawing& out, std::string& error,
                 }
                 DrawItem drawn;
                 std::string why;
-                if (item(r, common, drawn, why)) {
+                bool read = item(r, common, drawn, why);
+                if (read && !drawn.id.empty() && !ids.insert(drawn.id).second) {
+                    read = false;
+                    why = fmt("its id, {}, is another item's", drawn.id);
+                }
+                if (read) {
                     points += u32(drawn.points.size());
                     texts += drawn.kind == DrawItem::Kind::Text ? 1 : 0;
                     legends += drawn.kind == DrawItem::Kind::Legend ? 1 : 0;
@@ -957,6 +976,11 @@ Drawings::placements(const DrawLook& look, const scene::Scene& scene, Resolution
 }
 
 std::string Drawings::set(std::string owner, Drawing drawing, const scene::Scene& scene) {
+    const auto same = [&](const Entry& s) {
+        return s.owner == owner && s.drawing.id == drawing.id;
+    };
+    const auto it = std::find_if(shown_.begin(), shown_.end(), same);
+    keep(drawing, it != shown_.end() ? &it->drawing : nullptr);
     std::string report = "{\"drawing\": ";
     json::writeString(report, drawing.id);
     report += fmt(", \"items\": {}", drawing.items.size());
@@ -989,15 +1013,76 @@ std::string Drawings::set(std::string owner, Drawing drawing, const scene::Scene
         report += "]";
     }
     report += "}";
-    const auto same = [&](const Entry& s) {
-        return s.owner == owner && s.drawing.id == drawing.id;
-    };
-    if (const auto it = std::find_if(shown_.begin(), shown_.end(), same); it != shown_.end()) {
+    if (it != shown_.end()) {
         it->drawing = std::move(drawing);
     } else {
         shown_.push_back({std::move(owner), std::move(drawing)});
     }
     return report;
+}
+
+void Drawings::keep(Drawing& drawing, Drawing* last) {
+    std::unordered_map<std::string_view, DrawItem*> meshes; // the last version's, by id
+    if (last != nullptr) {
+        for (DrawItem& item : last->items) {
+            if (item.kind == DrawItem::Kind::Mesh && !item.id.empty() && !item.kept) {
+                meshes.emplace(item.id, &item);
+            }
+        }
+    }
+    const DrawingLimits limits;
+    u64 points = 0, triangles = 0;
+    for (const DrawItem& item : drawing.items) {
+        points += item.points.size();
+        triangles += item.triangles.size() / 3;
+    }
+    std::vector<std::pair<u32, std::string>> skipped;
+    for (u32 i = 0; i < drawing.items.size(); ++i) {
+        DrawItem& item = drawing.items[i];
+        if (!item.kept) {
+            continue;
+        }
+        item.kept = false;
+        const auto found = meshes.find(item.id);
+        std::string why;
+        if (found == meshes.end()) {
+            why =
+                fmt("it has no positions, and the drawing's last version has no mesh {}", item.id);
+        } else if (points + found->second->points.size() > limits.points ||
+                   triangles + found->second->triangles.size() / 3 > limits.triangles) {
+            why = "its last version's points and triangles are past the drawing's limits";
+        } else if (item.field && item.field->values.size() != found->second->points.size()) {
+            why = fmt("its field has {} values, and it has {} points: one a point",
+                      item.field->values.size(), found->second->points.size());
+        } else {
+            // The last version goes as this one replaces it: its arrays move over.
+            item.points = std::move(found->second->points);
+            item.triangles = std::move(found->second->triangles);
+            points += item.points.size();
+            triangles += item.triangles.size() / 3;
+            continue;
+        }
+        item = DrawItem{}; // drawn as nothing, in its place
+        skipped.push_back({i, fmt("Item {}: {}.", i, why)});
+    }
+    if (skipped.empty()) {
+        return;
+    }
+    // In order among those the reader skipped, by their items' places.
+    std::vector<std::pair<u32, std::string>> all;
+    for (std::string& said : drawing.skipped) {
+        u32 index = 0;
+        std::from_chars(said.data() + 5, said.data() + said.size(), index); // "Item N: ..."
+        all.push_back({index, std::move(said)});
+    }
+    all.insert(all.end(), std::make_move_iterator(skipped.begin()),
+               std::make_move_iterator(skipped.end()));
+    std::stable_sort(all.begin(), all.end(),
+                     [](const auto& a, const auto& b) { return a.first < b.first; });
+    drawing.skipped.clear();
+    for (auto& [index, said] : all) {
+        drawing.skipped.push_back(std::move(said));
+    }
 }
 
 bool Drawings::clear(std::string_view owner, std::string_view id) {

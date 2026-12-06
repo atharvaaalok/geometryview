@@ -98,7 +98,7 @@ bool packMeshes(const GeoRenderOptions& options, const annotate::Marks& marks,
     for (u32 m = 0; m < marks.meshes.size(); ++m) {
         meshOfOccurrence.insert(meshOfOccurrence.end(), marks.meshes[m].placements, m);
     }
-    fields = meshFields(marks, *document, meshOfOccurrence);
+    fields = meshFields(marks.meshes, marks.fields, *document, meshOfOccurrence);
     // As the view shows them: by their items' disclosure, and in the context beside a focus.
     const u32 markFocus = drawing.markFocus;
     const u8 context = drawing.meshContext;

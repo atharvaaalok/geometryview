@@ -731,6 +731,7 @@ test("pictures: what the person sees, from either viewer; other views as render_
     },
   });
   const client = await connect({ home: folder });
+  const drawer = await connect({ home: folder, protocols: [2, 1] });
   const page = fakePage({ picture: () => ({ png: "cGFnZQ==", width: 2, height: 2 }) });
   launcher.bridge.attach(page.connection);
   let app = null;
@@ -752,6 +753,7 @@ test("pictures: what the person sees, from either viewer; other views as render_
     app = await fakeApp(launcher.port, launcher.clientToken, {
       picture: () => ({ png: "YXBw", width: 3, height: 3 }),
       "api.files": () => ({ files: [{ name: "rotor.stl", path: model }] }),
+      "drawing.set": ({ params }) => ({ drawing: params.id, items: params.items.length, drawn: params.items.length }),
     });
     assert.deepEqual(await client.request("picture"), { png: "YXBw", width: 3, height: 3 });
     assert.deepEqual(app.asked.at(-1), { method: "picture", params: {} });
@@ -759,8 +761,19 @@ test("pictures: what the person sees, from either viewer; other views as render_
     assert.deepEqual(native, { png: Buffer.from("native").toString("base64"), width: 64, height: 48 });
     assert.equal(drawn[0].path, model);
     assert.deepEqual([drawn[0].view.azimuth, drawn[0].view.elevation, drawn[0].view.style], [0, 89.9, 0]);
+
+    // A session's drawings go with its pictures: a mesh kept by its id with the points it had.
+    const sheet = { kind: "mesh", id: "sheet", positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], triangles: [0, 1, 2] };
+    await drawer.request("draw.set", { id: "sim", items: [{ ...sheet, field: { values: [0, 1, 2] } }] });
+    await drawer.request("draw.set", { id: "sim", items: [{ kind: "mesh", id: "sheet", field: { values: [2, 1, 0] } }] });
+    assert.deepEqual(app.asked.filter((a) => a.method === "drawing.set").at(-1).params.params.items[0],
+                     { kind: "mesh", id: "sheet", field: { values: [2, 1, 0] } }, "sent as given");
+    await drawer.request("picture", { view: "top", width: 64, height: 48 });
+    assert.deepEqual(JSON.parse(drawn.at(-1).view.drawings),
+                     [{ id: "sim", items: [{ ...sheet, field: { values: [2, 1, 0] } }] }]);
   } finally {
     client.close();
+    drawer.close();
     await app?.close();
     await launcher.close();
   }

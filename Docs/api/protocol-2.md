@@ -121,6 +121,11 @@ session that set it: only that session can replace or clear it, or hear of its i
 | `mesh` | `positions`: `x, y, z` a point, flat, three points or more; `triangles`: three indices into them a triangle, counter-clockwise seen from outside | A surface in the model, drawn as parts are (below) |
 | `legend` | `at`: `[x, y]` on the view; `range`; `map`, `title`, `ticks`, `bar`, `direction` (below) | A key to a colour map: a bar of its colours, ticked, with values and a title |
 
+**An item's `id`**, if it has one, is 1 to 64 letters, digits and `. _ : -`, another than its
+drawing's other items'. A mesh with an id keeps its points: drawn again by its id alone, with no
+`positions` or `triangles`, it has those it had in the drawing's last version (below, "A time
+step").
+
 **A point** is `[x, y, z]` in the model's units and the files' frame. On the view (`"anchor":
 "view"`), it is `[x, y]`, in points from the view's top left.
 
@@ -152,7 +157,8 @@ field, it isn't.
   Technical, whose parts have no colour, a field keeps its colours.
 - **Points at the same place share the first's value:** a mesh is welded where its points meet.
 - **A new time step is a new field:** drawn again with the same positions and triangles and other
-  values, the mesh isn't packed again, and only its values reach the GPU.
+  values, the mesh isn't packed again, and only its values reach the GPU. Give the mesh an id and
+  send its values alone (below).
 
 **A legend** is always on the view, `at` its top left, in points from the view's top left:
 
@@ -179,6 +185,43 @@ the legend the field's `map` and `range`: a field without a range has none to sh
 - **`service`:** the label layout service places it, as layers' pins are placed. It gets a pin at
   the point, a label kept clear of the others, a leader, and counts where many crowd. It stays
   steady as the view turns. Text on the view can't use it.
+
+### A time step
+
+A simulation's results change each step; its mesh, often, doesn't. Set the mesh once, with an id,
+and then each step its values alone:
+
+```json
+{ "id": "sim", "items": [
+  { "kind": "mesh", "id": "wing", "positions": [...], "triangles": [...],
+    "field": { "values": [...], "map": "inferno", "range": [0, 350] } },
+  { "kind": "legend", "at": [16, 40], "map": "inferno", "range": [0, 350], "title": "Stress (MPa)" } ] }
+
+{ "id": "sim", "items": [
+  { "kind": "mesh", "id": "wing", "field": { "values": [...], "map": "inferno", "range": [0, 350] } },
+  { "kind": "legend", "at": [16, 40], "map": "inferno", "range": [0, 350], "title": "Stress (MPa)" } ] }
+```
+
+- **Values alone** are read and found at the mesh's packed points, and only they reach the GPU.
+  Without the id, the same step sends and reads the positions and triangles again, to find them
+  the same.
+- **A new shape is packed again:** a deformed mesh, or one that changes its triangles, is welded
+  and cut into the renderer's pieces as a new part. The last shape stays drawn until the new one
+  is, so steps never flicker. Each shape packed is a file in the cache, which keeps to its budget.
+- **Keep the range:** give `range`, the same each step. Without it each step's colours run over
+  its own least and greatest values, and the same colour means another value from step to step.
+
+What a step costs, for a sheet of 90,000 points and 178,802 triangles on an Apple M4 Max, the page
+in Chrome:
+
+| A step | Sent | In the engine, native | `draw.set` through the launcher to the page |
+|---|---|---|---|
+| Values alone, the mesh kept by its id | 0.77 MB | 5 ms | 16 ms |
+| Values, with the same positions and triangles | 7.2 MB | 42 ms | 246 ms |
+| A new shape | 7.2 MB | 42 ms, then packed in 76 ms | 246 ms, then packed: drawn some 320 ms after it was sent |
+
+Send what changed: on the page, a simulation over a fixed mesh can play some sixty steps a second,
+and one whose shape changes about three.
 
 ### Looks
 

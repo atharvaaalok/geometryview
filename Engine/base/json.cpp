@@ -2,6 +2,7 @@
 
 #include "base/fmt.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -288,37 +289,74 @@ bool Reader::number(double& out) {
         return fail("Expected a number");
     }
     const usize start = at_;
-    if (text_[at_] == '-') {
+    const bool negative = text_[at_] == '-';
+    if (negative) {
         ++at_;
     }
-    const auto digits = [&] {
+    // The digits as a whole number, while they fit, and the power of ten they are scaled by.
+    u64 whole = 0;
+    u32 figures = 0;
+    i64 scale = 0;
+    const auto digits = [&](bool fraction) {
         const usize from = at_;
         while (at_ < text_.size() && text_[at_] >= '0' && text_[at_] <= '9') {
+            if (whole != 0 || text_[at_] != '0') {
+                ++figures;
+            }
+            if (figures <= 19) {
+                whole = whole * 10 + u64(text_[at_] - '0');
+                scale -= fraction ? 1 : 0;
+            } else if (!fraction) {
+                ++scale;
+            }
             ++at_;
         }
         return at_ > from;
     };
-    if (!digits()) {
+    if (!digits(false)) {
         return fail("Expected a number");
     }
     if (at_ < text_.size() && text_[at_] == '.') {
         ++at_;
-        if (!digits()) {
+        if (!digits(true)) {
             return fail("Expected a number");
         }
     }
+    bool exact = figures <= 19;
     if (at_ < text_.size() && (text_[at_] == 'e' || text_[at_] == 'E')) {
         ++at_;
+        bool down = false;
         if (at_ < text_.size() && (text_[at_] == '+' || text_[at_] == '-')) {
+            down = text_[at_] == '-';
             ++at_;
         }
-        if (!digits()) {
+        const usize from = at_;
+        i64 power = 0;
+        while (at_ < text_.size() && text_[at_] >= '0' && text_[at_] <= '9') {
+            power = std::min<i64>(power * 10 + (text_[at_] - '0'), 100000);
+            ++at_;
+        }
+        if (at_ == from) {
             return fail("Expected a number");
         }
+        scale += down ? -power : power;
     }
-    // The token is JSON's number, which strtod reads whole; it needs a copy that ends, which most
-    // fit on the stack. (std::from_chars would need none, but adds 15 KB of tables to the page's
-    // engine, where strtod is there already.) Too large a number reads as infinite, too small as 0.
+    // Clinger's fast path: a whole number below 2^53 and a power of ten up to 22 are both exact
+    // doubles, so one multiplication or division rounds as strtod would. Most numbers in JSON are
+    // such, and WebAssembly's strtod is twenty times slower than this.
+    static constexpr double kTens[] = {1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,
+                                       1e8,  1e9,  1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+                                       1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
+    exact = exact && whole <= (u64(1) << 53) && scale >= -22 && scale <= 22;
+    if (exact) {
+        const double value =
+            scale >= 0 ? double(whole) * kTens[scale] : double(whole) / kTens[-scale];
+        out = negative ? -value : value;
+        return true;
+    }
+    // Otherwise strtod reads the token whole; it needs a copy that ends, which most fit on the
+    // stack. (std::from_chars would need none, but adds 15 KB of tables to the page's engine,
+    // where strtod is there already.) Too large a number reads as infinite, too small as 0.
     const usize length = at_ - start;
     char small[64];
     std::string large;

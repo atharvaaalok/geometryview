@@ -28,9 +28,10 @@ struct MeshFields {
     bool empty() const { return fields.empty(); }
 };
 
-/// The marks' fields at the packed meshes' vertices. A mesh's definition in `packed` is its place
-/// among the marks' meshes; one packed without its vertices' points has no field.
-MeshFields meshFields(const annotate::Marks& marks, const scene::Document& packed,
+/// The meshes' fields at their packed vertices. A mesh's definition in `packed` is its place among
+/// `meshes`; one packed without its vertices' points has no field.
+MeshFields meshFields(std::span<const annotate::MarkMesh> meshes,
+                      std::span<const annotate::MarkField> fields, const scene::Document& packed,
                       std::span<const u32> meshOfOccurrence);
 
 } // namespace geo::engine
