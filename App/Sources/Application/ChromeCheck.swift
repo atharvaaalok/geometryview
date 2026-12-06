@@ -245,26 +245,49 @@ final class ChromeCheck {
                             && Self.views(NSTextField.self, in: root).contains {
                                 $0.stringValue == "TRIANGLE"
                             }
+                            && engine.selectedTriangles().first?.number != nil
+                            && Self.views(NSTextField.self, in: root).contains {
+                                $0.stringValue.hasPrefix("Triangle ")
+                            }
                     },
                     failing:
-                        "a click in triangle mode selected no triangle, or the card did not show it",
+                        "a click in triangle mode selected no triangle, or the card did not show it and its number",
                     next: { [self] in
-                        pressKey("1", keyCode: 18)
-                        wait(
-                            60,
-                            until: { [self] in
-                                let summary = engine.selection()
-                                return summary.triangles == 0
-                                    && summary.mode == GeoSelectFaces.rawValue
-                            },
-                            failing: "the 1 key did not leave triangle mode and its selection",
-                            next: {
-                                print(
-                                    "chrome-check: a triangle hovered in \(Int(hovered * 1000)) ms, selected and let go"
+                        // The file's corners come a moment later, from a binary file only.
+                        @MainActor func described(
+                            _ tries: Int,
+                            then report: @escaping @MainActor (String) -> Void
+                        ) {
+                            let picked = engine.selectedTriangles().first
+                            if picked?.exact == true || tries == 0 {
+                                report(
+                                    "number \((picked?.number).map { String($0 + 1) } ?? "?"), "
+                                        + "corners \(picked?.exact == true ? "the file's" : "as drawn")"
                                 )
-                                then()
+                            } else {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                                    described(tries - 1, then: report)
+                                }
                             }
-                        )
+                        }
+                        described(20) { [self] described in
+                            pressKey("1", keyCode: 18)
+                            wait(
+                                60,
+                                until: { [self] in
+                                    let summary = engine.selection()
+                                    return summary.triangles == 0
+                                        && summary.mode == GeoSelectFaces.rawValue
+                                },
+                                failing: "the 1 key did not leave triangle mode and its selection",
+                                next: {
+                                    print(
+                                        "chrome-check: a triangle hovered in \(Int(hovered * 1000)) ms, selected (\(described)) and let go"
+                                    )
+                                    then()
+                                }
+                            )
+                        }
                     }
                 )
             }
@@ -280,7 +303,8 @@ final class ChromeCheck {
         }
         let visible = screen.visibleFrame
         var frame = window.frame
-        let leftRoom = pointer.x - visible.minX, rightRoom = visible.maxX - pointer.x
+        let leftRoom = pointer.x - visible.minX
+        let rightRoom = visible.maxX - pointer.x
         frame.size.width = min(frame.width, max(leftRoom, rightRoom) - 2)
         frame.origin.x = leftRoom > rightRoom ? pointer.x - 1 - frame.width : pointer.x + 1
         window.setFrame(frame, display: true)
@@ -513,7 +537,10 @@ final class ChromeCheck {
         }
         let opens: [(String, () -> Void)] = [
             ("the section card", { open(button: "Section (S)", key: "s", keyCode: 1) }),
-            ("the shortcuts sheet", { open(button: "Shortcuts (?)", key: "?", keyCode: 44, shift: true) }),
+            (
+                "the shortcuts sheet",
+                { open(button: "Shortcuts (?)", key: "?", keyCode: 44, shift: true) }
+            ),
         ]
         func step(_ index: Int) {
             guard index < opens.count else {
@@ -539,7 +566,10 @@ final class ChromeCheck {
             }
         }
         func closeFile() {
-            guard let close = Self.views(PillButton.self, in: root).first(where: { $0.toolTip == "Close (⌘W)" })
+            guard
+                let close = Self.views(PillButton.self, in: root).first(where: {
+                    $0.toolTip == "Close (⌘W)"
+                })
             else {
                 leaks.append("the masthead's close button is not there")
                 finish()
@@ -579,11 +609,17 @@ final class ChromeCheck {
     ) {
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             if let event = NSEvent.keyEvent(
-                with: type, location: .zero, modifierFlags: modifiers,
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, characters: characters, charactersIgnoringModifiers: characters,
-                isARepeat: false, keyCode: keyCode)
-            {
+                with: type,
+                location: .zero,
+                modifierFlags: modifiers,
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber,
+                context: nil,
+                characters: characters,
+                charactersIgnoringModifiers: characters,
+                isARepeat: false,
+                keyCode: keyCode
+            ) {
                 window.sendEvent(event)
             }
         }

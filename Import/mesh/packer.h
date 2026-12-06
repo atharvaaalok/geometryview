@@ -2,6 +2,7 @@
 #pragma once
 
 #include "base/types.h"
+#include "format/blob.h"
 #include "format/gpu_records.h"
 #include "mesh/indexed_mesh.h"
 
@@ -26,9 +27,16 @@ struct PackedDefinition {
     /// Packed face id to the caller's face id. Packing renumbers faces so that faces close in space
     /// have close ids, which is what lets a meshlet use a 16-bit local face.
     std::vector<u32> originalFace;
+    /// Each packed triangle's number in its file (IndexedMesh::numbers), or kNoTriangleSource;
+    /// only when asked for.
+    std::vector<u32> triangleSources;
 };
 
-PackedDefinition packMesh(const IndexedMesh& mesh);
+using format::kNoTriangleSource;
+
+/// Packs a mesh. With `numberTriangles`, each packed triangle also says which of the mesh's it is,
+/// as its number in the file the mesh was read from.
+PackedDefinition packMesh(const IndexedMesh& mesh, bool numberTriangles = false);
 
 /// Decodes a vertex's position back to definition space, for tests and CPU-side consumers.
 std::array<float, 3> decodePosition(const PackedDefinition& definition, usize vertex);

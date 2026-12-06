@@ -5,7 +5,9 @@
 // later; meanwhile the GPU draws it as hovered from what it wrote itself.
 #include "core/core.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace geo::engine {
 
@@ -14,6 +16,19 @@ namespace {
 // A ray test's answer is about this point only while it still lies on the triangle: within this
 // share of its distance from the eye, for depth's precision.
 constexpr double kStillUnderSlack = 1e-4;
+
+// A binary STL file: an 80-byte header and a count, then 50 bytes a triangle, its corners 12 bytes
+// in, after its normal.
+constexpr u64 kStlHeader = 84;
+constexpr u64 kStlRecord = 50;
+constexpr u64 kStlCorners = 12;
+
+static_assert(model::kUnknownTriangle == format::kNoTriangleSource);
+
+// The largest of a point's coordinates, by size.
+float largest(simd_float3 v) {
+    return std::max({std::abs(v.x), std::abs(v.y), std::abs(v.z)});
+}
 
 } // namespace
 
@@ -210,6 +225,19 @@ void Core::takeTriangleAnswer() {
                                       ask.pick.face,
                                       {mark.a.xyz, mark.b.xyz, mark.c.xyz}};
     }
+    if (found) {
+        // What's known of it already, from when it was hovered or selected before.
+        const model::PickedTriangle* known = triangles_.find(found->ref);
+        if (known == nullptr && hoveredTriangle_ && hoveredTriangle_->ref == found->ref) {
+            known = &*hoveredTriangle_;
+        }
+        if (known != nullptr) {
+            found->number = known->number;
+            found->exact = known->exact;
+            found->numberAsked = known->numberAsked;
+            found->cornersAsked = known->cornersAsked;
+        }
+    }
     if (triangleHover_) {
         const bool changed = found.has_value() != hoveredTriangle_.has_value() ||
                              (found && found->ref != hoveredTriangle_->ref);
@@ -244,6 +272,7 @@ void Core::syncTriangles() {
 // After the selected or hovered triangles change: draw, tell the app, publish the details.
 void Core::trianglesChanged() {
     syncTriangles();
+    describeTriangles();
     std::vector<GeoTriangleInfo> selected;
     selected.reserve(triangles_.size());
     for (const model::PickedTriangle& t : triangles_.all()) {
@@ -260,9 +289,137 @@ void Core::trianglesChanged() {
          hoveredTriangle_ ? 1 : 0);
 }
 
+// Asks for what the triangle under the pointer and the one selected last lack: their numbers in
+// their files, and the last one's corners as its file has them. A read at a time of each kind, so
+// a pointer crossing many triangles waits for one before asking of the next.
+void Core::describeTriangles() {
+    if (hoveredTriangle_) {
+        describe(*hoveredTriangle_, false);
+    }
+    if (!triangles_.empty()) {
+        model::PickedTriangle* last = triangles_.find(triangles_.all().back().ref);
+        describe(*last, false);
+        describe(*last, true);
+    }
+}
+
+void Core::describe(model::PickedTriangle& t, bool corners) {
+    const bool asked = corners ? t.cornersAsked : t.numberAsked;
+    if (asked || (corners && t.number == model::kUnknownTriangle) ||
+        t.ref.document >= scene_.documentCount() || t.ref.document >= documents_.size()) {
+        return;
+    }
+    for (const TriangleRead& r : triangleReads_) {
+        if (r.corners == corners) {
+            return; // one of each at a time: the next is asked when this one is in
+        }
+    }
+    (corners ? t.cornersAsked : t.numberAsked) = true;
+    const scene::Document& document = scene_.document(t.ref.document);
+    const format::OccurrenceRecord& occurrence = document.model().occurrences[t.ref.occurrence];
+    const format::DefinitionRecord* record = document.geometry(occurrence.definition);
+    const scene::Segment* segment = document.geometrySegment(occurrence.definition);
+    if (record == nullptr || segment == nullptr || t.ref.triangle >= record->triangleCount) {
+        return;
+    }
+    u64 offset = 0;
+    u32 length = 0;
+    if (corners) {
+        offset = kStlHeader + u64(t.number) * kStlRecord + kStlCorners;
+        length = sizeof(float) * 9;
+    } else {
+        const format::SegmentView& view = segment->view();
+        const u64 index = u64(record->firstTriangle) + t.ref.triangle;
+        if (index < view.triangleSources.size()) {
+            t.number = view.triangleSources[usize(index)]; // in memory, as on the Mac
+            return;
+        }
+        if (index >= view.count(format::SectionKind::TriangleSources) ||
+            segment->fileOffset() == scene::Segment::kUnknownOffset) {
+            return; // a cache written before triangles knew their numbers
+        }
+        offset = segment->fileOffset() + view.offset(format::SectionKind::TriangleSources) +
+                 index * sizeof(u32);
+        length = sizeof(u32);
+    }
+    const u64 read = nextRead_++;
+    if (host_.readBytes(read, documents_[t.ref.document].path, corners, offset, length)) {
+        triangleReads_.push_back({read, t.ref, corners});
+    }
+}
+
+// The triangle a read was for, if it is still hovered or selected.
+model::PickedTriangle* Core::describedTriangle(const model::TriangleRef& ref, bool hovered) {
+    if (hovered) {
+        return hoveredTriangle_ && hoveredTriangle_->ref == ref ? &*hoveredTriangle_ : nullptr;
+    }
+    return triangles_.find(ref);
+}
+
+void Core::bytesRead(u64 read, std::optional<std::span<const u8>> bytes) {
+    const auto at = std::find_if(triangleReads_.begin(), triangleReads_.end(),
+                                 [&](const TriangleRead& r) { return r.read == read; });
+    if (at == triangleReads_.end()) {
+        return;
+    }
+    const TriangleRead r = *at;
+    triangleReads_.erase(at);
+    bool changed = false;
+    for (const bool hovered : {true, false}) {
+        model::PickedTriangle* t = describedTriangle(r.ref, hovered);
+        if (t == nullptr) {
+            continue;
+        }
+        if (!r.corners) {
+            u32 number = model::kUnknownTriangle;
+            if (bytes && bytes->size() == sizeof(u32)) {
+                std::memcpy(&number, bytes->data(), sizeof(u32));
+            }
+            t->number = number; // kNoTriangleSource is kUnknownTriangle
+            changed = true;
+            continue;
+        }
+        // The file's corners, if they are the ones drawn, each within a step of the grid the
+        // cache rounds them to: otherwise the file changed, or isn't a binary STL file.
+        std::array<simd_float3, 3> exact{};
+        bool same = bytes && bytes->size() == sizeof(float) * 9;
+        if (same) {
+            std::array<float, 9> f{}; // packed, unlike simd_float3
+            std::memcpy(f.data(), bytes->data(), sizeof(f));
+            for (usize k = 0; k < 3; ++k) {
+                exact[k] = simd_make_float3(f[k * 3], f[k * 3 + 1], f[k * 3 + 2]);
+                same = same && largest(exact[k]) < INFINITY;
+            }
+        }
+        const scene::Document& document = scene_.document(r.ref.document);
+        const format::DefinitionRecord* record =
+            document.geometry(document.model().occurrences[r.ref.occurrence].definition);
+        const float step =
+            record != nullptr
+                ? std::max({record->decodeScale[0], record->decodeScale[1], record->decodeScale[2]})
+                : 0.0f;
+        for (usize k = 0; k < 3 && same; ++k) {
+            bool found = false;
+            for (const simd_float3& drawn : t->corners) {
+                const float slack = step + 1e-6f * largest(drawn);
+                found = found || largest(drawn - exact[k]) <= slack;
+            }
+            same = found;
+        }
+        t->exact = same ? std::optional(exact) : std::nullopt;
+        changed = true;
+    }
+    if (changed) {
+        trianglesChanged();
+    } else {
+        describeTriangles(); // what was asked of is gone: the triangles there now wait their turn
+    }
+}
+
 // Leaving triangle mode, or closing the files it selects in: nothing selected or hovered.
 void Core::leaveTriangles() {
     triangleAsk_.reset();
+    triangleReads_.clear();
     const bool had = !triangles_.empty() || hoveredTriangle_ || triangleHover_;
     triangles_.clear();
     hoveredTriangle_.reset();
@@ -283,9 +440,14 @@ GeoTriangleInfo Core::triangleInfo(const model::PickedTriangle& t) const {
     } else if (part) {
         info.node = part->first.node;
     }
-    info.number = GEO_NO_TRIANGLE;
-    info.exact = false;
-    const std::array<Vec3, 3> corners = placedCorners(t);
+    info.number = t.number == model::kUnknownTriangle ? GEO_NO_TRIANGLE : t.number;
+    info.exact = t.exact.has_value();
+    std::array<Vec3, 3> corners = placedCorners(t);
+    if (t.exact) {
+        for (usize k = 0; k < 3; ++k) {
+            corners[k] = placed(t.ref.document, t.ref.occurrence, (*t.exact)[k]);
+        }
+    }
     for (usize k = 0; k < 3; ++k) {
         info.corners[k][0] = corners[k].x;
         info.corners[k][1] = corners[k].y;

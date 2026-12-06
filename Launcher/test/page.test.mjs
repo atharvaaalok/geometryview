@@ -587,16 +587,33 @@ test("in triangle mode a mesh's triangles light up under the pointer and are sel
     assert.deepEqual(hovered.normal.map(Math.round), [0, 0, 1]);
     assert.match(await page.until(`document.querySelector(".chip.hover:not([hidden]) .face")?.textContent`),
                  /^triangle/);
+    // Its number in the file, read from the cache file kept for it.
+    const numbered = await page.until("geometryView.hoveredTriangle()?.number >= 0 && geometryView.hoveredTriangle()");
+    assert.ok(numbered, "the hovered triangle's number came");
 
     await page.click(middle.x, middle.y);
     assert.equal(await page.until("geometryView.summary().triangles === 1"), true);
     const details = await page.until(`document.querySelector(".selection .triangle-details:not([hidden])")?.textContent`);
     assert.match(details, /Area 0\.(49|5)/);
     assert.equal(await page.evaluate(`document.querySelector(".selection .kind").textContent`), "TRIANGLE");
+    // Selected, its corners are read from the file the launcher serves, a range of it: the sheet's
+    // whole numbers, which say which of its triangles it is.
+    const picked = await page.until("geometryView.triangle(0)?.exact && geometryView.triangle(0)");
+    assert.ok(picked, "the selected triangle's corners came from its file");
+    for (const corner of picked.corners) assert.deepEqual(corner.map(Math.round), corner, JSON.stringify(picked));
+    const x = Math.min(...picked.corners.map((c) => c[0])), y = Math.min(...picked.corners.map((c) => c[1]));
+    const half = picked.corners.some(([cx, cy]) => cx === x + 1 && cy === y) ? 0 : 1;
+    assert.equal(picked.number, 2 * (y * 20 + x) + half, JSON.stringify(picked));
+    assert.equal(numbered.number, picked.number);
+    assert.equal(await page.until(`document.querySelector(".selection .name").textContent.startsWith("Triangle ") &&
+                                   document.querySelector(".selection .name").textContent`), `Triangle ${picked.number + 1}`);
+    assert.doesNotMatch(await page.evaluate(`document.querySelector(".selection .triangle-details").textContent`), /≈/);
     assert.ok(await waitFor(() => heard.hover.some((h) => h.triangle)), JSON.stringify(heard.hover));
     assert.ok(await waitFor(() => heard.selection.some((s) => s.triangles?.length === 1)), JSON.stringify(heard.selection));
+    assert.ok(await waitFor(() => heard.selection.some((s) => s.triangles?.[0]?.triangle?.exact)), JSON.stringify(heard.selection));
     const { triangle } = heard.selection.findLast((s) => s.triangles?.length === 1).triangles[0];
     assert.equal(triangle.corners.length, 3);
+    assert.equal(triangle.number, picked.number);
     assert.deepEqual(triangle.normal.map(Math.round), [0, 0, 1]);
     // Hide, ghost and isolate are for faces, bodies and parts.
     assert.equal(await page.evaluate(`document.querySelector('.toolbar button[title*="Hide everything"]').disabled`), true);

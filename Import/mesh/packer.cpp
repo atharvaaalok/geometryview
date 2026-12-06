@@ -11,9 +11,11 @@
 
 #include "base/simd.h"
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <numeric>
+#include <optional>
 #include <span>
 
 namespace geo::import {
@@ -199,7 +201,8 @@ struct UnitOutput {
     std::vector<u32> highBits;
     std::vector<u32> triangles;
     std::vector<Meshlet> meshlets;
-    std::vector<u32> sources; // the mesh vertex of each packed vertex
+    std::vector<u32> sources;         // the mesh vertex of each packed vertex
+    std::vector<u32> triangleSources; // the file's number of each packed triangle, if asked
 };
 
 struct PackContext {
@@ -208,6 +211,64 @@ struct PackContext {
     VertexGrid grid;
     simd_float3 toBoundsGrid; // definition space to 16-bit bounds grid
     float boundsStep;         // largest bounds grid step, in definition units
+    bool numberTriangles;
+};
+
+// Which of a unit's triangles each of its meshlets' triangles is. meshoptimizer reorders them and
+// keeps only their corners, so they are found by corners: each of the unit's triangles is listed
+// once, under its least corner, which a meshlet's triangle looks under. A triangle repeated in the
+// file matches each copy in turn.
+class TriangleMatcher {
+public:
+    // `indices`: the unit's triangles, three compact vertex ids each, of `vertices` ids.
+    TriangleMatcher(std::span<const u32> indices, u32 vertices) : indices_(indices) {
+        const usize triangles = indices.size() / 3;
+        end_.assign(usize(vertices), 0);
+        for (usize t = 0; t < triangles; ++t) {
+            ++end_[least(t)];
+        }
+        for (usize v = 1; v < end_.size(); ++v) {
+            end_[v] += end_[v - 1];
+        }
+        // Filled from the back, each vertex's end moves down to its start.
+        triangles_.resize(triangles);
+        for (usize t = triangles; t-- > 0;) {
+            triangles_[--end_[least(t)]] = u32(t);
+        }
+        matched_.assign((triangles + 63) / 64, 0);
+    }
+
+    // The unit's triangle with these corners not yet matched, or nothing.
+    std::optional<u32> match(u32 a, u32 b, u32 c) {
+        const std::array<u32, 3> wanted = sorted(a, b, c);
+        const u32 first = end_[wanted[0]];
+        const u32 last = wanted[0] + 1 < end_.size() ? end_[wanted[0] + 1] : u32(triangles_.size());
+        for (u32 k = first; k < last; ++k) {
+            const u32 t = triangles_[k];
+            const u64 bit = u64(1) << (t & 63);
+            if ((matched_[t >> 6] & bit) == 0 &&
+                sorted(indices_[t * 3], indices_[t * 3 + 1], indices_[t * 3 + 2]) == wanted) {
+                matched_[t >> 6] |= bit;
+                return t;
+            }
+        }
+        return std::nullopt;
+    }
+
+private:
+    static std::array<u32, 3> sorted(u32 a, u32 b, u32 c) {
+        std::array<u32, 3> s{a, b, c};
+        std::sort(s.begin(), s.end());
+        return s;
+    }
+    u32 least(usize t) const {
+        return std::min({indices_[t * 3], indices_[t * 3 + 1], indices_[t * 3 + 2]});
+    }
+
+    std::span<const u32> indices_;
+    std::vector<u32> end_;       // per vertex, where its triangles start in triangles_, once filled
+    std::vector<u32> triangles_; // the unit's triangles, by least corner
+    std::vector<u64> matched_;   // a bit per unit triangle
 };
 
 void packVertex(const PackContext& context, u32 vertex, u32 faceBase, UnitOutput& out) {
@@ -269,6 +330,11 @@ void packUnit(const PackContext& context, std::span<const u32> unitTriangles, Un
         std::copy_n(mesh.positions.data() + usize(globals[v]) * 3, 3, positions.data() + v * 3);
     }
 
+    std::optional<TriangleMatcher> matcher;
+    if (context.numberTriangles) {
+        matcher.emplace(indices, total);
+    }
+
     const usize bound =
         meshopt_buildMeshletsBound(indices.size(), kMeshletMaxVertices, kMeshletMaxTriangles);
     std::vector<meshopt_Meshlet> built(bound);
@@ -291,6 +357,7 @@ void packUnit(const PackContext& context, std::span<const u32> unitTriangles, Un
     out.sources.reserve(vertexTotal);
     out.highBits.reserve(context.grid.wide ? vertexTotal : 0);
     out.triangles.reserve(triangleTotal);
+    out.triangleSources.reserve(matcher ? triangleTotal : 0);
     for (usize i = 0; i < count; ++i) {
         const meshopt_Meshlet& m = built[i];
         unsigned* localVertices = &builtVertices[m.vertex_offset];
@@ -336,6 +403,14 @@ void packUnit(const PackContext& context, std::span<const u32> unitTriangles, Un
         for (u32 t = 0; t < m.triangle_count; ++t) {
             const unsigned char* tri = localTriangles + usize(t) * 3;
             out.triangles.push_back(u32(tri[0]) | u32(tri[1]) << 8 | u32(tri[2]) << 16);
+            if (matcher) {
+                const std::optional<u32> unit = matcher->match(
+                    localVertices[tri[0]], localVertices[tri[1]], localVertices[tri[2]]);
+                const u32 triangle = unit ? unitTriangles[*unit] : kNoTriangleSource;
+                out.triangleSources.push_back(triangle == kNoTriangleSource || mesh.numbers.empty()
+                                                  ? triangle
+                                                  : mesh.numbers[triangle]);
+            }
         }
     }
 }
@@ -366,7 +441,7 @@ static bool allFacesPlanar(const IndexedMesh& mesh) {
     return mesh.vertexCount() > 0;
 }
 
-PackedDefinition packMesh(const IndexedMesh& mesh) {
+PackedDefinition packMesh(const IndexedMesh& mesh, bool numberTriangles) {
     PackedDefinition packed;
     if (mesh.triangleCount() == 0) {
         return packed;
@@ -413,7 +488,8 @@ PackedDefinition packMesh(const IndexedMesh& mesh) {
                               faces,
                               {bounds.lo, 1.0f / scale, scale, gridSteps, wide},
                               1.0f / boundsScale,
-                              simd_reduce_max(boundsScale)};
+                              simd_reduce_max(boundsScale),
+                              numberTriangles};
 
     // Edges depend only on the mesh and its grid, so a large mesh finds them meanwhile.
     struct EdgeWork {
@@ -450,6 +526,7 @@ PackedDefinition packMesh(const IndexedMesh& mesh) {
     packed.vertices.reserve(vertexCount);
     packed.highBits.reserve(wide ? vertexCount : 0);
     packed.triangles.reserve(triangleCount);
+    packed.triangleSources.reserve(numberTriangles ? triangleCount : 0);
     packed.meshlets.reserve(meshletCount);
     // A packed vertex for each mesh vertex. Meshlets copy shared vertices, and any copy will do,
     // because all of them decode to the same point.
@@ -467,6 +544,8 @@ PackedDefinition packMesh(const IndexedMesh& mesh) {
                                output.highBits.end());
         packed.triangles.insert(packed.triangles.end(), output.triangles.begin(),
                                 output.triangles.end());
+        packed.triangleSources.insert(packed.triangleSources.end(), output.triangleSources.begin(),
+                                      output.triangleSources.end());
         for (Meshlet meshlet : output.meshlets) {
             meshlet.vertexOffset += vertexBase;
             meshlet.triangleOffset += triangleBase;

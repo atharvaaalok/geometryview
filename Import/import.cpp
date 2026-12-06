@@ -178,7 +178,7 @@ bool importSoup(TriangleSoup soup, const std::array<u8, 16>& sourceHash, int out
         result.warnings = std::move(soup.warnings);
         IndexedMesh mesh = buildIndexedMesh(std::move(soup));
         lap(result.times.regions);
-        packed = packMesh(mesh);
+        packed = packMesh(mesh, true);
     }
     lap(result.times.pack);
 

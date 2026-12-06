@@ -31,7 +31,9 @@ simd_float3 readPosition(const std::vector<float>& positions, u32 vertex) {
 
 // Merges corners with identical coordinates. Adding zero turns -0 into +0, so the two compare equal
 // by bit pattern, which is what the hash sees.
-Welded weldCorners(const std::vector<float>& corners) {
+// `numbers`, the file's number of each triangle or empty for their places, follows the triangles
+// kept.
+Welded weldCorners(const std::vector<float>& corners, std::vector<u32>& numbers) {
     const usize cornerCount = corners.size() / 3;
     const auto bitsOf = [&](usize corner, usize axis) {
         return std::bit_cast<u32>(corners[corner * 3 + axis] + 0.0f);
@@ -60,11 +62,25 @@ Welded weldCorners(const std::vector<float>& corners) {
 
     // Triangles that collapse to a line or point can never contribute a surface.
     welded.indices.reserve(ids.size());
+    usize kept = 0;
     for (usize t = 0; t + 2 < ids.size(); t += 3) {
         const u32 a = ids[t], b = ids[t + 1], c = ids[t + 2];
         if (a != b && b != c && a != c) {
             welded.indices.insert(welded.indices.end(), {a, b, c});
+            if (!numbers.empty()) {
+                numbers[kept] = numbers[t / 3];
+            }
+            ++kept;
+        } else if (numbers.empty()) {
+            // The first dropped: from here on a triangle's place is no longer its number.
+            numbers.resize(ids.size() / 3);
+            for (usize n = 0; n < numbers.size(); ++n) {
+                numbers[n] = u32(n);
+            }
         }
+    }
+    if (!numbers.empty()) {
+        numbers.resize(kept);
     }
     return welded;
 }
@@ -625,7 +641,7 @@ void accumulateAngleWeightedNormals(IndexedMesh& mesh) {
 // empty vector frees; assigning {} would keep the memory.
 IndexedMesh buildIndexedMesh(TriangleSoup soup, const RegionOptions& options) {
     StageTrace trace("regions");
-    Welded welded = weldCorners(soup.corners);
+    Welded welded = weldCorners(soup.corners, soup.numbers);
     std::vector<float>().swap(soup.corners);
     trace.lap("weld");
     Regions regions;
@@ -663,6 +679,7 @@ IndexedMesh buildIndexedMesh(TriangleSoup soup, const RegionOptions& options) {
     IndexedMesh mesh;
     mesh.faceCount = regions.faceCount;
     mesh.closed = closed;
+    mesh.numbers = std::move(soup.numbers);
     mesh.indices = std::move(finalIds);
     mesh.positions.resize(usize(vertexCount) * 3);
     mesh.normals.assign(usize(vertexCount) * 3, 0.0f);

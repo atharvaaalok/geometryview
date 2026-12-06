@@ -530,6 +530,7 @@ final class MainWindow: NSWindow {
         names = []
         progress = [:]
         structure.reset()
+        forgetHover()
         selection.isHidden = true
         clearSection()
         forgetLayers()
@@ -569,6 +570,7 @@ final class MainWindow: NSWindow {
         forgetLayers()
         watchFiles()
         structure.reset()
+        forgetHover()
         selection.isHidden = true
         lookCard.isHidden = true
         clearSection()
@@ -1616,9 +1618,16 @@ final class MainWindow: NSWindow {
         }
     }
 
+    // The files closed: nothing of theirs is under the pointer.
+    private func forgetHover() {
+        hovered = nil
+        showHover()
+    }
+
     // A label naming what is under the pointer, beside it.
     private func showHover() {
-        guard let hovered else {
+        guard let hovered, structure.tree.has(document: hovered.document, node: hovered.node)
+        else {
             hoverChip.isHidden = true
             refreshCursor()
             return

@@ -54,3 +54,45 @@ A selected triangle's sides fade as its smallest height on screen falls from 6 s
 Many small selected triangles then read as one tinted region rather than a mesh of ink; up close,
 each keeps its outline. The hovered triangle keeps its sides at every size. Goldens:
 `Tests/golden/triangle-{hover,selected,section,small}.png`.
+
+## Numbers in the file: what importing them costs
+
+`gcli import test-models/large/stl10m.stl`, release, 2026-12-05 at 10:49 PM Pacific Time. Five
+runs alternated with numbering switched off by a temporary switch, removed afterwards. The load
+average was 7 to 22.
+
+| | Without numbers | With numbers |
+|---|---|---|
+| Total, runs 1–5 | 1.135, 1.140, 1.152, 1.100, 1.193 s | 1.190, 1.250, 1.209, 1.217, 1.204 s |
+| Pack stage | 0.509–0.531 s | 0.546–0.601 s |
+| Peak memory | 2.559 GB | 2.622 GB (+62 MB, 6 B a triangle) |
+| Cache file | 120.2 MB | 160.3 MB (+40 MB, 4 B a triangle) |
+
+- **Time:** the median rises from 1.140 to 1.209 s (+6%). The rest of the cost is in matching
+  meshoptimizer's triangles back to the file's and in writing the section.
+- **Within the gate:** every run is within `perf_gate.py`'s 1.225 s + 5% (1.286 s).
+- **Memory:** the first matcher listed each triangle under all three of its corners, which cost
+  +104 MB at peak. Listing each triangle once, under its least corner, halved that.
+- **Not on the GPU:** the numbers come last in the segment, so a renderer is given none of them.
+  On their own pages, they're not even mapped into the GPU's buffer.
+
+## Reading a triangle's number and corners
+
+Nothing is read until a triangle is hovered or selected, and only for the hovered triangle and the
+last one selected.
+
+**On the Mac:**
+- Numbers are in the mapped cache file, so a hovered triangle's number costs a memory load.
+- A selected triangle's corners are one 36-byte `pread` of the STL file, off the engine thread.
+
+**On the page:**
+- A number is a 4-byte read of the cache file the page kept: a `Blob.slice`, or a range request
+  for a URL.
+- The corners are a 36-byte slice of the STL file, or a range request, as the launcher's `/file/`
+  now serves.
+- One read of each kind runs at a time, so a pointer sweeping across thousands of triangles waits
+  for one answer before asking again.
+
+`Launcher/test/page.test.mjs` checks both reads on a sheet STL opened through the launcher. On
+stl2m.stl in the app, `--chrome-check` hovered a triangle in 51 ms, selected it, and showed its
+number with the file's own corners.

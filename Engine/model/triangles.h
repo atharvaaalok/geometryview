@@ -23,12 +23,20 @@ struct TriangleRef {
     bool operator==(const TriangleRef&) const = default;
 };
 
-/// A triangle the GPU found: where, which face, and its corners in its definition's space.
+/// A triangle whose number in its file is not known.
+inline constexpr u32 kUnknownTriangle = 0xFFFFFFFF;
+
+/// A triangle the GPU found: where, which face, and its corners in its definition's space, as
+/// drawn. Its number and its file's own corners come later, read from its cache file and its file.
 struct PickedTriangle {
     TriangleRef ref;
     u32 globalOccurrence;
     u32 face;
     std::array<simd_float3, 3> corners;
+    u32 number = kUnknownTriangle; // in its file, from 0
+    /// Its corners as its file has them, in the file's order, once read and found to be these.
+    std::optional<std::array<simd_float3, 3>> exact{};
+    bool numberAsked = false, cornersAsked = false; // each is read once
 };
 
 /// The selected triangles, in the order they were clicked.
@@ -48,6 +56,8 @@ public:
     bool click(const PickedTriangle& triangle, bool extend);
     /// Returns true if anything was selected.
     bool clear();
+    /// The selected triangle `ref`, to describe further, or null.
+    PickedTriangle* find(const TriangleRef& ref);
     /// Keeps only triangles whose document still places them as before: `keep` says, by document,
     /// whether its occurrences are unchanged, and `globalBase` where its occurrences start now.
     void retain(const std::vector<bool>& keep, const std::vector<u32>& globalBase);

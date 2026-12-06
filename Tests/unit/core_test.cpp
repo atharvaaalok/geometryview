@@ -18,6 +18,7 @@
 #endif
 
 #include <algorithm>
+#include <cstring>
 #include <format>
 #include <functional>
 #include <random>
@@ -161,6 +162,11 @@ public:
         faceReads.push_back({read, path, std::move(definitions)});
         return canReadFaces;
     }
+    bool readBytes(u64 read, const std::string& path, bool source, u64 offset,
+                   u32 length) override {
+        byteReads.push_back({read, path, source, offset, length});
+        return true;
+    }
     void emit(const GeoEvent& event) override {
         events.push_back(event.kind);
         messages.push_back(event.message);
@@ -232,6 +238,14 @@ public:
     };
     std::vector<FaceRead> faceReads; // every ask, read or not
     bool canReadFaces = false;
+    struct ByteRead {
+        u64 read;
+        std::string path;
+        bool source;
+        u64 offset;
+        u32 length;
+    };
+    std::vector<ByteRead> byteReads;
     std::vector<GeoEventKind> events;
     std::vector<std::string> messages;
     struct Answer {
@@ -2362,4 +2376,153 @@ TEST_CASE("clicking selects the triangle found, shift adds or takes away, and em
     CHECK(rig.core.selectedTriangles().empty());
     CHECK(rig.renderer.triangleMarks.empty());
     CHECK_FALSE(rig.renderer.triangleHovered);
+}
+
+namespace {
+// Three corners as a binary STL file writes them, packed.
+std::array<u8, 36> packed(const std::array<simd_float3, 3>& corners) {
+    std::array<u8, 36> out{};
+    for (usize k = 0; k < 3; ++k) {
+        const std::array<float, 3> c = {corners[k].x, corners[k].y, corners[k].z};
+        std::memcpy(out.data() + k * 12, c.data(), 12);
+    }
+    return out;
+}
+} // namespace
+
+TEST_CASE("a triangle found knows its number in its file, and a selected one its file's corners") {
+    // Its number, as the cache file has it: the GPU names triangles in the order they are drawn.
+    const std::vector<std::shared_ptr<scene::Segment>> segments = meshSegments();
+    const format::SegmentView& view = segments.back()->view();
+    REQUIRE(view.definitions.size() == 1);
+    REQUIRE(view.triangleSources.size() == 2);
+    const u32 first = view.definitions[0].firstTriangle;
+    const u32 expected = view.triangleSources[first + 1];
+
+    Rig rig;
+    rig.core.resize(800, 600, 2.0f);
+    rig.openMesh();
+    rig.core.frame();
+    rig.core.setSelectionMode(GeoSelectTriangles);
+    rig.renderer.pixel = render::PixelHit{1, 10.0};
+    rig.core.pointer(pointerAt(GeoPointerMove, 400, 300, 1.0));
+    rig.core.frame();
+    REQUIRE(rig.renderer.triangleQueries.size() == 1);
+    const TriangleAnswer answer = answerAround(rig.renderer.triangleQueries.back(), 1);
+    rig.renderer.answer = answer;
+    rig.core.frame();
+    REQUIRE(rig.core.hoveredTriangle().has_value());
+    CHECK(rig.core.hoveredTriangle()->number == expected); // mapped: nothing read for it
+    CHECK(rig.host.byteReads.empty());                     // hovered: nor its corners
+
+    // Selected: its corners are read from the file, the binary STL record for its number.
+    rig.core.pointer(pointerAt(GeoPointerDown, 400, 300, 2.0));
+    rig.core.pointer(pointerAt(GeoPointerUp, 400, 300, 2.05));
+    REQUIRE(rig.core.selectedTriangles().size() == 1);
+    REQUIRE(rig.host.byteReads.size() == 1);
+    const FakeHost::ByteRead read = rig.host.byteReads[0];
+    CHECK(read.source);
+    CHECK(read.path == "/models/mesh.stl");
+    CHECK(read.offset == 84 + 50 * u64(expected) + 12);
+    CHECK(read.length == 36);
+    CHECK_FALSE(rig.core.selectedTriangles().all()[0].exact.has_value());
+
+    // The file's corners, in its own order and a little off the grid drawn: they are shown.
+    const std::array<simd_float3, 3> file = {answer.mark.c.xyz + 1e-4f, answer.mark.a.xyz,
+                                             answer.mark.b.xyz};
+    const std::array<u8, 36> bytes = packed(file);
+    const usize events = rig.host.events.size();
+    rig.core.bytesRead(read.read, std::span<const u8>(bytes));
+    const model::PickedTriangle& picked = rig.core.selectedTriangles().all()[0];
+    REQUIRE(picked.exact.has_value());
+    CHECK((*picked.exact)[0].x == file[0].x);
+    CHECK((*picked.exact)[0].y == file[0].y);
+    CHECK((*picked.exact)[0].z == file[0].z);
+    CHECK(rig.host.saw(GeoEventTrianglesChanged));
+    CHECK(rig.host.events.size() > events);
+    // The hovered one is the same triangle, and knows as much.
+    REQUIRE(rig.core.hoveredTriangle().has_value());
+    CHECK(rig.core.hoveredTriangle()->exact.has_value());
+
+    // Asked once: a later answer for the same triangle reads nothing again.
+    rig.core.bytesRead(read.read, std::span<const u8>(bytes));
+    CHECK(rig.host.byteReads.size() == 1);
+}
+
+TEST_CASE("a selected triangle's corners that are not the ones drawn are not shown as the file's") {
+    Rig rig;
+    rig.core.resize(800, 600, 2.0f);
+    rig.openMesh();
+    rig.core.frame();
+    rig.core.setSelectionMode(GeoSelectTriangles);
+    rig.renderer.pixel = render::PixelHit{1, 10.0};
+    rig.core.pointer(pointerAt(GeoPointerDown, 400, 300, 1.0));
+    rig.core.pointer(pointerAt(GeoPointerUp, 400, 300, 1.05));
+    REQUIRE_FALSE(rig.renderer.triangleQueries.empty());
+    const TriangleAnswer answer = answerAround(rig.renderer.triangleQueries.back(), 0);
+    rig.renderer.answer = answer;
+    rig.core.frame();
+    REQUIRE(rig.core.selectedTriangles().size() == 1);
+    REQUIRE(rig.host.byteReads.size() == 1);
+
+    // An ASCII file, or one changed since: other numbers there.
+    const std::array<simd_float3, 3> file = {answer.mark.a.xyz, answer.mark.b.xyz,
+                                             answer.mark.c.xyz + 5.0f};
+    const std::array<u8, 36> bytes = packed(file);
+    rig.core.bytesRead(rig.host.byteReads[0].read, std::span<const u8>(bytes));
+    CHECK_FALSE(rig.core.selectedTriangles().all()[0].exact.has_value());
+
+    // A read that failed shows the corners as drawn too, and is not asked again.
+    rig.core.bytesRead(rig.host.byteReads[0].read, std::nullopt);
+    CHECK_FALSE(rig.core.selectedTriangles().all()[0].exact.has_value());
+    CHECK(rig.host.byteReads.size() == 1);
+}
+
+TEST_CASE("closing the files tells the app nothing is under the pointer, once") {
+    Rig rig;
+    rig.core.resize(800, 600, 2.0f);
+    rig.open();
+    rig.core.frame();
+    rig.renderer.pixel = render::PixelHit{1, 10.0};
+    rig.core.pointer(pointerAt(GeoPointerMove, 400, 300, 1.0));
+    rig.core.frame();
+    const auto hovers = [&] {
+        return std::count(rig.host.events.begin(), rig.host.events.end(), GeoEventHoverChanged);
+    };
+    REQUIRE(hovers() == 1);
+    // Its label would name a part of a file no longer open, and the app's tree has none.
+    rig.core.close();
+    CHECK(hovers() == 2);
+    rig.renderer.pixel.reset();
+    rig.core.frame();
+    CHECK(hovers() == 2);
+}
+
+TEST_CASE("a triangle selected while another's corners are read has its own read once that ends") {
+    Rig rig;
+    rig.core.resize(800, 600, 2.0f);
+    rig.openMesh();
+    rig.core.frame();
+    rig.core.setSelectionMode(GeoSelectTriangles);
+    rig.renderer.pixel = render::PixelHit{1, 10.0};
+    const auto click = [&](u32 triangle, double time) {
+        rig.core.pointer(pointerAt(GeoPointerDown, 400, 300, time));
+        rig.core.pointer(pointerAt(GeoPointerUp, 400, 300, time + 0.05));
+        rig.renderer.answer = answerAround(rig.renderer.triangleQueries.back(), triangle);
+        rig.core.frame();
+    };
+    click(0, 1.0);
+    REQUIRE(rig.host.byteReads.size() == 1);
+    // Another, in its place, while the first's corners are on their way: it waits.
+    rig.renderer.pixel = render::PixelHit{1, 9.0};
+    rig.core.pointer(pointerAt(GeoPointerMove, 300, 200, 1.5));
+    rig.core.frame();
+    click(1, 2.0);
+    REQUIRE(rig.core.selectedTriangles().size() == 1);
+    REQUIRE(rig.core.selectedTriangles().all()[0].ref.triangle == 1);
+    CHECK(rig.host.byteReads.size() == 1);
+    // The first's answer, for a triangle no longer selected: the second's read follows.
+    rig.core.bytesRead(rig.host.byteReads[0].read, std::nullopt);
+    REQUIRE(rig.host.byteReads.size() == 2);
+    CHECK(rig.host.byteReads[1].offset != rig.host.byteReads[0].offset);
 }

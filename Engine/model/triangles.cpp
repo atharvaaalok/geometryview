@@ -28,6 +28,12 @@ bool TriangleSelection::click(const PickedTriangle& triangle, bool extend) {
     return true;
 }
 
+PickedTriangle* TriangleSelection::find(const TriangleRef& ref) {
+    const auto at = std::find_if(triangles_.begin(), triangles_.end(),
+                                 [&](const PickedTriangle& t) { return t.ref == ref; });
+    return at != triangles_.end() ? &*at : nullptr;
+}
+
 bool TriangleSelection::clear() {
     if (triangles_.empty()) {
         return false;

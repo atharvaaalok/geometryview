@@ -45,10 +45,14 @@ public:
     /// Returns null and sets `error` if it cannot be mapped or fails validation.
     static std::shared_ptr<Segment> open(int fd, u64 offset, u64 size, std::string& error);
 
+    /// Where a segment came from outside any file.
+    static constexpr u64 kUnknownOffset = ~u64(0);
+
     /// Copies a segment's bytes into memory it owns, aligned to the cache's 16 KB, so every
     /// renderer can use them as it would a mapping. Returns null and sets `error` if they fail
     /// validation.
-    static std::shared_ptr<Segment> copy(std::span<const u8> bytes, std::string& error);
+    static std::shared_ptr<Segment> copy(std::span<const u8> bytes, std::string& error,
+                                         u64 fileOffset = kUnknownOffset);
 
     /// A segment whose bytes are at `placement`, of which `held` holds copies of the sections the
     /// CPU reads, at `memory`'s pointers, as parseSegmentParts takes them. Returns null and sets
@@ -57,7 +61,7 @@ public:
                                              std::shared_ptr<u8[]> held,
                                              const format::SectionBytes& memory,
                                              std::shared_ptr<Placement> placement,
-                                             std::string& error);
+                                             std::string& error, u64 fileOffset = kUnknownOffset);
 
     ~Segment();
     Segment(const Segment&) = delete;
@@ -67,6 +71,12 @@ public:
     /// The segment's bytes, or null for a resident segment, whose bytes are at its placement.
     void* data() const { return data_; }
     usize size() const { return size_; }
+    /// The bytes from its start a renderer needs: all but a mesh file's triangles' numbers, which
+    /// only the CPU reads, a few at a time.
+    usize gpuSize() const { return usize(view_.gpuSize); }
+    /// Where it starts in its cache file, so what memory doesn't hold can be read from there; or
+    /// kUnknownOffset.
+    u64 fileOffset() const { return fileOffset_; }
     /// Whether the bytes are a mapping of a file, rather than a copy.
     bool mapped() const { return mapped_; }
     Placement* placement() const { return placement_.get(); }
@@ -77,6 +87,7 @@ private:
     void* data_ = nullptr;
     usize size_ = 0;
     bool mapped_ = false;
+    u64 fileOffset_ = kUnknownOffset;
     std::shared_ptr<u8[]> held_;
     std::shared_ptr<Placement> placement_;
     format::SegmentView view_;
@@ -106,8 +117,10 @@ public:
     bool finish(std::string& error);
 
     /// Takes one whole segment, outside any file, as an importer writes them one by one; it is
-    /// placed and handed over as a file's segments are. Not to be mixed with `append`.
-    bool takeSegment(std::span<const u8> bytes, std::string& error);
+    /// placed and handed over as a file's segments are. `fileOffset` says where the importer put
+    /// it in the cache file it writes, where it says. Not to be mixed with `append`.
+    bool takeSegment(std::span<const u8> bytes, std::string& error,
+                     u64 fileOffset = Segment::kUnknownOffset);
 
     u64 received() const { return received_; }
     /// The file's size, from its header, or 0 until the header is in.

@@ -56,7 +56,7 @@ void SceneTables::sync(GpuContext& context, Retirement& retirement, const scene:
             std::shared_ptr<scene::Segment> owner = segment;
             id<MTLBuffer> buffer =
                 [context.device newBufferWithBytesNoCopy:segment->data()
-                                                  length:segment->size()
+                                                  length:segment->gpuSize()
                                                  options:MTLResourceStorageModeShared |
                                                          MTLResourceHazardTrackingModeUntracked
                                              deallocator:^(void*, NSUInteger) {

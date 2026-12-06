@@ -1193,10 +1193,12 @@ function closeFiles() {
   if (!galleryShown) showEmpty();
 }
 
-function openCache(source, name, add) {
-  noteOpening(name, add, (again) => openCache(source, name, again));
+// `original` is the STL file it was imported from, or a URL that serves it, for triangle mode to
+// read single triangles' corners from.
+function openCache(source, name, add, original = null) {
+  noteOpening(name, add, (again) => openCache(source, name, again, original));
   if (!add) forget();
-  engine.open(source, name, { add });
+  engine.open(source, name, { add, original });
 }
 
 // Models open, the first in place of what is shown unless adding; annotation layers, JSON
@@ -1296,16 +1298,19 @@ function stlImportBytes(file) {
 }
 const kPhoneImportBudget = 1.2 * 1024 ** 3;
 
-function importFile(file, add) {
-  noteOpening(file.name, add, (again) => importFile(file, again));
+// `original` is where the file can be read again: itself, on disk, or for one fetched into memory
+// the URL it came from, or nothing.
+function importFile(file, add, original = file) {
+  noteOpening(file.name, add, (again) => importFile(file, again, original));
   if (!/\.stl$/i.test(file.name)) stepSources.set(file.name, file);
   importing = importers.live(`open-${nextJob++}`, async (signal) => {
     const key = await keyFor(file);
     keys.set(file.name, key);
     // Kept before by key, or by name before keys were kept.
     const cached = (await keptImport(key, engine.cacheVersion))?.blob ?? await cachedImport(file);
+    const stl = /\.stl$/i.test(file.name);
     if (cached) {
-      openCache(cached, file.name, add);
+      openCache(cached, file.name, add, stl ? original : null);
       return { type: "cached" };
     }
     if (phone && /\.stl$/i.test(file.name) && stlImportBytes(file) > kPhoneImportBudget) {
@@ -1316,7 +1321,6 @@ function importFile(file, add) {
     }
     // STEP files go to the long-lived importer, whose OCCT pool stays warm; an STL file to one
     // of its own, ended afterwards, which frees its threads and memory.
-    const stl = /\.stl$/i.test(file.name);
     const worker = stl ? new Worker(new URL("./import-worker.js", import.meta.url), { type: "module" })
                        : (importer ??= new Worker(new URL("./import-worker.js", import.meta.url), { type: "module" }));
     // A STEP file's document opens at once and fills as its segments are written, as on the Mac;
@@ -1366,7 +1370,7 @@ function importFile(file, add) {
       // Read again for the faces an annotation layer names.
       engine.keepImported(token, async () => (await keptImport(key))?.blob ?? null);
     } else {
-      openCache((await keptImport(key))?.blob, file.name, add);
+      openCache((await keptImport(key))?.blob, file.name, add, original);
     }
     evictKept();
     return result;
@@ -1497,7 +1501,7 @@ if (params.has("import")) {
   const file = new File([await response.blob()], path.split("/").pop(), { lastModified: 1 });
   if (params.has("fresh")) await forgetImport(file.name);
   importStarted = performance.now();
-  importFile(file, false);
+  importFile(file, false, `${fixtures}${path}`);
 } else if (model) {
   openCache(`${fixtures}${model}.geoblob`, `${model}.geoblob`, false);
 }
@@ -1530,7 +1534,7 @@ async function openSample(sample) {
         shown = performance.now();
       }
     }
-    await importFile(new File(chunks, sample.file, { lastModified: 1 }), false);
+    await importFile(new File(chunks, sample.file, { lastModified: 1 }), false, null);
   } catch (error) {
     status.showFailure(`${sample.name} could not be downloaded: ${error.message}.`);
   }
@@ -1554,7 +1558,7 @@ window.geometryViewShell = {
       status.showFailure(`${name} could not be read.`);
       return;
     }
-    await importFile(new File([await response.blob()], name, { lastModified }), false);
+    await importFile(new File([await response.blob()], name, { lastModified }), false, url);
   },
 };
 window.webkit?.messageHandlers?.shell?.postMessage({ ready: true });
@@ -1695,7 +1699,7 @@ function bridgeHandlers() {
         const response = await fetch(url);
         if (!response.ok) throw new Error(`The launcher could not serve ${name}.`);
         const file = new File([await response.blob()], name, { lastModified: lastModified ?? Date.now() });
-        const result = await importFile(file, add);
+        const result = await importFile(file, add, url);
         if (result.type === "failed") throw new Error(result.message);
       }
       const event = await ready;

@@ -15,6 +15,8 @@ struct IndexedMesh {
     std::vector<float> normals;    // unit xyz per vertex
     std::vector<u32> faceOfVertex; // one per vertex
     std::vector<u32> indices;      // three per triangle
+    /// Each triangle's number in its file, where it is not its place: see TriangleSoup::numbers.
+    std::vector<u32> numbers;
     u32 faceCount = 0;
     bool closed = false; // every edge is shared by exactly two triangles
     /// Face ids are already in spatial order and must not change, as with STEP faces, whose ids

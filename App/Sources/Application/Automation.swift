@@ -7,6 +7,8 @@ import GeometryViewEngine
 /// keys. The app's defaults are kept as it starts and put back as it quits, whether it quits by
 /// itself or is ended with SIGTERM, as the picture scripts end it. Exporting and importing them
 /// from outside can't be relied on: macOS keeps an app's container private from other programs.
+/// They are kept in a file too, until put back, so a run that crashes, which can run no code as it
+/// goes, has them put back as the app next starts, a check or not.
 @MainActor
 enum Automation {
     static let isRunning: Bool = {
@@ -21,14 +23,47 @@ enum Automation {
     private static var kept: [String: Any]?
     private static var termination: DispatchSourceSignal?
 
-    /// Keeps the settings as they are; called before anything can change them.
+    /// Where a run keeps the settings until it puts them back: the person's own temporary folder.
+    private static var keptFile: URL? {
+        Bundle.main.bundleIdentifier.map {
+            FileManager.default.temporaryDirectory.appendingPathComponent(
+                "\($0).kept-settings.plist"
+            )
+        }
+    }
+
+    /// Keeps the settings as they are; called before anything can change them. First puts back
+    /// what a run that crashed kept.
     static func keepSettings() {
-        guard isRunning, let domain = Bundle.main.bundleIdentifier else {
+        guard let domain = Bundle.main.bundleIdentifier, let file = keptFile else {
+            return
+        }
+        if let data = try? Data(contentsOf: file) {
+            // Never an empty domain: written back, it would wipe them.
+            if let settings = try? PropertyListSerialization.propertyList(from: data, format: nil)
+                as? [String: Any], !settings.isEmpty
+            {
+                UserDefaults.standard.setPersistentDomain(settings, forName: domain)
+                CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
+                report("settings put back as a run that crashed found them")
+            }
+            try? FileManager.default.removeItem(at: file)
+        }
+        guard isRunning else {
             return
         }
         // Nothing read, nothing put back: an empty domain written back would wipe them.
         kept = UserDefaults.standard.persistentDomain(forName: domain)
         report("settings \(fingerprint(kept))")
+        if let kept,
+            let data = try? PropertyListSerialization.data(
+                fromPropertyList: kept,
+                format: .binary,
+                options: 0
+            )
+        {
+            try? data.write(to: file, options: .atomic)
+        }
         signal(SIGTERM, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         source.setEventHandler {
@@ -55,6 +90,9 @@ enum Automation {
         }
         UserDefaults.standard.setPersistentDomain(kept, forName: domain)
         CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
+        if let file = keptFile {
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     /// The settings' count of keys and a hash of them, so that runs can be checked to leave them as

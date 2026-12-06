@@ -59,6 +59,7 @@ export class Engine {
   #canvas;
   #handlers;
   #sources = new Map(); // what each open path streams from
+  #originals = new Map(); // the file each open path was imported from, where it can be read again
   #imports = new Map(); // token to its stream's state
   #nextSource = 1;
   #stage = 0;
@@ -116,6 +117,10 @@ export class Engine {
         // An open file's cache file again, for the face records an annotation layer names, which
         // the GPU alone keeps here: answered through geo_web_faces_*, later, never at once.
         readFaces: (read, path) => { this.#readFaces(read, path); },
+        // A few bytes of an open file, or of its cache file: a triangle's number, or its corners.
+        readBytes: (read, path, source, offset, length) => {
+          this.#readBytes(read, path, source, offset, length);
+        },
         snapshot: (pointer, width, height, bgra) => this.#snapshotArrived(pointer, width, height, bgra),
         loadLabelAtlas: () => { this.#loadLabelAtlas(); },
       };
@@ -310,10 +315,13 @@ export class Engine {
   // ---- Files -------------------------------------------------------------------------------
 
   // Opens a cache file from a URL or a File, replacing what is open or added to it. `name` is
-  // what the interface calls it.
-  open(source, name, { add = false } = {}) {
+  // what the interface calls it. `original`, a File or a URL, is the file it was imported from,
+  // for reading single triangles' corners from in triangle mode: one on disk, or one a URL serves
+  // in ranges, never bytes held in memory for it.
+  open(source, name, { add = false, original = null } = {}) {
     const path = `${this.#nextSource++}/${name}`;
     this.#sources.set(path, source);
+    if (original) this.#originals.set(path, original);
     this.#withString(path, (pointer) => this.#module._geo_web_open(pointer, add ? 1 : 0));
   }
 
@@ -537,6 +545,36 @@ export class Engine {
       ok = false;
     }
     module._geo_web_faces_end(read, ok ? 1 : 0);
+  }
+
+  // Reads `length` bytes at `offset` of the open file at `path`, `source` itself or else its cache
+  // file, answering through geo_web_bytes_read, never within the engine's call. A URL is read in
+  // a range: a server that sends the whole file instead is not read.
+  async #readBytes(read, path, source, offset, length) {
+    const module = this.#module;
+    let bytes = null;
+    try {
+      await null;
+      let from = source ? this.#originals.get(path) : this.#sources.get(path);
+      if (from?.importing) from = await from.kept?.();
+      if (typeof from === "string") {
+        const response = await fetch(from, { headers: { Range: `bytes=${offset}-${offset + length - 1}` } });
+        if (response.status === 206) bytes = new Uint8Array(await response.arrayBuffer());
+        else response.body?.cancel();
+      } else if (from instanceof Blob) {
+        bytes = new Uint8Array(await from.slice(offset, offset + length).arrayBuffer());
+      }
+    } catch {
+      bytes = null;
+    }
+    if (bytes?.length !== length) {
+      module._geo_web_bytes_read(read, 0, -1);
+      return;
+    }
+    const pointer = module._malloc(Math.max(length, 1));
+    module.HEAPU8.set(bytes, pointer);
+    module._geo_web_bytes_read(read, pointer, length);
+    module._free(pointer);
   }
 
   // Ends the import of `token`: every segment handed over, or failed, as `message` says.

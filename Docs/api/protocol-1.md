@@ -200,6 +200,9 @@ toggle's or a choice's value itself sends its panel again.
 - `number` is its facet's place in the file, from 0, or `null` when not known.
 - `corners` are in the model's units, placed as shown, in the file's order. `exact` says they are
   the file's own numbers; otherwise they are as drawn, to the cache's precision.
+- The number, and for the last triangle selected the file's own corners, are read from the
+  cache file and the file as they are wanted. They can come in a later event than the triangle.
+  Exact corners need a binary STL file that can still be read where it was opened from.
 - `normal` is unit, from the corners' order: a file's own normals are not trusted.
 - A `pick` answer does not name the triangle: it answers from the frame at once, and finding the
   triangle takes the GPU a frame. The `hover` and `selection` events that follow do.

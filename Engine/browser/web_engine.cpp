@@ -10,6 +10,10 @@
 //                                                      import definitions again, finer, or stop
 //   geoHost.readFaces(read, path)                      stream an open file's cache file again,
 //                                                      for the face records a layer names
+//   geoHost.readBytes(read, path, source, offset, length)
+//                                                      read a few bytes of an open file, or of
+//                                                      its cache file, ending in
+//                                                      geo_web_bytes_read
 //   geoHost.packMeshes(token, pointer, size)           pack an annotation layer's meshes, the
 //                                                      request at `pointer`, copied at once, and
 //                                                      stream the cache file made, for `token`
@@ -71,6 +75,8 @@ EM_JS(void, jsCancelRefinement, (), { Module.geoHost.cancelRefinement(); });
 EM_JS(void, jsLoadLabelAtlas, (), { Module.geoHost.loadLabelAtlas(); });
 EM_JS(void, jsReadFaces, (double read, const char* path),
       { Module.geoHost.readFaces(read, UTF8ToString(path)); });
+EM_JS(void, jsReadBytes, (double read, const char* path, int source, double offset, u32 length),
+      { Module.geoHost.readBytes(read, UTF8ToString(path), source != 0, offset, length); });
 EM_JS(void, jsSnapshot, (const u8* pixels, u32 width, u32 height, int bgra),
       { Module.geoHost.snapshot(pixels, width, height, bgra != 0); });
 // clang-format on
@@ -258,6 +264,13 @@ public:
             nullptr,
             [read](std::shared_ptr<scene::Segment> segment) { takeFaces(read, *segment); });
         jsReadFaces(double(read), path.c_str());
+        return true;
+    }
+
+    // The page reads them from the cache file or the file it opened, if it has them.
+    bool readBytes(u64 read, const std::string& path, bool source, u64 offset,
+                   u32 length) override {
+        jsReadBytes(double(read), path.c_str(), source ? 1 : 0, double(offset), length);
         return true;
     }
 
@@ -969,6 +982,16 @@ EMSCRIPTEN_KEEPALIVE void geo_web_faces_end(double read, int ok) {
     }
     std::string error;
     endFaceRead(u64(read), ok != 0 && r->reader->finish(error));
+}
+
+/// The bytes geoHost.readBytes was asked for as `read`, `length` of them at `bytes`, or with a
+/// negative length if they couldn't be read.
+EMSCRIPTEN_KEEPALIVE void geo_web_bytes_read(double read, const u8* bytes, int length) {
+    if (web.core) {
+        web.core->bytesRead(u64(read), length >= 0 ? std::optional<std::span<const u8>>(
+                                                         std::span(bytes, usize(length)))
+                                                   : std::nullopt);
+    }
 }
 
 /// Draws the current view with all its samples into a texture and reads it back, with the view

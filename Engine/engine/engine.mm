@@ -456,6 +456,35 @@ struct GeoEngine final : engine::Host {
         });
     }
 
+    // A cache file is mapped, so only the open file itself is read, off the engine thread: a few
+    // bytes, but the file may be on a network volume.
+    bool readBytes(u64 read, const std::string& path, bool fromSource, u64 offset,
+                   u32 length) override {
+        if (!fromSource) {
+            return false;
+        }
+        GeoEngine* engine = this;
+        const std::string file = path; // by value: the block outlives the caller's string
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            std::optional<std::vector<u8>> bytes;
+            const int fd = open(file.c_str(), O_RDONLY | O_CLOEXEC);
+            if (fd >= 0) {
+                std::vector<u8> got(length);
+                if (pread(fd, got.data(), length, off_t(offset)) == ssize_t(length)) {
+                    bytes = std::move(got);
+                }
+                close(fd);
+            }
+            engine->onEngineThread([engine, read, bytes] {
+                if (engine->core) {
+                    engine->core->bytesRead(read, bytes ? std::optional<std::span<const u8>>(*bytes)
+                                                        : std::nullopt);
+                }
+            });
+        });
+        return true;
+    }
+
     void emit(const GeoEvent& event) override {
         if (eventCallback != nullptr) {
             eventCallback(eventContext, &event);

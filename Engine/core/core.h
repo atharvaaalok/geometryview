@@ -160,6 +160,8 @@ public:
     /// file they came from, from its header. Nothing found leaves the faces unread.
     void facesRead(u64 read, const std::optional<std::array<u8, 16>>& sourceHash,
                    const annotate::ReadFaces& faces);
+    /// The bytes `Host::readBytes` was asked for as `read`, or nothing if they couldn't be read.
+    void bytesRead(u64 read, std::optional<std::span<const u8>> bytes);
     /// The view has been still long enough: draw in full again, and ask for finer geometry.
     void refinementDue();
 
@@ -352,6 +354,17 @@ private:
     GeoTriangleInfo triangleInfo(const model::PickedTriangle& triangle) const;
     std::optional<Aabb> triangleBounds() const;
     Vec3 rayDirection(Vec3 point) const;
+    // A triangle's number in its file, and its file's own corners, read as they're wanted: for the
+    // triangle under the pointer and the one selected last.
+    struct TriangleRead {
+        u64 read = 0;
+        model::TriangleRef ref{};
+        bool corners = false; // its corners from its file, rather than its number from the cache
+    };
+    void describeTriangles();
+    void describe(model::PickedTriangle& triangle, bool corners);
+    model::PickedTriangle* describedTriangle(const model::TriangleRef& ref, bool hovered);
+    std::vector<TriangleRead> triangleReads_;
 
     model::TriangleSelection triangles_;
     std::optional<model::PickedTriangle> hoveredTriangle_;

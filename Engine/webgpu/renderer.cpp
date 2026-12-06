@@ -1269,11 +1269,11 @@ struct Renderer::State {
         if (segment->data() == nullptr) {
             return nullptr;
         }
-        std::shared_ptr<GpuPlacement> placement = allocate(segment->size());
+        std::shared_ptr<GpuPlacement> placement = allocate(segment->gpuSize());
         if (!placement) {
             return nullptr;
         }
-        queue.WriteBuffer(geometry, placement->offset, segment->data(), segment->size());
+        queue.WriteBuffer(geometry, placement->offset, segment->data(), segment->gpuSize());
         uploads[segment.get()] = {segment, placement};
         return placement.get();
     }
@@ -1289,7 +1289,7 @@ struct Renderer::State {
                 const auto found = uploads.find(segment.get());
                 if (segment->placement() == nullptr && segment->data() != nullptr &&
                     (found == uploads.end() || found->second.segment.lock() != segment)) {
-                    uploading += (segment->size() + 255) & ~u64(255);
+                    uploading += (segment->gpuSize() + 255) & ~u64(255);
                 }
             }
         }

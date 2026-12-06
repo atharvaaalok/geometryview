@@ -145,7 +145,7 @@ export async function sweepCache(directory = cacheDirectory, budget = kCacheBudg
 export const kCacheVersion = 6;
 // How an STL file is made into a cache, apart from the format (Import/format/blob.h): a new one
 // imports every STL file again. Keys carry it for STL files only, and only above 0.
-export const kMeshImportRevision = 1;
+export const kMeshImportRevision = 2;
 
 // Whether a cache file is in the current format: 8 bytes of magic, then a little-endian u32.
 async function isCurrent(path) {
