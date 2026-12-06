@@ -3,8 +3,6 @@
 // all its state, and reaches the platform only through its Host and render Backend.
 #pragma once
 
-#include "annotate/emphasis.h"
-#include "annotate/layer_set.h"
 #include "annotate/layout.h"
 #include "annotate/marks.h"
 #include "annotate/programs.h"
@@ -13,6 +11,8 @@
 #include "core/look_state.h"
 #include "engine.h"
 #include "gallery/display.h"
+#include "kit/emphasis.h"
+#include "kit/layer_set.h"
 #include "math/geometry.h"
 #include "model/interaction.h"
 #include "model/triangles.h"
@@ -100,7 +100,7 @@ public:
     void setAnnotations(std::string_view text);
     /// Takes away the annotation layer `id`, or every layer if `id` is empty.
     void clearAnnotations(std::string_view id);
-    const annotate::LayerSet& annotations() const { return layers_; }
+    const kit::LayerSet& annotations() const { return layers_; }
     /// Focuses an item of a shown layer (geo_engine_focus); an empty `item` leaves the focus.
     void focus(std::string_view layer, std::string_view item);
     /// The item whose row in the Annotations list is under the pointer (geo_engine_hover_item);
@@ -167,7 +167,7 @@ public:
     /// The face records `Host::readFaces` was asked for as `read`: those found, and the hash of the
     /// file they came from, from its header. Nothing found leaves the faces unread.
     void facesRead(u64 read, const std::optional<std::array<u8, 16>>& sourceHash,
-                   const annotate::ReadFaces& faces);
+                   const kit::ReadFaces& faces);
     /// The bytes `Host::readBytes` was asked for as `read`, or nothing if they couldn't be read.
     void bytesRead(u64 read, std::optional<std::span<const u8>> bytes);
     /// The view has been still long enough: draw in full again, and ask for finer geometry.
@@ -231,15 +231,15 @@ private:
     std::optional<u32> documentOf(u64 token) const;
     void closeAll();
     void publishModel(u32 index);
-    std::vector<annotate::OpenFile> openFiles() const;
-    void emitReports(const std::vector<annotate::LayerSet::Reported>& reports);
+    std::vector<kit::OpenFile> openFiles() const;
+    void emitReports(const std::vector<kit::LayerSet::Reported>& reports);
     void emitLayers();
     void emitFocus();
     /// How many places the focused item at `at` has: those it gives, else the nodes it names; and
     /// those nodes, in tree order.
-    u32 placesOf(const annotate::Focus& at, std::vector<u32>* nodes = nullptr) const;
+    u32 placesOf(const kit::Focus& at, std::vector<u32>* nodes = nullptr) const;
     /// Frames place `index` of the focused item at `at`, among `placesOf`'s.
-    void showPlace(const annotate::Focus& at, i32 index);
+    void showPlace(const kit::Focus& at, i32 index);
     std::string cameraJson() const;
     /// What is at a pixel, as GeoAskPick answers; nothing while the renderer can't tell yet.
     std::optional<std::string> pickJson(double x, double y, u64 since);
@@ -272,13 +272,13 @@ private:
     /// shows another view.
     std::optional<render::PixelHit> pixelAt(double x, double y) const;
     scene::Scene drawnScene() const;
-    void updateMarkFocus(const std::optional<annotate::Focus>& focus);
-    std::optional<annotate::Focus> lookFocus() const;
+    void updateMarkFocus(const std::optional<kit::Focus>& focus);
+    std::optional<kit::Focus> lookFocus() const;
     void clickMark(u32 mark);
     void clickLabel(const annotate::LabelHit& hit);
     void recompose();
-    std::optional<annotate::Focus> findFocus() const;
-    std::optional<annotate::Focus> findItem(std::string_view layer, std::string_view item) const;
+    std::optional<kit::Focus> findFocus() const;
+    std::optional<kit::Focus> findItem(std::string_view layer, std::string_view item) const;
     void endFocus();
     void leaveFocus();
     void syncStateAndLooks();
@@ -457,7 +457,7 @@ private:
     std::optional<ShellClassification> classifying_;
     // Annotation layers, attached to the open files, and what they tone, composed: all of them, or
     // while an item is focused, what it names.
-    annotate::LayerSet layers_;
+    kit::LayerSet layers_;
     std::vector<std::pair<u64, u64>> faceReads_; // reads of face records, with the file's token
     u64 nextRead_ = 1;
     annotate::Composed composed_;

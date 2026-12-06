@@ -1,4 +1,4 @@
-#include "annotate/layer_set.h"
+#include "kit/layer_set.h"
 
 #include "annotate/marks.h"
 
@@ -10,7 +10,7 @@
 #include <string>
 #include <unordered_set>
 
-namespace geo::annotate {
+namespace geo::kit {
 namespace {
 
 // A report lists at most this many targets that did not resolve, overlaps and things skipped, then
@@ -526,4 +526,4 @@ LayerSet::Reported LayerSet::resolve(Shown& shown, std::span<const OpenFile> fil
     return {shown.layer.id, reportJson(shown.layer, d, *shown.report)};
 }
 
-} // namespace geo::annotate
+} // namespace geo::kit

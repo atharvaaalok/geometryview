@@ -14,11 +14,12 @@ target_link_libraries(geo_format PUBLIC geo_base PRIVATE geo_warnings)
 # its own, no processes. The Mac engine and the universal viewer each add a platform around it.
 file(GLOB_RECURSE engine_core_sources CONFIGURE_DEPENDS
     math/*.cpp nav/*.cpp scene/*.cpp model/*.cpp render/*.cpp core/*.cpp gallery/*.cpp
-    annotate/*.cpp)
+    annotate/*.cpp kit/*.cpp)
 add_library(engine_core STATIC ${engine_core_sources})
 # Annotation layouts must come out the same natively and in WebAssembly (ADR 0020), so no
-# floating-point operations are fused there, nor in the text setting labels' layouts run through.
-file(GLOB annotate_sources CONFIGURE_DEPENDS annotate/*.cpp)
+# floating-point operations are fused there, nor in the kit that feeds them (ADR 0023), nor in the
+# text setting labels' layouts run through.
+file(GLOB annotate_sources CONFIGURE_DEPENDS annotate/*.cpp kit/*.cpp)
 set_source_files_properties(${annotate_sources} render/labels.cpp
                             PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
 # In WebAssembly, layers, JSON and the answers to programs are built for size: no frame runs them,

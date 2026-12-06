@@ -1,11 +1,12 @@
 #include "core/core.h"
 
-#include "annotate/detail.h"
-#include "annotate/focus.h"
 #include "base/fmt.h"
 #include "base/for_size.h"
 #include "base/json.h"
 #include "base/trace.h"
+#include "kit/detail.h"
+#include "kit/focus.h"
+#include "kit/marks.h"
 #include "model/visibility.h"
 #include "render/refinement.h"
 #include "render/shell.h"
@@ -231,7 +232,7 @@ bool Core::refreshItemHover() {
     std::optional<Focused> next;
     u32 rowMark = 0;
     if (hoveredRow_) {
-        if (const std::optional<annotate::Focus> found =
+        if (const std::optional<kit::Focus> found =
                 findItem(hoveredRow_->layer, hoveredRow_->item)) {
             next = hoveredRow_;
             if (const std::optional<u32> mark = marks_.find(u32(found->layer), found->item)) {
@@ -240,7 +241,7 @@ bool Core::refreshItemHover() {
         }
     } else if (markHover_ != 0 && markHover_ <= marks_.items.size()) {
         const annotate::MarkItem& mark = marks_.items[markHover_ - 1];
-        const annotate::Layer& layer = layers_.layers()[mark.layer].layer;
+        const kit::Layer& layer = layers_.layers()[mark.layer].layer;
         next = Focused{layer.id, layer.items[mark.item].id};
     }
     if (rowMark != rowMark_) {
@@ -840,8 +841,8 @@ void Core::publishDetail() {
     }
     publishedDetail_ = std::move(now);
     std::string facts;
-    if (const std::optional<annotate::Focus> at = d != nullptr ? findFocus() : std::nullopt) {
-        facts = annotate::factsText(layers_.layers()[at->layer].layer.items[at->item].facts);
+    if (const std::optional<kit::Focus> at = d != nullptr ? findFocus() : std::nullopt) {
+        facts = kit::factsText(layers_.layers()[at->layer].layer.items[at->item].facts);
     }
     host_.publishDetail(d, height, facts);
     emit(GeoEventDetailChanged);
@@ -937,8 +938,8 @@ void Core::close() {
     requestFrame();
 }
 
-std::vector<annotate::OpenFile> Core::openFiles() const {
-    std::vector<annotate::OpenFile> files(documents_.size());
+std::vector<kit::OpenFile> Core::openFiles() const {
+    std::vector<kit::OpenFile> files(documents_.size());
     for (usize d = 0; d < documents_.size(); ++d) {
         files[d].facts = {fileName(documents_[d].path), documents_[d].sourceBytes,
                           documents_[d].sourceHash};
@@ -947,11 +948,11 @@ std::vector<annotate::OpenFile> Core::openFiles() const {
     return files;
 }
 
-GEO_FOR_SIZE void Core::emitReports(const std::vector<annotate::LayerSet::Reported>& reports) {
+GEO_FOR_SIZE void Core::emitReports(const std::vector<kit::LayerSet::Reported>& reports) {
     // A layer naming faces the geometry keeps no records of in memory, as in the page, reports
     // once they have been read again from the cache file.
     std::vector<std::string> waiting;
-    for (const annotate::FaceRequest& request : layers_.askForFaces()) {
+    for (const kit::FaceRequest& request : layers_.askForFaces()) {
         const u64 read = nextRead_++;
         if (request.document < documents_.size() &&
             host_.readFaces(read, documents_[request.document].path, request.definitions)) {
@@ -961,7 +962,7 @@ GEO_FOR_SIZE void Core::emitReports(const std::vector<annotate::LayerSet::Report
             }
         }
     }
-    for (const annotate::LayerSet::Reported& report : reports) {
+    for (const kit::LayerSet::Reported& report : reports) {
         if (std::find(waiting.begin(), waiting.end(), report.id) == waiting.end()) {
             emit(GeoEventAnnotations, report.json.c_str());
         }
@@ -971,7 +972,7 @@ GEO_FOR_SIZE void Core::emitReports(const std::vector<annotate::LayerSet::Report
 }
 
 GEO_FOR_SIZE void Core::facesRead(u64 read, const std::optional<std::array<u8, 16>>& sourceHash,
-                                  const annotate::ReadFaces& faces) {
+                                  const kit::ReadFaces& faces) {
     const auto found = std::find_if(faceReads_.begin(), faceReads_.end(),
                                     [read](const auto& r) { return r.first == read; });
     if (found == faceReads_.end()) {
@@ -984,7 +985,7 @@ GEO_FOR_SIZE void Core::facesRead(u64 read, const std::optional<std::array<u8, 1
     // Records from another version of the file name other faces: its faces stay unread.
     const bool same = document != documents_.end() &&
                       !(sourceHash && document->sourceHash && *sourceHash != *document->sourceHash);
-    emitReports(layers_.facesRead(read, same ? faces : annotate::ReadFaces{}, openFiles(), scene_));
+    emitReports(layers_.facesRead(read, same ? faces : kit::ReadFaces{}, openFiles(), scene_));
 }
 
 void Core::emphasisChanged() {
@@ -1000,7 +1001,7 @@ void Core::refreshMarks() {
     }
     marksDirty_ = false;
     const bool had = !marks_.empty();
-    marks_ = layers_.empty() ? annotate::Marks{} : annotate::buildMarks(layers_, scene_);
+    marks_ = layers_.empty() ? annotate::Marks{} : kit::buildMarks(layers_, scene_);
     labelHistory_ = {}; // the items' places have changed
     markHover_ = 0;
     if (refreshItemHover()) {
@@ -1034,12 +1035,12 @@ annotate::LabelView Core::labelView(const render::ViewState& view) const {
 }
 
 const annotate::DetailView* Core::focusDetail() const {
-    const std::optional<annotate::Focus> focus = findFocus();
+    const std::optional<kit::Focus> focus = findFocus();
     if (!focus) {
         return nullptr;
     }
-    const annotate::Item& item = layers_.layers()[focus->layer].layer.items[focus->item];
-    const annotate::Place* place = annotate::placeOf(item, focus->place);
+    const kit::Item& item = layers_.layers()[focus->layer].layer.items[focus->item];
+    const kit::Place* place = kit::placeOf(item, focus->place);
     if (place != nullptr && place->view.detail) {
         return &*place->view.detail;
     }
@@ -1218,7 +1219,7 @@ void Core::presentMeshes(model::FaceState& state) const {
 }
 
 // While an item is focused, the marks of the others step back, or show as their aside says.
-void Core::updateMarkFocus(const std::optional<annotate::Focus>& focus) {
+void Core::updateMarkFocus(const std::optional<kit::Focus>& focus) {
     u32 next = 0;
     if (focus) {
         const std::optional<u32> mark = marks_.find(u32(focus->layer), focus->item);
@@ -1266,7 +1267,7 @@ void Core::clickMark(u32 mark) {
         return;
     }
     const annotate::MarkItem& m = marks_.items[mark];
-    const std::vector<annotate::LayerSet::Shown>& shown = layers_.layers();
+    const std::vector<kit::LayerSet::Shown>& shown = layers_.layers();
     if (m.layer >= shown.size() || m.item >= shown[m.layer].layer.items.size()) {
         return;
     }
@@ -1280,11 +1281,11 @@ void Core::clickMark(u32 mark) {
 }
 
 // The item focused, as places in the shown layers, if its layer is shown and resolved and has it.
-std::optional<annotate::Focus> Core::findFocus() const {
+std::optional<kit::Focus> Core::findFocus() const {
     if (!focused_) {
         return std::nullopt;
     }
-    std::optional<annotate::Focus> found = findItem(focused_->layer, focused_->item);
+    std::optional<kit::Focus> found = findItem(focused_->layer, focused_->item);
     if (found && !layers_.layers()[found->layer].layer.items[found->item].places.empty()) {
         found->place = placement_;
     }
@@ -1292,16 +1293,16 @@ std::optional<annotate::Focus> Core::findFocus() const {
 }
 
 // An item of a shown layer, by ids, as a focus on the whole of it.
-std::optional<annotate::Focus> Core::findItem(std::string_view layer, std::string_view item) const {
-    const std::vector<annotate::LayerSet::Shown>& shown = layers_.layers();
+std::optional<kit::Focus> Core::findItem(std::string_view layer, std::string_view item) const {
+    const std::vector<kit::LayerSet::Shown>& shown = layers_.layers();
     for (usize l = 0; l < shown.size(); ++l) {
         if (shown[l].layer.id != layer || !shown[l].report || shown[l].hidden) {
             continue;
         }
-        const std::vector<annotate::Item>& items = shown[l].layer.items;
+        const std::vector<kit::Item>& items = shown[l].layer.items;
         for (u32 i = 0; i < items.size(); ++i) {
             if (items[i].id == item) {
-                return annotate::Focus{l, i, -1};
+                return kit::Focus{l, i, -1};
             }
         }
     }
@@ -1309,7 +1310,7 @@ std::optional<annotate::Focus> Core::findItem(std::string_view layer, std::strin
 }
 
 // The item shown as focused: the focus, else the item hovered, unless it was just left.
-std::optional<annotate::Focus> Core::lookFocus() const {
+std::optional<kit::Focus> Core::lookFocus() const {
     if (focused_) {
         return findFocus();
     }
@@ -1321,7 +1322,7 @@ std::optional<annotate::Focus> Core::lookFocus() const {
 // with its layer ends.
 void Core::recompose() {
     emphasisDirty_ = false;
-    std::optional<annotate::Focus> focus = findFocus();
+    std::optional<kit::Focus> focus = findFocus();
     if (focused_ && !focus) {
         endFocus();
     }
@@ -1333,7 +1334,7 @@ void Core::recompose() {
     focusReveals_ = !focus || layers_.layers()[focus->layer].layer.items[focus->item].reveal;
     annotate::Composed next = layers_.empty()
                                   ? annotate::Composed{}
-                                  : annotate::compose(layers_, scene_, focus ? &*focus : nullptr);
+                                  : kit::compose(layers_, scene_, focus ? &*focus : nullptr);
     if (next != composed_) {
         composed_ = std::move(next);
         look_.setTones(composed_.tones);
@@ -1436,10 +1437,9 @@ std::string addressOf(const annotate::Target& target) {
 
 // One emphasis as the detail card lists it: what it names, or what it asked for and why nothing
 // answered.
-annotate::DetailName detailName(const annotate::Emphasis& emphasis,
-                                const annotate::Resolution& resolution,
-                                const scene::Document& document) {
-    annotate::DetailName name{.tone = emphasis.tone, .text = {}, .problem = false};
+kit::DetailName detailName(const kit::Emphasis& emphasis, const annotate::Resolution& resolution,
+                           const scene::Document& document) {
+    kit::DetailName name{.tone = emphasis.tone, .text = {}, .problem = false};
     const annotate::Target& target = emphasis.target;
     const std::string faces = target.faces.size() == 1 ? fmt(" · face #{}", target.faces[0])
                               : target.faces.empty()   ? std::string()
@@ -1491,14 +1491,14 @@ annotate::DetailName detailName(const annotate::Emphasis& emphasis,
 // The focused item's card: its tone, layer and place among the items as `]` steps through them,
 // title, body, and what it tones.
 const gallery::Display* Core::detail(float width, float& height) {
-    const std::optional<annotate::Focus> at = findFocus();
+    const std::optional<kit::Focus> at = findFocus();
     if (!at) {
         return nullptr;
     }
-    const std::vector<annotate::LayerSet::Shown>& shown = layers_.layers();
-    const annotate::LayerSet::Shown& layer = shown[at->layer];
-    const annotate::Item& item = layer.layer.items[at->item];
-    annotate::Detail d{
+    const std::vector<kit::LayerSet::Shown>& shown = layers_.layers();
+    const kit::LayerSet::Shown& layer = shown[at->layer];
+    const kit::Item& item = layer.layer.items[at->item];
+    kit::Detail d{
         .tone = item.markTone(),
         .layer = layer.layer.title.empty() ? layer.layer.id : layer.layer.title,
         .index = 0,
@@ -1526,17 +1526,17 @@ const gallery::Display* Core::detail(float width, float& height) {
         d.placement = u32(placement_) + 1;
         d.placements = placements_;
         d.given = !item.places.empty();
-        if (const annotate::Place* place = annotate::placeOf(item, placement_)) {
+        if (const kit::Place* place = kit::placeOf(item, placement_)) {
             d.placeTitle = place->title;
         }
     }
     const scene::Document& document = scene_.document(layer.document);
-    for (const annotate::Outcome& outcome : layer.report->outcomes) {
+    for (const kit::Outcome& outcome : layer.report->outcomes) {
         if (outcome.item != at->item ||
-            !annotate::tonesNow(item, item.emphasis[outcome.emphasis], at->place)) {
+            !kit::tonesNow(item, item.emphasis[outcome.emphasis], at->place)) {
             continue; // what it names here: the place's, at a place that gives its own
         }
-        if (d.names.size() == annotate::kDetailNames) {
+        if (d.names.size() == kit::kDetailNames) {
             ++d.moreNames;
             continue;
         }
@@ -1544,7 +1544,7 @@ const gallery::Display* Core::detail(float width, float& height) {
             detailName(item.emphasis[outcome.emphasis], outcome.resolution, document));
     }
     detail_.clear();
-    height = annotate::layoutDetail(d, look_.settings().style, width, detail_);
+    height = kit::layoutDetail(d, look_.settings().style, width, detail_);
     return &detail_;
 }
 
@@ -1560,34 +1560,34 @@ void Core::focus(std::string_view layer, std::string_view item) {
     focused_ = Focused{std::string(layer), std::string(item)};
     placement_ = -1; // the whole item, until a place is stepped to
     placements_ = 0;
-    const std::optional<annotate::Focus> found = findFocus();
+    const std::optional<kit::Focus> found = findFocus();
     if (!found) {
         focused_ = before; // no such item shown: nothing changes
         placement_ = placementBefore;
         placements_ = placementsBefore;
         return;
     }
-    const annotate::Item& it = layers_.layers()[found->layer].layer.items[found->item];
+    const kit::Item& it = layers_.layers()[found->layer].layer.items[found->item];
     recompose();
     applyInsets(); // clear of the detail card
     if (!cameraBeforeFocus_) {
         cameraBeforeFocus_ = flight_.active() ? flight_.destination() : camera_;
     }
-    focusSection_ = annotate::focusSection(it);
+    focusSection_ = kit::focusSection(it);
     // Framed in the clear part of the view, from its direction if it has one.
     refreshMarks();
     std::optional<Aabb> marked;
     if (const std::optional<u32> mark = marks_.find(u32(found->layer), found->item)) {
         marked = marks_.items[*mark].bounds;
     }
-    const std::optional<Aabb> box = annotate::focusBox(it, scene_, composed_, marked);
+    const std::optional<Aabb> box = kit::focusBox(it, scene_, composed_, marked);
     if (!box && !it.places.empty()) {
         showPlace(*found, 0); // nothing of its own to frame: its first place
         return;
     }
     if (box && scene_.hasGeometry()) {
         nav::Camera target = flight_.active() ? flight_.destination() : camera_;
-        annotate::lookFrom(it, *box, target);
+        kit::lookFrom(it, *box, target);
         nav::fit(target, *box, viewport_, kFitMargin, insets_);
         flyTo(target);
         orbit_.setVisibleBounds(*box);
@@ -1610,9 +1610,9 @@ void Core::emitFocus() {
         // `placement`, `placements` as 0.9 said them, for the places of either kind.
         message += fmt(", \"place\": {}, \"places\": {}, \"placement\": {}, \"placements\": {}",
                        placement_ + 1, placements_, placement_ + 1, placements_);
-        if (const std::optional<annotate::Focus> at = findFocus()) {
-            const annotate::Item& item = layers_.layers()[at->layer].layer.items[at->item];
-            if (const annotate::Place* place = annotate::placeOf(item, placement_);
+        if (const std::optional<kit::Focus> at = findFocus()) {
+            const kit::Item& item = layers_.layers()[at->layer].layer.items[at->item];
+            if (const kit::Place* place = kit::placeOf(item, placement_);
                 place != nullptr && !place->title.empty()) {
                 message += ", \"title\": ";
                 json::writeString(message, place->title);
@@ -1624,13 +1624,13 @@ void Core::emitFocus() {
     publishDetail();
 }
 
-u32 Core::placesOf(const annotate::Focus& at, std::vector<u32>* nodes) const {
-    const annotate::LayerSet::Shown& shown = layers_.layers()[at.layer];
-    const annotate::Item& item = shown.layer.items[at.item];
+u32 Core::placesOf(const kit::Focus& at, std::vector<u32>* nodes) const {
+    const kit::LayerSet::Shown& shown = layers_.layers()[at.layer];
+    const kit::Item& item = shown.layer.items[at.item];
     if (!item.places.empty()) {
         return u32(item.places.size());
     }
-    std::vector<u32> named = annotate::placementNodes(shown, at.item, scene_);
+    std::vector<u32> named = kit::placementNodes(shown, at.item, scene_);
     const u32 count = u32(named.size());
     if (nodes != nullptr) {
         *nodes = std::move(named);
@@ -1638,9 +1638,9 @@ u32 Core::placesOf(const annotate::Focus& at, std::vector<u32>* nodes) const {
     return count;
 }
 
-void Core::showPlace(const annotate::Focus& at, i32 index) {
-    const annotate::LayerSet::Shown& shown = layers_.layers()[at.layer];
-    const annotate::Item& item = shown.layer.items[at.item];
+void Core::showPlace(const kit::Focus& at, i32 index) {
+    const kit::LayerSet::Shown& shown = layers_.layers()[at.layer];
+    const kit::Item& item = shown.layer.items[at.item];
     std::vector<u32> nodes;
     const u32 count = placesOf(at, &nodes);
     if (index < 0 || u32(index) >= count) {
@@ -1650,20 +1650,20 @@ void Core::showPlace(const annotate::Focus& at, i32 index) {
     placement_ = index;
     placements_ = count;
     std::optional<Aabb> box;
-    const annotate::Place* place = annotate::placeOf(item, index);
+    const kit::Place* place = kit::placeOf(item, index);
     if (place != nullptr) {
         // A place given: its tones, its section, its frame, from its direction or the item's.
         recompose();
-        focusSection_ = annotate::focusSection(item, place);
-        box = annotate::focusBox(item, scene_, composed_, std::nullopt, place);
+        focusSection_ = kit::focusSection(item, place);
+        box = kit::focusBox(item, scene_, composed_, std::nullopt, place);
     } else {
-        box = annotate::nodeBox(scene_, shown.document, nodes[usize(index)]);
+        box = kit::nodeBox(scene_, shown.document, nodes[usize(index)]);
     }
     if (box && scene_.hasGeometry()) {
         // From where the view looks now, unless the place says, so the places are seen alike.
         nav::Camera target = flight_.active() ? flight_.destination() : camera_;
         if (place != nullptr) {
-            annotate::lookFrom(item, *box, target, place);
+            kit::lookFrom(item, *box, target, place);
         }
         nav::fit(target, *box, viewport_, kFitMargin, insets_);
         flyTo(target);
@@ -1676,7 +1676,7 @@ void Core::showPlace(const annotate::Focus& at, i32 index) {
 }
 
 void Core::focusPlacement(i32 step) {
-    const std::optional<annotate::Focus> at = findFocus();
+    const std::optional<kit::Focus> at = findFocus();
     if (!at) {
         return;
     }
@@ -1690,7 +1690,7 @@ void Core::focusPlacement(i32 step) {
 }
 
 void Core::focusPlace(u32 number) {
-    const std::optional<annotate::Focus> at = findFocus();
+    const std::optional<kit::Focus> at = findFocus();
     if (!at) {
         return;
     }
@@ -1744,8 +1744,8 @@ void Core::leaveFocus() {
 
 void Core::focusStep(i32 step) {
     // Items in the list's order, layer by layer, as one list.
-    const std::vector<annotate::LayerSet::Shown>& shown = layers_.layers();
-    const std::optional<annotate::Focus> at = findFocus();
+    const std::vector<kit::LayerSet::Shown>& shown = layers_.layers();
+    const std::optional<kit::Focus> at = findFocus();
     usize total = 0, current = 0;
     for (usize l = 0; l < shown.size(); ++l) {
         if (!shown[l].report || shown[l].hidden) {
@@ -1787,8 +1787,7 @@ void Core::setFocusContext(GeoFocusContext context) {
 }
 
 GEO_FOR_SIZE void Core::setAnnotations(std::string_view text) {
-    const std::optional<annotate::LayerSet::Reported> report =
-        layers_.set(text, openFiles(), scene_);
+    const std::optional<kit::LayerSet::Reported> report = layers_.set(text, openFiles(), scene_);
     if (report) {
         emitReports({*report});
     } else {

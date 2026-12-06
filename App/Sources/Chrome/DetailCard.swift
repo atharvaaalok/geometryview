@@ -141,7 +141,7 @@ final class PanelView: NSView {
 }
 
 /// The focused annotation item's card, in the selection card's place: what the engine lays out for
-/// it (annotate/detail.h). As tall as its content, unless the window holds it shorter: then it
+/// it (kit/detail.h). As tall as its content, unless the window holds it shorter: then it
 /// scrolls.
 @MainActor
 final class DetailCard: StickerCard {

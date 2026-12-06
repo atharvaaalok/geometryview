@@ -1,9 +1,9 @@
 // Annotation layers are read as untrusted documents: within limits, refused whole when over one,
 // and with anything malformed in an item skipped and listed rather than guessed at.
-#include "annotate/layer.h"
 #include "base/time.h"
 #include "cache/blob_writer.h"
 #include "format/blob.h"
+#include "kit/layer.h"
 
 #include <algorithm>
 #include <doctest/doctest.h>
@@ -17,6 +17,7 @@
 
 using namespace geo;
 using namespace geo::annotate;
+using namespace geo::kit;
 
 namespace {
 

@@ -3,8 +3,9 @@
 // painters to draw alike inside a card of their own.
 #pragma once
 
-#include "annotate/layer.h"
 #include "gallery/display.h"
+#include "kit/layer.h"
+#include "kit/names.h"
 #include "render/style.h"
 
 #include <span>
@@ -12,7 +13,7 @@
 #include <string_view>
 #include <vector>
 
-namespace geo::annotate {
+namespace geo::kit {
 
 /// The width of the detail card's content, as wide as the selection card's: 286 less its border and
 /// padding.
@@ -50,4 +51,4 @@ float layoutDetail(const Detail& detail, render::StyleName style, float width,
 /// tabs and line breaks within them are spaces. Empty for none.
 std::string factsText(std::span<const Fact> facts);
 
-} // namespace geo::annotate
+} // namespace geo::kit

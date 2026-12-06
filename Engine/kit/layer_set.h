@@ -4,8 +4,9 @@
 // closes.
 #pragma once
 
-#include "annotate/layer.h"
 #include "base/types.h"
+#include "kit/layer.h"
+#include "kit/names.h"
 #include "scene/scene.h"
 
 #include <memory>
@@ -15,7 +16,7 @@
 #include <string_view>
 #include <vector>
 
-namespace geo::annotate {
+namespace geo::kit {
 
 /// What is known of an open file.
 struct OpenFile {
@@ -107,4 +108,4 @@ std::string refusalJson(std::string_view id, std::string_view why);
 /// A resolved layer's report.
 std::string reportJson(const Layer& layer, u32 document, const Report& report);
 
-} // namespace geo::annotate
+} // namespace geo::kit

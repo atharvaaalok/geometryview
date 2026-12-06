@@ -1,10 +1,11 @@
 // The strokes the shown layers' shapes draw (ADR 0020, decision 6; annotate/marks.h): every kind
 // of shape, the length along a line running on from stroke to stroke, shapes in a part's frame at
 // every placement of it, and a frame that isn't one reported rather than guessed at.
-#include "annotate/emphasis.h"
-#include "annotate/focus.h"
 #include "annotate/marks.h"
 #include "base/json.h"
+#include "kit/emphasis.h"
+#include "kit/focus.h"
+#include "kit/marks.h"
 #include "scene/segment.h"
 
 #include <doctest/doctest.h>
@@ -25,6 +26,7 @@
 
 using namespace geo;
 using namespace geo::annotate;
+using namespace geo::kit;
 
 namespace {
 

@@ -1,11 +1,11 @@
 // The engine core driven as a platform drives it, through a fake renderer and a fake host that
 // record what they are asked. Runs natively and as WebAssembly, since the core is portable.
-#include "annotate/detail.h"
 #include "base/json.h"
 #include "cache/blob_writer.h"
 #include "core/core.h"
 #include "core/offscreen_view.h"
 #include "import.h"
+#include "kit/detail.h"
 #include "scene/segment.h"
 
 #include <doctest/doctest.h>
@@ -926,9 +926,9 @@ std::string streamDrive(Rig& rig) {
 }
 
 // What a host reads again of `blob` for `definitions`, as the page's does.
-annotate::ReadFaces readFacesOf(const std::string& blob, const std::vector<u32>& definitions) {
-    annotate::ReadFaces faces{definitions,
-                              std::vector<std::vector<format::FaceRecord>>(definitions.size())};
+kit::ReadFaces readFacesOf(const std::string& blob, const std::vector<u32>& definitions) {
+    kit::ReadFaces faces{definitions,
+                         std::vector<std::vector<format::FaceRecord>>(definitions.size())};
     scene::CacheStream stream(nullptr, [&](std::shared_ptr<scene::Segment> segment) {
         const format::SegmentView& view = segment->view();
         for (const format::DefinitionRecord& record : view.definitions) {
@@ -1032,7 +1032,7 @@ TEST_CASE("faces that can't be read again are reported unread, never guessed") {
         rig.core.setAnnotations(test::driveTones());
         rig.core.setAnnotations(test::driveTones());
         REQUIRE(rig.host.faceReads.size() == 2);
-        const annotate::ReadFaces faces = readFacesOf(blob, rig.host.faceReads[0].definitions);
+        const kit::ReadFaces faces = readFacesOf(blob, rig.host.faceReads[0].definitions);
         rig.core.facesRead(rig.host.faceReads[0].read, std::nullopt, faces);
         CHECK(annotationReports(rig.host).empty()); // the layer that waited on it is gone
         rig.core.facesRead(rig.host.faceReads[1].read, std::nullopt, faces);
@@ -1660,7 +1660,7 @@ TEST_CASE(
     "the list shows items by group, the keys step through them so, and the card copies facts") {
     Rig rig;
     const std::string blob = openDrive(rig);
-    rig.core.setDetail(annotate::kDetailWidth, {0, 0, 100, 0});
+    rig.core.setDetail(kit::kDetailWidth, {0, 0, 100, 0});
     rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "g", "title": "G",
         "items": [
           {"id": "winding", "title": "W", "group": "Electrical",
@@ -2133,7 +2133,7 @@ TEST_CASE("the detail card follows the focus, and the focused item is framed cle
     rig.core.focus("row", "");
     CHECK(rig.host.detailPublishes == 0);
     CHECK_FALSE(rig.host.saw(GeoEventDetailChanged));
-    rig.core.setDetail(annotate::kDetailWidth, {0, 0, 100, 0});
+    rig.core.setDetail(kit::kDetailWidth, {0, 0, 100, 0});
     CHECK(rig.host.detailPublishes == 0); // none, as before
 
     // A focus lays out its item's card: its tone, layer and place, title, body and what it tones,

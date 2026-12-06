@@ -195,7 +195,8 @@ GeometryView does with it:
 extension may switch it off for its own layers, override any of its hook points, or use it and add
 its own looks.
 
-**It stays native code,** in `Engine/annotate`, as now, for three reasons:
+**It stays native code,** in `Engine/kit` (until 0.10, part of `Engine/annotate`), for three
+reasons:
 - **Pictures:** `gcli` and the MCP tools run no extension code. A JavaScript kit would leave every
   picture an AI app takes of an annotated model without its labels and pins.
 - **Labels that follow the camera:** the label layout runs again as the view moves (7.4 ms at 50,000

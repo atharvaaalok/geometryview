@@ -1,12 +1,13 @@
 #include "core/offscreen_view.h"
 
 #include "annotate/check.h"
-#include "annotate/emphasis.h"
-#include "annotate/focus.h"
 #include "annotate/layout.h"
 #include "annotate/marks.h"
 #include "base/fmt.h"
 #include "core/look_state.h"
+#include "kit/emphasis.h"
+#include "kit/focus.h"
+#include "kit/marks.h"
 #include "model/face_state.h"
 #include "model/visibility.h"
 #include "nav/camera.h"
@@ -149,10 +150,10 @@ bool prepareOffscreen(render::Backend& backend,
         error = "The focus context is not quiet, glass or hidden.";
         return false;
     }
-    annotate::LayerSet layers;
+    kit::LayerSet layers;
     annotate::Composed toned;
-    const annotate::Item* focused = nullptr;
-    const annotate::Place* place = nullptr; // the focused item's, if one it gives is asked for
+    const kit::Item* focused = nullptr;
+    const kit::Place* place = nullptr; // the focused item's, if one it gives is asked for
     std::optional<Aabb> focusBox; // what a focus fits in view
     std::optional<Aabb> placementBox; // a placement of a part it names, if one is asked for
     annotate::Marks marks;
@@ -160,16 +161,16 @@ bool prepareOffscreen(render::Backend& backend,
     std::shared_ptr<scene::Document> meshes; // the layer's, packed
     if (options.annotations != nullptr) {
         layers.setMeshesDrawn(options.pack_meshes != nullptr);
-        const std::vector<annotate::OpenFile> files{{{}, true}};
-        const std::optional<annotate::LayerSet::Reported> report =
+        const std::vector<kit::OpenFile> files{{{}, true}};
+        const std::optional<kit::LayerSet::Reported> report =
             layers.set({options.annotations, options.annotations_length}, files, out.scene);
         out.annotationReport = report ? report->json : "null";
-        std::optional<annotate::Focus> focus;
+        std::optional<kit::Focus> focus;
         for (usize l = 0; focusing && l < layers.layers().size(); ++l) {
-            const std::vector<annotate::Item>& items = layers.layers()[l].layer.items;
+            const std::vector<kit::Item>& items = layers.layers()[l].layer.items;
             for (u32 i = 0; i < items.size() && !focus; ++i) {
                 if (items[i].id == options.focus) {
-                    focus = annotate::Focus{l, i};
+                    focus = kit::Focus{l, i};
                     focused = &items[i];
                 }
             }
@@ -188,11 +189,10 @@ bool prepareOffscreen(render::Backend& backend,
                 place = &focused->places[number - 1];
                 focus->place = i32(number - 1);
             } else if (focused->places.empty()) {
-                const annotate::LayerSet::Shown& shown = layers.layers()[focus->layer];
-                const std::vector<u32> nodes =
-                    annotate::placementNodes(shown, focus->item, out.scene);
+                const kit::LayerSet::Shown& shown = layers.layers()[focus->layer];
+                const std::vector<u32> nodes = kit::placementNodes(shown, focus->item, out.scene);
                 if (number <= nodes.size()) {
-                    placementBox = annotate::nodeBox(out.scene, shown.document, nodes[number - 1]);
+                    placementBox = kit::nodeBox(out.scene, shown.document, nodes[number - 1]);
                 }
             }
             if (place == nullptr && !placementBox) {
@@ -200,8 +200,8 @@ bool prepareOffscreen(render::Backend& backend,
                 return false;
             }
         }
-        toned = annotate::compose(layers, out.scene, focus ? &*focus : nullptr);
-        marks = annotate::buildMarks(layers, out.scene);
+        toned = kit::compose(layers, out.scene, focus ? &*focus : nullptr);
+        marks = kit::buildMarks(layers, out.scene);
         std::optional<Aabb> marked;
         if (const std::optional<u32> mark =
                 focus ? marks.find(u32(focus->layer), focus->item) : std::nullopt) {
@@ -213,8 +213,8 @@ bool prepareOffscreen(render::Backend& backend,
         if (placementBox) {
             focusBox = placementBox;
         } else if (focused != nullptr) {
-            focusBox = annotate::focusBox(*focused, out.scene, toned, place ? std::nullopt : marked,
-                                          place);
+            focusBox =
+                kit::focusBox(*focused, out.scene, toned, place ? std::nullopt : marked, place);
         }
         annotate::present(state, toned,
                           {.focused = focused != nullptr,
@@ -270,7 +270,7 @@ bool prepareOffscreen(render::Backend& backend,
     camera.perspective = options.perspective;
     camera.lookAt(fitted.center() + direction, fitted.center(), simd_make_double3(0.0, 0.0, 1.0));
     if (focusBox && !placementBox) {
-        annotate::lookFrom(*focused, *focusBox, camera, place);
+        kit::lookFrom(*focused, *focusBox, camera, place);
     }
     nav::fit(camera, fitted, viewport, kFitMargin);
     if (options.world_per_pixel > 0.0 && !options.perspective) {
@@ -305,7 +305,7 @@ bool prepareOffscreen(render::Backend& backend,
             section.flip[axis] = options.section.flip[axis];
         }
         if (!section.any() && focused != nullptr) {
-            section = annotate::focusSection(*focused, place);
+            section = kit::focusSection(*focused, place);
         }
     }
     // Across the whole file, as the live view places it, whatever is isolated.

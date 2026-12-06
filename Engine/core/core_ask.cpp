@@ -66,7 +66,7 @@ std::string Core::itemJson(u32 mark) const {
         return "{}";
     }
     const annotate::MarkItem& m = marks_.items[mark];
-    const std::vector<annotate::LayerSet::Shown>& shown = layers_.layers();
+    const std::vector<kit::LayerSet::Shown>& shown = layers_.layers();
     if (m.layer >= shown.size() || m.item >= shown[m.layer].layer.items.size()) {
         return "{}";
     }
