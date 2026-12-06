@@ -232,6 +232,21 @@ vertex TriangleVertex triangleMarkVertex(uint vertexId [[vertex_id]], uint insta
         const float2 normal = float2(-direction.y, direction.x);
         const float width = max(1.5, max(style.highlight, style.pixelsPerPoint));
         const float halfWidth = 0.5 * width + 1.0; // a pixel more, for the soft edge
+        // A selected triangle's sides fade as it grows small on screen, so that many small ones
+        // read as one tinted region, not a mesh of ink. The hovered one keeps them, to be found.
+        float shown = 1.0;
+        const float4 clipC = frame.viewProjection * float4(lift(corners[(side + 2) % 3]), 1.0);
+        if (!hovered && clipC.w > 1e-6) {
+            const float2 screenC = clipC.xy / clipC.w * halfViewport;
+            const float2 toC = screenC - screenA;
+            const float doubled = abs(line.x * toC.y - line.y * toC.x);
+            const float longest = max(lineLength, max(length(toC), length(screenC - screenB)));
+            const float altitude = doubled / max(longest, 1e-4);
+            shown = smoothstep(2.0 * width, 6.0 * width, altitude);
+            if (shown <= 0.0) {
+                return v;
+            }
+        }
         // Two triangles: (0, 1, 2) and (2, 1, 3) of a strip's four corners.
         const uint corner[6] = {0, 1, 2, 2, 1, 3};
         const uint c = corner[k];
@@ -243,7 +258,7 @@ vertex TriangleVertex triangleMarkVertex(uint vertexId [[vertex_id]], uint insta
         v.position = float4(q / halfViewport * clip.w, clip.z, clip.w);
         v.across = sideSign * halfWidth;
         v.width = width;
-        v.color = float4(style.ink, style.inkAlpha);
+        v.color = float4(style.ink, style.inkAlpha * shown);
         at = mix(a, b, t);
     }
     if (kSection) {

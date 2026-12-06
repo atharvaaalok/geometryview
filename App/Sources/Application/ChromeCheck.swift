@@ -545,10 +545,16 @@ final class ChromeCheck {
                 finish()
                 return
             }
+            // What the click lands on, to name when the file stays open.
+            let point = close.convert(NSPoint(x: close.bounds.midX, y: close.bounds.midY), to: nil)
+            let hit = window.contentView?.superview?.hitTest(point)
             click(close)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
                 if window.hasFiles {
-                    leaks.append("the masthead's close button left the file open")
+                    let landed = hit.map { String(describing: type(of: $0)) } ?? "nothing"
+                    leaks.append(
+                        "the masthead's close button left the file open (the click landed on \(landed))"
+                    )
                 }
                 finish()
             }

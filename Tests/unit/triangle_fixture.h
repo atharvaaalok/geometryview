@@ -10,6 +10,7 @@
 #include "render/view.h"
 #include "scene/scene.h"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <doctest/doctest.h>
@@ -61,14 +62,23 @@ struct TriangleSheet {
     }
 };
 
-/// The sheet imported and drawn from above, as the engine draws it offscreen.
+/// How the sheet is drawn: in Technical from straight above by default, flat and still.
+struct TriangleLook {
+    GeoStyle style = GeoStyleTechnical;
+    Vec3 from = simd_make_double3(0, 0, 1); // the direction the camera looks from
+    GeoSection section{};
+    float span = TriangleSheet::kSquares; // how much of the sheet, about its middle, fills the view
+};
+
+/// The sheet imported and drawn, as the engine draws it offscreen.
 struct TriangleView {
     static constexpr u32 kWidth = 640, kHeight = 640;
     engine::OffscreenView frame;
     nav::Camera camera;
     nav::Viewport viewport{double(kWidth), double(kHeight)};
 
-    explicit TriangleView(render::Backend& backend, const TriangleSheet& sheet) {
+    explicit TriangleView(render::Backend& backend, const TriangleSheet& sheet,
+                          const TriangleLook& look = {}) {
         char path[] = "/tmp/geotrianglesXXXXXX";
         const int out = mkstemp(path);
         REQUIRE(out >= 0);
@@ -85,18 +95,29 @@ struct TriangleView {
         o.width = kWidth;
         o.height = kHeight;
         o.overlay = false;
-        o.look.style = GeoStyleTechnical;
+        o.look.style = look.style;
         o.look.cast_shadow = false;
         o.look.grain = 0.0f;
         o.look.wobble = 0.0f;
+        o.section = look.section;
         REQUIRE_MESSAGE(engine::prepareOffscreen(backend, segments, o, frame, error), error);
-        const double n = TriangleSheet::kSquares;
-        const Aabb box{simd_make_double3(0, 0, -0.2), simd_make_double3(n, n, 0.2)};
+        const double middle = 0.5 * TriangleSheet::kSquares, half = 0.5 * look.span;
+        const Aabb box{simd_make_double3(middle - half, middle - half, -0.2),
+                       simd_make_double3(middle + half, middle + half, 0.2)};
         camera.perspective = false;
-        camera.lookAt(box.center() + simd_make_double3(0, 0, 1), box.center(),
-                      simd_make_double3(0, 1, 0));
+        camera.lookAt(box.center() + look.from, box.center(),
+                      look.from.z > 0.99 ? simd_make_double3(0, 1, 0) : simd_make_double3(0, 0, 1));
         nav::fit(camera, box, viewport, 1.05);
-        frame.view = render::makeView(camera, viewport, frame.scene.bounds().value());
+        // The prepared view's section and lighting kept, seen from this camera.
+        render::ViewState view = render::makeView(camera, viewport, frame.scene.bounds().value());
+        view.uniforms.edgeFloor = frame.view.uniforms.edgeFloor;
+        view.uniforms.aoRadius = frame.view.uniforms.aoRadius;
+        view.uniforms.aoSamples = frame.view.uniforms.aoSamples;
+        view.uniforms.sectionPlaneCount = frame.view.uniforms.sectionPlaneCount;
+        std::copy(std::begin(frame.view.uniforms.sectionPlanes),
+                  std::end(frame.view.uniforms.sectionPlanes),
+                  std::begin(view.uniforms.sectionPlanes));
+        frame.view = view;
     }
 
     std::array<int, 2> pixelOf(simd_float3 p) const {

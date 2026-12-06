@@ -226,6 +226,21 @@ fn triangleMarkVertex(@builtin(vertex_index) vertexId: u32,
     let normal = vec2f(-direction.y, direction.x);
     let width = max(1.5, max(style.highlight, style.pixelsPerPoint));
     let halfWidth = 0.5 * width + 1.0;
+    // A selected triangle's sides fade as it grows small on screen, so that many small ones read
+    // as one tinted region, not a mesh of ink. The hovered one keeps them, to be found.
+    var shown = 1.0;
+    let clipC = frame.viewProjection * vec4f(liftTriangle(corners[(side + 2u) % 3u]), 1.0);
+    if (!hovered && clipC.w > 1e-6) {
+        let screenC = clipC.xy / clipC.w * halfViewport;
+        let toC = screenC - screenA;
+        let doubled = abs(line.x * toC.y - line.y * toC.x);
+        let longest = max(lineLength, max(length(toC), length(screenC - screenB)));
+        let altitude = doubled / max(longest, 1e-4);
+        shown = smoothstep(2.0 * width, 6.0 * width, altitude);
+        if (shown <= 0.0) {
+            return v;
+        }
+    }
     let cornerOf = array<u32, 6>(0u, 1u, 2u, 2u, 1u, 3u);
     let c = cornerOf[k];
     let t = f32(c >> 1u);
@@ -236,7 +251,7 @@ fn triangleMarkVertex(@builtin(vertex_index) vertexId: u32,
     v.position = vec4f(q / halfViewport * clip.w, clip.z, clip.w);
     v.across = sideSign * halfWidth;
     v.width = width;
-    v.color = vec4f(style.ink, style.inkAlpha);
+    v.color = vec4f(style.ink, style.inkAlpha * shown);
     v.world = mix(a, b, t);
     return v;
 }

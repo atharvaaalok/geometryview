@@ -2002,9 +2002,11 @@ struct Renderer::State {
         const bool shadow = castsShadow(view);
         resetCounters(shadow);
         wgpu::CommandEncoder encoder = device.CreateCommandEncoder();
-        encodeTriangleQuery(encoder);
         // The edge counts were reset above, so a frame that draws no edges need not cull them.
         encodeCull(encoder, drawsCreases(view) || drawsGhostLines());
+        // After the cull, which starts the frame's timing, and before the passes that draw what it
+        // finds as hovered.
+        encodeTriangleQuery(encoder);
         if (shadow) {
             encodeShadow(encoder, section);
         }

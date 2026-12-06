@@ -6,9 +6,13 @@ import GeometryViewEngine
 /// Launching with `--exercise` rotates the opened model for a few seconds at the display's rate, posts
 /// a hover sweep, prints the results and quits. Events enter at the engine's public interface with a
 /// real timestamp, so this measures everything after AppKit delivers input.
+///
+/// With `--hover-triangles` too, a mesh's triangles are picked and the pointer sweeps over it
+/// unpressed instead: a triangle under it to find in every frame, triangle mode's costliest path.
 @MainActor
 final class Exercise {
     static var isRequested: Bool { CommandLine.arguments.contains("--exercise") }
+    private static let hoversTriangles = CommandLine.arguments.contains("--hover-triangles")
 
     private static let dragSeconds =
         Double(ProcessInfo.processInfo.environment["EXERCISE_SECONDS"] ?? "") ?? 6.0
@@ -39,7 +43,16 @@ final class Exercise {
         }
         // Let the first frames settle, so launch work is not counted. Entering fullscreen animates.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [self] in
-            press()
+            if Self.hoversTriangles {
+                guard engine.selection().meshes else {
+                    print("exercise: no mesh open, so no triangles to hover")
+                    quit()
+                    return
+                }
+                engine.setSelectionMode(GeoSelectTriangles)
+            } else {
+                press()
+            }
             startTime = ProcessInfo.processInfo.systemUptime
             startFrames = engine.stats().frames_rendered
             timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 240.0, repeats: true) { _ in
@@ -156,13 +169,28 @@ final class Exercise {
             finish(elapsed)
             return
         }
+        if Self.hoversTriangles {
+            // Round the middle at the same speed, so the pointer stays over the model.
+            let radius = min(center.x, center.y) * 0.4
+            let angle = elapsed * Self.pixelsPerSecond * Double(scale) / Double(radius)
+            post(
+                GeoPointerMove,
+                GeoButtonNone,
+                x: center.x + radius * CGFloat(cos(angle)),
+                y: center.y + radius * CGFloat(sin(angle))
+            )
+            return
+        }
         let offset = CGFloat(elapsed * Self.pixelsPerSecond) * scale
         post(GeoPointerMove, GeoButtonNone, x: center.x + offset, y: center.y + offset * 0.3)
     }
 
     private func finish(_ elapsed: Double) {
         timer?.invalidate()
-        post(GeoPointerUp, GeoButtonLeft, x: center.x, y: center.y)
+        if pressed {
+            post(GeoPointerUp, GeoButtonLeft, x: center.x, y: center.y)
+            pressed = false
+        }
         let stats = engine.stats()
         let frames = stats.frames_rendered - startFrames
         // GPU times and allocations are measured only when asked for, since measuring them costs
