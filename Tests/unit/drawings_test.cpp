@@ -1,0 +1,219 @@
+// Extensions' drawings (ADR 0023, decision 2, "Drawing"; annotate/drawings.h): draw.set's params
+// read with a common look and items' own over it, what can't be drawn skipped and said, limits
+// refusing the whole, and the items built into marks with their explicit looks, after the kit's.
+#include "annotate/drawings.h"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+using namespace geo;
+using namespace geo::annotate;
+
+namespace {
+
+Drawing read(const std::string& text) {
+    Drawing drawing;
+    std::string error;
+    REQUIRE_MESSAGE(readDrawing(text, drawing, error), error);
+    return drawing;
+}
+
+std::string refusal(const std::string& text, const DrawingLimits& limits = {}) {
+    Drawing drawing;
+    std::string error;
+    CHECK_FALSE(readDrawing(text, drawing, error, limits));
+    return error;
+}
+
+u32 strokeOf(const MarkSegment& s) {
+    return (s.flags >> kMarkStrokeShift) & 0x7u;
+}
+
+} // namespace
+
+TEST_CASE("a drawing's look is every item's, under the item's own, wherever it is written") {
+    const Drawing drawing = read(R"({"id": "d", "items": [
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "width": 3},
+        {"kind": "point", "at": [0, 0, 0], "shape": "cross", "tone": "critical"},
+        {"kind": "line", "points": [[0, 0, 0], [0, 1, 0]], "pattern": "solid", "colour": "#00000080"},
+        {"kind": "text", "at": [10, 20], "anchor": "view", "text": "Hi", "align": "start",
+         "offset": [2, -3], "size": 14},
+        {"kind": "text", "at": [0, 0, 1], "text": "Pin", "layout": "service"}],
+      "look": {"color": "#336699", "width": 2, "pattern": [4], "opacity": 0.5, "hidden": "faint",
+               "lift": 2}})");
+    CHECK(drawing.id == "d");
+    REQUIRE(drawing.items.size() == 5);
+    CHECK(drawing.skipped.empty());
+
+    const DrawItem& line = drawing.items[0];
+    CHECK(line.kind == DrawItem::Kind::Line);
+    CHECK(line.look.color == 0xFF996633u);
+    CHECK(line.look.width == 3.0f);
+    CHECK(line.look.dashes == std::vector<float>{4, 4}); // an odd list repeats
+    CHECK(line.look.opacity == 0.5f);
+    CHECK(line.look.hidden == kHiddenFaint);
+    CHECK(line.look.lift == 2.0f);
+
+    // A tone of its own takes the place of the drawing's colour.
+    const DrawItem& cross = drawing.items[1];
+    CHECK(cross.shape == DrawItem::Shape::Cross);
+    CHECK_FALSE(cross.look.color.has_value());
+    CHECK(cross.look.tone == Tone::Critical);
+    // Solid, over the drawing's dashes; its own colour, its alpha kept.
+    CHECK(drawing.items[2].look.dashes.empty());
+    CHECK(drawing.items[2].look.color == 0x80000000u);
+
+    const DrawItem& fixed = drawing.items[3];
+    CHECK(fixed.look.onView);
+    CHECK(fixed.points[0][0] == 10.0);
+    CHECK(fixed.align == DrawItem::Align::Start);
+    CHECK(fixed.offset == std::array<float, 2>{2, -3});
+    CHECK(fixed.size == 14.0f);
+    CHECK_FALSE(fixed.service);
+    CHECK(drawing.items[4].service);
+}
+
+TEST_CASE("an item that can't be drawn is skipped in its place, and said; the rest are drawn") {
+    const Drawing drawing = read(R"({"id": "d", "items": [
+        {"kind": "line", "points": [[0, 0, 0]]},
+        {"kind": "point", "at": [0, 0, 0], "color": "red"},
+        {"kind": "wave", "at": [0, 0, 0]},
+        {"kind": "point", "at": [1, 2]},
+        {"kind": "text", "at": [0, 0, 0], "text": "Here", "layout": "service", "anchor": "view"},
+        {"kind": "point", "at": [0, 0, 0], "anchor": "view", "frame": {"names": ["a"]}},
+        {"kind": "line", "points": [[0, 0, 0], [1e10, 0, 0]]},
+        "nothing",
+        {"kind": "point", "at": [0, 0, 0]}]})");
+    REQUIRE(drawing.items.size() == 9);
+    CHECK(drawing.skipped ==
+          std::vector<std::string>{
+              "Item 0: a line has two points or more.",
+              "Item 1: its colour is not \"#rrggbb\" or \"#rrggbbaa\".",
+              "Item 2: its kind, wave, is not line, point or text.",
+              "Item 3: a point in the model is three numbers; two are for the view.",
+              "Item 4: the label service lays out text in the model, not on the view.",
+              "Item 5: one on the view has no frame.",
+              "Item 6: a point is not two or three numbers within a thousand kilometres.",
+              "Item 7: it is not an object.",
+          });
+    // Kept in their places as nothing, so the items' numbers stay the drawing's.
+    CHECK(drawing.items[0].points.empty());
+    CHECK(drawing.items[8].points.size() == 1);
+}
+
+TEST_CASE("a drawing without an id or items, or past a limit, is refused whole") {
+    CHECK(refusal(R"([])") == "A drawing is a JSON object.");
+    CHECK(refusal(R"({"items": []})") == "The drawing has no id.");
+    CHECK(refusal(R"({"id": "d"})") == "The drawing has no items.");
+    CHECK(refusal(R"({"id": "a b", "items": []})") ==
+          "The drawing's id is not 1 to 64 letters, digits and . _ : -.");
+    CHECK(refusal(R"({"id": "d", "items": {}})") == "The drawing's items are not a list.");
+    CHECK(refusal(R"({"id": "d", "items": [], "look": {"width": -1}})") ==
+          "The drawing's look: its width is not above 0 and at most 100 points.");
+    CHECK(refusal(R"({"id": "d", "items": []} [])") == "There is more after the drawing.");
+
+    DrawingLimits small;
+    small.items = 2;
+    small.points = 3;
+    small.texts = 1;
+    const std::string point = R"({"kind": "point", "at": [0, 0, 0]})";
+    CHECK(refusal(R"({"id": "d", "items": [)" + point + "," + point + "," + point + "]}", small) ==
+          "The drawing has more than 2 items.");
+    CHECK(refusal(R"({"id": "d", "items": [{"kind": "line", "points": [[0,0,0],[1,0,0],[2,0,0],
+        [3,0,0]]}]})",
+                  small) == "The drawing's items have more than 3 points.");
+    CHECK(refusal(R"({"id": "d", "items": [{"kind": "text", "at": [0,0,0], "text": "a"},
+        {"kind": "text", "at": [0,0,0], "text": "b"}]})",
+                  small) == "The drawing has more than 1 texts.");
+    small = {};
+    small.bytes = 16;
+    CHECK(refusal(R"({"id": "d", "items": []})", small) == "A drawing is at most 16 bytes.");
+}
+
+TEST_CASE("drawings build into marks after what is there, each item its drawing's, by owner") {
+    const scene::Scene scene;
+    Drawings drawings;
+    CHECK(drawings.empty());
+    const std::string report = drawings.set("c1", read(R"({"id": "d", "items": [
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0], [1, 1, 0]], "closed": true,
+         "color": "#ff0000", "opacity": 0.5, "width": 2, "pattern": "dashed", "lift": 1.5,
+         "hidden": "over"},
+        {"kind": "point", "at": [0, 0, 5], "shape": "diamond", "tone": "caution"},
+        {"kind": "line", "points": [[0, 0, 0]]},
+        {"kind": "line", "points": [[10, 10], [50, 10]], "anchor": "view"},
+        {"kind": "text", "at": [0, 0, 1], "text": "Pin", "layout": "service"},
+        {"kind": "text", "at": [4, 8], "text": "Note", "anchor": "view", "align": "end"}]})"),
+                                            scene);
+    CHECK(report.starts_with(R"({"drawing": "d", "items": 6, "drawn": 5, "skipped": [)"));
+    drawings.set("c2", read(R"({"id": "d", "items": [{"kind": "point", "at": [0, 0, 0]}]})"),
+                 scene);
+
+    // After what the kit drew: one item of it there already.
+    Marks marks;
+    marks.items.push_back({0, 0, std::nullopt, Show{}});
+    marks.segments.push_back({});
+    std::vector<DrawnItem> items;
+    drawings.build(scene, marks, items);
+    REQUIRE(items.size() == 6);
+    REQUIRE(marks.items.size() == 7);
+    for (u32 m = 1; m < 7; ++m) {
+        CHECK(marks.items[m].layer == kDrawnLayer);
+    }
+    CHECK(items[0].drawing == 0);
+    CHECK(items[0].item == 0);
+    CHECK(items[2].item == 3); // the skipped item has no marks, and no place among them
+    CHECK(items[5].drawing == 1);
+    CHECK(drawings.owner(1) == "c2");
+    CHECK(drawings.id(1) == "d");
+
+    // The closed line: three strokes, its own colour at half opacity, the dashes it names, lifted
+    // and drawn over what hides it.
+    REQUIRE(marks.patterns.size() == 1);
+    CHECK(marks.patterns[0].period == 8.0f);
+    usize s = 1;
+    for (; s < 4; ++s) {
+        const MarkSegment& stroke = marks.segments[s];
+        CHECK(stroke.mark == 1);
+        CHECK((stroke.flags & kMarkOwn) != 0);
+        CHECK((stroke.flags & (kMarkToneColor | kMarkView)) == 0);
+        CHECK(stroke.color == 0x800000FFu);
+        CHECK(stroke.b.w == 2.0f);
+        CHECK((stroke.look & kMarkPatternMask) == 1);
+        CHECK(((stroke.look & kMarkHiddenMask) >> kMarkHiddenShift) == kHiddenOver);
+        CHECK(((stroke.look & kMarkBiasMask) >> kMarkBiasShift) == 6); // quarter points
+    }
+    // The point: a diamond dot, the tone's colour, lifted by half its size so it shows whole.
+    const MarkSegment& dot = marks.segments[s++];
+    CHECK(strokeOf(dot) == kStrokeDot);
+    CHECK(((dot.look >> kMarkDotShift) & 0x3u) == kDotDiamond);
+    CHECK((dot.flags & kMarkToneColor) != 0);
+    CHECK((dot.flags & kMarkToneMask) == u32(Tone::Caution));
+    CHECK(dot.b.w == 6.0f);
+    CHECK(((dot.look & kMarkBiasMask) >> kMarkBiasShift) == 12); // in quarter points
+    // On the view: its points as given, flagged so.
+    const MarkSegment& onView = marks.segments[s++];
+    CHECK((onView.flags & kMarkView) != 0);
+    CHECK(onView.a.x == 10.0f);
+    CHECK(onView.b.x == 50.0f);
+    CHECK(onView.mark == 3);
+    // The other owner's point.
+    CHECK(marks.segments[s++].mark == 6);
+    CHECK(marks.segments.size() == s);
+
+    // Text: the service's as a pin, the fixed as a label where it was put.
+    REQUIRE(marks.pins.size() == 1);
+    CHECK(marks.pins[0].mark == 4);
+    REQUIRE(marks.labels.size() == 1);
+    CHECK(marks.labels[0].mark == 5);
+    CHECK(marks.labels[0].onView);
+    CHECK(marks.labels[0].align == 2);
+
+    // Cleared by their owner alone.
+    CHECK_FALSE(drawings.clear("c3", ""));
+    CHECK(drawings.clear("c1", "d"));
+    CHECK_FALSE(drawings.clear("c1", "d"));
+    CHECK(drawings.clear("c2", ""));
+    CHECK(drawings.empty());
+}

@@ -138,8 +138,8 @@ test("hello first, with the token: else refused and closed", async () => {
   const client = await connect({ home });
   assert.equal(client.welcome.protocol, "1.0");
   // A protocol the viewer doesn't speak names the ones it does.
-  await assert.rejects(connect({ home, protocols: [2] }),
-                       (error) => error.code === -32005 && error.data.protocols[0] === 1);
+  await assert.rejects(connect({ home, protocols: [3] }),
+                       (error) => error.code === -32005 && error.data.protocols.join() === "2,1");
   client.close();
   assert.equal(run.port, viewer.port);
 });
@@ -332,6 +332,81 @@ test("events go only to those subscribed, and the page sends only what someone a
   } finally {
     listening.close();
     quiet.close();
+    page.detach();
+  }
+});
+
+test("protocol 2: drawings are their session's own, heard of by it alone, and go with it", async () => {
+  const page = fakePage({
+    "drawing.set": ({ owner, params }) => (params.items.some((item) => item.kind === "bad")
+      ? { owner, error: "The drawing has no items." }
+      : { owner, drawing: params.id, items: params.items.length, drawn: params.items.length }),
+  });
+  viewer.bridge.attach(page.connection);
+  const old = await connect({ home });
+  const one = await connect({ home, protocols: [2, 1] });
+  const two = await connect({ home, protocols: [2] });
+  try {
+    // Version 1 when only it is offered; version 2, its groups and what drawings may be, when it is.
+    assert.equal(old.welcome.protocol, "1.0");
+    assert.equal(old.welcome.groups, undefined);
+    assert.ok(!old.welcome.methods.includes("draw.set"));
+    assert.equal(one.welcome.protocol, "2.0");
+    assert.deepEqual(validate(welcomeSchema, one.welcome), []);
+    assert.ok(one.welcome.groups.includes("drawing"));
+    assert.ok(one.welcome.methods.includes("draw.set") && one.welcome.methods.includes("layers.set"));
+    assert.equal(one.welcome.drawing.most, 64);
+    await assert.rejects(old.request("draw.set", { id: "d", items: [] }), (error) => error.code === -32601);
+
+    // Each session's drawing is its own: the same id, two owners; the report as the page gave it.
+    const line = { kind: "line", points: [[0, 0, 0], [1, 0, 0]], colour: "#ff0000" };
+    assert.deepEqual(await one.request("draw.set", { id: "d", items: [line] }), { drawing: "d", items: 1, drawn: 1 });
+    await two.request("draw.set", { id: "d", items: [line, line] });
+    const sets = page.asked.filter((a) => a.method === "drawing.set");
+    assert.equal(sets.length, 2);
+    const [ownerOne, ownerTwo] = sets.map((a) => a.params.owner);
+    assert.notEqual(ownerOne, ownerTwo);
+    assert.deepEqual(sets[0].params.params, { id: "d", items: [line] });
+
+    // Refused: by the launcher, or whole by the viewer, with why.
+    await assert.rejects(one.request("draw.set", { id: "a b", items: [] }), (error) => error.code === -32602);
+    await assert.rejects(one.request("draw.set", { id: "e" }), (error) => error.code === -32602);
+    await assert.rejects(one.request("draw.set", { id: "e", items: [{ kind: "bad" }] }),
+                         (error) => error.code === -32602 && /no items/.test(error.message));
+    await assert.rejects(one.request("draw.clear", { id: "e" }), (error) => error.code === -32003);
+
+    // Its items are its own to hear of: the others hear nothing of them.
+    const heard = { one: [], two: [] };
+    one.on("hover", (params) => heard.one.push(params));
+    two.on("hover", (params) => heard.two.push(params));
+    await one.subscribe(["hover"]);
+    await two.subscribe(["hover"]);
+    page.emit("hover", { owner: ownerOne, drawing: "d", item: 0 });
+    assert.ok(await until(() => heard.one.length === 1 && heard.two.length === 1));
+    assert.deepEqual(heard.one, [{ drawing: "d", item: 0 }]);
+    assert.deepEqual(heard.two, [{}]);
+
+    // At most 64 a session; one replaced is no more.
+    for (let k = 1; k < 64; ++k) await one.request("draw.set", { id: `d${k}`, items: [] });
+    await assert.rejects(one.request("draw.set", { id: "d64", items: [] }), (error) => error.code === -32002);
+    await one.request("draw.set", { id: "d1", items: [line] });
+    await one.request("draw.clear", { id: "d1" });
+    await one.request("draw.set", { id: "d64", items: [] });
+
+    // As everything closes, every drawing goes: none is left to clear.
+    page.emit("drawings.cleared", {});
+    await until(() => false, 50);
+    await assert.rejects(two.request("draw.clear", { id: "d" }), (error) => error.code === -32003);
+
+    // A session that closes takes its drawings with it.
+    await one.request("draw.set", { id: "kept", items: [line] });
+    one.close();
+    assert.ok(await until(() => page.asked.some((a) => a.method === "drawing.clear" && a.params.owner === ownerOne &&
+                                                        a.params.id === undefined)));
+  } finally {
+    old.close();
+    one.close();
+    two.close();
     page.detach();
   }
 });

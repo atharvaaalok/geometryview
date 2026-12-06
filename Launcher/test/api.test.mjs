@@ -184,13 +184,15 @@ test("the client's types (client/index.d.mts) name what the schema and the proto
   assert.deepEqual(union("Tone"), layerSchema.$defs.tone.enum);
   assert.deepEqual(union("Role"), layerSchema.$defs.role.enum);
   const kinds = layerSchema.$defs.shape.oneOf.map((shape) => shape.properties.kind.const);
-  assert.deepEqual([...types.matchAll(/\{ kind: "([a-z]+)"; /g)].map((m) => m[1]).filter((k) => kinds.includes(k)), kinds);
+  const shapeAt = types.indexOf("export type Shape =");
+  const shapes = types.slice(shapeAt, types.indexOf("\nexport ", shapeAt + 1)); // the layer's shapes alone
+  assert.deepEqual([...shapes.matchAll(/\{ kind: "([a-z]+)"; /g)].map((m) => m[1]), kinds);
   for (const form of Object.keys(layerSchema.$defs.target.properties)) assert.match(types, new RegExp(`\\b${form}\\??: `), form);
   for (const field of Object.keys(layerSchema.$defs.item.properties)) assert.match(types, new RegExp(`^  ${field}\\??: `, "m"), field);
   // Every method the launcher answers, and every event it sends.
   const methods = [...types.slice(types.indexOf("export interface Methods"), types.indexOf("/** Each event's params. */"))
     .matchAll(/^  "?([a-z.]+)"?: \[/gm)].map((m) => m[1]);
-  const report = welcome("0.8.0");
+  const report = welcome("0.8.0", "browser", 2); // version 2's, which has every method
   assert.deepEqual(methods.toSorted(), report.methods.filter((m) => m !== "hello").toSorted());
   const events = [...types.slice(types.indexOf("export interface Events"), types.indexOf("export type EventName"))
     .matchAll(/^  ([a-z]+): /gm)].map((m) => m[1]);

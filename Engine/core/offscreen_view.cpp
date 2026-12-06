@@ -1,6 +1,7 @@
 #include "core/offscreen_view.h"
 
 #include "annotate/check.h"
+#include "annotate/drawings.h"
 #include "annotate/layout.h"
 #include "annotate/marks.h"
 #include "base/fmt.h"
@@ -164,6 +165,19 @@ bool prepareOffscreen(render::Backend& backend,
             return false;
         }
     }
+    // Drawings after the layer's marks, as the live view draws them.
+    if (options.drawings != nullptr) {
+        std::vector<annotate::Drawing> given;
+        if (!annotate::readDrawings({options.drawings, options.drawings_length}, given, error)) {
+            return false;
+        }
+        annotate::Drawings drawings;
+        for (annotate::Drawing& drawing : given) {
+            drawings.set("picture", std::move(drawing), out.scene);
+        }
+        std::vector<annotate::DrawnItem> items;
+        drawings.build(out.scene, picture.marks, items);
+    }
     const annotate::Marks& marks = picture.marks;
     const u32 markFocus = picture.drawing.markFocus;
     const std::optional<Aabb>& focusBox = picture.focusBox;
@@ -174,7 +188,8 @@ bool prepareOffscreen(render::Backend& backend,
     }
     backend.syncScene(drawn);
     backend.syncState(state);
-    backend.syncMarks(marks.segments); // none takes away a picture before's
+    std::vector<MarkSegment> uploaded;
+    backend.syncMarks(marks.uploaded(uploaded)); // none takes away a picture before's
     const float pixelsPerPoint =
         options.pixels_per_point > 0.0f ? std::clamp(options.pixels_per_point, 0.25f, 8.0f) : 2.0f;
     LookState looks;
@@ -326,5 +341,7 @@ GeoRenderOptions geo_default_render_options(void) {
             .section_plane_count = 0,
             .pack_meshes = nullptr,
             .pack_meshes_context = nullptr,
-            .check_layout = GeoLayoutCheckNone};
+            .check_layout = GeoLayoutCheckNone,
+            .drawings = nullptr,
+            .drawings_length = 0};
 }

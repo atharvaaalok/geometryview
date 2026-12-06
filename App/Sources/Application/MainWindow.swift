@@ -1738,6 +1738,12 @@ final class MainWindow: NSWindow {
             showHover()
             structure.highlight(document: 0, node: nil)
             structure.annotations.highlight(layer: layer, item: item)
+        case .drawingHovered:
+            // An extension's drawing: no part, and nothing of the Annotations list.
+            hovered = nil
+            showHover()
+            structure.highlight(document: 0, node: nil)
+            structure.annotations.highlight(layer: nil, item: nil)
         case .looksChanged:
             structure.looksChanged()
         case .visibilityChanged(let hidden, let ghosted):
@@ -1772,7 +1778,7 @@ final class MainWindow: NSWindow {
                 refreshSelection()
             }
             showHover()
-        case .answer, .cameraMoved, .picked, .programs, .programCommand:
+        case .answer, .cameraMoved, .picked, .programs, .programCommand, .drawing:
             break  // for programs, above
         }
     }

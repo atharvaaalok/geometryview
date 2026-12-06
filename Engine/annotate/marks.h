@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace geo::annotate {
@@ -32,13 +33,17 @@ struct MarkItem {
     Show show; // how much it shows while it isn't focused
 };
 
+/// MarkItem.layer for an item of an extension's drawing (ADR 0023): no layer's, and none of the
+/// kit's focus, so it neither steps back nor is left out while an item is focused.
+inline constexpr u32 kDrawnLayer = 0xFFFFFFFFu;
+
 /// How much of an item shows now, most first: all of it, its pin and label, its pin, or nothing.
 /// All of it while it is focused, `markFocus` being the focused item's place among the marks' items
 /// plus one, or 0 for none; with none, as its overview says; beside another's focus, as its aside
 /// says, never more than its overview, at a third of its ink.
 enum class Shown : u8 { All, Label, Pin, Nothing };
 inline Shown shownNow(const MarkItem& item, u32 mark, u32 markFocus) {
-    if (markFocus == mark + 1) {
+    if (markFocus == mark + 1 || item.layer == kDrawnLayer) {
         return Shown::All;
     }
     const Shown overview = item.show.overview == Overview::Everything ? Shown::All
@@ -66,6 +71,12 @@ struct MarkPin {
     std::vector<u32> label; // its label's code points, cut short; none for a pin alone
     u32 mark = 0;           // its item's place among the items
     Tone tone = Tone::Note;
+    /// A drawing's (ADR 0023): its pin's and label's colour, RGBA8, in place of its tone's and the
+    /// style's ink, at `opacity` more.
+    std::optional<u32> color;
+    float opacity = 1.0f;
+    /// A drawing's: its pin's LabelShape, and its label in its pin's colour; 0 for its tone's.
+    u32 shape = 0;
 };
 
 /// A dimension's value, set by the labels at its line's middle: one a placement of its dimension.
@@ -74,6 +85,22 @@ struct MarkText {
     std::vector<u32> text; // its code points
     u32 mark = 0;          // its item's place among the items
     Tone tone = Tone::Note;
+};
+
+/// Text an extension places itself (api/2 drawings' fixed text): at a point in the model or on the
+/// view, moved by `offset`, drawn there whatever is near, and kept clear of by the labels laid out.
+/// Left out where its point is behind the eye or cut away.
+struct MarkLabel {
+    Vec3 at;               // world units; with `onView`, points from the view's top left
+    std::vector<u32> text; // its code points
+    u32 mark = 0;          // its item's place among the items
+    Tone tone = Tone::Note;
+    std::optional<u32> color; // RGBA8; its tone's without
+    float opacity = 1.0f;
+    float size = 0.0f;    // points; 0 for the labels'
+    simd_float2 offset{}; // points, right and down
+    u8 align = 1;         // 0: its start at the point, 1: its middle, 2: its end
+    bool onView = false;
 };
 
 /// A mesh shape, packed as a part of its own: the importer places it at each of `placements`
@@ -86,10 +113,13 @@ struct MarkMesh {
 
 struct Marks {
     std::vector<MarkSegment> segments;
+    /// Drawings' dash patterns, uploaded before the segments, which name them by place plus one.
+    std::vector<MarkPattern> patterns;
     std::vector<MarkItem> items; // in the order of the layers and their items
     std::vector<MarkMesh> meshes;
     std::vector<MarkText> texts; // dimensions' values, in the order of their lines
     std::vector<MarkPin> pins;   // in the order of the items
+    std::vector<MarkLabel> labels; // drawings' fixed text
     /// The meshes for an importer to pack (format/mesh_request.h); empty if there are none.
     std::vector<u8> meshRequest;
 
@@ -103,6 +133,9 @@ struct Marks {
 
     /// Takes `bounds`, an item's marks' box, into the extent `reach` keeps the marks in.
     void takeIn(const Aabb& bounds);
+    /// The segments as the renderer takes them: the patterns first, where their strokes find
+    /// them, in `scratch`; without patterns, the segments themselves.
+    std::span<const MarkSegment> uploaded(std::vector<MarkSegment>& scratch) const;
 
 private:
     std::optional<Aabb> extent_; // of all the marks

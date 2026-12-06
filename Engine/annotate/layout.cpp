@@ -569,7 +569,8 @@ std::optional<DetailPlacement> placeDetail(const DetailView& detail, const Label
 
 LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory* history) {
     LabelLayout out;
-    if (marks.texts.empty() && marks.pins.empty() && view.detail == nullptr) {
+    if (marks.texts.empty() && marks.pins.empty() && marks.labels.empty() &&
+        view.detail == nullptr) {
         return out;
     }
     const Sizes s(view.pixelsPerPoint);
@@ -585,8 +586,17 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         history->places.resize(marks.items.size());
         ++history->frame;
     }
+    // A drawing's items have none of the kit's focus.
+    const auto ofDrawing = [&](u32 mark) {
+        return mark < marks.items.size() && marks.items[mark].layer == kDrawnLayer;
+    };
     const auto alphaOf = [&](u32 mark) {
-        return view.markFocus != 0 && view.markFocus != mark + 1 ? kSteppedBack : 1.0f;
+        return view.markFocus != 0 && view.markFocus != mark + 1 && !ofDrawing(mark) ? kSteppedBack
+                                                                                     : 1.0f;
+    };
+    // A drawing's own colour, else its tone's.
+    const auto inkOf = [&](const std::optional<u32>& color, Tone tone, float alpha) {
+        return color ? withAlpha(*color, alpha) : inks.tone(tone, alpha);
     };
     // How much of an item shows now, by its disclosure.
     const auto shown = [&](u32 mark) {
@@ -613,6 +623,48 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
             taken.add({r.x, r.y, r.z, r.w});
             kept.push_back({r.x - s.pin, r.y - s.pin, r.z + s.pin, r.w + s.pin});
         }
+    }
+
+    struct Text {
+        std::vector<u32> codes;
+        simd_float2 centre; // the middle of its digits
+        float em;
+        u32 ink, halo;
+    };
+    std::vector<Text> texts;
+    // Drawings' fixed text, where it was put, whatever is near: what is laid out below keeps clear
+    // of it.
+    for (const MarkLabel& label : marks.labels) {
+        simd_float2 at;
+        if (label.onView) {
+            at = simd_make_float2(float(label.at.x), float(label.at.y)) * view.pixelsPerPoint;
+        } else {
+            if (cut(label.at, view.sectionPlanes)) {
+                continue;
+            }
+            const Projection::Point p = project(label.at);
+            if (project.behind(p)) {
+                continue;
+            }
+            at = p.pixel;
+        }
+        at += label.offset * view.pixelsPerPoint;
+        const float em = (label.size > 0.0f ? label.size : kLabelPoints) * view.pixelsPerPoint;
+        const float half = 0.5f * float(label.text.size()) * render::kLabelAdvance * em;
+        const float capHalf = 0.5f * kCapHeight * em;
+        const simd_float2 centre = {label.align == 0   ? at.x + half
+                                    : label.align == 2 ? at.x - half
+                                                       : at.x,
+                                    at.y};
+        const Rect box{centre.x - half - kEdgeRoom * em, centre.y - capHalf - kEdgeRoom * em,
+                       centre.x + half + kEdgeRoom * em, centre.y + capHalf + kDescent * em};
+        if (box.x1 < 0.0f || box.y1 < 0.0f || box.x0 > width || box.y0 > height) {
+            continue;
+        }
+        taken.add(box);
+        texts.push_back({label.text, centre, em, inkOf(label.color, label.tone, label.opacity),
+                         inks.sheet(centre.y, label.opacity)});
+        out.hits.push_back({box.rect(), label.mark, 1, Aabb{label.at, label.at}, true});
     }
 
     // Pins on the view, in rank: the focused item's, the hovered one's, then by tone, strongest
@@ -824,13 +876,6 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
 
     // Dimensions' values: beside their line's middle on the side preferred, else the other, else
     // slid in from the edge; left out where none of those is free.
-    struct Text {
-        std::vector<u32> codes;
-        simd_float2 centre; // the middle of its digits
-        float em;
-        u32 ink, halo;
-    };
-    std::vector<Text> texts;
     for (const MarkText& text : marks.texts) {
         const Vec3 middle = (text.from + text.to) * 0.5;
         if (cut(middle, view.sectionPlanes) || shown(text.mark) != Shown::All) {
@@ -982,9 +1027,12 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
             leaders.push_back({bestFoot, bestEnd, inks.outline(alpha * kLeaderInk),
                                inks.sheet(bestFoot.y, alpha)});
         }
-        // In the style's ink, which reads on any part and on the sheet; the pin shows the tone.
+        // In the style's ink, which reads on any part and on the sheet; the pin shows the tone. A
+        // drawing's is in its own colour.
         texts.push_back(
-            {pin.label, bestCentre, s.em, inks.outline(alpha), inks.sheet(bestCentre.y, alpha)});
+            {pin.label, bestCentre, s.em,
+             pin.shape != 0 ? inkOf(pin.color, pin.tone, alpha * pin.opacity) : inks.outline(alpha),
+             inks.sheet(bestCentre.y, alpha)});
         labelHits.push_back({box.rect(), pin.mark, 1, spot.anchors, true});
         return true;
     };
@@ -1050,8 +1098,10 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
                               .end = simd_make_float2(0.0f, 0.0f),
                               .scale = d.radius,
                               .haloWidth = s.halo,
-                              .cell = count ? u32(kLabelCircle) : kLabelShapeBase + u32(pin.tone),
-                              .ink = inks.tone(pin.tone, alpha),
+                              .cell = count            ? u32(kLabelCircle)
+                                      : pin.shape != 0 ? pin.shape
+                                                       : kLabelShapeBase + u32(pin.tone),
+                              .ink = inkOf(pin.color, pin.tone, alpha * pin.opacity),
                               .halo = inks.sheet(spot.at.y, alpha),
                               .bounds = inks.outline(alpha)});
         // Nearer by as much as spreads its pins four crowds' widths across.

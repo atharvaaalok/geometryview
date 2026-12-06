@@ -214,8 +214,10 @@ public:
     // would draw outlines and folds along them.
     id<MTLRenderPipelineState> marks(bool hidden, bool section) {
         MTLFunctionConstantValues* constants = [MTLFunctionConstantValues new];
+        const bool over = false;
         [constants setConstantValue:&hidden type:MTLDataTypeBool atIndex:kConstantMarkHidden];
         [constants setConstantValue:&section type:MTLDataTypeBool atIndex:kConstantSection];
+        [constants setConstantValue:&over type:MTLDataTypeBool atIndex:kConstantMarkOver];
         MTL4RenderPipelineDescriptor* descriptor = [MTL4RenderPipelineDescriptor new];
         descriptor.vertexFunctionDescriptor = function(@"markVertex", constants);
         descriptor.fragmentFunctionDescriptor = function(@"markFragment", constants);
@@ -224,6 +226,26 @@ public:
                          hidden ? Writes{.blended = true, .ids = false}
                                 : Writes{.blended = true, .depthCopy = false, .clearsInk = true});
         return build(descriptor, "Could not create a mark pipeline");
+    }
+
+    // Marks on the view over the composited frame, premultiplied as labels are: colour alone.
+    id<MTLRenderPipelineState> marksOver() {
+        MTLFunctionConstantValues* constants = [MTLFunctionConstantValues new];
+        const bool no = false, yes = true;
+        [constants setConstantValue:&no type:MTLDataTypeBool atIndex:kConstantMarkHidden];
+        [constants setConstantValue:&no type:MTLDataTypeBool atIndex:kConstantSection];
+        [constants setConstantValue:&yes type:MTLDataTypeBool atIndex:kConstantMarkOver];
+        MTL4RenderPipelineDescriptor* descriptor = [MTL4RenderPipelineDescriptor new];
+        descriptor.vertexFunctionDescriptor = function(@"markVertex", constants);
+        descriptor.fragmentFunctionDescriptor = function(@"markOverFragment", constants);
+        MTL4RenderPipelineColorAttachmentDescriptor* color = descriptor.colorAttachments[0];
+        color.pixelFormat = kColorFormat;
+        color.blendingState = MTL4BlendStateEnabled;
+        color.sourceRGBBlendFactor = MTLBlendFactorOne;
+        color.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+        color.sourceAlphaBlendFactor = MTLBlendFactorOne;
+        color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+        return build(descriptor, "Could not create the pipeline for marks on the view");
     }
 
     // Triangle mode's marks blend colour alone: no ids, depth copy, ink or tags.
@@ -416,6 +438,10 @@ bool Pipelines::create(id<MTLDevice> device, id<MTLLibrary> library) {
                 return false;
             }
         }
+    }
+    marksOver = builder.marksOver();
+    if (!marksOver) {
+        return false;
     }
     sheet = builder.classic(@"sheetVertex", @"sheetFragment", {.ids = false},
                             "Could not create the sheet pipeline");

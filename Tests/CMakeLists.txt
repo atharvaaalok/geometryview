@@ -2,7 +2,7 @@ if(GEO_TARGET STREQUAL "wasm")
     # The portable unit tests, run by Node. Tests of Metal, the import processes and the engine
     # thread stay native.
     set(portable_tests
-        address blob camera core detail edges emphasis face_state facts flight fmt gallery indexed_mesh interaction json
+        address blob camera core detail drawings edges emphasis face_state facts flight fmt gallery indexed_mesh interaction json
         kit labels layer marks name_index overlay packer parallel parallel_sort part21 pointer_controller programs refinement
         segment shell slice_ladder spsc_ring
         step_structure stl_reader style tone)

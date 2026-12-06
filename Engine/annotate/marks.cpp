@@ -3,8 +3,21 @@
 #include "render/labels.h"
 
 #include <algorithm>
+#include <cstring>
 
 namespace geo::annotate {
+
+std::span<const MarkSegment> Marks::uploaded(std::vector<MarkSegment>& scratch) const {
+    if (patterns.empty()) {
+        return segments;
+    }
+    // A pattern is a segment's size, its flags where a segment's are: one drawing nothing.
+    scratch.resize(patterns.size() + segments.size());
+    std::memcpy(static_cast<void*>(scratch.data()), patterns.data(),
+                patterns.size() * sizeof(MarkPattern));
+    std::copy(segments.begin(), segments.end(), scratch.begin() + std::ptrdiff_t(patterns.size()));
+    return scratch;
+}
 
 std::optional<u32> Marks::find(u32 layer, u32 item) const {
     const auto at = std::lower_bound(items.begin(), items.end(), std::pair{layer, item},

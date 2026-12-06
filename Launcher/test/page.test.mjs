@@ -507,6 +507,82 @@ test("a program drives the page over the protocol, and hears what the person doe
   }
 });
 
+test("protocol 2: a program draws on the model and the view, and hears of its items alone", { skip: !enabled }, async () => {
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "drawer" },
+                                 protocols: [2, 1] });
+  const other = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "other" } });
+  const page = await devtools();
+  const heard = { mine: [], theirs: [] };
+  client.on("hover", (params) => heard.mine.push(params));
+  other.on("hover", (params) => heard.theirs.push(params));
+  const waitFor = async (check, ms = 5000) => {
+    for (const end = Date.now() + ms; Date.now() < end;) {
+      if (check()) return true;
+      await new Promise((done) => setTimeout(done, 5));
+    }
+    return check();
+  };
+  try {
+    assert.equal(client.welcome.protocol, "2.0");
+    const { min, max } = await client.request("open", { path: model });
+    const middle = min.map((v, k) => (v + max[k]) / 2);
+    await page.key("f", "KeyF");
+    await new Promise((done) => setTimeout(done, 800));
+    const view = await client.request("camera.get");
+    // Below the middle of the clear area, where the label below isn't.
+    const x = Math.round(view.clear.left + (view.viewport.width - view.clear.left - view.clear.right) / 2);
+    const y = Math.round(view.clear.top + (view.viewport.height - view.clear.top - view.clear.bottom) * 0.8);
+
+    // A thick line on the view across there, a line across the model, and a label the service
+    // places at the model's middle.
+    const report = await client.request("draw.set", { id: "probe", items: [
+      { kind: "line", anchor: "view", points: [[x - 80, y], [x + 80, y]], colour: "#ff0000", width: 8 },
+      { kind: "line", points: [min, max], colour: "#00a000", pattern: "dashed", hidden: "over" },
+      { kind: "text", at: middle, text: "Middle", layout: "service", tone: "accent" },
+      { kind: "wave" }] });
+    assert.deepEqual({ ...report, skipped: report.skipped?.length },
+                     { drawing: "probe", items: 4, drawn: 3, skipped: 1 });
+
+    // Picked and hovered: its own item, to it; nothing, to the other session.
+    assert.deepEqual(await client.request("pick", { x, y }), { drawing: "probe", item: 0 });
+    assert.deepEqual(await other.request("pick", { x, y }), {});
+    await client.subscribe(["hover"]);
+    await other.subscribe(["hover"]);
+    await page.move(x - 200, y - 150);
+    await page.move(x + 40, y);
+    assert.ok(await waitFor(() => heard.mine.some((h) => h.drawing === "probe" && h.item === 0)),
+              JSON.stringify(heard.mine));
+    assert.ok(await waitFor(() => heard.theirs.some((h) => Object.keys(h).length === 0)));
+    assert.ok(!heard.theirs.some((h) => h.drawing !== undefined));
+
+    // What the person sees shows it.
+    const picture = await client.request("picture");
+    assert.equal(Buffer.from(picture.png, "base64").subarray(1, 4).toString("latin1"), "PNG");
+
+    // Cleared, it is gone. Where the model is, in the middle: a line drawn over it by the session
+    // is no part to the other, until the session goes, taking its drawings with it.
+    await client.request("draw.clear", { id: "probe" });
+    assert.equal((await client.request("pick", { x, y })).drawing, undefined);
+    const yMiddle = Math.round(view.clear.top + (view.viewport.height - view.clear.top - view.clear.bottom) / 2);
+    const part = await other.request("pick", { x, y: yMiddle });
+    assert.ok(Number.isInteger(part.part), JSON.stringify(part));
+    await client.request("draw.set", { id: "again", items: [
+      { kind: "line", anchor: "view", points: [[x - 80, yMiddle], [x + 80, yMiddle]], colour: "#ff0000", width: 8 }] });
+    assert.deepEqual(await other.request("pick", { x, y: yMiddle }), {});
+    client.close();
+    let after = {};
+    for (const end = Date.now() + 5000; Date.now() < end && after.part === undefined;) {
+      await new Promise((done) => setTimeout(done, 50));
+      after = await other.request("pick", { x, y: yMiddle });
+    }
+    assert.deepEqual(after, part);
+  } finally {
+    page.close();
+    client.close();
+    other.close();
+  }
+});
+
 test("a program's commands and panel show in the Structure card; the person's clicks and keys reach it alone", { skip: !enabled }, async () => {
   const checker = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "checker", version: "1.0" } });
   const page = await devtools();

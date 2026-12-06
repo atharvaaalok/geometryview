@@ -226,6 +226,29 @@ test("a program drives the Mac app through the launcher, and hears what happens 
       const drawn = Buffer.from(top.png, "base64");
       assert.deepEqual([drawn.readUInt32BE(16), drawn.readUInt32BE(20)], [320, 200]);
     }
+
+    // A program on protocol 2 draws over the part in the middle: its own item to it, nothing to
+    // this one; in its pictures of other views, which gcli draws, too; gone once cleared.
+    const drawer = await connect({ home, client: { name: "drawer", version: "1.0.0" }, protocols: [2, 1] });
+    try {
+      assert.equal(drawer.welcome.protocol, "2.0");
+      const report = await drawer.request("draw.set", { id: "probe", items: [
+        { kind: "line", anchor: "view", points: [[x - 60, y], [x + 60, y]], colour: "#ff0000", width: 8 },
+        { kind: "line", points: [described.min, described.max], colour: "#ff0000", width: 6, hidden: "over" }] });
+      assert.deepEqual(report, { drawing: "probe", items: 2, drawn: 2 });
+      assert.ok(await until(async () => (await drawer.request("pick", { x, y })).drawing === "probe", 2000));
+      assert.deepEqual(await drawer.request("pick", { x, y }), { drawing: "probe", item: 0 });
+      assert.deepEqual(await program.request("pick", { x, y }), {});
+      if (nativeAvailable()) {
+        const plain = await program.request("picture", { view: "top", width: 320, height: 200 });
+        const withDrawing = await drawer.request("picture", { view: "top", width: 320, height: 200 });
+        assert.notEqual(withDrawing.png, plain.png, "gcli draws the session's drawing");
+      }
+      await drawer.request("draw.clear", {});
+      assert.ok(await until(async () => Number.isInteger((await program.request("pick", { x, y })).part), 2000));
+    } finally {
+      drawer.close();
+    }
     test.diagnostic?.(`app: camera event ${heard.toFixed(1)} ms after camera.set`);
     console.log(`# app: camera event ${heard.toFixed(1)} ms after camera.set`);
   } finally {

@@ -15,6 +15,8 @@ enum EngineEvent: Sendable {
     case hoverChanged(document: UInt32, node: UInt32?, face: UInt32)
     /// The annotation item hovered, its pin, label, marks, meshes or list row: no part then is.
     case itemHovered(layer: String, item: String)
+    /// An item of an extension's drawing hovered (ADR 0023), as JSON {owner, drawing, item}.
+    case drawingHovered(json: String)
     /// The colours standing for each part changed, with the style or the colour mode.
     case looksChanged
     /// What is hidden or ghosted changed. The counts are of bodies with anything hidden, and with
@@ -47,6 +49,8 @@ enum EngineEvent: Sendable {
     /// Triangle mode's selection, or the triangle under the pointer, changed: how many are selected
     /// and whether one is under the pointer. Read them with `triangle(_:)`.
     case trianglesChanged(selected: UInt32, hovered: Bool)
+    /// An extension's drawing's report, as JSON, for the request it was set with (GeoEventDrawing).
+    case drawing(request: UInt32, report: String)
 }
 
 /// A triangle of a mesh file, picked in triangle mode (GeoTriangleInfo).
@@ -228,6 +232,20 @@ final class EngineHandle {
     /// Takes away the annotation layer `id`, or every layer.
     func clearAnnotations(_ id: String? = nil) {
         geo_engine_clear_annotations(engine, id)
+    }
+
+    /// Shows `owner`'s drawing (ADR 0023): draw.set's params as JSON. Its report comes as a
+    /// `.drawing` event with `request`.
+    func setDrawing(owner: String, request: UInt32, params: Data) {
+        params.withUnsafeBytes { bytes in
+            let text = bytes.baseAddress?.assumingMemoryBound(to: CChar.self)
+            geo_engine_set_drawing(engine, owner, request, text, bytes.count)
+        }
+    }
+
+    /// Takes away `owner`'s drawing `id`, or all of its drawings.
+    func clearDrawings(owner: String, id: String? = nil) {
+        geo_engine_clear_drawings(engine, owner, id)
     }
 
     /// Focuses item `item` of layer `layer`; an empty item leaves the focus.
@@ -532,6 +550,8 @@ private func receiveEngineEvent(context: UnsafeMutableRawPointer?, event: Unsafe
         let fields = (try? JSONSerialization.jsonObject(with: Data(message.utf8))) as? [String: Any]
         if let layer = fields?["layer"] as? String, let item = fields?["item"] as? String {
             translated = .itemHovered(layer: layer, item: item)
+        } else if fields?["drawing"] != nil {
+            translated = .drawingHovered(json: message)
         } else {
             translated = .hoverChanged(document: 0, node: nil, face: 0)
         }
@@ -571,6 +591,7 @@ private func receiveEngineEvent(context: UnsafeMutableRawPointer?, event: Unsafe
     case GeoEventProgramCommand: translated = .programCommand(json: message)
     case GeoEventTrianglesChanged:
         translated = .trianglesChanged(selected: event.done, hovered: event.total != 0)
+    case GeoEventDrawing: translated = .drawing(request: event.done, report: message)
     default: translated = nil
     }
     if let translated {

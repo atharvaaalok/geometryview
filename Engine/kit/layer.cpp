@@ -1,5 +1,6 @@
 #include "kit/layer.h"
 
+#include "annotate/read.h"
 #include "base/fmt.h"
 #include "base/json.h"
 
@@ -16,66 +17,13 @@ namespace {
 using Kind = json::Reader::Kind;
 
 constexpr std::string_view kSchema = "geometryview.annotations/1";
-constexpr u32 kMaxPath = 256;
-constexpr u32 kMaxFaces = 4096;
 constexpr u32 kMaxPerItem = 4096; // emphasis, and shapes
 constexpr u32 kMaxPlanes = 6;
-// The farthest a coordinate or a radius may be, in millimetres: a thousand kilometres. Further,
-// a point is a mistake, and as a float on the GPU, past about 3e38, it is no point at all.
-constexpr double kMaxCoordinate = 1e9;
 // The longest text a field may hold, in bytes: a body of 4,096 characters of four bytes each.
 constexpr usize kMaxStringBytes = 4 * 4096;
 
-// Characters, as the schema counts them: code points, so a byte that continues one is not counted.
-usize characters(std::string_view text) {
-    return usize(
-        std::count_if(text.begin(), text.end(), [](char c) { return (u8(c) & 0xC0) != 0x80; }));
-}
-
-bool validId(std::string_view id) {
-    const auto plain = [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
-    };
-    return !id.empty() && id.size() <= 64 && plain(id[0]) &&
-           std::all_of(id.begin(), id.end(), [&](char c) {
-               return plain(c) || c == '.' || c == '_' || c == ':' || c == '-';
-           });
-}
-
-// "#123" as 123: a # and at most ten digits, not starting with 0, that fit in 32 bits.
-std::optional<u32> sourceId(std::string_view text) {
-    if (text.size() < 2 || text.size() > 11 || text[0] != '#' || text[1] == '0') {
-        return std::nullopt;
-    }
-    u64 value = 0;
-    for (const char c : text.substr(1)) {
-        if (c < '0' || c > '9') {
-            return std::nullopt;
-        }
-        value = value * 10 + u64(c - '0');
-    }
-    return value <= 0xFFFFFFFFu ? std::optional<u32>(u32(value)) : std::nullopt;
-}
-
-std::optional<Tone> toneNamed(std::string_view name) {
-    for (u32 t = 0; t < kToneCount; ++t) {
-        if (name == toneName(Tone(t))) {
-            return Tone(t);
-        }
-    }
-    return std::nullopt;
-}
-
 // Each reader below reads one value whatever it is, so the document stays in step, and returns
-// whether it was what was asked for.
-
-bool text(json::Reader& r, std::string& out) {
-    if (r.peek() == Kind::String) {
-        return r.string(out);
-    }
-    r.skip();
-    return false;
-}
+// whether it was what was asked for, as annotate/read.h's do.
 
 // What is wrong with a text field, so a number given for text is told so, not called too long.
 enum class TextFault { None, NotString, Length };
@@ -92,39 +40,6 @@ TextFault sizedText(json::Reader& r, std::string& out, usize least, usize most) 
 std::string textProblem(TextFault fault, std::string_view field, std::string_view length) {
     return fault == TextFault::NotString ? fmt("its {} is not a string", field)
                                          : fmt("its {} is {}", field, length);
-}
-
-bool finite(json::Reader& r, double& out) {
-    if (r.peek() == Kind::Number) {
-        return r.number(out) && std::isfinite(out);
-    }
-    r.skip();
-    return false;
-}
-
-bool point(json::Reader& r, Point& out) {
-    if (r.peek() != Kind::Array) {
-        r.skip();
-        return false;
-    }
-    r.beginArray();
-    u32 count = 0;
-    bool ok = true;
-    while (r.nextItem()) {
-        double value = 0.0;
-        const bool read = finite(r, value) && std::abs(value) <= kMaxCoordinate;
-        if (read && count < 3) {
-            out[count] = value;
-        } else {
-            ok = false;
-        }
-        ++count;
-    }
-    return ok && count == 3;
-}
-
-bool nonZero(const Point& p) {
-    return p[0] != 0.0 || p[1] != 0.0 || p[2] != 0.0;
 }
 
 bool box(json::Reader& r, Box& out) {
@@ -166,133 +81,6 @@ bool plane(json::Reader& r, Plane& out) {
         }
     }
     return ok && hasPoint && hasNormal && nonZero(out.normal);
-}
-
-bool sourceIds(json::Reader& r, std::vector<u32>& out, u32 most) {
-    if (r.peek() != Kind::Array) {
-        r.skip();
-        return false;
-    }
-    r.beginArray();
-    bool ok = true;
-    std::string id;
-    while (r.nextItem()) {
-        const bool read = text(r, id);
-        const std::optional<u32> value = read ? sourceId(id) : std::nullopt;
-        if (value && out.size() < most) {
-            out.push_back(*value);
-        } else {
-            ok = false;
-        }
-    }
-    return ok && !out.empty();
-}
-
-bool nameText(const std::string& name) {
-    const usize count = characters(name);
-    return count >= 1 && count <= 1024;
-}
-
-bool nameSteps(json::Reader& r, std::vector<NameStep>& out) {
-    if (r.peek() != Kind::Array) {
-        r.skip();
-        return false;
-    }
-    r.beginArray();
-    bool ok = true;
-    while (r.nextItem()) {
-        NameStep step;
-        if (r.peek() == Kind::String) {
-            ok &= r.string(step.name) && nameText(step.name);
-        } else if (r.peek() == Kind::Array) {
-            // [name, instance]
-            r.beginArray();
-            u32 count = 0;
-            while (r.nextItem()) {
-                double instance = -1.0;
-                if (count == 0) {
-                    ok &= text(r, step.name) && nameText(step.name);
-                } else if (count == 1 && finite(r, instance) && instance >= 0.0 &&
-                           instance == std::floor(instance) && instance < 4294967295.0) {
-                    step.instance = u32(instance);
-                } else {
-                    if (count > 1) {
-                        r.skip();
-                    }
-                    ok = false;
-                }
-                ++count;
-            }
-            ok &= count == 2;
-        } else {
-            r.skip();
-            ok = false;
-        }
-        if (out.size() < kMaxPath) {
-            out.push_back(std::move(step));
-        } else {
-            ok = false;
-        }
-    }
-    return ok && !out.empty();
-}
-
-// A target, or why it is skipped.
-bool target(json::Reader& r, Target& out, std::string& why) {
-    if (r.peek() != Kind::Object) {
-        r.skip();
-        why = "its target is not an object";
-        return false;
-    }
-    r.beginObject();
-    u32 forms = 0;
-    bool ok = true;
-    std::string unknown, name;
-    while (r.nextMember(name)) {
-        if (name == "occurrence") {
-            ++forms;
-            out.form = Target::Form::Occurrence;
-            if (!sourceIds(r, out.path, kMaxPath)) {
-                ok = false;
-                why = "its occurrence is not 1 to 256 ids like \"#12\"";
-            }
-        } else if (name == "names") {
-            ++forms;
-            out.form = Target::Form::Names;
-            if (!nameSteps(r, out.names)) {
-                ok = false;
-                why = "its names are not 1 to 256 names, or [name, number]";
-            }
-        } else if (name == "part") {
-            ++forms;
-            out.form = Target::Form::Part;
-            std::string id;
-            const bool read = text(r, id);
-            const std::optional<u32> value = read ? sourceId(id) : std::nullopt;
-            if (value) {
-                out.part = *value;
-            } else {
-                ok = false;
-                why = "its part is not an id like \"#55\"";
-            }
-        } else if (name == "faces") {
-            if (!sourceIds(r, out.faces, kMaxFaces)) {
-                ok = false;
-                why = "its faces are not 1 to 4,096 ids like \"#8812\"";
-            }
-        } else {
-            unknown = unknown.empty() ? name : unknown;
-            r.skip();
-        }
-    }
-    if (forms != 1) {
-        why = forms > 1 ? "its target names more than one of occurrence, names and part"
-              : unknown.empty()
-                  ? "its target names none of occurrence, names and part"
-                  : fmt("its target's form, {}, is not one this viewer knows", unknown);
-        return false;
-    }
-    return ok;
 }
 
 bool tone(json::Reader& r, Tone& out) {

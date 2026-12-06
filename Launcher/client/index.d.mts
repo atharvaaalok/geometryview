@@ -217,7 +217,63 @@ export type PickResult =
       layer?: undefined;
     }
   | { layer: string; item: string; point?: undefined; path?: undefined }
+  /** (api/2) An item of this session's own drawing: its place in the drawing's items. */
+  | { drawing: string; item: number; layer?: undefined; point?: undefined; path?: undefined }
   | { layer?: undefined; point?: undefined; path?: undefined };
+
+/** (api/2) How a drawn thing looks (Docs/api/protocol-2.md, "Looks"); the style's where not given. */
+export interface DrawLook {
+  /** "#rrggbb" or "#rrggbbaa". */
+  colour?: string;
+  color?: string;
+  tone?: Tone;
+  opacity?: number;
+  /** A line's, in points. */
+  width?: number;
+  /** A named pattern, or on and off lengths in points. */
+  pattern?: "solid" | "dashed" | "phantom" | "centre" | Role | number[];
+  hidden?: "dashed" | "faint" | "hide" | "over";
+  /** Toward the eye, in points. */
+  lift?: number;
+  anchor?: "model" | "view";
+  /** Drawn at each placement of this node, in its frame. */
+  frame?: Target & { document?: number };
+}
+
+/** (api/2) A point in the model, or `[x, y]` in points on the view. */
+export type DrawnPoint = Point | [number, number];
+
+/** (api/2) An item of a drawing. */
+export type DrawItem = DrawLook &
+  (
+    | { kind: "line"; points: DrawnPoint[]; closed?: boolean }
+    | { kind: "point"; at: DrawnPoint; shape?: "disc" | "square" | "diamond" | "cross"; size?: number }
+    | {
+        kind: "text";
+        at: DrawnPoint;
+        text: string;
+        layout?: "fixed" | "service";
+        size?: number;
+        offset?: [number, number];
+        align?: "start" | "middle" | "end";
+      }
+  );
+
+/** (api/2) draw.set's params. */
+export interface Drawing {
+  id: string;
+  look?: DrawLook;
+  items: DrawItem[];
+}
+
+/** (api/2) What a drawing came to. */
+export interface DrawingReport {
+  drawing: string;
+  items: number;
+  drawn: number;
+  problems?: Array<{ item: number; status: string; step?: number; count?: number }>;
+  skipped?: string[];
+}
 
 export interface Camera {
   eye: Point;
@@ -276,6 +332,9 @@ export interface Methods {
   "commands.run": [{ client: string; command: string }, Record<string, never>];
   "panels.set": [Panel, Declared];
   "panels.clear": [{ id?: string }, Record<string, never>];
+  /** (api/2) This session's drawing, in place of the one with its id. */
+  "draw.set": [Drawing, DrawingReport];
+  "draw.clear": [{ id?: string }, Record<string, never>];
 }
 
 /** Each event's params. */

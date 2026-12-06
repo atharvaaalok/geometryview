@@ -7,6 +7,7 @@
 #include <simd/simd.h>
 #else
 #include "base/simd.h"
+#include <cstddef>
 #endif
 
 #ifdef __METAL_VERSION__
@@ -232,6 +233,13 @@ enum MarkFlags : uint32_t {
     // less than everything), or while another item is (its overview or its aside is less).
     kMarkHideIdle = 1u << 11,
     kMarkHideAside = 1u << 12,
+    // An extension's drawing (ADR 0023): its own look, in MarkSegment.width, color and look, and
+    // none of the kit's focus, so never left out or stepped back while an item is focused.
+    kMarkOwn = 1u << 13,
+    // With kMarkOwn: its colour is its tone's, with color's alpha as its opacity.
+    kMarkToneColor = 1u << 14,
+    // With kMarkOwn: anchored on the view, a and b in points from its top left, over the model.
+    kMarkView = 1u << 15,
 };
 
 enum MarkStroke : uint32_t {
@@ -240,6 +248,34 @@ enum MarkStroke : uint32_t {
     kStrokeAxis = 2,  // a centre line from a to b, carried a little past both ends
     kStrokeEndOn = 3, // an axis from a to b seen end on: a centre cross, two strokes about a
     kStrokeArrow = 4, // an arrowhead at a, pointing away from b, two strokes
+    kStrokeDot = 5,   // a point drawn as a shape about a, `width` points across (MarkDotShape)
+    kStrokeNone = 7,  // draws nothing: a MarkPattern among the segments
+};
+
+// An own mark's look word (MarkSegment.look): its pattern, how it shows where the model hides it,
+// a dot's shape, and how far it is lifted toward the eye.
+enum MarkLookBits : uint32_t {
+    kMarkPatternMask = 0xFFFFu, // its MarkPattern's place in the marks buffer, plus one; 0 solid
+    kMarkHiddenShift = 16,      // MarkHidden, two bits
+    kMarkHiddenMask = 0x3u << 16,
+    kMarkDotShift = 18, // MarkDotShape, two bits
+    kMarkDotMask = 0x3u << 18,
+    kMarkBiasShift = 20, // toward the eye, in quarter points, twelve bits
+    kMarkBiasMask = 0xFFFu << 20,
+};
+
+// How an own mark shows where the model hides it.
+enum MarkHidden : uint32_t {
+    kHiddenDashed = 0, // dashed, at half its opacity, as the style draws a hidden line
+    kHiddenHide = 1,   // not at all
+    kHiddenFaint = 2,  // in its own pattern, at a third of its opacity
+    kHiddenOver = 3,   // as where seen, over the model
+};
+
+enum MarkDotShape : uint32_t {
+    kDotDisc = 0,
+    kDotSquare = 1,
+    kDotDiamond = 2,
 };
 
 enum MarkRole : uint32_t {
@@ -251,12 +287,29 @@ enum MarkRole : uint32_t {
 
 struct MarkSegment {
     simd_float4 a;  // xyz in world units, then the length along its line to a
-    simd_float4 b;  // xyz in world units; w is unused
+    simd_float4 b;  // xyz in world units; w is its width in points, with kMarkOwn, 0 for its role's
     uint32_t flags; // MarkFlags
     uint32_t mark;  // its item among the marks: its pick id less kMarkIdBase
+    uint32_t color; // with kMarkOwn: RGBA8, red in the low byte, not premultiplied
+    uint32_t look;  // with kMarkOwn: MarkLookBits
+};
+
+// A dash pattern an own mark gives (its look's kMarkPatternMask), kept at the start of the marks
+// buffer, before the segments, where it draws nothing: up to four stretches on, each from a start
+// to an end in points, over a period.
+struct MarkPattern {
+    simd_float4 on0; // the first two stretches: start, end, start, end
+    simd_float4 on1; // the next two; an end at or before its start is none
+    uint32_t flags;  // kStrokeNone << kMarkStrokeShift, as a segment's
+    float period;    // points
     uint32_t pad0;
     uint32_t pad1;
 };
+#if !defined(__METAL_VERSION__)
+static_assert(sizeof(MarkPattern) == sizeof(MarkSegment) &&
+                  offsetof(MarkPattern, flags) == offsetof(MarkSegment, flags),
+              "a pattern stands among the segments");
+#endif
 
 // Triangle mode (ADR 0021): a mesh's triangle lit up, hovered or selected, drawn as a tinted fill
 // and its three sides. Its corners are in its definition's space, placed by its occurrence.

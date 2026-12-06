@@ -1,0 +1,93 @@
+// Fuzzes extensions' drawings (ADR 0023, "Drawing"; annotate/drawings.h). draw.set's params come
+// from programs GeometryView does not run: any bytes must read within limits or be refused, and
+// whatever reads must build into marks whose strokes name items and patterns that exist, at finite
+// places, and lay out as text that is finite and on the view.
+#include "annotate/drawings.h"
+#include "annotate/layout.h"
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using namespace geo;
+
+namespace {
+
+bool finite(const simd_float4& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::isfinite(v.w);
+}
+
+} // namespace
+
+extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
+    const std::string_view text(reinterpret_cast<const char*>(data), size);
+    annotate::DrawingLimits limits;
+    limits.items = 2000; // small enough to run quickly, large enough to pass
+    limits.points = 20000;
+    limits.texts = 200;
+    std::vector<annotate::Drawing> given;
+    std::string error;
+    if (!text.empty() && text[0] == '[') {
+        if (!annotate::readDrawings(text, given, error, limits)) {
+            return 0;
+        }
+    } else {
+        annotate::Drawing one;
+        if (!annotate::readDrawing(text, one, error, limits)) {
+            return 0;
+        }
+        given.push_back(std::move(one));
+    }
+    const scene::Scene scene;
+    annotate::Drawings drawings;
+    for (annotate::Drawing& drawing : given) {
+        (void)drawings.set(drawing.id.size() % 2 == 0 ? "a" : "b", std::move(drawing), scene);
+    }
+    annotate::Marks marks;
+    std::vector<annotate::DrawnItem> items;
+    drawings.build(scene, marks, items);
+    if (items.size() != marks.items.size()) {
+        __builtin_trap();
+    }
+    for (const MarkSegment& s : marks.segments) {
+        const u32 pattern = s.look & kMarkPatternMask;
+        if (s.mark >= marks.items.size() || pattern > marks.patterns.size() || !finite(s.a) ||
+            !finite(s.b)) {
+            std::fprintf(stderr, "segment: mark %u of %zu, pattern %u of %zu\n", s.mark,
+                         marks.items.size(), pattern, marks.patterns.size());
+            __builtin_trap();
+        }
+    }
+    for (const MarkPattern& p : marks.patterns) {
+        if (!std::isfinite(p.period) || p.period <= 0.0f) {
+            __builtin_trap();
+        }
+    }
+    std::vector<MarkSegment> scratch;
+    if (marks.uploaded(scratch).size() != marks.patterns.size() + marks.segments.size()) {
+        __builtin_trap();
+    }
+
+    // Laid out on a view: every glyph finite, every hit an item there is.
+    annotate::LabelView view;
+    view.viewport = {400, 300};
+    view.pixelsPerPoint = 2.0f;
+    view.camera.lookAt(simd_make_double3(0, -100, 0), simd_make_double3(0, 0, 0),
+                       simd_make_double3(0, 0, 1));
+    const annotate::LabelLayout laid = annotate::layoutLabels(marks, view);
+    for (const LabelGlyph& glyph : laid.glyphs) {
+        if (!std::isfinite(glyph.origin.x) || !std::isfinite(glyph.origin.y) ||
+            !std::isfinite(glyph.scale)) {
+            __builtin_trap();
+        }
+    }
+    for (const annotate::LabelHit& hit : laid.hits) {
+        if (hit.mark >= marks.items.size() || !finite(hit.rect)) {
+            __builtin_trap();
+        }
+    }
+    return 0;
+}

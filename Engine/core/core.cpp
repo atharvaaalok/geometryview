@@ -193,7 +193,10 @@ void Core::refreshHover() {
     // The app labels what is under the pointer, so it hears when that changes, not per frame:
     // an item, a part, or nothing.
     std::optional<std::pair<model::NodeRef, u32>> part;
-    const std::string item = hooks_->hovered();
+    std::string item = hooks_->hovered();
+    if (item.empty() && markHover_ != 0 && drawnMark(markHover_ - 1)) {
+        item = describeMark(markHover_ - 1); // a drawing's item
+    }
     if (!hoveredNode_ && item.empty()) {
         part = interaction_.partAt(hoveredId_);
     }
@@ -252,9 +255,12 @@ void Core::updateHover() {
     bool changed = id != hoveredId_;
     hoveredId_ = id;
     if (mark != markHover_) {
+        const bool drawn =
+            (mark != 0 && drawnMark(mark - 1)) || (markHover_ != 0 && drawnMark(markHover_ - 1));
         markHover_ = mark;
         requestFrame();
-        changed = hooks_->hover(mark) || changed;
+        // The kit hears of its own items only.
+        changed = hooks_->hover(mark != 0 && drawnMark(mark - 1) ? 0 : mark) || drawn || changed;
     }
     if (changed) {
         refreshHover();
@@ -485,7 +491,7 @@ void Core::pointer(const GeoPointerEvent& event) {
     } else if (response.clicked && labelPressed_) {
         clickLabel(*labelPressed_);
     } else if (response.clicked && markPressed_ != 0) {
-        hooks_->click(markPressed_ - 1);
+        clickMark(markPressed_ - 1);
     } else if (response.clicked && triangleMode()) {
         clickTriangle(event.x, event.y,
                       (event.modifiers & (nav::kModifierShift | nav::kModifierCommand)) != 0);
@@ -813,10 +819,22 @@ void Core::closeAll() {
     refining_ = false;
     classifying_.reset();
     hooks_->closeAll(); // its layers hold views of the documents' models
-    if (!marks_.empty()) {
+    if (marksSent_) {
         renderer_.syncMarks({});
+        marksSent_ = false;
     }
     marks_ = {};
+    kitMarks_ = {};
+    kitApart_ = false;
+    kitItems_ = 0;
+    drawnItems_.clear();
+    // Drawings go with the files they were drawn over, as layers do: said, so whoever keeps a copy
+    // for pictures lets it go.
+    drawingsDirty_ = false;
+    if (!drawings_.empty()) {
+        drawings_.clearAll();
+        emit(GeoEventDrawing, R"({"cleared": true})", 0, GEO_NO_NODE, 0);
+    }
     dropMeshes();
     markPressed_ = 0;
     faceReads_.clear();
@@ -890,19 +908,90 @@ std::optional<u64> Core::readFaces(u32 document, const std::vector<u32>& definit
     return read;
 }
 
-// What is drawn on the model from now on. Meshes are packed again only when they changed.
+// What the kit draws on the model from now on, drawn with the drawings'.
 void Core::setMarks(annotate::Marks marks) {
-    const bool had = !marks_.empty();
-    marks_ = std::move(marks);
+    (kitApart_ ? kitMarks_ : marks_) = std::move(marks);
     labelHistory_ = {}; // the items' places have changed
+    mergeMarks();
+}
+
+// The kit's marks, then the drawings', as the renderer and the labels take them. With no drawings,
+// the kit's are drawn as they are, never copied. Meshes are packed again only when they changed.
+void Core::mergeMarks() {
+    drawingsDirty_ = false;
+    drawnItems_.clear();
+    if (drawings_.empty()) {
+        if (kitApart_) {
+            marks_ = std::move(kitMarks_);
+            kitMarks_ = {};
+            kitApart_ = false;
+        }
+        kitItems_ = u32(marks_.items.size());
+    } else {
+        if (!kitApart_) {
+            kitMarks_ = std::move(marks_);
+            kitApart_ = true;
+        }
+        marks_ = kitMarks_;
+        kitItems_ = u32(marks_.items.size());
+        drawings_.build(scene_, marks_, drawnItems_);
+    }
     markHover_ = 0;
-    if (had || !marks_.empty()) {
-        renderer_.syncMarks(marks_.segments);
+    std::vector<MarkSegment> scratch;
+    const std::span<const MarkSegment> upload = marks_.uploaded(scratch);
+    if (marksSent_ || !upload.empty()) {
+        renderer_.syncMarks(upload);
+        marksSent_ = !upload.empty();
     }
     if (marks_.meshRequest != meshRequest_) {
         requestMeshes();
     } else if (meshes_) {
         ++presentation_; // the same meshes, whose items' tones may have changed
+    }
+}
+
+void Core::setDrawing(std::string owner, u32 request, std::string_view text) {
+    annotate::Drawing drawing;
+    std::string error, report;
+    if (annotate::readDrawing(text, drawing, error)) {
+        report = drawings_.set(owner, std::move(drawing), scene_);
+        drawingsDirty_ = true;
+        requestFrame();
+    } else {
+        report = "{\"error\": ";
+        json::writeString(report, error);
+        report += "}";
+    }
+    // Whose it is, ahead of the rest.
+    std::string said = "{\"owner\": ";
+    json::writeString(said, owner);
+    said += ", " + report.substr(1);
+    emit(GeoEventDrawing, said.c_str(), 0, GEO_NO_NODE, request);
+}
+
+void Core::clearDrawings(std::string_view owner, std::string_view id) {
+    if (drawings_.clear(owner, id)) {
+        drawingsDirty_ = true;
+        requestFrame();
+    }
+}
+
+std::string Core::describeMark(u32 mark) const {
+    if (!drawnMark(mark)) {
+        return hooks_->describe(mark);
+    }
+    const annotate::DrawnItem& drawn = drawnItems_[mark - kitItems_];
+    std::string out = "{\"owner\": ";
+    json::writeString(out, drawings_.owner(drawn.drawing));
+    out += ", \"drawing\": ";
+    json::writeString(out, drawings_.id(drawn.drawing));
+    out += fmt(", \"item\": {}}}", drawn.item);
+    return out;
+}
+
+void Core::clickMark(u32 mark) {
+    if (!drawnMark(mark)) {
+        hooks_->click(mark);
     }
 }
 
@@ -1099,6 +1188,8 @@ void Core::meshesPacked(const ImportResult& result) {
 // Brings the renderer's scene up to date, before the state that goes with it: the marks first,
 // since a change to the layers can take meshes away or ask for others.
 void Core::syncScene() {
+    drawings_.sceneChanged(); // their frames resolve again
+    drawingsDirty_ = drawingsDirty_ || !drawings_.empty();
     hooks_->syncDrawing();
     if (!sceneChanged_) {
         return;
@@ -1169,14 +1260,14 @@ void Core::presentMeshes(model::FaceState& state) const {
 // its items' pins, which part as the view comes closer.
 void Core::clickLabel(const annotate::LabelHit& hit) {
     if (hit.count <= 1) {
-        hooks_->click(hit.mark);
+        clickMark(hit.mark);
         return;
     }
     // A count brings the view nearer its items, looking the same way, by as much as parts them;
     // one of items on one spot, which no nearer view parts, focuses the first of them, and the
     // keys step through the rest.
     if (hit.zoom <= 0.0f) {
-        hooks_->click(hit.mark);
+        clickMark(hit.mark);
         return;
     }
     const Vec3 middle = hit.anchors.center();
@@ -1199,6 +1290,9 @@ void Core::clickLabel(const annotate::LabelHit& hit) {
 // toned; the copy made again when either it or your state changes.
 void Core::syncStateAndLooks() {
     hooks_->syncAppearance();
+    if (drawingsDirty_) {
+        mergeMarks();
+    }
     const model::FaceState& own = interaction_.state();
     if (presentedAt_ != presentation_ || composedFrom_ != own.version()) {
         presentedAt_ = presentation_;

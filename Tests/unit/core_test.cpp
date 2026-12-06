@@ -172,6 +172,7 @@ public:
         events.push_back(event.kind);
         messages.push_back(event.message);
         nodes.push_back(event.node);
+        dones.push_back(event.done);
         if (event.kind == GeoEventAnswer) {
             answers.push_back({event.done, GeoQuestion(event.total), event.message});
         }
@@ -253,6 +254,7 @@ public:
     std::vector<GeoEventKind> events;
     std::vector<std::string> messages;
     std::vector<u32> nodes;
+    std::vector<u32> dones;
     struct Answer {
         u32 ask;
         GeoQuestion question;
@@ -2057,6 +2059,149 @@ TEST_CASE("marks go to the renderer only while some layer draws them, and a clic
     REQUIRE(rig.core.frame().has_value());
     CHECK(rig.renderer.markSyncs == 2);
     CHECK(rig.renderer.marks.empty());
+    unlink(blob.c_str());
+}
+
+TEST_CASE("drawings: after the kit's marks, their owners' to hear of, theirs to clear") {
+    Rig rig;
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    rig.core.resize(800, 600, 2.0f);
+    rig.core.setAnnotations(std::format(R"({{"schema": "geometryview.annotations/1", "id": "row",
+        "title": "Row", "items": [
+          {{"id": "axes", "title": "Axes", "shapes": [
+            {{"kind": "axis", "from": [2, 2, 0], "to": [2, 2, 12], "in": {{"part": "#{}"}}}}]}}]}})",
+                                        bolt));
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(rig.renderer.marks.size() == 9);
+    const auto drawingReport = [&] {
+        for (usize e = rig.host.events.size(); e-- > 0;) {
+            if (rig.host.events[e] == GeoEventDrawing) {
+                return std::pair(rig.host.dones[e], rig.host.messages[e]);
+            }
+        }
+        return std::pair(0u, std::string());
+    };
+
+    // Refused whole: why, for the request it was.
+    rig.core.setDrawing("c1", 7, R"({"items": []})");
+    CHECK(drawingReport() ==
+          std::pair(7u, std::string(R"({"owner": "c1", "error": "The drawing has no id."})")));
+
+    // A line, dashed; a point; one item it can't read, kept in its place and said.
+    rig.core.setDrawing("c1", 8, R"({"id": "probe", "items": [
+        {"kind": "line", "points": [[0, 0, 0], [10, 0, 0]], "color": "#ff8000", "pattern": "dashed"},
+        {"kind": "point", "at": [5, 5, 5], "size": 8},
+        {"kind": "arc"}]})");
+    const auto [request, report] = drawingReport();
+    CHECK(request == 8);
+    CHECK(report.starts_with(
+        R"({"owner": "c1", "drawing": "probe", "items": 3, "drawn": 2, "skipped": ["Item 2: )"));
+    std::optional<engine::Frame> frame = rig.core.frame();
+    REQUIRE(frame.has_value());
+    // The pattern first, where the line finds it; the kit's marks; then the drawing's.
+    REQUIRE(rig.renderer.marks.size() == 1 + 9 + 2);
+    CHECK(((rig.renderer.marks[0].flags >> kMarkStrokeShift) & 0x7u) == kStrokeNone);
+    for (usize s = 1; s < 10; ++s) {
+        CHECK((rig.renderer.marks[s].flags & kMarkOwn) == 0);
+        CHECK(rig.renderer.marks[s].mark == 0);
+    }
+    const MarkSegment& line = rig.renderer.marks[10];
+    CHECK((line.flags & kMarkOwn) != 0);
+    CHECK((line.flags & kMarkToneColor) == 0);
+    CHECK(line.mark == 1);
+    CHECK((line.look & kMarkPatternMask) == 1);
+    CHECK(line.color == 0xFF0080FFu); // RGBA8, little-endian: ff, 80, 00, ff
+    const MarkSegment& dot = rig.renderer.marks[11];
+    CHECK(((dot.flags >> kMarkStrokeShift) & 0x7u) == kStrokeDot);
+    CHECK(dot.mark == 2);
+    CHECK(dot.b.w == 8.0f);
+
+    // Hovered, the drawing's item is said with its owner; the kit hears nothing of it.
+    const auto move = [&](double x, double y, double at) {
+        rig.core.pointer({GeoPointerMove, GeoButtonLeft, float(x), float(y), 0, 0, at});
+        rig.core.requestFrame();
+        return rig.core.frame();
+    };
+    rig.renderer.pixel = render::PixelHit{kMarkIdBase + 1, 10.0};
+    frame = move(20, 20, 1.0);
+    REQUIRE(frame.has_value());
+    CHECK(hoverEvents(rig.host).back() == R"({"owner": "c1", "drawing": "probe", "item": 0})");
+    // A click on it focuses nothing, selects nothing.
+    const usize selections =
+        std::count(rig.host.events.begin(), rig.host.events.end(), GeoEventSelectionChanged);
+    rig.core.pointer({GeoPointerDown, GeoButtonLeft, 20, 20, 0, 0, 2.0});
+    rig.core.pointer({GeoPointerUp, GeoButtonLeft, 20, 20, 0, 0, 2.05});
+    CHECK(focusEvents(rig.host).empty());
+    CHECK(usize(std::count(rig.host.events.begin(), rig.host.events.end(),
+                           GeoEventSelectionChanged)) == selections);
+    // Picked, the same.
+    rig.core.ask(21, GeoAskPick, 20, 20);
+    CHECK(rig.host.answers.back().json == R"({"owner": "c1", "drawing": "probe", "item": 0})");
+    // The kit's own item, still the kit's.
+    rig.renderer.pixel = render::PixelHit{kMarkIdBase + 0, 10.0};
+    REQUIRE(move(30, 20, 3.0).has_value());
+    CHECK(hoverEvents(rig.host).back() == R"({"layer": "row", "item": "axes"})");
+
+    // Another owner's clear takes nothing; set again by its owner, it is replaced, not added.
+    rig.core.clearDrawings("c2", "");
+    rig.core.setDrawing("c1", 9, R"({"id": "probe", "items": [
+        {"kind": "text", "at": [0, 0, 0], "text": "Here", "anchor": "model"}]})");
+    rig.renderer.pixel.reset();
+    REQUIRE(move(25, 25, 4.0).has_value());
+    CHECK(rig.renderer.marks.size() == 9); // text is labels, not segments
+    CHECK(drawingReport().second ==
+          R"({"owner": "c1", "drawing": "probe", "items": 1, "drawn": 1})");
+
+    // The kit's layer going leaves the drawing; the owner's clear takes it.
+    rig.core.clearAnnotations("row");
+    rig.core.setDrawing("c1", 10, R"({"id": "probe", "items": [
+        {"kind": "line", "points": [[0, 0, 0], [10, 0, 0]]}]})");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.marks.size() == 1);
+    rig.core.clearDrawings("c1", "");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.marks.empty());
+
+    // Drawings go with the files they were drawn over, as layers do, and that is said.
+    rig.core.setDrawing("c1", 11, R"({"id": "probe", "items": [
+        {"kind": "line", "points": [[0, 0, 0], [10, 0, 0]]}]})");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.marks.size() == 1);
+    rig.core.close();
+    CHECK(drawingReport() == std::pair(0u, std::string(R"({"cleared": true})")));
+    rig.core.frame();
+    CHECK(rig.renderer.marks.empty());
+    unlink(blob.c_str());
+}
+
+TEST_CASE("a drawing in a part's frame is drawn at each of its placements, or said not") {
+    Rig rig;
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    rig.core.setDrawing("c1", 1,
+                        std::format(R"({{"id": "axes", "items": [
+        {{"kind": "line", "points": [[2, 2, 0], [2, 2, 12]], "frame": {{"part": "#{}"}}}},
+        {{"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "frame": {{"names": ["row", "nut"]}}}}]}})",
+                                    bolt));
+    const std::string report = rig.host.last(GeoEventDrawing);
+    CHECK(report.starts_with(
+        R"({"owner": "c1", "drawing": "axes", "items": 2, "drawn": 1, "problems": [{"item": 1, )"));
+    REQUIRE(rig.core.frame().has_value());
+    // One line, at each of the three bolts, each where its bolt is.
+    REQUIRE(rig.renderer.marks.size() == 3);
+    std::vector<double> xs;
+    for (const MarkSegment& s : rig.renderer.marks) {
+        CHECK(s.mark == 0);
+        CHECK(s.b.z - s.a.z == doctest::Approx(12.0));
+        xs.push_back(s.a.x);
+    }
+    std::sort(xs.begin(), xs.end());
+    CHECK(xs[0] == doctest::Approx(2.0)); // the bolts are placed at 0, 20 and 40 along x
+    CHECK(xs[1] == doctest::Approx(22.0));
+    CHECK(xs[2] == doctest::Approx(42.0));
     unlink(blob.c_str());
 }
 

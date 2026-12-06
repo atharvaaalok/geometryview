@@ -57,6 +57,9 @@ final class Programs {
     /// The annotation layers, as the engine last listed them.
     private var layersList: [String: Any] = ["layers": []]
     private var reportWaiters: [(layer: String?, done: (String) -> Void)] = []
+    /// Drawings' reports awaited, by the request each was set with.
+    private var drawingWaiters: [UInt32: (String) -> Void] = [:]
+    private var nextDrawing: UInt32 = 1
     private var focusWaiters: [(AnnotationFocus?) -> Void] = []
     private var currentFocus: AnnotationFocus?  // as the engine last said it
     private var programsWaiters: [(String) -> Void] = []
@@ -252,6 +255,30 @@ final class Programs {
 
         case "annotations.clear":
             engine.clearAnnotations(params["id"] as? String)
+            return [String: Any]()
+
+        case "drawing.set":
+            // An extension's drawing (api/2's draw.set), as the page takes it: the engine reads and
+            // checks it, and its report is the answer.
+            guard let owner = params["owner"] as? String,
+                let given = params["params"] as? [String: Any],
+                let text = try? JSONSerialization.data(withJSONObject: given)
+            else {
+                throw Self.invalid("A drawing is sent with its owner and params.")
+            }
+            let request = nextDrawing
+            nextDrawing = nextDrawing &+ 1 == 0 ? 1 : nextDrawing &+ 1
+            let report: String = await withCheckedContinuation { continuation in
+                drawingWaiters[request] = { continuation.resume(returning: $0) }
+                engine.setDrawing(owner: owner, request: request, params: text)
+            }
+            return (try? JSONSerialization.jsonObject(with: Data(report.utf8))) ?? [String: Any]()
+
+        case "drawing.clear":
+            guard let owner = params["owner"] as? String else {
+                throw Self.invalid("Drawings are cleared by their owner.")
+            }
+            engine.clearDrawings(owner: owner, id: params["id"] as? String)
             return [String: Any]()
 
         case "annotations.list":
@@ -798,6 +825,17 @@ final class Programs {
             }
         case .itemHovered(let layer, let item):
             emit("hover", ["layer": layer, "item": item])
+        case .drawingHovered(let json):
+            emit("hover", (try? JSONSerialization.jsonObject(with: Data(json.utf8))) ?? [:])
+        case .drawing(let request, let report):
+            if request == 0 {
+                // Every drawing went, as everything closed: the launcher lets its copies go.
+                if joined {
+                    send(["event": "drawings.cleared", "params": [String: Any]()])
+                }
+            } else {
+                drawingWaiters.removeValue(forKey: request)?(report)
+            }
         case .hoverChanged(let document, let node, let face):
             guard let node else {
                 emit("hover", [:])

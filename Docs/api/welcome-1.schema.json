@@ -1,12 +1,18 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/atharvaaalok/geometryview/blob/main/Docs/api/welcome-1.schema.json",
-  "title": "GeometryView's capability report, protocol version 1",
-  "description": "The result of `hello`: what this viewer speaks, reads and allows. A client uses only what it lists. See protocol-1.md.",
+  "title": "GeometryView's capability report, protocol versions 1 and 2",
+  "description": "The result of `hello`: what this viewer speaks, reads and allows. A client uses only what it lists. See protocol-1.md; version 2 adds groups and drawing (protocol-2.md).",
   "type": "object",
   "required": ["protocol", "host", "schemas", "annotations", "events", "limits"],
   "properties": {
-    "protocol": { "type": "string", "pattern": "^1\\.[0-9]+$" },
+    "protocol": { "type": "string", "pattern": "^[12]\\.[0-9]+$" },
+    "groups": {
+      "description": "Protocol 2: the groups this viewer offers (protocol-2.md).",
+      "type": "array",
+      "items": { "enum": ["scene", "appearance", "drawing", "text", "views", "events", "hooks", "ui",
+                          "pictures", "storage"] }
+    },
     "preview": { "type": "boolean" },
     "host": {
       "type": "object",
@@ -45,6 +51,20 @@
         "vertices": { "type": "integer", "minimum": 1 },
         "labels": { "type": "integer", "minimum": 1 },
         "sectionPlanes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "drawing": {
+      "description": "Protocol 2: what drawings may be (protocol-2.md, \"Drawing\").",
+      "type": "object",
+      "required": ["most", "items", "shapes", "hidden", "patterns", "anchors", "layouts"],
+      "properties": {
+        "most": { "type": "integer", "minimum": 1 },
+        "items": { "$ref": "#/$defs/names" },
+        "shapes": { "$ref": "#/$defs/names" },
+        "hidden": { "$ref": "#/$defs/names" },
+        "patterns": { "$ref": "#/$defs/names" },
+        "anchors": { "$ref": "#/$defs/names" },
+        "layouts": { "$ref": "#/$defs/names" }
       }
     }
   },

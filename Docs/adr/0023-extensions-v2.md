@@ -93,6 +93,27 @@ themes do. A style names a built-in one as its base and overrides its settings: 
 backdrop, the ink, the studio lights (the tables in `Engine/render/style.h`). It adds no shader code
 (decision 10), so it draws as well as the built-in styles, on every surface, in pictures too.
 
+**As built (X2, drawing):** [protocol-2.md](../api/protocol-2.md) is the reference.
+- **The handshake picks version 2** when a client offers it: `hello {protocols: [2, 1]}`. The
+  capability report adds `groups` and `drawing`.
+- **`draw.set` and `draw.clear`:** lines, points and text, anchored in the model, in a node's
+  frame at each of its placements, or on the view. Each has an explicit look or the style's.
+  Meshes and images come later in X2 and after it.
+- **`annotate::Drawings` reads, keeps and builds them** (`Engine/annotate/drawings.h`), by owner.
+  The core merges their marks after the kit's, so the kit's items keep their places.
+- **A drawing's items have none of the kit's focus.** They don't step back, and they aren't left out
+  while an item is focused. Their hover, pick and click are their owner's: the launcher passes
+  `{drawing, item}` to that session alone, and the kit hears nothing of them.
+- **Explicit looks reach the shaders through the marks buffer:**
+  - **`kMarkOwn` segments** carry their colour, width, hidden look, lift and dot shape. Their dash
+    patterns are records at the start of the buffer, made to draw nothing.
+  - **Marks on the view** write their pick id in the main pass, and their colour in a pass after the
+    outlines, as labels are drawn, so no outline crosses them. That pass runs only while there are
+    any.
+- **Drawings go with their session,** and with the files they were drawn over, as layers do.
+  Pictures of what the person sees include every drawing. Other views, which gcli draws, include
+  the asking session's.
+
 ### 3. Hooks replace a default, within limits
 
 A hook point has a default, which the kit or the core gives. An extension that registers for it

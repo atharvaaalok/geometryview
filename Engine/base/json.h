@@ -117,6 +117,8 @@ public:
     /// Skips the next value, whatever it is, and all it holds. A string skipped is not limited in
     /// length, being kept nowhere; a member's name is.
     bool skip();
+    /// Skips the next value as `skip` does, and gives its text, to be read again whole.
+    bool raw(std::string_view& out);
 
     /// Enters an object. `nextMember` then gives each member's name, after which its value must be
     /// read or skipped, and returns false once the object has ended (or on a failure).

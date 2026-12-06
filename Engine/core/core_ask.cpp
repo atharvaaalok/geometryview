@@ -74,13 +74,13 @@ std::optional<std::string> Core::pickJson(double x, double y, u64 since) {
         return std::string("{}");
     }
     if (const annotate::LabelHit* hit = labels_.hitAt(float(x), float(y))) {
-        return hooks_->describe(hit->mark);
+        return describeMark(hit->mark);
     }
     if (!pixel) {
         return std::string("{}"); // nothing drawn there
     }
     if (const u32 mark = markAt(x, y); mark != 0) {
-        return hooks_->describe(mark - 1);
+        return describeMark(mark - 1);
     }
     const std::optional<nav::SurfaceHit> hit = pickAt(x, y);
     const std::optional<scene::PickTarget> target =

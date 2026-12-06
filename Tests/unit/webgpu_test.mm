@@ -1218,6 +1218,92 @@ TEST_CASE("the WebGPU renderer draws marks as Metal does") {
     }
 }
 
+// Extensions' drawings over the drive (ADR 0023, "Drawing"): lines in their own colours, widths,
+// patterns, opacity and hidden looks, lifted; dots of each shape and a cross; fixed text and the
+// label service's; and a frame, a dot and text on the view, over the outlines. Light, technical and
+// dark, with the kit's layer under them, cut, and in perspective.
+TEST_CASE("the WebGPU renderer draws extensions' drawings as Metal does") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::string layer = test::driveShapes();
+        const std::vector<GeoPlane> oblique = test::driveObliqueCut();
+        const std::string drawings = R"([{"id": "looks", "items": [
+            {"kind": "line", "points": [[-6, 8, 13], [46, 8, 13]], "colour": "#d03030", "width": 3},
+            {"kind": "line", "points": [[19, 7, 0], [19, 7, 26]], "pattern": "centre",
+             "tone": "accent", "hidden": "faint"},
+            {"kind": "line", "points": [[2, 18, 6], [18, 18, 6], [18, 28, 6], [2, 28, 6]],
+             "closed": true, "colour": "#2060c0", "pattern": [6, 2, 1, 2], "hidden": "over",
+             "lift": 2},
+            {"kind": "line", "points": [[0, -5, 0], [40, -5, 0]], "colour": "#10a050",
+             "opacity": 0.5, "width": 4, "hidden": "hide"},
+            {"kind": "point", "at": [33, 8, 10], "colour": "#ff8000", "size": 10},
+            {"kind": "point", "at": [30, 22, 10], "shape": "square", "tone": "caution"},
+            {"kind": "point", "at": [10, 22, 18], "shape": "diamond", "colour": "#8000ff"},
+            {"kind": "point", "at": [36, 0, 20], "shape": "cross", "tone": "critical", "size": 14},
+            {"kind": "text", "at": [20, -5, 0], "text": "Fixed 40", "colour": "#d03030",
+             "offset": [0, 12]},
+            {"kind": "text", "at": [30, 22, 10], "text": "Service", "layout": "service",
+             "tone": "caution"}]},
+          {"id": "hud", "look": {"anchor": "view"}, "items": [
+            {"kind": "line", "points": [[20, 20], [140, 20], [140, 60], [20, 60]], "closed": true,
+             "colour": "#202020", "width": 1.5},
+            {"kind": "point", "at": [30, 40], "colour": "#d03030", "size": 12},
+            {"kind": "text", "at": [40, 40], "text": "On the view", "align": "start",
+             "colour": "#202020"}]}])";
+        Dawn dawn = makeDawn();
+        std::string error;
+        std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
+            dawn.instance, dawn.device, wgpu::TextureFormat::BGRA8Unorm, error);
+        REQUIRE_MESSAGE(web != nullptr, error);
+        giveLabelAtlas(*web);
+        std::unique_ptr<gpu::Renderer> metal =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(metal != nullptr);
+        const char* keep = std::getenv("GEOMETRYVIEW_WEBGPU_IMAGES");
+        for (u32 shot = 0; shot < 6; ++shot) {
+            GeoRenderOptions options = geo_default_render_options();
+            options.width = kWidth;
+            options.height = kHeight;
+            options.overlay = false;
+            options.look.color_mode = GeoColorParts;
+            options.look.style = shot == 1   ? GeoStyleTechnical
+                                 : shot == 2 ? GeoStyleBlueprint
+                                             : GeoStyleIllustration;
+            options.look.cast_shadow = geo_style_casts_shadow(options.look.style);
+            options.drawings = drawings.data();
+            options.drawings_length = drawings.size();
+            if (shot == 3) {
+                options.annotations = layer.data();
+                options.annotations_length = layer.size();
+            } else if (shot == 4) {
+                options.section_planes = oblique.data();
+                options.section_plane_count = u32(oblique.size());
+            } else if (shot == 5) {
+                options.perspective = true;
+                options.azimuth_degrees = 62.0;
+                options.elevation_degrees = 30.0;
+            }
+            const std::string name = std::format("drawings-{}", shot);
+            CAPTURE(name);
+            const std::vector<u8> expected = renderWith(*metal, blob, options);
+            const std::vector<u8> image = renderWith(*web, blob, options);
+            REQUIRE(image.size() == expected.size());
+            if (keep != nullptr) {
+                engine::writePng(std::format("{}/{}-metal.png", keep, name).c_str(), expected,
+                                 kWidth, kHeight);
+                engine::writePng(std::format("{}/{}-webgpu.png", keep, name).c_str(), image, kWidth,
+                                 kHeight);
+            }
+            const Difference d = compare(image, expected);
+            CAPTURE(d.mean);
+            CAPTURE(d.changed);
+            CHECK(d.mean < 1.0);
+            CHECK(d.changed < 0.005);
+        }
+        unlink(blob.c_str());
+    }
+}
+
 // Dimensions' values, and pins with their labels, leaders and a count, over the drive, at two
 // pixels a point, in a light style and a dark one: where Metal's labels change the picture, Dawn's
 // draw the same.

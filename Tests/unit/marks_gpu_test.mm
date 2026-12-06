@@ -40,7 +40,10 @@ struct LineThroughBox {
         "items": [{"id": "line", "title": "Line", "tone": "critical", "shapes": [
           {"kind": "polyline", "points": [[-20, 10, 10], [40, 10, 10]]}]}]})";
 
-    explicit LineThroughBox(const std::vector<GeoPlane>& planes = {}) {
+    std::string drawings; // with them, drawn in place of the layer
+
+    explicit LineThroughBox(const std::vector<GeoPlane>& planes = {}, std::string drawn = {})
+        : drawings(std::move(drawn)) {
         REQUIRE(renderer != nullptr);
         const std::string blob =
             test::importBoxes({{{0, 0, 0}, {20, 20, 20}}}, GEO_TEST_WORKER_PATH);
@@ -53,8 +56,13 @@ struct LineThroughBox {
         options.world_per_pixel = 0.2;
         options.look.style = GeoStyleTechnical;
         options.look.cast_shadow = false;
-        options.annotations = layer.data();
-        options.annotations_length = layer.size();
+        if (drawings.empty()) {
+            options.annotations = layer.data();
+            options.annotations_length = layer.size();
+        } else {
+            options.drawings = drawings.data();
+            options.drawings_length = drawings.size();
+        }
         options.section_planes = planes.data();
         options.section_plane_count = u32(planes.size());
         const int fd = open(blob.c_str(), O_RDONLY);
@@ -68,19 +76,31 @@ struct LineThroughBox {
                         error);
     }
 
-    // How red each column is along the middle rows, at its reddest: red less the mean of green
-    // and blue, so the white sheet and the black ink are both 0.
-    std::vector<int> redness() {
+    // How red each column is along rows `y` - 4 to `y` + 4, at its reddest: red less the mean of
+    // green and blue, so the white sheet and the black ink are both 0.
+    std::vector<int> redness(int middle = kHeight / 2) {
         const std::vector<u8> bgra = renderer->renderOffscreen(frame.view);
         REQUIRE(bgra.size() == usize(kWidth) * kHeight * 4);
         std::vector<int> red(kWidth, 0);
-        for (int y = kHeight / 2 - 4; y <= kHeight / 2 + 4; ++y) {
+        for (int y = middle - 4; y <= middle + 4; ++y) {
             for (int x = 0; x < kWidth; ++x) {
                 const usize i = (usize(y) * kWidth + usize(x)) * 4;
                 red[x] = std::max(red[x], int(bgra[i + 2]) - (int(bgra[i]) + int(bgra[i + 1])) / 2);
             }
         }
         return red;
+    }
+
+    // The rows of column `x` that are plainly red.
+    int redRows(int x) {
+        const std::vector<u8> bgra = renderer->renderOffscreen(frame.view);
+        REQUIRE(bgra.size() == usize(kWidth) * kHeight * 4);
+        int rows = 0;
+        for (int y = 0; y < kHeight; ++y) {
+            const usize i = (usize(y) * kWidth + usize(x)) * 4;
+            rows += int(bgra[i + 2]) - (int(bgra[i]) + int(bgra[i + 1])) / 2 > 100 ? 1 : 0;
+        }
+        return rows;
     }
 };
 
@@ -118,6 +138,85 @@ TEST_CASE("a line through a box is solid where seen, and dashed and faint exactl
         // Past its ends, nothing.
         for (const int x : {20, 40, 360, 380}) {
             CHECK(red[x] < 10);
+        }
+    }
+}
+
+// A drawing's line through the box, red, its look as given (ADR 0023, "Drawing").
+std::string drawnLine(const char* look) {
+    return std::format(R"([{{"id": "d", "items": [{{"kind": "line",
+        "points": [[-20, 10, 10], [40, 10, 10]], "colour": "#ff0000", {}}}]}}])",
+                       look);
+}
+
+TEST_CASE("a drawing's line is drawn in its own colour, width, pattern and hidden look") {
+    @autoreleasepool {
+        // Hidden: left out where the box hides it; drawn over it as where seen.
+        std::vector<int> red = LineThroughBox({}, drawnLine(R"("hidden": "hide")")).redness();
+        CHECK(red[100] > 200);
+        CHECK(red[300] > 200);
+        for (int x = 154; x <= 246; ++x) {
+            CAPTURE(x);
+            CHECK(red[x] < 10);
+        }
+        red = LineThroughBox({}, drawnLine(R"("hidden": "over")")).redness();
+        for (int x = 154; x <= 246; ++x) {
+            CAPTURE(x);
+            CHECK(red[x] > 200);
+        }
+        // Faint: solid where hidden, a third as strong.
+        red = LineThroughBox({}, drawnLine(R"("hidden": "faint")")).redness();
+        for (int x = 160; x <= 240; ++x) {
+            CAPTURE(x);
+            CHECK(red[x] > 30);
+            CHECK(red[x] < 150);
+        }
+
+        // Its own dashes, 10 points on and 10 off at 2 pixels a point: 40 pixels a period.
+        red = LineThroughBox({}, drawnLine(R"("pattern": [10], "hidden": "over")")).redness();
+        int on = 0, gaps = 0;
+        bool was = true;
+        for (int x = 55; x <= 345; ++x) {
+            const bool lit = red[x] > 100;
+            on += lit ? 1 : 0;
+            gaps += was && !lit ? 1 : 0;
+            was = lit;
+        }
+        const double share = double(on) / 291.0;
+        CAPTURE(share);
+        CHECK(share > 0.4);
+        CHECK(share < 0.6);
+        CHECK(gaps >= 6);
+        CHECK(gaps <= 8);
+
+        // Its width, in points: 6 of them, 12 pixels, against the style's, about 1.
+        const int thin = LineThroughBox({}, drawnLine(R"("hidden": "hide")")).redRows(100);
+        const int wide = LineThroughBox({}, drawnLine(R"("width": 6)")).redRows(100);
+        CAPTURE(thin);
+        CAPTURE(wide);
+        CHECK(thin <= 4);
+        CHECK(wide >= 11);
+        CHECK(wide <= 14);
+    }
+}
+
+TEST_CASE("a drawing on the view is where it was put, over the model, whatever the camera") {
+    @autoreleasepool {
+        // From 10 to 190 points across, 50 down: pixels 20 to 380, row 100, over the box.
+        LineThroughBox scene({}, R"([{"id": "v", "items": [{"kind": "line", "anchor": "view",
+            "points": [[10, 50], [190, 50]], "colour": "#ff0000", "width": 2}]}])");
+        const std::vector<int> red = scene.redness();
+        for (int x = 24; x <= 376; ++x) {
+            CAPTURE(x);
+            CHECK(red[x] > 200);
+        }
+        CHECK(red[10] < 10);
+        CHECK(red[390] < 10);
+        // It takes clicks, over the box as beside it.
+        for (const int x : {100, 200}) {
+            const auto hit = scene.renderer->readPixel(x, kHeight / 2, scene.frame.view.depth);
+            REQUIRE(hit.has_value());
+            CHECK(hit->id == kMarkIdBase + 0);
         }
     }
 }

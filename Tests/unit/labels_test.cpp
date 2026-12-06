@@ -238,7 +238,7 @@ namespace {
 void pin(Marks& marks, Vec3 anchor, const char* label, Tone tone) {
     const u32 mark = u32(marks.items.size());
     marks.items.push_back({0, mark, std::nullopt, {}});
-    marks.pins.push_back({anchor, render::codePoints(label), mark, tone});
+    marks.pins.push_back({anchor, render::codePoints(label), mark, tone, {}, 1.0f, 0});
 }
 
 // `count` pinned items scattered through a box `size` across round the origin, each labelled
@@ -442,7 +442,8 @@ TEST_CASE("an item's pins at its placements are labelled once, and crowd as one,
     Marks marks;
     marks.items.push_back({0, 0, std::nullopt, {}});
     for (const double x : {-0.6, 0.0, 0.6}) {
-        marks.pins.push_back({at(x, -0.3, 0), render::codePoints("Bolts"), 0, Tone::Caution});
+        marks.pins.push_back(
+            {at(x, -0.3, 0), render::codePoints("Bolts"), 0, Tone::Caution, {}, 1.0f, 0});
     }
     pin(marks, at(0.0, 0.4, 0), "Plate", Tone::Note);
     LabelView view = flatView();
@@ -534,7 +535,8 @@ TEST_CASE("an item shows as its disclosure says: before a focus, beside one, and
         for (u32 k = 0; k < 3; ++k) {
             const double x = -1.2 + 1.2 * k;
             marks.items.push_back({0, k, std::nullopt, k == 1 ? show : Show{}});
-            marks.pins.push_back({at(x, 0.4, 0), render::codePoints("Item"), k, Tone::Note});
+            marks.pins.push_back(
+                {at(x, 0.4, 0), render::codePoints("Item"), k, Tone::Note, {}, 1.0f, 0});
             marks.texts.push_back({at(x - 0.4, -0.5, 0), at(x + 0.4, -0.5, 0),
                                    render::codePoints("8"), k, Tone::Note});
         }
@@ -895,4 +897,68 @@ TEST_CASE("the layout check finds what is wrong, and the turn measures steadines
     CHECK(steadiness.steady());
     CHECK(steadiness.unclean == 0);
     CHECK(layoutProblemsJson(clean, &steadiness).starts_with("{\"labels\": "));
+}
+
+TEST_CASE(
+    "a drawing's fixed text is set where it was put, in its colour, and the rest keep clear") {
+    LabelView view = flatView();
+    const float em = kLabelPoints * 2.0f;
+    Marks marks;
+    marks.items.push_back({0, 0, std::nullopt, Show{}});           // the kit's
+    marks.items.push_back({kDrawnLayer, 0, std::nullopt, Show{}}); // a drawing's
+    marks.items.push_back({kDrawnLayer, 1, std::nullopt, Show{}});
+    MarkLabel fixed;
+    fixed.at = at(50, 25, 0); // points: the view's middle
+    fixed.text = render::codePoints("AB");
+    fixed.mark = 1;
+    fixed.color = 0xFF0000FFu;
+    fixed.onView = true;
+    marks.labels.push_back(fixed);
+
+    LabelLayout laid = layoutLabels(marks, view);
+    REQUIRE(laid.glyphs.size() == 2);
+    CHECK(middleOf(laid.glyphs).x == doctest::Approx(100.0f).epsilon(1e-4));
+    CHECK(middleOf(laid.glyphs).y == doctest::Approx(50.0f).epsilon(1e-4));
+    CHECK(laid.glyphs[0].ink == 0xFF0000FFu);
+    REQUIRE(laid.hits.size() == 1);
+    CHECK(laid.hits[0].mark == 1);
+    CHECK(laid.hits[0].label);
+
+    // Its start at the point, moved by its offset; at half opacity; the kit's focus leaves it be.
+    marks.labels[0].align = 0;
+    marks.labels[0].offset = {10, 0};
+    marks.labels[0].opacity = 0.5f;
+    view.markFocus = 1; // the kit's item
+    laid = layoutLabels(marks, view);
+    REQUIRE(laid.glyphs.size() == 2);
+    const float halfWidth = 0.6f * em; // two characters
+    CHECK(middleOf(laid.glyphs).x == doctest::Approx(120.0f + halfWidth).epsilon(1e-4));
+    CHECK((laid.glyphs[0].ink >> 24) == 0x80u);
+
+    // In the model: where its point is drawn. A pin on the same spot sets its label clear of it.
+    marks.labels[0] = fixed;
+    marks.labels[0].at = at(0, 0, 0);
+    marks.labels[0].onView = false;
+    view.markFocus = 0;
+    MarkPin pin;
+    pin.anchor = at(0, 0, 0);
+    pin.label = render::codePoints("Pin");
+    pin.mark = 2;
+    marks.pins.push_back(pin);
+    laid = layoutLabels(marks, view);
+    const LabelHit* text = nullptr;
+    const LabelHit* pinLabel = nullptr;
+    for (const LabelHit& hit : laid.hits) {
+        if (hit.mark == 1) {
+            text = &hit;
+        } else if (hit.mark == 2 && hit.label) {
+            pinLabel = &hit;
+        }
+    }
+    REQUIRE(text != nullptr);
+    CHECK(text->rect.x < 100.0f);
+    CHECK(text->rect.z > 100.0f);
+    REQUIRE(pinLabel != nullptr);
+    const simd_float4 a = text->rect, b = pinLabel->rect;
+    CHECK((a.z <= b.x || b.z <= a.x || a.w <= b.y || b.w <= a.y));
 }

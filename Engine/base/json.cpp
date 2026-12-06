@@ -521,6 +521,18 @@ bool Reader::nextItem() {
     return next(']');
 }
 
+bool Reader::raw(std::string_view& out) {
+    if (peek() == Kind::Error) {
+        return fail("Expected a value.");
+    }
+    const usize start = at_;
+    if (!skip()) {
+        return false;
+    }
+    out = text_.substr(start, at_ - start);
+    return true;
+}
+
 bool Reader::skip() {
     switch (peek()) {
     case Kind::Object: {

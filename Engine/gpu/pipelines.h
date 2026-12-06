@@ -22,6 +22,7 @@ enum FunctionConstant : NSUInteger {
     kConstantCapPass = 11,
     kConstantMarkHidden = 12,
     kConstantLabelInk = 13,
+    kConstantMarkOver = 14,
 };
 
 struct Pipelines {
@@ -51,6 +52,8 @@ struct Pipelines {
     id<MTLRenderPipelineState> cube, quad;
     // Annotation marks, by whether the pass draws where they are hidden, then section planes.
     id<MTLRenderPipelineState> marks[2][2];
+    // Marks on the view, over the composited frame.
+    id<MTLRenderPipelineState> marksOver;
     // Inks the colour, then copies sample 0 of ids, depth and tags out of tile memory.
     id<MTLRenderPipelineState> resolveTile;
     // By whether the style draws outlines: without, the tag search and the fold are left out.

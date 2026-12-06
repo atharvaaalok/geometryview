@@ -10,7 +10,7 @@ export const Events = Object.freeze({
   Loading: 0, SceneReady: 1, Failed: 2, Progress: 3, ModelReady: 4, SelectionChanged: 5,
   HoverChanged: 6, LooksChanged: 7, VisibilityChanged: 8, Annotations: 9, FocusChanged: 10,
   AnnotationLayers: 11, DetailChanged: 12, Answer: 13, CameraMoved: 14, Picked: 15,
-  Programs: 16, ProgramsChanged: 17, ProgramCommand: 18, TrianglesChanged: 19,
+  Programs: 16, ProgramsChanged: 17, ProgramCommand: 18, TrianglesChanged: 19, Drawing: 20,
 });
 // How the pointer picks: what a click selects (engine.h's GeoSelectionMode).
 export const SelectionModes = Object.freeze({ Faces: 0, Bodies: 1, Parts: 2, Triangles: 3 });
@@ -88,6 +88,12 @@ export class Engine {
           try {
             if (kind === Events.Answer) {
               this.#answered(done >>> 0, message);
+              return;
+            }
+            if (kind === Events.Drawing && done >>> 0 !== 0) {
+              const resolve = this.#drawings.get(done >>> 0);
+              this.#drawings.delete(done >>> 0);
+              resolve?.(message);
               return;
             }
             this.#handlers.event?.(kind >>> 0, document >>> 0, node >>> 0, done >>> 0, total >>> 0, message);
@@ -355,6 +361,29 @@ export class Engine {
   // Takes away the annotation layer `id`, or every layer if none is given.
   clearAnnotations(id = "") {
     this.#withString(id, (pointer) => this.#module._geo_web_clear_annotations(pointer));
+  }
+
+  #drawings = new Map(); // request number to its report's resolve
+  #nextDrawing = 1;
+
+  // Shows an extension's drawing (Docs/api/protocol-2.md, "Drawing"): draw.set's params, as text,
+  // `owner`'s, in place of its drawing with the same id. Resolves with its report.
+  setDrawing(owner, text) {
+    const request = this.#nextDrawing;
+    this.#nextDrawing = (this.#nextDrawing + 1) >>> 0 || 1;
+    const report = new Promise((resolve) => this.#drawings.set(request, resolve));
+    const m = this.#module;
+    const bytes = new TextEncoder().encode(text);
+    const pointer = m._malloc(Math.max(bytes.length, 1));
+    m.HEAPU8.set(bytes, pointer);
+    this.#withString(owner, (o) => m._geo_web_set_drawing(o, request, pointer, bytes.length));
+    m._free(pointer);
+    return report.then((message) => JSON.parse(message));
+  }
+
+  // Takes away `owner`'s drawing `id`, or all of its drawings if none is given.
+  clearDrawings(owner, id = "") {
+    this.#withString(owner, (o) => this.#withString(id, (i) => this.#module._geo_web_clear_drawings(o, i)));
   }
 
   // Focuses item `item` of layer `layer`: framed, cut, and shown over the rest in the context. No
