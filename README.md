@@ -198,7 +198,7 @@ simulation results or measurements, without a fork and without code of yours run
   with TypeScript types, and for Python, have no dependencies.
 
 A layer looks the same on every surface, in every style, and in the pictures AI apps get.
-`gcli annotate-check` checks one in every view, style and size its users might see it in.
+`geometryview annotate-check` checks one in every view, style and size its users might see it in.
 
 **Start with [Docs/EXTENDING.md](Docs/EXTENDING.md):** the guide, the examples, and the references
 for layers and the protocol. Both are previews, and may change until the first outside tool has
@@ -301,7 +301,7 @@ If you use GeometryView in your research, please cite it:
   title     = {{GeometryView: A STEP and STL viewer for people and AI agents}},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.7.0},
+  version   = {0.8.0},
   doi       = {10.5281/zenodo.24295273},
   url       = {https://github.com/atharvaaalok/geometryview}
 }
