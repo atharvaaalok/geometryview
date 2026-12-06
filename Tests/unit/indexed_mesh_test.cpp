@@ -4,7 +4,9 @@
 
 #include <cmath>
 #include <doctest/doctest.h>
+#include <numbers>
 #include <set>
+#include <vector>
 
 using namespace geo;
 using namespace geo::import;
@@ -144,4 +146,155 @@ TEST_CASE("a cube is closed and a single triangle is open") {
     TriangleSoup soup;
     soup.corners = {0, 0, 0, 1, 0, 0, 0, 1, 0};
     CHECK_FALSE(buildIndexedMesh(soup).closed);
+}
+
+namespace {
+
+using Point = std::array<float, 3>;
+
+void addTriangle(TriangleSoup& soup, Point a, Point b, Point c) {
+    for (const Point& p : {a, b, c}) {
+        soup.corners.insert(soup.corners.end(), p.begin(), p.end());
+    }
+}
+
+// A sphere of `segments` around and `rings` from pole to pole, smooth enough to be one group, its
+// points kept so a test can move one: noise on a scanned surface.
+struct Sphere {
+    int segments, rings;
+    // The north pole, a row of `segments` for each ring between, the south.
+    std::vector<Point> points;
+
+    Sphere(int s, int r) : segments(s), rings(r) {
+        points.push_back({0, 0, 1});
+        for (int ring = 1; ring < rings; ++ring) {
+            const float theta = std::numbers::pi_v<float> * float(ring) / float(rings);
+            for (int i = 0; i < segments; ++i) {
+                const float phi = 2.0f * std::numbers::pi_v<float> * float(i) / float(segments);
+                points.push_back({std::sin(theta) * std::cos(phi), std::sin(theta) * std::sin(phi),
+                                  std::cos(theta)});
+            }
+        }
+        points.push_back({0, 0, -1});
+    }
+    Point& at(int ring, int i) { return points[usize(1 + (ring - 1) * segments + i % segments)]; }
+    // Moves a point out from the centre, `times` as far.
+    void push(int ring, int i, float times) {
+        for (float& c : at(ring, i)) {
+            c *= times;
+        }
+    }
+    usize pointCount() const { return points.size(); }
+    // Its triangles; the one numbered `flipped` turned inside out.
+    TriangleSoup soup(int flipped = -1) {
+        TriangleSoup soup;
+        int n = 0;
+        const auto add = [&](Point a, Point b, Point c) {
+            if (n++ == flipped) {
+                std::swap(b, c);
+            }
+            addTriangle(soup, a, b, c);
+        };
+        for (int i = 0; i < segments; ++i) {
+            add(points.front(), at(1, i), at(1, i + 1));
+            for (int ring = 1; ring + 1 < rings; ++ring) {
+                add(at(ring, i), at(ring + 1, i), at(ring + 1, i + 1));
+                add(at(ring, i), at(ring + 1, i + 1), at(ring, i + 1));
+            }
+            add(points.back(), at(rings - 1, i + 1), at(rings - 1, i));
+        }
+        return soup;
+    }
+};
+
+// A flat square of `n` by `n` quads, open all round.
+std::vector<Point> plateGrid(int n) {
+    std::vector<Point> points;
+    for (int y = 0; y <= n; ++y) {
+        for (int x = 0; x <= n; ++x) {
+            points.push_back({float(x), float(y), 0});
+        }
+    }
+    return points;
+}
+
+TriangleSoup plate(const std::vector<Point>& points, int n) {
+    TriangleSoup soup;
+    const auto p = [&](int x, int y) { return points[usize(y * (n + 1) + x)]; };
+    for (int y = 0; y < n; ++y) {
+        for (int x = 0; x < n; ++x) {
+            addTriangle(soup, p(x, y), p(x + 1, y), p(x + 1, y + 1));
+            addTriangle(soup, p(x, y), p(x + 1, y + 1), p(x, y + 1));
+        }
+    }
+    return soup;
+}
+
+} // namespace
+
+// The airway's dark strokes: each was the border of a few noisy triangles the crease angle cut off
+// a smooth surface. Joined back, they are drawn as the surface around them, and no vertex is split.
+TEST_CASE("a spike or a flipped triangle on a smooth surface joins it") {
+    Sphere sphere(32, 16);
+    const usize points = sphere.pointCount();
+    REQUIRE(buildIndexedMesh(sphere.soup()).faceCount == 1);
+    sphere.push(8, 5, 1.6f);
+    const IndexedMesh spiked = buildIndexedMesh(sphere.soup());
+    CHECK(spiked.faceCount == 1);
+    CHECK(spiked.vertexCount() == points);
+
+    Sphere plain(32, 16);
+    const IndexedMesh flipped = buildIndexedMesh(plain.soup(300));
+    CHECK(flipped.faceCount == 1);
+    CHECK(flipped.vertexCount() == points);
+
+    // As before with islands kept: the spike a face of its own, its border split.
+    RegionOptions kept;
+    kept.islandTriangles = 0;
+    const IndexedMesh old = buildIndexedMesh(sphere.soup(), kept);
+    CHECK(old.faceCount > 1);
+    CHECK(old.vertexCount() > points);
+}
+
+TEST_CASE("noise stays its own where it may be a feature: at an edge, large, or on a small part") {
+    // Reaching the open side of a sheet: kept.
+    std::vector<Point> grid = plateGrid(24);
+    grid[25 * 12 + 12][2] = 3.0f; // inside: joins
+    CHECK(buildIndexedMesh(plate(grid, 24)).faceCount == 1);
+    grid[25 * 12 + 12][2] = 0.0f;
+    grid[25 * 0 + 12][2] = 3.0f; // on the edge: kept
+    CHECK(buildIndexedMesh(plate(grid, 24)).faceCount > 1);
+
+    // More triangles together than the limit: kept.
+    Sphere sphere(32, 16);
+    sphere.push(8, 5, 1.6f);
+    RegionOptions tight;
+    tight.islandTriangles = 4;
+    CHECK(buildIndexedMesh(sphere.soup(), tight).faceCount > 1);
+
+    // On a surface less than 16 times its size: kept.
+    Sphere coarse(8, 4);
+    coarse.push(2, 3, 1.6f);
+    CHECK(buildIndexedMesh(coarse.soup()).faceCount > 1);
+}
+
+// A CAD program's tessellation: a flat cap, a fan of coplanar triangles, inside a finely divided
+// wall many times its size. It is a face, not noise.
+TEST_CASE("a flat cap inside a fine wall stays a face") {
+    constexpr int kSides = 32, kRows = 20;
+    TriangleSoup soup;
+    const auto rim = [](int i, float z) {
+        const float angle = 2.0f * std::numbers::pi_v<float> * float(i % kSides) / kSides;
+        return Point{std::cos(angle), std::sin(angle), z};
+    };
+    for (int i = 0; i < kSides; ++i) {
+        for (int r = 0; r < kRows; ++r) {
+            const float z0 = float(r) * 0.1f, z1 = float(r + 1) * 0.1f;
+            addTriangle(soup, rim(i, z0), rim(i + 1, z0), rim(i + 1, z1));
+            addTriangle(soup, rim(i, z0), rim(i + 1, z1), rim(i, z1));
+        }
+        addTriangle(soup, {0, 0, 2}, rim(i, 2), rim(i + 1, 2));
+    }
+    const IndexedMesh mesh = buildIndexedMesh(soup);
+    CHECK(mesh.faceCount == 2);
 }

@@ -1,5 +1,6 @@
 #include "mesh/packer.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <doctest/doctest.h>
@@ -136,4 +137,73 @@ TEST_CASE("a faceted cylinder from a mesh file has two crease loops around its c
     const float perimeter = 2.0f * kSides * std::sin(std::numbers::pi_v<float> / kSides);
     CHECK(longestRun == doctest::Approx(perimeter).epsilon(1e-3));
     CHECK(packed.edgeChunks.size() == 3);
+}
+
+namespace {
+
+// A closed cylinder from a mesh file: its wall in `rows` bands, the points of some pushed out as a
+// scan's noise, a 45° chamfer of `chamferRows` between the wall and the top cap if asked, and flat
+// caps.
+TriangleSoup noisyCylinder(int sides, int rows, bool chamfer, const std::vector<int>& pushed) {
+    TriangleSoup soup;
+    const auto add = [&](Point a, Point b, Point c) {
+        for (const Point& p : {a, b, c}) {
+            soup.corners.insert(soup.corners.end(), p.begin(), p.end());
+        }
+    };
+    const auto at = [&](int i, int row) {
+        const float angle = 2.0f * std::numbers::pi_v<float> * float(i % sides) / float(sides);
+        const bool noisy =
+            std::find(pushed.begin(), pushed.end(), row * sides + i % sides) != pushed.end();
+        const float r = noisy ? 1.3f : 1.0f;
+        return Point{r * std::cos(angle), r * std::sin(angle), 2.0f * float(row) / float(rows)};
+    };
+    const auto top = [&](int i, float radius, float z) {
+        const float angle = 2.0f * std::numbers::pi_v<float> * float(i % sides) / float(sides);
+        return Point{radius * std::cos(angle), radius * std::sin(angle), z};
+    };
+    for (int i = 0; i < sides; ++i) {
+        for (int row = 0; row < rows; ++row) {
+            add(at(i, row), at(i + 1, row), at(i + 1, row + 1));
+            add(at(i, row), at(i + 1, row + 1), at(i, row + 1));
+        }
+        add({0, 0, 0}, at(i + 1, 0), at(i, 0));
+        if (chamfer) {
+            add(top(i, 1.0f, 2.0f), top(i + 1, 1.0f, 2.0f), top(i + 1, 0.8f, 2.2f));
+            add(top(i, 1.0f, 2.0f), top(i + 1, 0.8f, 2.2f), top(i, 0.8f, 2.2f));
+            add({0, 0, 2.2f}, top(i, 0.8f, 2.2f), top(i + 1, 0.8f, 2.2f));
+        } else {
+            add({0, 0, 2}, at(i, rows), at(i + 1, rows));
+        }
+    }
+    return soup;
+}
+
+} // namespace
+
+// A scan's noise on a cylinder drew short strokes all over its wall. Joined to the wall, it draws
+// none, and the caps' loops are all that is left.
+TEST_CASE("a noisy cylinder from a scan has its caps' two loops, and no strokes") {
+    constexpr int kSides = 48;
+    const std::vector<int> noise = {5 * kSides + 3, 9 * kSides + 20, 14 * kSides + 41,
+                                    17 * kSides + 7};
+    const PackedDefinition packed =
+        packMesh(buildIndexedMesh(noisyCylinder(kSides, 24, false, noise)));
+    CHECK(packed.edgeSegments.size() == 2 * kSides);
+    for (const EdgeSegment& s : packed.edgeSegments) {
+        CHECK(edgeClass(s) == kEdgeCrease);
+    }
+    // With islands kept, each pushed point draws its own strokes.
+    RegionOptions kept;
+    kept.islandTriangles = 0;
+    CHECK(packMesh(buildIndexedMesh(noisyCylinder(kSides, 24, false, noise), kept))
+              .edgeSegments.size() > 2 * kSides);
+}
+
+TEST_CASE("a chamfer between a fine wall and its cap keeps both its lines") {
+    constexpr int kSides = 48;
+    const PackedDefinition packed =
+        packMesh(buildIndexedMesh(noisyCylinder(kSides, 24, true, {7 * kSides + 2})));
+    // The bottom cap's loop, and the chamfer's two.
+    CHECK(packed.edgeSegments.size() == 3 * kSides);
 }

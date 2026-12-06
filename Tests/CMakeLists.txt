@@ -26,6 +26,8 @@ endif()
 file(GLOB_RECURSE test_sources CONFIGURE_DEPENDS unit/*.cpp unit/*.mm)
 add_executable(geo_tests ${test_sources})
 target_include_directories(geo_tests PRIVATE "${CMAKE_SOURCE_DIR}/Engine")
+# Cache keys are checked against the hash they are made with.
+target_include_directories(geo_tests SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/ThirdParty/xxhash")
 add_dependencies(geo_tests geometryview-import engine_shaders)
 # Computed here rather than with $<BOOL:>, which reads the comma in address,undefined as a second
 # argument.

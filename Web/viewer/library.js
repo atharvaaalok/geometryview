@@ -5,6 +5,7 @@
 
 import { iconNode, icons } from "./icons.js";
 import { ageText, RowKinds, rowsOf, keyOf, Sections } from "./library-rows.js";
+import { meshRevisionOf } from "./kept.js";
 import { el, pill, segmented, VirtualList } from "./ui.js";
 
 const kFolder = "library";
@@ -55,6 +56,8 @@ export async function cachedImport(file) {
     const dir = await folder();
     const note = JSON.parse(await (await (await dir.getFileHandle(`${file.name}.json`)).getFile()).text());
     if (note.size !== file.size || note.lastModified !== file.lastModified) return null;
+    // An STL file imported before meshes were imported as they are now is imported again.
+    if ((note.meshRevision ?? 0) !== meshRevisionOf(file.name)) return null;
     return await current(dir, file.name);
   } catch {
     return null;

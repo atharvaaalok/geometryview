@@ -55,3 +55,14 @@ test("a picture's key is the one it had for drawing 1, and new for another drawi
   assert.notEqual(await pictureKeyOf({ ...spec, drawing: 2 }), await pictureKeyOf(spec));
   assert.notEqual(await pictureKeyOf({ ...spec, supersample: 2, drawing: 2 }), await pictureKeyOf({ ...spec, supersample: 2 }));
 });
+
+test("an STL file's key carries the mesh import's revision; a STEP file's is as it was", async () => {
+  const { meshRevisionOf, kMeshImportRevision } = await import("../../Web/viewer/kept.js");
+  assert.equal(meshRevisionOf("parts/bracket.STL"), kMeshImportRevision);
+  assert.equal(meshRevisionOf("parts/bracket.step"), 0);
+  assert.equal(meshRevisionOf("parts/bracket.stp"), 0);
+  // Revision 0 is the key made before revisions were: kept imports stay found.
+  assert.equal(await keyOf({ ...file, revision: 0 }), await keyOf(file));
+  assert.notEqual(await keyOf({ ...file, revision: 1 }), await keyOf(file));
+  assert.notEqual(await keyOf({ ...file, revision: 2 }), await keyOf({ ...file, revision: 1 }));
+});

@@ -22,6 +22,11 @@ inline constexpr std::array<char, 8> kSegmentMagic = {'G', 'E', 'O', 'S', 'E', '
 // 6: the file's own ids: nodes and occurrences say what placed them, and models carry the tables
 //    that name parts and the faces of merged bodies (ADR 0020).
 inline constexpr u32 kVersion = 6;
+// How a mesh file (STL) is made into a cache, apart from the format: a new revision imports every
+// mesh file again, and leaves STEP files' caches be. Cache keys carry it for mesh files only, by
+// their extension, and only above 0, so a key made before it is the same (ADR 0011).
+// 1: noise islands join the surface around them (RegionOptions::islandTriangles).
+inline constexpr u32 kMeshImportRevision = 1;
 inline constexpr usize kAlignment = 16384;
 inline constexpr usize kMaxSegments = 512;
 inline constexpr usize kMaxSections = 14;

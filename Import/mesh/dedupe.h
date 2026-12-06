@@ -12,13 +12,14 @@
 namespace geo::import {
 
 /// Assigns each of `count` items an id, equal items sharing one. Returns the unique count, fills
-/// `ids[item]`, and fills `firstItem[id]` with one representative of each id.
+/// `ids[item]`, and fills `firstItem[id]` with one representative of each id, and, if given,
+/// `shared[id]` with how many items share it, up to 255.
 ///
 /// Items are partitioned by the top bits of their hash, so each partition can be processed
 /// independently and without locks. The result does not depend on the number of threads.
 template <typename Hash, typename Equal>
 u32 dedupe(usize count, Hash&& hash, Equal&& equal, std::vector<u32>& ids,
-           std::vector<u32>& firstItem) {
+           std::vector<u32>& firstItem, std::vector<u8>* shared = nullptr) {
     constexpr usize kPartitionBits = 8;
     constexpr usize kPartitions = usize(1) << kPartitionBits;
     constexpr usize kGrain = 1 << 16;
@@ -71,6 +72,7 @@ u32 dedupe(usize count, Hash&& hash, Equal&& equal, std::vector<u32>& ids,
     // Each partition assigns ids from zero, and its base is added afterwards.
     ids.resize(count);
     std::vector<std::vector<u32>> uniques(kPartitions);
+    std::vector<std::vector<u8>> shares(shared != nullptr ? kPartitions : 0);
     parallelFor(kPartitions, [&](usize p) {
         const usize size = offsets[p + 1] - offsets[p];
         if (size == 0) {
@@ -79,6 +81,7 @@ u32 dedupe(usize count, Hash&& hash, Equal&& equal, std::vector<u32>& ids,
         const usize capacity = std::bit_ceil(size * 2);
         std::vector<u32> table(capacity, kEmpty);
         std::vector<u32>& unique = uniques[p];
+        std::vector<u8>* share = shared != nullptr ? &shares[p] : nullptr;
         for (usize m = offsets[p]; m < offsets[p + 1]; ++m) {
             const u32 item = members[m];
             const u32 h = hashes[item];
@@ -89,11 +92,17 @@ u32 dedupe(usize count, Hash&& hash, Equal&& equal, std::vector<u32>& ids,
                     table[slot] = u32(unique.size());
                     ids[item] = u32(unique.size());
                     unique.push_back(item);
+                    if (share != nullptr) {
+                        share->push_back(1);
+                    }
                     break;
                 }
                 const u32 candidate = unique[existing];
                 if (hashes[candidate] == h && equal(candidate, item)) {
                     ids[item] = existing;
+                    if (share != nullptr && (*share)[existing] < 255) {
+                        ++(*share)[existing];
+                    }
                     break;
                 }
                 slot = (slot + 1) & (capacity - 1);
@@ -107,12 +116,18 @@ u32 dedupe(usize count, Hash&& hash, Equal&& equal, std::vector<u32>& ids,
     }
     const u32 total = bases[kPartitions];
     firstItem.resize(total);
+    if (shared != nullptr) {
+        shared->resize(total);
+    }
     parallelFor(kPartitions, [&](usize p) {
         const u32 base = bases[p];
         for (usize m = offsets[p]; m < offsets[p + 1]; ++m) {
             ids[members[m]] += base;
         }
         std::copy(uniques[p].begin(), uniques[p].end(), firstItem.begin() + base);
+        if (shared != nullptr) {
+            std::copy(shares[p].begin(), shares[p].end(), shared->begin() + base);
+        }
     });
     return total;
 }

@@ -90,3 +90,22 @@ while nothing happens, with either way of reaching folders.
   evicted least recently used to a share of the quota. A file leaving Recent no longer takes its
   import with it, since a gallery may show it. When it is removed from Recent by hand, its import
   goes too.
+
+## Addendum (2026-12-05): a revision for mesh imports alone
+
+The cache version (`kVersion`) says how a cache file is laid out, and a new one imports every file
+again. When only how a mesh file is made into one changes, as when noise islands joined the
+surface around them (ADR 0009), STEP files' caches are still right, and a STEP file can take
+minutes to import.
+
+- **`kMeshImportRevision`** (`Import/format/blob.h`, now 1) is part of an STL file's cache key, and
+  of no other's: `cachePathFor` adds `|m1`, the launcher's key `\0m1`, and the page's kept-import
+  key (`keyOf`) the number, only when above 0, so a key made before revisions existed is the same
+  for revision 0. The kind is told by the extension, as everywhere else here, never by opening the
+  file.
+- The page's older OPFS library (`library/`) notes the revision an import was made with, and an STL
+  import without it is not used.
+- `cache-version.test.mjs` checks the launcher's and page's revision against `blob.h`;
+  `import_job_test.cpp` checks that a STEP file's key is unchanged and an STL file's, in either
+  case, carries it.
+

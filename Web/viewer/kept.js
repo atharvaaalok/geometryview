@@ -17,12 +17,25 @@ export const kRoot = "library2";
 const kNote = "notes", kBlobs = "blobs", kSources = "sources", kThumbs = "thumbs";
 
 /**
- * The key of a file: the first 128 bits of SHA-256 over where it came from (a connected folder's
- * name, or "file" for one opened on its own), its path there, its size, its modification time and
- * the cache version, as 32 hex digits.
+ * How an STL file is made into a cache, apart from the format (Import/format/blob.h): a new one
+ * imports every STL file again, and leaves STEP files' caches be.
  */
-export async function keyOf({ source, path, size, modified, version }) {
-  const text = JSON.stringify([String(source), String(path), Number(size), Number(modified), Number(version)]);
+export const kMeshImportRevision = 1;
+
+/** The mesh import's revision a file's key carries: an STL file's, by its name; else 0. */
+export function meshRevisionOf(path) {
+  return /\.stl$/i.test(String(path)) ? kMeshImportRevision : 0;
+}
+
+/**
+ * The key of a file: the first 128 bits of SHA-256 over where it came from (a connected folder's
+ * name, or "file" for one opened on its own), its path there, its size, its modification time, the
+ * cache version and, above 0, the mesh import's revision, as 32 hex digits.
+ */
+export async function keyOf({ source, path, size, modified, version, revision = 0 }) {
+  const parts = [String(source), String(path), Number(size), Number(modified), Number(version)];
+  if (Number(revision) > 0) parts.push(Number(revision));
+  const text = JSON.stringify(parts);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
   return [...digest.subarray(0, 16)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }

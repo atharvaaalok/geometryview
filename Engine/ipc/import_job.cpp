@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -124,9 +125,20 @@ std::string cachePathFor(const std::string& sourcePath, const ImportPaths& paths
                     : std::format("This file could not be read: {}.", std::strerror(errno));
         return {};
     }
-    const std::string identity = std::format(
+    std::string identity = std::format(
         "{}|{}|{}|{}|{}.{}|{}", sourcePath, u64(info.st_dev), u64(info.st_ino), i64(info.st_size),
         i64(info.st_mtimespec.tv_sec), i64(info.st_mtimespec.tv_nsec), format::kVersion);
+    // A mesh file is made again when meshes are imported differently; a STEP file's key is as it
+    // was. Told by the extension, as everything else here is, never by opening the file.
+    const bool mesh = sourcePath.size() >= 4 && [&] {
+        std::string tail = sourcePath.substr(sourcePath.size() - 4);
+        std::transform(tail.begin(), tail.end(), tail.begin(),
+                       [](unsigned char c) { return char(std::tolower(c)); });
+        return tail == ".stl";
+    }();
+    if (mesh && format::kMeshImportRevision > 0) {
+        identity += std::format("|m{}", format::kMeshImportRevision);
+    }
     const u64 key = XXH3_64bits(identity.data(), identity.size());
     return std::format("{}/{:016x}.geoblob", paths.cacheDirectory, key);
 }

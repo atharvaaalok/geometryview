@@ -33,7 +33,8 @@ public:
 
 /// Returns the cache file for a source, or nothing if the source cannot be examined. The name is
 /// derived from the path, identity, size and modification time, so an edited file gets a new entry,
-/// and from the format version, so an old cache is never misread.
+/// and from the format version, so an old cache is never misread; an STL file's also from the
+/// mesh import's revision, so it is made again when meshes are imported differently.
 std::string cachePathFor(const std::string& sourcePath, const ImportPaths& paths,
                          std::string& error);
 

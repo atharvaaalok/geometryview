@@ -2,12 +2,16 @@
 
 #include "drive_fixture.h"
 #include "format/blob.h"
+
+#define XXH_INLINE_ALL
+#include "base/xxhash.h"
 #include "scene/facts.h"
 
 #include <cstdlib>
 #include <doctest/doctest.h>
 #include <fcntl.h>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -220,3 +224,28 @@ TEST_CASE("an import can be held to fewer OCCT workers") {
     CHECK_FALSE(scene::measure(collector.segments).estimated);
 }
 #endif
+
+// A new mesh revision imports every STL file again, and no STEP file: their keys are as before.
+TEST_CASE("an STL file's cache key carries the mesh import's revision; a STEP file's does not") {
+    Workspace workspace;
+    const auto expected = [&](const std::string& path, bool mesh) {
+        struct stat info{};
+        REQUIRE(stat(path.c_str(), &info) == 0);
+        std::string identity = std::format(
+            "{}|{}|{}|{}|{}.{}|{}", path, u64(info.st_dev), u64(info.st_ino), i64(info.st_size),
+            i64(info.st_mtimespec.tv_sec), i64(info.st_mtimespec.tv_nsec), format::kVersion);
+        if (mesh) {
+            identity += std::format("|m{}", format::kMeshImportRevision);
+        }
+        return std::format("{}/{:016x}.geoblob", workspace.paths.cacheDirectory,
+                           XXH3_64bits(identity.data(), identity.size()));
+    };
+    std::string error;
+    const std::string step = workspace.write("gear.step", "ISO-10303-21;");
+    CHECK(cachePathFor(step, workspace.paths, error) == expected(step, false));
+    for (const char* name : {"tri.stl", "TRI.STL"}) {
+        const std::string stl = workspace.write(name, kTriangle);
+        CHECK(cachePathFor(stl, workspace.paths, error) == expected(stl, true));
+        CHECK(cachePathFor(stl, workspace.paths, error) != expected(stl, false));
+    }
+}

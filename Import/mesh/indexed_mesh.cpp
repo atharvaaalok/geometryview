@@ -154,6 +154,7 @@ u32 denseLabels(DisjointSets& sets, usize count, std::vector<u32>& labels) {
 struct EdgeTable {
     std::vector<u32> edgeOfCorner; // edge id per triangle corner
     std::vector<u32> firstCorner;  // one corner per edge, the same on every run
+    std::vector<u8> uses;          // how many triangles share each edge, up to 255
     u32 edgeCount = 0;
 };
 
@@ -168,7 +169,8 @@ EdgeTable matchEdges(const std::vector<u32>& indices) {
     EdgeTable table;
     table.edgeCount = dedupe(
         cornerCount, [&](usize c) { return mixHash(keyOf(c)); },
-        [&](u32 a, u32 b) { return keyOf(a) == keyOf(b); }, table.edgeOfCorner, table.firstCorner);
+        [&](u32 a, u32 b) { return keyOf(a) == keyOf(b); }, table.edgeOfCorner, table.firstCorner,
+        &table.uses);
     return table;
 }
 
@@ -227,14 +229,10 @@ std::vector<u64> collectBorders(const EdgeTable& edges, const Regions& regions,
 // into a single face. The cap starts near `minTriangles`, so regions end up similar in size, and it
 // doubles each pass, so a region left stranded between large neighbours is still absorbed. The last
 // pass has no cap, which guarantees the bound on the number of faces.
-void mergeSmallGroups(const EdgeTable& edges, Regions& regions, u32 minTriangles) {
+void mergeSmallGroups(const EdgeTable& edges, Regions& regions, std::vector<u32> size,
+                      u32 minTriangles) {
     constexpr int kMaxPasses = 6;
     DisjointSets faces(regions.groupCount);
-
-    std::vector<u32> size(regions.groupCount, 0);
-    for (u32 group : regions.groupOfTriangle) {
-        ++size[group];
-    }
     const std::vector<u64> borders = collectBorders(edges, regions, size, minTriangles);
 
     for (int pass = 0; pass < kMaxPasses; ++pass) {
@@ -275,6 +273,219 @@ void mergeSmallGroups(const EdgeTable& edges, Regions& regions, u32 minTriangles
         }
     }
     regions.faceCount = denseLabels(faces, regions.groupCount, regions.faceOfGroup);
+}
+
+// Each group's count of triangles, counted in runs, since a mesh's triangles mostly come a group at
+// a time: one count after another into the same group's would wait on each other.
+std::vector<u32> groupSizes(const Regions& regions) {
+    const usize count = regions.groupOfTriangle.size();
+    std::vector<std::vector<std::pair<u32, u32>>> runs(parallelRangeCount(count, kGrain));
+    parallelRanges(count, kGrain, [&](usize first, usize last, usize range) {
+        std::vector<std::pair<u32, u32>>& out = runs[range];
+        u32 current = regions.groupOfTriangle[first], length = 0;
+        for (usize t = first; t < last; ++t) {
+            const u32 group = regions.groupOfTriangle[t];
+            if (group != current) {
+                out.emplace_back(current, length);
+                current = group;
+                length = 0;
+            }
+            ++length;
+        }
+        out.emplace_back(current, length);
+    });
+    std::vector<u32> size(regions.groupCount, 0);
+    for (const std::vector<std::pair<u32, u32>>& part : runs) {
+        for (const auto [group, length] : part) {
+            size[group] += length;
+        }
+    }
+    return size;
+}
+
+// Groups a scan's noise cut off a smooth surface join the group around them (RegionOptions::
+// islandTriangles). An island is a set of small groups that touch, each under the limit and all
+// of them together within it, every side of whose triangles is shared by exactly two; every side
+// it shares with the rest of the mesh is with one group, at least 16 times its size. A flat
+// island, as the cap of a cylinder tessellated by a CAD program, stays: its triangles lie in a
+// plane, where a spike's or a pit's do not. Renumbers the groups and their sizes; returns how many
+// joined another.
+u32 absorbIslands(const EdgeTable& edges, const std::vector<simd_float3>& normals, Regions& regions,
+                  std::vector<u32>& size, const RegionOptions& options) {
+    constexpr u32 kHostShare = 16;
+    constexpr u32 kMany = kNone - 1; // bordered by more than one large group
+    const float cosFlat = std::cos(0.25f * std::numbers::pi_v<float> / 180.0f);
+    const u32 limit = options.islandTriangles;
+    const usize triangleCount = regions.groupOfTriangle.size();
+    if (limit == 0 || regions.groupCount < 2) {
+        return 0;
+    }
+    StageTrace trace("islands");
+    std::vector<u8> small(regions.groupCount, 0);
+    bool anySmall = false;
+    for (u32 g = 0; g < regions.groupCount; ++g) {
+        small[g] = size[g] < limit ? 1 : 0;
+        anySmall = anySmall || small[g] != 0;
+    }
+    if (!anySmall) {
+        return 0;
+    }
+
+    // What each small triangle meets across its sides: a triangle of a small group, which makes
+    // one island with it, or of a large one, around it. A side not shared by exactly two makes
+    // its group unfit. Each side is met once: from its second corner's triangle if that is
+    // small, else, in a second pass, from the first's, whose side is marked for it.
+    struct Met {
+        std::vector<std::pair<u32, u32>> touching, around; // small and small; small and large
+        std::vector<std::pair<u32, bool>> inner;           // a side inside an island, if flat
+        std::vector<u32> unfit, marked;
+    };
+    const auto meet = [&](Met& out, u32 t, u32 u) { // t's group is small
+        const u32 a = regions.groupOfTriangle[t], b = regions.groupOfTriangle[u];
+        if (small[b] == 0) {
+            out.around.emplace_back(a, b);
+            return;
+        }
+        if (a != b) {
+            out.touching.emplace_back(a, b);
+        }
+        out.inner.emplace_back(a, simd_dot(normals[t], normals[u]) >= cosFlat);
+    };
+    std::vector<Met> met(parallelRangeCount(triangleCount, kGrain));
+    parallelRanges(triangleCount, kGrain, [&](usize first, usize last, usize range) {
+        Met& out = met[range];
+        for (usize t = first; t < last; ++t) {
+            const u32 group = regions.groupOfTriangle[t];
+            if (small[group] == 0) {
+                continue;
+            }
+            for (usize corner = t * 3; corner < t * 3 + 3; ++corner) {
+                const u32 edge = edges.edgeOfCorner[corner];
+                if (edges.uses[edge] != 2) {
+                    out.unfit.push_back(group);
+                    continue;
+                }
+                const u32 other = edges.firstCorner[edge];
+                if (other != corner) {
+                    meet(out, u32(t), other / 3);
+                } else {
+                    out.marked.push_back(edge);
+                }
+            }
+        }
+    });
+    std::vector<u64> marked((usize(edges.edgeCount) + 63) / 64, 0);
+    bool anyMarked = false;
+    for (const Met& out : met) {
+        for (const u32 edge : out.marked) {
+            marked[edge / 64] |= u64(1) << (edge % 64);
+            anyMarked = true;
+        }
+    }
+    trace.lap("sides");
+    const usize cornerCount = edges.edgeOfCorner.size();
+    std::vector<Met> metLater(anyMarked ? parallelRangeCount(cornerCount, kGrain) : 0);
+    if (anyMarked) {
+        parallelRanges(cornerCount, kGrain, [&](usize first, usize last, usize range) {
+            Met& out = metLater[range];
+            for (usize corner = first; corner < last; ++corner) {
+                const u32 edge = edges.edgeOfCorner[corner];
+                if ((marked[edge / 64] >> (edge % 64) & 1) == 0) {
+                    continue;
+                }
+                const u32 other = edges.firstCorner[edge];
+                const u32 u = u32(corner / 3);
+                // A small triangle's second side met its first in the first pass.
+                if (other != corner && small[regions.groupOfTriangle[u]] == 0) {
+                    meet(out, other / 3, u);
+                }
+            }
+        });
+    }
+    std::vector<u64>().swap(marked);
+    trace.lap("across");
+
+    // Each island's size, its one large neighbour, and how flat it is, kept at its root.
+    DisjointSets islands(regions.groupCount);
+    std::vector<u8> unfit(regions.groupCount, 0);
+    for (const std::vector<Met>* all : {&met, &metLater}) {
+        for (const Met& out : *all) {
+            for (const auto [a, b] : out.touching) {
+                islands.unite(a, b);
+            }
+            for (const u32 group : out.unfit) {
+                unfit[group] = 1;
+            }
+        }
+    }
+    std::vector<u32> total(regions.groupCount, 0), host(regions.groupCount, kNone);
+    std::vector<u32> pairs(regions.groupCount, 0), flat(regions.groupCount, 0);
+    for (u32 g = 0; g < regions.groupCount; ++g) {
+        if (small[g] != 0) {
+            const u32 root = islands.find(g);
+            total[root] += size[g];
+            unfit[root] |= unfit[g];
+        }
+    }
+    for (const std::vector<Met>* all : {&met, &metLater}) {
+        for (const Met& out : *all) {
+            for (const auto [group, neighbour] : out.around) {
+                const u32 root = islands.find(group);
+                host[root] = host[root] == kNone || host[root] == neighbour ? neighbour : kMany;
+            }
+            for (const auto [group, isFlat] : out.inner) {
+                const u32 root = islands.find(group);
+                ++pairs[root];
+                flat[root] += isFlat ? 1 : 0;
+            }
+        }
+    }
+    std::vector<Met>().swap(met);
+    std::vector<Met>().swap(metLater);
+    const auto joins = [&](u32 root) {
+        const u32 h = host[root];
+        const bool flatIsland = flat[root] >= 3 && flat[root] * 4 >= pairs[root];
+        return unfit[root] == 0 && total[root] <= limit && h != kNone && h != kMany &&
+               u64(size[h]) >= u64(kHostShare) * total[root] && !flatIsland;
+    };
+
+    // Each group's new number, dense, in the order of the old.
+    std::vector<u32> target(regions.groupCount);
+    u32 joined = 0;
+    for (u32 g = 0; g < regions.groupCount; ++g) {
+        target[g] = g;
+        if (small[g] != 0) {
+            const u32 root = islands.find(g);
+            if (joins(root)) {
+                target[g] = host[root];
+                ++joined;
+            }
+        }
+    }
+    if (joined == 0) {
+        return 0;
+    }
+    std::vector<u32> label(regions.groupCount, kNone);
+    u32 next = 0;
+    for (u32 g = 0; g < regions.groupCount; ++g) {
+        if (target[g] == g) {
+            label[g] = next++;
+        }
+    }
+    std::vector<u32> joinedSize(next, 0);
+    for (u32 g = 0; g < regions.groupCount; ++g) {
+        target[g] = label[target[g]];
+        joinedSize[target[g]] += size[g];
+    }
+    parallelRanges(triangleCount, kGrain, [&](usize first, usize last, usize) {
+        for (usize t = first; t < last; ++t) {
+            regions.groupOfTriangle[t] = target[regions.groupOfTriangle[t]];
+        }
+    });
+    regions.groupCount = next;
+    size = std::move(joinedSize);
+    trace.lap("join");
+    return joined;
 }
 
 Regions growRegions(const Welded& mesh, const EdgeTable& edges, const RegionOptions& options) {
@@ -329,22 +540,28 @@ Regions growRegions(const Welded& mesh, const EdgeTable& edges, const RegionOpti
     Regions regions;
     regions.groupCount = denseLabels(groups, triangleCount, regions.groupOfTriangle);
     trace.lap("dense labels");
+    std::vector<u32> size = groupSizes(regions);
+    trace.lap("sizes");
+    const u32 joined = absorbIslands(edges, normals, regions, size, options);
+    if (traceEnabled()) {
+        std::fprintf(stderr, "trace: islands    %u groups joined the group around them\n", joined);
+    }
+    trace.lap("islands");
     const u32 minTriangles = std::max<u32>(1, u32(triangleCount / options.maxLargeFaces));
-    mergeSmallGroups(edges, regions, minTriangles);
+    mergeSmallGroups(edges, regions, std::move(size), minTriangles);
     trace.lap("merge small groups");
     return regions;
 }
 
 // A surface is closed when every edge is used by exactly two triangles.
 bool isClosed(const EdgeTable& edges) {
-    std::vector<u8> uses(edges.edgeCount, 0);
-    for (const u32 edge : edges.edgeOfCorner) {
-        if (uses[edge] == 2) {
-            return false;
-        }
-        ++uses[edge];
-    }
-    return std::all_of(uses.begin(), uses.end(), [](u8 count) { return count == 2; });
+    std::vector<u8> open(parallelRangeCount(edges.uses.size(), kGrain), 0);
+    parallelRanges(edges.uses.size(), kGrain, [&](usize first, usize last, usize range) {
+        const u8* uses = edges.uses.data();
+        open[range] =
+            std::any_of(uses + first, uses + last, [](u8 count) { return count != 2; }) ? 1 : 0;
+    });
+    return std::none_of(open.begin(), open.end(), [](u8 o) { return o != 0; });
 }
 
 float cornerAngle(simd_float3 corner, simd_float3 toNext, simd_float3 toPrevious) {

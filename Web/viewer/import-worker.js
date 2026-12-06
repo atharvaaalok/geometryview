@@ -27,7 +27,7 @@
 //               { type: "done", ... } or { type: "failed", message, cancelled }
 
 import createStepImporter from "./occt/geometryview-step-web.mjs";
-import { keepImport, keepSource as keepSourceByKey } from "./kept.js";
+import { keepImport, keepSource as keepSourceByKey, meshRevisionOf } from "./kept.js";
 
 // Set by a cancel message, which arrives while an import awaits its slices.
 let cancelled = false;
@@ -389,7 +389,7 @@ self.onmessage = async ({ data }) => {
                      importMs: Math.round(performance.now() - started), cacheBytes: blob.length,
                      supervisorMB: Math.round(step.HEAPU8.length / 2 ** 20) };
     const note = { name: data.name, size: data.file.size, lastModified: data.file.lastModified,
-                   importedAt: Date.now(), ...result };
+                   meshRevision: meshRevisionOf(data.name), importedAt: Date.now(), ...result };
     if (data.key) await keepImport(data.key, blob, note);
     else await keep(data.name, blob, note);
     self.postMessage({ type: "done", ...result });
