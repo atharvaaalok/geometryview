@@ -117,8 +117,7 @@ u32 Core::cubeFaceAt(double x, double y) const {
     if (!overlayShown_) {
         return 0;
     }
-    const std::optional<render::PixelHit> pixel =
-        renderer_.readPixel(int(x), int(y), depthDecoder_);
+    const std::optional<render::PixelHit> pixel = pixelAt(x, y);
     return pixel && pixel->id >= kCubeIdBase ? pixel->id - kCubeIdBase + 1 : 0;
 }
 
@@ -128,8 +127,7 @@ u32 Core::markAt(double x, double y) const {
     if (marks_.empty() && !meshes_) {
         return 0;
     }
-    const std::optional<render::PixelHit> pixel =
-        renderer_.readPixel(int(x), int(y), depthDecoder_);
+    const std::optional<render::PixelHit> pixel = pixelAt(x, y);
     return pixel ? markOf(pixel->id) : 0;
 }
 
@@ -173,8 +171,7 @@ std::optional<u32> Core::meshAt(u32 id) const {
 // The model's surface under a pixel. The view cube and the marks are not surfaces: they are no
 // pivot to turn about, and clicking them is handled on its own.
 std::optional<nav::SurfaceHit> Core::pickAt(double x, double y) {
-    const std::optional<render::PixelHit> pixel =
-        renderer_.readPixel(int(x), int(y), depthDecoder_);
+    const std::optional<render::PixelHit> pixel = pixelAt(x, y);
     return pixel ? surfaceOf(*pixel, x, y) : std::nullopt;
 }
 
@@ -287,8 +284,7 @@ void Core::updateHover() {
     u32 mark = 0; // an item's pin or label, marks or meshes
     std::optional<nav::SurfaceHit> surface;
     if (cursorInside_) {
-        const std::optional<render::PixelHit> pixel =
-            renderer_.readPixel(int(cursorX_), int(cursorY_), depthDecoder_);
+        const std::optional<render::PixelHit> pixel = pixelAt(cursorX_, cursorY_);
         if (pixel && overlayShown_ && pixel->id >= kCubeIdBase) {
             cube = pixel->id - kCubeIdBase + 1;
         }
@@ -1021,11 +1017,8 @@ void Core::refreshMarks() {
     updateMarkFocus(lookFocus());
 }
 
-void Core::syncLabels(const render::ViewState& view) {
-    if (marks_.texts.empty() && marks_.pins.empty() && labels_.glyphs.empty()) {
-        return;
-    }
-    const annotate::LabelView labelView{
+annotate::LabelView Core::labelView(const render::ViewState& view) const {
+    return annotate::LabelView{
         .camera = camera_,
         .viewport = viewport_,
         .pixelsPerPoint = pixelsPerPoint_,
@@ -1036,8 +1029,51 @@ void Core::syncLabels(const render::ViewState& view) {
         .insets = insets_,
         .keepOut = overlayShown_ ? render::overlayAreas(viewport_, pixelsPerPoint_, overlayLayout())
                                  : std::array<simd_float4, 2>{},
+        .detail = detailPlacement_ ? &*detailPlacement_ : nullptr,
     };
-    annotate::LabelLayout next = annotate::layoutLabels(marks_, labelView, &labelHistory_);
+}
+
+const annotate::DetailView* Core::focusDetail() const {
+    const std::optional<annotate::Focus> focus = findFocus();
+    if (!focus) {
+        return nullptr;
+    }
+    const annotate::Item& item = layers_.layers()[focus->layer].layer.items[focus->item];
+    const annotate::Place* place = annotate::placeOf(item, focus->place);
+    if (place != nullptr && place->view.detail) {
+        return &*place->view.detail;
+    }
+    return item.view.detail ? &*item.view.detail : nullptr;
+}
+
+std::optional<render::DetailFrame> Core::placeDetail(const render::ViewState& view) {
+    detailPlacement_.reset();
+    if (const annotate::DetailView* detail = focusDetail()) {
+        detailPlacement_ = annotate::placeDetail(*detail, labelView(view));
+    }
+    if (!detailPlacement_) {
+        return std::nullopt;
+    }
+    return render::detailFrame(view, detailPlacement_->camera, detailPlacement_->rect,
+                               marks_.reach(bounds_));
+}
+
+std::optional<render::PixelHit> Core::pixelAt(double x, double y) const {
+    if (detailPlacement_) {
+        const simd_float4 r = detailPlacement_->rect;
+        if (x >= r.x && x < r.z && y >= r.y && y < r.w) {
+            return std::nullopt;
+        }
+    }
+    return renderer_.readPixel(int(x), int(y), depthDecoder_);
+}
+
+void Core::syncLabels(const render::ViewState& view) {
+    if (marks_.texts.empty() && marks_.pins.empty() && labels_.glyphs.empty() &&
+        !detailPlacement_) {
+        return;
+    }
+    annotate::LabelLayout next = annotate::layoutLabels(marks_, labelView(view), &labelHistory_);
     if (next == labels_) {
         return;
     }
@@ -2407,6 +2443,7 @@ std::optional<Frame> Core::frame() {
     frame.inputTime = pendingInputTime_;
     pendingInputTime_ = 0.0;
     depthDecoder_ = frame.view.depth;
+    frame.detail = placeDetail(frame.view);
     syncLabels(frame.view);
     if (scene_.hasGeometry() && overlayShown_) {
         frame.overlay = render::makeOverlay(camera_, viewport_, frame.view.uniforms.viewRotation,
@@ -2420,6 +2457,7 @@ std::vector<u8> Core::snapshot(bool withOverlay) {
     syncScene();
     syncStateAndLooks();
     const render::ViewState view = frameView();
+    const std::optional<render::DetailFrame> detail = placeDetail(view);
     syncLabels(view);
     render::Overlay overlay;
     if (withOverlay && scene_.hasGeometry() && overlayShown_) {
@@ -2427,7 +2465,7 @@ std::vector<u8> Core::snapshot(bool withOverlay) {
             render::makeOverlay(camera_, viewport_, view.uniforms.viewRotation, pixelsPerPoint_,
                                 renderer_.glyphAdvance(), cubeHover_, overlayLayout());
     }
-    return renderer_.renderOffscreen(view, &overlay);
+    return renderer_.renderOffscreen(view, &overlay, detail ? &*detail : nullptr);
 }
 
 } // namespace geo::engine

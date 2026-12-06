@@ -284,6 +284,15 @@ public:
         return build(descriptor, "Could not create a label pipeline");
     }
 
+    // A detail view's finished frame, copied as it is.
+    id<MTLRenderPipelineState> detail() {
+        MTL4RenderPipelineDescriptor* descriptor = [MTL4RenderPipelineDescriptor new];
+        descriptor.vertexFunctionDescriptor = function(@"detailVertex");
+        descriptor.fragmentFunctionDescriptor = function(@"detailFragment");
+        descriptor.colorAttachments[0].pixelFormat = kColorFormat;
+        return build(descriptor, "Could not create the detail view's pipeline");
+    }
+
     id<MTLComputePipelineState> compute(NSString* name, const char* what) {
         MTL4ComputePipelineDescriptor* descriptor = [MTL4ComputePipelineDescriptor new];
         descriptor.computeFunctionDescriptor = function(name);
@@ -423,6 +432,7 @@ bool Pipelines::create(id<MTLDevice> device, id<MTLLibrary> library) {
     composite[1] = builder.composite(true);
     label[0] = builder.label(false);
     label[1] = builder.label(true);
+    detail = builder.detail();
     ambientOcclusion =
         builder.compute(@"ambientOcclusion", "Could not create the occlusion kernel");
     triangleTest = builder.compute(@"triangleTest", "Could not create the triangle test kernel");
@@ -437,7 +447,7 @@ bool Pipelines::create(id<MTLDevice> device, id<MTLLibrary> library) {
         return false;
     }
     if (!shadow[0] || !shadow[1] || !sheet || !cube || !quad || !resolveTile || !composite[0] ||
-        !composite[1] || !label[0] || !label[1] || !ambientOcclusion) {
+        !composite[1] || !label[0] || !label[1] || !detail || !ambientOcclusion) {
         return false;
     }
 

@@ -40,6 +40,7 @@ namespace geo::engine {
 struct Frame {
     render::ViewState view;
     render::Overlay overlay;
+    std::optional<render::DetailFrame> detail; // the focused item's detail view, if it has one
     double started = 0.0;   // when the core began preparing it
     double inputTime = 0.0; // when the earliest input it answers arrived, or 0
 };
@@ -261,6 +262,15 @@ private:
     void syncScene();
     /// Lays the labels out for the view, and gives the renderer them if they changed.
     void syncLabels(const render::ViewState& view);
+    annotate::LabelView labelView(const render::ViewState& view) const;
+    /// The detail view the focused item, or the place of it framed, gives; null for none.
+    const annotate::DetailView* focusDetail() const;
+    /// Where that detail view goes in a frame of `view`, kept for the labels and picks, and its
+    /// own frame; none where it has no room or the view shows its spot as large.
+    std::optional<render::DetailFrame> placeDetail(const render::ViewState& view);
+    /// What a frame drew at a point of the view: nothing over the detail view's square, which
+    /// shows another view.
+    std::optional<render::PixelHit> pixelAt(double x, double y) const;
     scene::Scene drawnScene() const;
     void updateMarkFocus(const std::optional<annotate::Focus>& focus);
     std::optional<annotate::Focus> lookFocus() const;
@@ -469,6 +479,7 @@ private:
     std::vector<u8> meshRequest_; // the request drawn or packing
     u32 markFocus_ = 0; // the focused item's place among marks_.items, plus one; 0 for none
     annotate::LabelLayout labels_; // as the renderer has them
+    std::optional<annotate::DetailPlacement> detailPlacement_; // where the detail view is drawn
     annotate::LabelHistory labelHistory_;
     u32 markHover_ = 0; // the item under the pointer, its pin, label, marks or meshes: mark + 1
     u32 rowMark_ = 0;   // the item whose list row is under the pointer: its mark plus one, or 0

@@ -40,6 +40,8 @@ struct Targets {
 
     /// Allocates targets for a size, in pixels, replacing these in residency.
     void resize(const GpuContext& context, u32 newWidth, u32 newHeight);
+    /// Lets go of them all, once no frame reads them.
+    void release(const GpuContext& context);
 
     /// The main pass, built once per size. Each frame only changes the resolve target, so a frame
     /// allocates nothing.

@@ -10,6 +10,7 @@
 #include "scene/scene.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,7 @@ struct OffscreenView {
     scene::Scene scene;
     render::ViewState view;
     render::Overlay overlay;
+    std::optional<render::DetailFrame> detail; // the focused item's detail view, if it gives one
     double worldPerPixel = 0.0; // the scale drawn at, model units per pixel at the focus
     std::string annotationReport; // the report on the layer shown, as JSON, if one was asked for
     std::string layoutReport;     // what check_layout measured, as JSON, if it was asked for

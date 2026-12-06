@@ -756,7 +756,8 @@ struct GeoEngine final : engine::Host {
         }
         const u64 allocationsBefore = engine::allocationCount();
         const u64 ownBefore = engine::ownAllocationCount();
-        renderer->render(tick.drawable, frame->view, &frame->overlay);
+        renderer->render(tick.drawable, frame->view, &frame->overlay,
+                         frame->detail ? &*frame->detail : nullptr);
         lastFrameSeconds.store(nowSeconds() - frame->started, std::memory_order_relaxed);
         framesRendered.fetch_add(1, std::memory_order_relaxed);
         frameAllocations.store(engine::allocationCount() - allocationsBefore,

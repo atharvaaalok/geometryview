@@ -75,8 +75,9 @@ export interface Item {
   anchor?: Point;
   emphasis?: Emphasis[];
   shapes?: Shape[];
-  /** How a focus on it frames the view: this box, from this direction, cut by these planes. */
-  view?: { frame?: Box; from?: Point; section?: Plane[] };
+  /** How a focus on it frames the view: this box, from this direction, cut by these planes;
+   * (0.10) with a detail view of a small region. */
+  view?: { frame?: Box; from?: Point; section?: Plane[]; detail?: Detail };
   /** Whether a focus shows what it names that the person hid. True unless false. */
   reveal?: boolean;
   /** (0.10) The places `}` and `{` step through, in this order, in place of the parts it names. */
@@ -95,6 +96,15 @@ export interface Show {
   aside?: "faded" | "pin" | "nothing";
 }
 
+/** (0.10) A small region shown enlarged in a corner while its item is focused, `size` across. */
+export interface Detail {
+  at: Point;
+  /** Above 0. A view that already shows it as large shows none. */
+  size: number;
+  /** 1 to 3 letters or digits; "A" if absent. */
+  letter?: string;
+}
+
 /** (0.10) A place an item gives: a frame, or tones of its own, or both. */
 export interface Place {
   title?: string;
@@ -105,6 +115,8 @@ export interface Place {
   section?: Plane[];
   /** What it tones while it is the place shown, in place of the item's own emphasis. */
   emphasis?: Emphasis[];
+  /** A detail view while it is the place shown, in place of the item's view's. */
+  detail?: Detail;
 }
 
 export interface AnnotationLayer {

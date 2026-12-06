@@ -102,7 +102,7 @@ std::vector<u8> renderWith(render::Backend& backend, const std::string& blob,
     std::string error;
     REQUIRE_MESSAGE(engine::prepareOffscreen(backend, openBlob(blob), options, frame, error),
                     error);
-    return backend.renderOffscreen(frame.view, nullptr);
+    return backend.renderOffscreen(frame.view, nullptr, frame.detail ? &*frame.detail : nullptr);
 }
 
 // As the page does: the labels' atlas read the first time there are labels.
@@ -144,13 +144,15 @@ TEST_CASE("every WGSL module compiles") {
     Dawn dawn = makeDawn();
     const std::string common = webgpu::wgsl::kCommon;
     const std::pair<const char*, const char*> modules[] = {
-        {"cull", webgpu::wgsl::kCull},   {"surface", webgpu::wgsl::kSurface},
-        {"edges", webgpu::wgsl::kEdges}, {"sheet", webgpu::wgsl::kSheet},
-        {"post", webgpu::wgsl::kPost},   {"labels", webgpu::wgsl::kLabels}};
+        {"cull", webgpu::wgsl::kCull},    {"surface", webgpu::wgsl::kSurface},
+        {"edges", webgpu::wgsl::kEdges},  {"sheet", webgpu::wgsl::kSheet},
+        {"post", webgpu::wgsl::kPost},    {"labels", webgpu::wgsl::kLabels},
+        {"detail", webgpu::wgsl::kDetail}};
     for (const auto& [name, source] : modules) {
         CAPTURE(name);
-        // Labels are a module of their own, with no common source.
-        const std::string code = (std::string_view(name) == "labels" ? "" : common) + source;
+        // Labels and the detail view's copy are modules of their own, with no common source.
+        const bool alone = std::string_view(name) == "labels" || std::string_view(name) == "detail";
+        const std::string code = (alone ? "" : common) + source;
         wgpu::ShaderSourceWGSL wgsl{};
         wgsl.code = code.c_str();
         wgpu::ShaderModuleDescriptor descriptor{};
@@ -280,6 +282,64 @@ TEST_CASE("the WebGPU renderer draws a focus and sections at any plane as Metal 
                                  kWidth, kHeight);
                 engine::writePng(std::format("{}/{}-webgpu.png", keep, name).c_str(), image, kWidth,
                                  kHeight);
+            }
+            const Difference d = compare(image, expected);
+            CAPTURE(d.mean);
+            CAPTURE(d.changed);
+            CHECK(d.mean < 1.0);
+            CHECK(d.changed < 0.005);
+        }
+        unlink(blob.c_str());
+    }
+}
+
+TEST_CASE("the WebGPU renderer draws a detail view as Metal does") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::string layer = R"({"schema": "geometryview.annotations/1", "id": "d",
+            "title": "D", "items": [{"id": "core", "title": "Core",
+              "emphasis": [{"target": {"names": ["drive", "Stator_Core"]}, "tone": "caution"}],
+              "view": {"detail": {"at": [19, 7, 20], "size": 3}}}]})";
+        Dawn dawn = makeDawn();
+        std::string error;
+        std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
+            dawn.instance, dawn.device, wgpu::TextureFormat::BGRA8Unorm, error);
+        REQUIRE_MESSAGE(web != nullptr, error);
+        giveLabelAtlas(*web);
+        std::unique_ptr<gpu::Renderer> metal =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(metal != nullptr);
+        const char* keep = std::getenv("GEOMETRYVIEW_WEBGPU_IMAGES");
+        // Large enough for one, a square of 180 points: in illustration, in blueprint, cut, and
+        // in perspective; then focused on nothing, with none.
+        for (u32 shot = 0; shot < 5; ++shot) {
+            GeoRenderOptions options = geo_default_render_options();
+            options.width = 2 * kWidth;
+            options.height = 2 * kHeight;
+            options.pixels_per_point = 1.0f;
+            options.overlay = false;
+            options.look.style = shot == 1 ? GeoStyleBlueprint : GeoStyleIllustration;
+            options.look.cast_shadow = geo_style_casts_shadow(options.look.style);
+            options.annotations = layer.data();
+            options.annotations_length = layer.size();
+            options.focus = shot < 4 ? "core" : nullptr;
+            options.section.enabled[0] = shot == 2;
+            options.section.position[0] = 0.45f;
+            options.perspective = shot == 3;
+            const std::string name = std::format("detail-{}", shot);
+            CAPTURE(name);
+            engine::OffscreenView frame;
+            REQUIRE_MESSAGE(engine::prepareOffscreen(*metal, openBlob(blob), options, frame, error),
+                            error);
+            CHECK(frame.detail.has_value() == (shot < 4));
+            const std::vector<u8> expected = renderWith(*metal, blob, options);
+            const std::vector<u8> image = renderWith(*web, blob, options);
+            REQUIRE(image.size() == expected.size());
+            if (keep != nullptr) {
+                engine::writePng(std::format("{}/{}-metal.png", keep, name).c_str(), expected,
+                                 options.width, options.height);
+                engine::writePng(std::format("{}/{}-webgpu.png", keep, name).c_str(), image,
+                                 options.width, options.height);
             }
             const Difference d = compare(image, expected);
             CAPTURE(d.mean);

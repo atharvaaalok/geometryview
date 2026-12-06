@@ -62,11 +62,21 @@ struct Shape {
     u32 index = 0;              // its place in the item's list in the document, from 0
 };
 
+/// (0.10) A close view beside the main one while an item, or one of its places, is focused: the
+/// square `size` across centred at `at`, in the model's units, seen as the view looks, larger.
+struct DetailView {
+    Point at{};
+    double size = 0.0;        // above 0
+    std::string letter = "A"; // 1 to 3 letters or digits, marking the spot and the view
+    bool operator==(const DetailView&) const = default;
+};
+
 /// How to see an item when it is focused.
 struct ItemView {
     std::optional<Box> frame;
     std::optional<Point> from; // from the item toward the eye, not zero
     std::vector<Plane> section;
+    std::optional<DetailView> detail; // a place's in place of its item's
 };
 
 /// A place an item gives, for `}` and `{` to step through in the order given, instead of the

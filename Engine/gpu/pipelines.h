@@ -57,6 +57,8 @@ struct Pipelines {
     id<MTLRenderPipelineState> composite[2];
     // Labels over the composited frame: their halos, then their ink.
     id<MTLRenderPipelineState> label[2];
+    // A detail view's frame, copied into its square before the labels (ADR 0022 #7).
+    id<MTLRenderPipelineState> detail;
     id<MTLComputePipelineState> ambientOcclusion;
     // Triangle mode (ADR 0021): the ray test's three dispatches, and the marks, by section planes.
     id<MTLComputePipelineState> triangleTest, triangleChoose, triangleFinish;

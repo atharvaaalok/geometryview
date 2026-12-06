@@ -69,4 +69,18 @@ inline constexpr float kEdgeFloorPoints = 1.0f;
 ViewState makeView(const nav::Camera& camera, const nav::Viewport& viewport,
                    const Aabb& sceneBounds);
 
+/// A second view drawn over a square of the first, a focused item's detail view (ADR 0022 #7):
+/// its own frame, `side` pixels square, and where it goes, in whole pixels of the first. Picks
+/// read the first view's ids, and labels keep out of the square.
+struct DetailFrame {
+    ViewState view;
+    simd_float4 rect{}; // left, top, right, bottom
+    u32 side() const { return u32(rect.z - rect.x); }
+};
+
+/// The detail view of `main` seen by `camera` in `rect`: the same hover, focus, section and
+/// see-through, without the cast shadow.
+DetailFrame detailFrame(const ViewState& main, const nav::Camera& camera, simd_float4 rect,
+                        const Aabb& sceneBounds);
+
 } // namespace geo::render

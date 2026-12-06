@@ -198,7 +198,18 @@
       "properties": {
         "frame": { "$ref": "#/$defs/box" },
         "from": { "$ref": "#/$defs/point" },
-        "section": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/plane" } }
+        "section": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/plane" } },
+        "detail": { "$ref": "#/$defs/detail" }
+      }
+    },
+    "detail": {
+      "description": "Read from 0.10; a 0.9 viewer ignores it. A small region shown enlarged while the item is focused.",
+      "type": "object",
+      "required": ["at", "size"],
+      "properties": {
+        "at": { "$ref": "#/$defs/point" },
+        "size": { "type": "number", "exclusiveMinimum": 0, "maximum": 1e9 },
+        "letter": { "type": "string", "pattern": "^[A-Za-z0-9]{1,3}$" }
       }
     },
     "fact": {
@@ -226,7 +237,8 @@
         "frame": { "$ref": "#/$defs/box" },
         "from": { "$ref": "#/$defs/point" },
         "section": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/plane" } },
-        "emphasis": { "type": "array", "maxItems": 4096, "items": { "$ref": "#/$defs/emphasis" } }
+        "emphasis": { "type": "array", "maxItems": 4096, "items": { "$ref": "#/$defs/emphasis" } },
+        "detail": { "$ref": "#/$defs/detail" }
       }
     },
     "item": {

@@ -627,6 +627,97 @@ TEST_CASE("a label that has just moved hides rather than move again, and comes i
                         [](const LabelHit& h) { return h.label; }) == 1);
 }
 
+namespace {
+
+bool sameRect(simd_float4 a, simd_float4 b) {
+    return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
+}
+
+} // namespace
+
+TEST_CASE("a detail view stands in the corner farthest from its spot, larger than the view") {
+    // 1200 by 800 pixels, two units high: 400 pixels a unit. The square is 0.3 of 800 across,
+    // 12 points (24 pixels) in from the edges.
+    LabelView view;
+    view.viewport = {1200, 800};
+    view.pixelsPerPoint = 2.0f;
+    DetailView detail;
+    detail.at = {-1.0, 0.5, 0.0}; // 200 pixels across, 200 down
+    detail.size = 0.2;
+    std::optional<DetailPlacement> placed = placeDetail(detail, view);
+    REQUIRE(placed);
+    CHECK(sameRect(placed->rect, simd_make_float4(936, 536, 1176, 776))); // the bottom right
+    CHECK(placed->magnification == doctest::Approx(3.0f));                // 240 / (0.2 × 400)
+    CHECK(placed->spot.x == doctest::Approx(200.0f));
+    CHECK(placed->spot.y == doctest::Approx(200.0f));
+    CHECK(placed->ring == doctest::Approx(40.0f));
+    CHECK(placed->letter == "A");
+    CHECK(!placed->camera.perspective);
+    CHECK(placed->camera.orthoHalfHeight == doctest::Approx(0.1));
+    CHECK(simd_length(placed->camera.forward() - view.camera.forward()) < 1e-12);
+
+    // A spot at the bottom right puts it top left; the cards' insets move it in.
+    detail.at = {1.0, -0.5, 0.0};
+    view.insets = {100, 50, 0, 0};
+    placed = placeDetail(detail, view);
+    REQUIRE(placed);
+    CHECK(sameRect(placed->rect, simd_make_float4(124, 74, 349, 299))); // 0.3 of 750: 225
+    // Where the cube keeps it out of that corner, the next farthest: the bottom left.
+    view.keepOut[0] = simd_make_float4(100, 50, 200, 150);
+    placed = placeDetail(detail, view);
+    REQUIRE(placed);
+    CHECK(sameRect(placed->rect, simd_make_float4(124, 551, 349, 776)));
+
+    // None where the view shows the spot as large, it is behind the eye, or there is no room.
+    view = {};
+    view.viewport = {1200, 800};
+    view.pixelsPerPoint = 2.0f;
+    detail.size = 0.6; // 240 pixels already
+    CHECK(!placeDetail(detail, view));
+    detail.size = 0.2;
+    view.camera.perspective = true;
+    detail.at = {0.0, 0.0, 2.0};
+    CHECK(!placeDetail(detail, view));
+    view.camera.perspective = false;
+    view.viewport = {400, 300}; // 90 pixels, under 96 points
+    CHECK(!placeDetail(detail, view));
+}
+
+TEST_CASE("a detail view's square keeps pins out, and its frame, caption and ring are drawn") {
+    LabelView view;
+    view.viewport = {1200, 800};
+    view.pixelsPerPoint = 2.0f;
+    DetailView detail;
+    detail.at = {-1.0, 0.5, 0.0};
+    detail.size = 0.2;
+    const std::optional<DetailPlacement> placed = placeDetail(detail, view);
+    REQUIRE(placed);
+    view.detail = &*placed;
+    Marks marks;
+    pin(marks, at(1.2, -0.7, 0), "Under it", Tone::Caution); // 1080 across, 680 down: inside
+    pin(marks, at(0.0, 0.0, 0), "Clear", Tone::Note);
+    const LabelLayout out = layoutLabels(marks, view);
+    usize lines = 0, pins = 0;
+    for (const LabelGlyph& glyph : out.glyphs) {
+        lines += glyph.cell == kLabelLine ? 1 : 0;
+        pins += glyph.cell >= kLabelShapeBase && glyph.cell != kLabelLine ? 1 : 0;
+    }
+    CHECK(lines == 64 + 4); // the ring's segments and the frame's sides
+    CHECK(pins == 1);       // the one under the square is left out
+    CHECK(out.missing == 0);
+    for (const LabelHit& hit : out.hits) {
+        CHECK(!(hit.rect.z > placed->rect.x && hit.rect.w > placed->rect.y));
+    }
+    // Without the detail view, both pins.
+    view.detail = nullptr;
+    usize before = 0;
+    for (const LabelGlyph& glyph : layoutLabels(marks, view).glyphs) {
+        before += glyph.cell >= kLabelShapeBase && glyph.cell != kLabelLine ? 1 : 0;
+    }
+    CHECK(before == 2);
+    CHECK(out.glyphs.size() > 68);
+}
+
 TEST_CASE("a picture's layout, with no history, is the same each time") {
     const Marks marks = scatter(200, 100.0);
     const LabelView view = looking(20, 40, 100.0, 1280, 720);

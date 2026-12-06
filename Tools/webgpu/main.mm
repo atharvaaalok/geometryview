@@ -11,6 +11,7 @@
 //
 // Options: --size W H, --style N, --perspective, --section x0.5[,z-0.3], --azimuth A,
 // --elevation E, --triangles (each triangle's sides inked).
+#include "annotate/layout.h"
 #include "core/offscreen_view.h"
 #include "engine.h"
 #include "engine/png.h"
@@ -268,7 +269,8 @@ int compareCommand(int argc, const char** argv) {
             std::println(stderr, "{}", error);
             return 1;
         }
-        images[r] = backends[r]->renderOffscreen(frame.view, nullptr);
+        images[r] = backends[r]->renderOffscreen(frame.view, nullptr,
+                                                 frame.detail ? &*frame.detail : nullptr);
         const double seconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
         const std::string path = std::string(argv[4]) + (r == 0 ? "-metal.png" : "-webgpu.png");
@@ -283,10 +285,42 @@ int compareCommand(int argc, const char** argv) {
     return 0;
 }
 
+// --detail x,y,z,size: a detail view of that spot in every frame of the orbit, as a focused
+// item's, to time what one costs.
+std::optional<annotate::DetailView> benchDetail(int argc, const char** argv) {
+    for (int i = 3; i + 1 < argc; ++i) {
+        annotate::DetailView detail;
+        if (std::string_view(argv[i]) == "--detail" &&
+            std::sscanf(argv[i + 1], "%lf,%lf,%lf,%lf", &detail.at[0], &detail.at[1], &detail.at[2],
+                        &detail.size) == 4) {
+            return detail;
+        }
+    }
+    return std::nullopt;
+}
+
+// Where that detail view stands in a frame of the orbit, if it has room and shows more.
+std::optional<render::DetailFrame> detailIn(const std::optional<annotate::DetailView>& detail,
+                                            const render::ViewState& view,
+                                            const nav::Camera& camera,
+                                            const nav::Viewport& viewport, const Aabb& bounds) {
+    if (!detail) {
+        return std::nullopt;
+    }
+    annotate::LabelView labels;
+    labels.camera = camera;
+    labels.viewport = viewport;
+    const std::optional<annotate::DetailPlacement> placed = annotate::placeDetail(*detail, labels);
+    if (!placed) {
+        return std::nullopt;
+    }
+    return render::detailFrame(view, placed->camera, placed->rect, bounds);
+}
+
 // The Metal renderer's offscreen frames over the same orbit. Metal reports GPU times only while
 // tracing, for its latest 2048 frames, so after 10 frames to warm up, 2048 are drawn and timed.
-int benchMetal(const char* library, const char* blob, const GeoRenderOptions& options,
-               bool queries) {
+int benchMetal(const char* library, const char* blob, const GeoRenderOptions& options, bool queries,
+               const std::optional<annotate::DetailView>& detail) {
     setenv("GEOMETRYVIEW_TRACE", "1", 1);
     std::string error;
     std::unique_ptr<gpu::Renderer> metal =
@@ -299,6 +333,7 @@ int benchMetal(const char* library, const char* blob, const GeoRenderOptions& op
     const u32 frames = 2048;
     const std::optional<Aabb> bounds = frame.scene.bounds();
     const nav::Viewport viewport{double(options.width), double(options.height)};
+    u32 detailed = 0;
     for (u32 f = 0; f < frames + 10; ++f) {
         const double azimuth =
             (options.azimuth_degrees + 360.0 * f / frames) * std::numbers::pi / 180.0;
@@ -320,12 +355,15 @@ int benchMetal(const char* library, const char* blob, const GeoRenderOptions& op
             metal->queryTriangle(benchQuery(frame, camera, f + 1));
             metal->syncTriangleMarks({}, true);
         }
-        (void)metal->renderOffscreen(view);
+        const std::optional<render::DetailFrame> shown =
+            detailIn(detail, view, camera, viewport, *bounds);
+        detailed += shown ? 1 : 0;
+        (void)metal->renderOffscreen(view, nullptr, shown ? &*shown : nullptr);
     }
     std::println("{{\"renderer\": \"metal\", \"frames\": {}, \"width\": {}, \"height\": {}, "
-                 "\"triangles\": {}, \"gpu\": [{:.2f}, {:.2f}, {:.2f}], \"fastest\": [{:.2f}, "
-                 "{:.2f}]}}",
-                 frames, options.width, options.height, metal->sceneTriangles(),
+                 "\"triangles\": {}, \"detailed\": {}, \"gpu\": [{:.2f}, {:.2f}, {:.2f}], "
+                 "\"fastest\": [{:.2f}, {:.2f}]}}",
+                 frames, options.width, options.height, metal->sceneTriangles(), detailed,
                  metal->gpuPercentileSeconds(0.5) * 1e3, metal->gpuPercentileSeconds(0.9) * 1e3,
                  metal->gpuPercentileSeconds(0.99) * 1e3, metal->gpuPercentileSeconds(0.0) * 1e3,
                  metal->gpuPercentileSeconds(0.1) * 1e3);
@@ -337,7 +375,8 @@ int benchCommand(int argc, const char** argv) {
     const GeoRenderOptions options = parseOptions(argc, argv, 3, frames, samples);
     for (int i = 3; i + 1 < argc; ++i) {
         if (std::string_view(argv[i]) == "--metal") {
-            return benchMetal(argv[i + 1], argv[2], options, triangleQueries(argc, argv));
+            return benchMetal(argv[i + 1], argv[2], options, triangleQueries(argc, argv),
+                              benchDetail(argc, argv));
         }
     }
     std::string error;
@@ -396,6 +435,8 @@ int benchCommand(int argc, const char** argv) {
     const nav::Viewport viewport{double(options.width), double(options.height)};
     std::vector<double> times, gpuTimes;
     u64 timed = web->timedFrames();
+    const std::optional<annotate::DetailView> detail = benchDetail(argc, argv);
+    u32 detailed = 0;
     for (u32 f = 0; f < frames + 10; ++f) {
         const double azimuth =
             (options.azimuth_degrees + 360.0 * f / frames) * std::numbers::pi / 180.0;
@@ -417,8 +458,11 @@ int benchCommand(int argc, const char** argv) {
             web->queryTriangle(benchQuery(frame, camera, f + 1));
             web->syncTriangleMarks({}, true);
         }
+        const std::optional<render::DetailFrame> shown =
+            detailIn(detail, view, camera, viewport, *bounds);
+        detailed += shown ? 1 : 0;
         const auto started = std::chrono::steady_clock::now();
-        web->render(target, view);
+        web->render(target, view, nullptr, shown ? &*shown : nullptr);
         dawn.instance.WaitAny(
             queue.OnSubmittedWorkDone(wgpu::CallbackMode::WaitAnyOnly,
                                       [](wgpu::QueueWorkDoneStatus, wgpu::StringView) {}),
@@ -442,11 +486,11 @@ int benchCommand(int argc, const char** argv) {
         return values[std::min(values.size() - 1, usize(p * double(values.size())))];
     };
     std::println("{{\"frames\": {}, \"samples\": {}, \"width\": {}, \"height\": {}, "
-                 "\"triangles\": {}, \"wall\": [{:.2f}, {:.2f}, {:.2f}], "
+                 "\"triangles\": {}, \"detailed\": {}, \"wall\": [{:.2f}, {:.2f}, {:.2f}], "
                  "\"gpu\": [{:.2f}, {:.2f}, {:.2f}], \"timed\": {}, \"bufferMB\": {:.1f}, "
                  "\"targetMB\": {:.1f}}}",
                  times.size(), samples, options.width, options.height, web->sceneTriangles(),
-                 at(times, 0.5), at(times, 0.9), at(times, 0.99), at(gpuTimes, 0.5),
+                 detailed, at(times, 0.5), at(times, 0.9), at(times, 0.99), at(gpuTimes, 0.5),
                  at(gpuTimes, 0.9), at(gpuTimes, 0.99), gpuTimes.size(),
                  double(web->memoryBytes()[0]) / 1048576.0,
                  double(web->memoryBytes()[1]) / 1048576.0);

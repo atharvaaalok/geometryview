@@ -433,6 +433,39 @@ TEST_CASE("a layer's show is each item's but where it gives its own, wherever it
     CHECK(mentions(odd.skipped, "The layer's show: its aside is not faded, pin or nothing."));
 }
 
+TEST_CASE("a detail view is read on an item's view and on a place, and its faults skip it") {
+    const Layer layer = read(layerWith(R"(
+        {"id": "d", "title": "D", "view": {"detail": {"at": [1, 2, 3], "size": 4}},
+         "places": [{"frame": {"min": [0, 0, 0], "max": [1, 1, 1]},
+                     "detail": {"at": [0, 0, 1], "size": 0.5, "letter": "B2"}},
+                    {"frame": {"min": [0, 0, 0], "max": [2, 2, 2]}}]},
+        {"id": "no-size", "title": "N", "view": {"detail": {"at": [1, 2, 3]}}},
+        {"id": "zero", "title": "Z", "view": {"detail": {"at": [1, 2, 3], "size": 0}}},
+        {"id": "letter", "title": "L", "view": {"detail": {"at": [1, 2, 3], "size": 1,
+                                                           "letter": "A-1"}}},
+        {"id": "place", "title": "P", "places": [{"detail": {"size": 1}}]},
+        {"id": "kind", "title": "K", "view": {"detail": [1, 2, 3]}})"));
+    // A place with a faulty detail view is left out, as any faulty place, and its item kept.
+    REQUIRE(layer.items.size() == 2);
+    CHECK(layer.items[1].id == "place");
+    CHECK(layer.items[1].places.empty());
+    const Item& item = layer.items[0];
+    REQUIRE(item.view.detail);
+    CHECK(item.view.detail->at == Point{1, 2, 3});
+    CHECK(item.view.detail->size == 4.0);
+    CHECK(item.view.detail->letter == "A");
+    REQUIRE(item.places.size() == 2);
+    REQUIRE(item.places[0].view.detail);
+    CHECK(item.places[0].view.detail->letter == "B2");
+    CHECK(!item.places[1].view.detail); // the item's, then
+    const std::vector<std::string>& skipped = layer.skipped;
+    CHECK(mentions(skipped, "Item no-size: its view's detail has no size"));
+    CHECK(mentions(skipped, "Item zero: its view's detail size is not a number above 0"));
+    CHECK(mentions(skipped, "Item letter: its view's detail letter is not 1 to 3 letters"));
+    CHECK(mentions(skipped, "Item place, places[0]: its detail has no at"));
+    CHECK(mentions(skipped, "Item kind: its view's detail is not {at, size}"));
+}
+
 TEST_CASE("an item's facts are kept as written, and its group orders the list") {
     const Layer layer = read(R"({"schema": "geometryview.annotations/1", "id": "x", "title": "X",
         "items": [

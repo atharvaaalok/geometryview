@@ -316,7 +316,7 @@ bool prepareOffscreen(render::Backend& backend,
     }
     // Laid out cold, with no history: the same model, view and layer give the same picture. A
     // picture has no cards; its labels keep out of the cube and scale bar where it shows them.
-    const annotate::LabelView labelView{
+    annotate::LabelView labelView{
         .camera = camera,
         .viewport = viewport,
         .pixelsPerPoint = pixelsPerPoint,
@@ -326,7 +326,22 @@ bool prepareOffscreen(render::Backend& backend,
         .style = looks.settings().style,
         .insets = {},
         .keepOut = options.overlay ? render::overlayAreas(viewport, pixelsPerPoint, layout)
-                                   : std::array<simd_float4, 2>{}};
+                                   : std::array<simd_float4, 2>{},
+        .detail = nullptr};
+    // The focused item's detail view, or its place's, as the live view shows it.
+    std::optional<annotate::DetailPlacement> detail;
+    if (focused != nullptr) {
+        const std::optional<annotate::DetailView>& given =
+            place != nullptr && place->view.detail ? place->view.detail : focused->view.detail;
+        if (given) {
+            detail = annotate::placeDetail(*given, labelView);
+        }
+    }
+    if (detail) {
+        labelView.detail = &*detail;
+        out.detail =
+            render::detailFrame(out.view, detail->camera, detail->rect, marks.reach(bounds));
+    }
     const annotate::LabelLayout labels = annotate::layoutLabels(marks, labelView);
     if (options.check_layout != GeoLayoutCheckNone && options.annotations != nullptr) {
         const annotate::LayoutProblems problems = annotate::checkLayout(marks, labelView, labels);

@@ -308,6 +308,14 @@ enum OverlayBufferIndex : unsigned {
     kOverlayQuads = 1,
 };
 
+// A focused item's detail view (ADR 0022 #7), drawn after the composite: its finished frame, pixel
+// for pixel, into `rect` of the view, from the top left.
+struct DetailUniforms {
+    simd_float4 rect;     // left, top, right, bottom, whole pixels
+    simd_float2 viewport; // pixels
+    simd_float2 pad;
+};
+
 // A screen-space rectangle in pixels, from the top left. Solid if uv.z < 0, else coverage from the
 // atlas region uv.xy to uv.zw tints it.
 struct OverlayQuad {

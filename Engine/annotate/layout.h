@@ -12,7 +12,9 @@
 #include "shaders/shared/gpu_types.h"
 
 #include <array>
+#include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace geo::annotate {
@@ -24,6 +26,24 @@ inline constexpr float kPinPoints = 4.5f;
 /// Pins closer than this, edge to edge, in points, crowd into a count; while one is focused, those
 /// this close to it are left out.
 inline constexpr float kCrowdPoints = 2.0f;
+
+/// A detail view's square, as a share of the clear view's shorter side, and its least and most
+/// across, in points.
+inline constexpr float kDetailShare = 0.3f;
+inline constexpr float kDetailLeast = 96.0f;
+inline constexpr float kDetailMost = 360.0f;
+
+/// Where a focused item's detail view stands this frame (ADR 0022 #7): a square in the corner of
+/// the clear view farthest from the spot it shows, clear of the cube and the scale bar, seen along
+/// the view and larger than the view shows the spot.
+struct DetailPlacement {
+    nav::Camera camera;         // orthographic, at the spot, turned as the view is
+    simd_float4 rect{};         // left, top, right, bottom, whole pixels of the view
+    float magnification = 0.0f; // how many times larger than the view shows the spot
+    simd_float2 spot{};         // the spot on the view, pixels
+    float ring = 0.0f;          // the ring's radius round it, pixels; 0 where it is off the view
+    std::string letter;
+};
 
 /// Where each pin's label went the frames before, so a label stays where it is while it fits and
 /// doesn't swing back and forth as the view turns. The live view keeps one; a picture lays out
@@ -53,7 +73,15 @@ struct LabelView {
     /// Where else nothing goes, as the overlay's cube and scale bar: left, top, right, bottom,
     /// pixels; empty ones are none.
     std::array<simd_float4, 2> keepOut{};
+    /// A detail view shown: nothing goes under its square, and its frame, caption, and the ring
+    /// and letter at its spot are laid out with the labels.
+    const DetailPlacement* detail = nullptr;
 };
+
+/// Where `detail` stands in `view`: none where the spot is behind the eye, the clear view has no
+/// corner for it, or the view shows the spot at least as large as the square would. Laid out with
+/// the labels' own projection, so the same natively and in WebAssembly.
+std::optional<DetailPlacement> placeDetail(const DetailView& detail, const LabelView& view);
 
 /// Something laid out that a click can land on: a pin, its label, or a count.
 struct LabelHit {

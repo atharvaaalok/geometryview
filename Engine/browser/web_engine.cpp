@@ -357,9 +357,11 @@ void draw(const engine::Frame& frame, std::optional<u32> step = std::nullopt) {
         return;
     }
     if (step) {
-        web.renderer->renderStep(surfaceTexture.texture, frame.view, &frame.overlay, *step);
+        web.renderer->renderStep(surfaceTexture.texture, frame.view, &frame.overlay, *step,
+                                 frame.detail ? &*frame.detail : nullptr);
     } else {
-        web.renderer->render(surfaceTexture.texture, frame.view, &frame.overlay);
+        web.renderer->render(surfaceTexture.texture, frame.view, &frame.overlay,
+                             frame.detail ? &*frame.detail : nullptr);
     }
 }
 
@@ -1033,7 +1035,8 @@ EMSCRIPTEN_KEEPALIVE void geo_web_snapshot(int overlay) {
     web.device.PushErrorScope(wgpu::ErrorFilter::Validation);
     web.renderer->setSamples(4);
     const render::Overlay none;
-    web.renderer->render(target, web.last->view, overlay != 0 ? &web.last->overlay : &none);
+    web.renderer->render(target, web.last->view, overlay != 0 ? &web.last->overlay : &none,
+                         web.last->detail ? &*web.last->detail : nullptr);
     web.renderer->setSamples(1);
     web.device.PopErrorScope(wgpu::CallbackMode::AllowSpontaneous,
                              [](wgpu::PopErrorScopeStatus, wgpu::ErrorType type,

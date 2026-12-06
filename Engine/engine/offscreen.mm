@@ -130,7 +130,8 @@ bool geo_thumbnailer_render(GeoThumbnailer* thumbnailer, const char* blob_path,
             return fail(error, error_capacity, message);
         }
         std::vector<u8> pixels =
-            renderer.renderOffscreen(frame.view, options->overlay ? &frame.overlay : nullptr);
+            renderer.renderOffscreen(frame.view, options->overlay ? &frame.overlay : nullptr,
+                                     frame.detail ? &*frame.detail : nullptr);
         if (n > 1) {
             pixels = averaged(pixels, drawn.width, drawn.height, n);
         }

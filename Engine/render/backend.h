@@ -107,9 +107,10 @@ public:
         done(renderOccurrenceIds(view, size));
     }
 
-    /// Renders and returns BGRA pixels, for snapshots and tests. Blocks until done.
-    virtual std::vector<u8> renderOffscreen(const ViewState& view,
-                                            const Overlay* overlay = nullptr) = 0;
+    /// Renders and returns BGRA pixels, for snapshots and tests, with a detail view in its square
+    /// if one is given. Blocks until done.
+    virtual std::vector<u8> renderOffscreen(const ViewState& view, const Overlay* overlay = nullptr,
+                                            const DetailFrame* detail = nullptr) = 0;
 };
 
 } // namespace geo::render

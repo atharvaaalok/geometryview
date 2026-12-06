@@ -222,4 +222,31 @@ ViewState makeView(const nav::Camera& camera, const nav::Viewport& viewport,
     return view;
 }
 
+DetailFrame detailFrame(const ViewState& main, const nav::Camera& camera, simd_float4 rect,
+                        const Aabb& sceneBounds) {
+    DetailFrame out;
+    out.rect = rect;
+    const double side = double(rect.z - rect.x);
+    out.view = makeView(camera, nav::Viewport{side, side}, sceneBounds);
+    FrameUniforms& u = out.view.uniforms;
+    const FrameUniforms& m = main.uniforms;
+    u.hoverFirst = m.hoverFirst;
+    u.hoverEnd = m.hoverEnd;
+    u.ghostPickable = m.ghostPickable;
+    u.hoverHides = m.hoverHides;
+    u.aoRadius = m.aoRadius;
+    u.aoSamples = m.aoSamples;
+    for (u32 k = 0; k < kMaxSectionPlanes; ++k) {
+        u.sectionPlanes[k] = m.sectionPlanes[k];
+    }
+    u.sectionPlaneCount = m.sectionPlaneCount;
+    placeSectionDepths(u);
+    u.seeThrough = m.seeThrough;
+    u.excludeShells = m.excludeShells;
+    u.classifyGroup = m.classifyGroup;
+    u.markFocus = m.markFocus;
+    u.shadowVisibility = 0.0f;
+    return out;
+}
+
 } // namespace geo::render
