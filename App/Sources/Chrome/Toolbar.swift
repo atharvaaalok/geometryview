@@ -7,15 +7,18 @@ import GeometryViewEngine
 @MainActor
 final class Toolbar: StickerCard {
     let pick = SegmentedPill(
-        ["Face", "Body", "Part"],
+        ["Face", "Body", "Part", "Triangle"],
         selected: 0,
-        help: "What a click selects (1, 2, 3)",
+        help: "What a click selects (1, 2, 3, or 4 for a mesh's triangles)",
         tips: [
             "Clicks select single faces (1)",
             "Clicks select whole bodies (2)",
             "Clicks select whole parts (3)",
+            "Clicks select single triangles of a mesh, as an STL file has them (4)",
         ]
     )
+    /// Whether a mesh file is open, which offers triangle picking.
+    private(set) var meshes = false
     let projection = SegmentedPill(["Ortho", "Persp"], selected: 0, help: "Projection (P)")
     private let hide = PillButton(
         icon: .eyeSlash,
@@ -105,6 +108,7 @@ final class Toolbar: StickerCard {
         showSidebar.onPress = { [weak self] in self?.onShowSidebar?() }
         more.onPress = { [weak self] in self?.toggleMore() }
         more.isHidden = true
+        pick.setOption(3, shown: false)
         let groups: [[(String, NSView)]] = [
             [("parts", showSidebar), ("open", openFiles), ("connect", connectFolder)],
             [("pick", pick)],
@@ -201,6 +205,24 @@ final class Toolbar: StickerCard {
         more.isHidden = folded.isEmpty
         if folded.isEmpty {
             moreMenu.close()
+        }
+    }
+
+    /// Triangle picking offered, while a mesh file is open, or not.
+    func setMeshes(_ shown: Bool) {
+        guard shown != meshes else {
+            return
+        }
+        meshes = shown
+        pick.setOption(3, shown: shown)
+        widths.removeValue(forKey: "pick")
+        if widths.isEmpty == false {
+            widths["pick"] = pick.fittingSize.width
+        }
+        let room = fittedTo
+        fittedTo = -1
+        if room >= 0 {
+            fit(available: room)
         }
     }
 
@@ -342,10 +364,11 @@ final class Toolbar: StickerCard {
         moreMenu.toggle(above: more)
     }
 
-    /// Reflects what the engine can do now.
-    func update(hasSelection: Bool, hasModel: Bool) {
+    /// Reflects what the engine can do now. Triangles are picked to be looked at: they are not
+    /// hidden, ghosted or isolated.
+    func update(hasSelection: Bool, hasModel: Bool, triangles pickingTriangles: Bool = false) {
         for button in [hide, ghost, isolate] {
-            button.isEnabled = hasSelection
+            button.isEnabled = hasSelection && !pickingTriangles
         }
         for button in [showAll, fit, views, undo, redo, seeThrough, triangles, picture] {
             button.isEnabled = hasModel

@@ -28,13 +28,15 @@ u64 alignUp(u64 value, u64 alignment) {
 // Lays out one segment in memory and writes it in a single call.
 class SegmentBuilder {
 public:
+    // `page`: from a page boundary, as the triangles' sources start, so that what comes before can
+    // be wrapped or placed without them.
     template <typename T>
-    void reserve(SectionKind kind, usize count) {
+    void reserve(SectionKind kind, usize count, bool page = false) {
         if (count == 0) {
             return;
         }
         SectionEntry& entry = header_.sections[header_.sectionCount++];
-        size_ = alignUp(size_, kSectionAlignment);
+        size_ = alignUp(size_, page ? kAlignment : kSectionAlignment);
         entry = {u32(kind), u32(sizeof(T)), size_, u64(count) * sizeof(T)};
         size_ += entry.size;
     }
@@ -163,7 +165,11 @@ bool BlobStream::flush() {
     }
     usize meshlets = 0, vertices = 0, highBits = 0, triangles = 0, faces = 0, segments = 0,
           chunks = 0;
+    // Mesh files' triangles know their numbers in the file; a segment says so for every triangle
+    // in it or for none.
+    bool numbered = false;
     for (const Pending& item : pending_) {
+        numbered = numbered || !item.definition.triangleSources.empty();
         segments += item.definition.edgeSegments.size();
         chunks += item.definition.edgeChunks.size();
         meshlets += item.definition.meshlets.size();
@@ -182,6 +188,10 @@ bool BlobStream::flush() {
     segment.reserve<FaceRecord>(SectionKind::Faces, faces);
     segment.reserve<EdgeSegment>(SectionKind::EdgeSegments, segments);
     segment.reserve<EdgeChunk>(SectionKind::EdgeChunks, chunks);
+    // On a page of their own where they fill one, so renderers can leave them out; a small mesh's
+    // go with the rest, costing less than the page would.
+    segment.reserve<u32>(SectionKind::TriangleSources, numbered ? triangles : 0,
+                         triangles * sizeof(u32) >= kAlignment);
     segment.allocate();
 
     auto* records = segment.at<DefinitionRecord>(SectionKind::Definitions);
@@ -192,6 +202,7 @@ bool BlobStream::flush() {
     auto* faceOut = segment.at<FaceRecord>(SectionKind::Faces);
     auto* segmentOut = segment.at<EdgeSegment>(SectionKind::EdgeSegments);
     auto* chunkOut = segment.at<EdgeChunk>(SectionKind::EdgeChunks);
+    auto* sourceOut = segment.at<u32>(SectionKind::TriangleSources);
 
     u32 meshletAt = 0, vertexAt = 0, highAt = 0, triangleAt = 0, faceAt = 0, segmentAt = 0,
         chunkAt = 0;
@@ -224,6 +235,14 @@ bool BlobStream::flush() {
         std::copy(d.vertices.begin(), d.vertices.end(), vertexOut + vertexAt);
         std::copy(d.highBits.begin(), d.highBits.end(), highOut + highAt);
         std::copy(d.triangles.begin(), d.triangles.end(), triangleOut + triangleAt);
+        if (sourceOut != nullptr) {
+            if (d.triangleSources.size() == d.triangles.size()) {
+                std::copy(d.triangleSources.begin(), d.triangleSources.end(),
+                          sourceOut + triangleAt);
+            } else {
+                std::fill_n(sourceOut + triangleAt, d.triangles.size(), kNoTriangleSource);
+            }
+        }
         std::copy(item.faces.begin(), item.faces.end(), faceOut + faceAt);
         std::copy(d.edgeSegments.begin(), d.edgeSegments.end(), segmentOut + segmentAt);
         std::copy(d.edgeChunks.begin(), d.edgeChunks.end(), chunkOut + chunkAt);

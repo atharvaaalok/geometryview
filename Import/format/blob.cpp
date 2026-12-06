@@ -227,10 +227,32 @@ bool readOnCpu(SectionKind kind) {
     case SectionKind::Triangles:
     case SectionKind::Faces:
     case SectionKind::EdgeSegments:
+    case SectionKind::TriangleSources:
         return false;
     default:
         return true;
     }
+}
+
+u64 gpuBytes(const SegmentHeader& header, u64 size) {
+    const u32 sections = std::min<u32>(header.sectionCount, u32(kMaxSections));
+    const SectionEntry* sources = nullptr;
+    for (u32 i = 0; i < sections && sources == nullptr; ++i) {
+        if (header.sections[i].kind == u32(SectionKind::TriangleSources)) {
+            sources = &header.sections[i];
+        }
+    }
+    if (sources == nullptr || sources->offset % kAlignment != 0 || sources->offset > size) {
+        return size;
+    }
+    for (u32 i = 0; i < sections; ++i) {
+        const SectionEntry& other = header.sections[i];
+        if (&other != sources &&
+            (other.offset > sources->offset || other.size > sources->offset - other.offset)) {
+            return size;
+        }
+    }
+    return sources->offset;
 }
 
 bool parseSegmentParts(const SegmentHeader& header, u64 size, const SectionBytes& bytes,
@@ -256,10 +278,17 @@ bool parseSegmentParts(const SegmentHeader& header, u64 size, const SectionBytes
         read(SectionKind::EdgeSegments, view.edgeSegments) &&
         read(SectionKind::EdgeChunks, view.edgeChunks) && read(SectionKind::Usages, view.usages) &&
         read(SectionKind::DefinitionSources, view.definitionSources) &&
-        read(SectionKind::BodyFaces, view.bodyFaces) && read(SectionKind::FaceIds, view.faceIds);
+        read(SectionKind::BodyFaces, view.bodyFaces) && read(SectionKind::FaceIds, view.faceIds) &&
+        read(SectionKind::TriangleSources, view.triangleSources);
     if (!sections || !validateModel(view, error)) {
         return false;
     }
+    const u64 sources = view.count(SectionKind::TriangleSources);
+    if (sources != 0 && sources != view.count(SectionKind::Triangles)) {
+        error = "A segment's triangle numbers do not match its triangles.";
+        return false;
+    }
+    view.gpuSize = gpuBytes(header, size);
     return std::all_of(
         view.definitions.begin(), view.definitions.end(),
         [&](const DefinitionRecord& d) { return validateDefinition(view, d, error); });

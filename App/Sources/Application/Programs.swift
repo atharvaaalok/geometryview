@@ -763,9 +763,57 @@ final class Programs {
             layersList =
                 (try? JSONSerialization.jsonObject(with: Data(list.utf8))) as? [String: Any]
                 ?? layersList
+        case .trianglesChanged(let count, _):
+            trianglesChanged(count: count)
         default:
             break
         }
+    }
+
+    // Triangle mode's hover and selection, as last sent: each is sent again only when it changes.
+    private var sentHoverTriangle: PickedTriangle?
+    private var sentTriangles: (count: UInt32, last: PickedTriangle?) = (0, nil)
+
+    /// In triangle mode: the triangle under the pointer, as `hover` with `triangle`, and what is
+    /// selected, as `selection` with `triangles`.
+    private func trianglesChanged(count: UInt32) {
+        guard joined else {
+            return
+        }
+        let hovered = engine.hoveredTriangle()
+        if wanted.contains("hover"), hovered != sentHoverTriangle {
+            sentHoverTriangle = hovered
+            emit("hover", hovered.map(triangleEvent) ?? [:])
+        }
+        let last = count > 0 ? engine.triangle(count - 1) : nil
+        guard wanted.contains("selection"),
+            count != sentTriangles.count || last != sentTriangles.last
+        else {
+            return
+        }
+        sentTriangles = (count, last)
+        let shown = (0..<min(count, 1000)).compactMap { engine.triangle($0) }
+        emit(
+            "selection",
+            ["count": Int(count), "selected": [Any](), "triangles": shown.map(triangleEvent)]
+        )
+    }
+
+    /// A triangle as events give one: its body, placed, and the triangle's number in the file
+    /// (from 0, or null), corners, normal and area.
+    private func triangleEvent(_ t: PickedTriangle) -> [String: Any] {
+        var event =
+            t.node.map { placed(document: Int(t.document), node: Int($0)) }
+            ?? ["document": Int(t.document)]
+        event["triangle"] =
+            [
+                "number": t.number.map { Int($0) } ?? NSNull(),
+                "exact": t.exact,
+                "corners": t.corners.map { [$0.x, $0.y, $0.z] },
+                "normal": [t.normal.x, t.normal.y, t.normal.z],
+                "area": t.area,
+            ] as [String: Any]
+        return event
     }
 
     /// The look changed.

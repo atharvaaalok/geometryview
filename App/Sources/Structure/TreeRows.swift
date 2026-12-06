@@ -139,12 +139,24 @@ final class TreeRows {
         return rows.firstIndex { $0.document == document && $0.node == node }
     }
 
+    /// Whether a node of a document is in the tree, as one named by an event from before the tree
+    /// last changed may not be.
+    func has(document: UInt32, node: UInt32) -> Bool {
+        guard Int(document) < documents.count else {
+            return false
+        }
+        return node == TreeRow.documentRow || Int(node) < documents[Int(document)].model?.count ?? 0
+    }
+
     func name(of row: TreeRow) -> String {
+        guard Int(row.document) < documents.count else {
+            return ""
+        }
         let document = documents[Int(row.document)]
         if row.isDocument {
             return document.name
         }
-        guard let model = document.model else {
+        guard let model = document.model, Int(row.node) < model.count else {
             return ""
         }
         let name = model.name(Int(row.node))

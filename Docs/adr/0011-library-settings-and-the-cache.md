@@ -98,8 +98,9 @@ again. When only how a mesh file is made into one changes, as when noise islands
 surface around them (ADR 0009), STEP files' caches are still right, and a STEP file can take
 minutes to import.
 
-- **`kMeshImportRevision`** (`Import/format/blob.h`, now 1) is part of an STL file's cache key, and
-  of no other's: `cachePathFor` adds `|m1`, the launcher's key `\0m1`, and the page's kept-import
+- **`kMeshImportRevision`** (`Import/format/blob.h`, now 2: 1 for the islands, 2 for triangles'
+  numbers in the file, ADR 0021, released together) is part of an STL file's cache key, and
+  of no other's: `cachePathFor` adds `|m2`, the launcher's key `\0m2`, and the page's kept-import
   key (`keyOf`) the number, only when above 0, so a key made before revisions existed is the same
   for revision 0. The kind is told by the extension, as everywhere else here, never by opening the
   file.

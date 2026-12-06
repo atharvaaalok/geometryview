@@ -185,6 +185,31 @@ GeoRenderOptions parseOptions(int argc, const char** argv, int first, u32& frame
     return options;
 }
 
+// --triangle-query: a triangle query every frame, as a pointer moving onto a new triangle each
+// frame asks, down the view through the model's centre among the first definition's meshlets, with
+// the hovered triangle drawn. What triangle mode costs at most.
+bool triangleQueries(int argc, const char** argv) {
+    for (int i = 3; i < argc; ++i) {
+        if (std::string_view(argv[i]) == "--triangle-query") {
+            return true;
+        }
+    }
+    return false;
+}
+
+TriangleQuery benchQuery(const engine::OffscreenView& frame, const nav::Camera& camera,
+                         u32 serial) {
+    const Vec3 centre = frame.scene.bounds()->center();
+    const Vec3 forward = camera.forward();
+    const format::DefinitionRecord* geometry = frame.scene.document(0).geometry(0);
+    TriangleQuery query{};
+    query.origin = simd_make_float4(float(centre.x), float(centre.y), float(centre.z), 0.0f);
+    query.direction = simd_make_float4(float(forward.x), float(forward.y), float(forward.z), 0.0f);
+    query.meshletCount = geometry != nullptr ? geometry->meshletCount : 0;
+    query.serial = serial;
+    return query;
+}
+
 double compare(const std::vector<u8>& a, const std::vector<u8>& b, double& changed, int& worst) {
     const usize pixels = a.size() / 4;
     u64 total = 0, count = 0;
@@ -258,7 +283,8 @@ int compareCommand(int argc, const char** argv) {
 
 // The Metal renderer's offscreen frames over the same orbit. Metal reports GPU times only while
 // tracing, for its latest 2048 frames, so after 10 frames to warm up, 2048 are drawn and timed.
-int benchMetal(const char* library, const char* blob, const GeoRenderOptions& options) {
+int benchMetal(const char* library, const char* blob, const GeoRenderOptions& options,
+               bool queries) {
     setenv("GEOMETRYVIEW_TRACE", "1", 1);
     std::string error;
     std::unique_ptr<gpu::Renderer> metal =
@@ -288,6 +314,10 @@ int benchMetal(const char* library, const char* blob, const GeoRenderOptions& op
         view.uniforms.aoRadius = frame.view.uniforms.aoRadius;
         view.uniforms.aoSamples = frame.view.uniforms.aoSamples;
         copySection(frame.view, view);
+        if (queries) {
+            metal->queryTriangle(benchQuery(frame, camera, f + 1));
+            metal->syncTriangleMarks({}, true);
+        }
         (void)metal->renderOffscreen(view);
     }
     std::println("{{\"renderer\": \"metal\", \"frames\": {}, \"width\": {}, \"height\": {}, "
@@ -305,7 +335,7 @@ int benchCommand(int argc, const char** argv) {
     const GeoRenderOptions options = parseOptions(argc, argv, 3, frames, samples);
     for (int i = 3; i + 1 < argc; ++i) {
         if (std::string_view(argv[i]) == "--metal") {
-            return benchMetal(argv[i + 1], argv[2], options);
+            return benchMetal(argv[i + 1], argv[2], options, triangleQueries(argc, argv));
         }
     }
     std::string error;
@@ -381,6 +411,10 @@ int benchCommand(int argc, const char** argv) {
         view.uniforms.aoRadius = frame.view.uniforms.aoRadius;
         view.uniforms.aoSamples = frame.view.uniforms.aoSamples;
         copySection(frame.view, view);
+        if (triangleQueries(argc, argv)) {
+            web->queryTriangle(benchQuery(frame, camera, f + 1));
+            web->syncTriangleMarks({}, true);
+        }
         const auto started = std::chrono::steady_clock::now();
         web->render(target, view);
         dawn.instance.WaitAny(

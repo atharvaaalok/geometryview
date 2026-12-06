@@ -182,11 +182,116 @@ final class ChromeCheck {
                     if engine.stats().hovered_id != 0 {
                         leaks.append("the hover stayed after the pointer left the view")
                     }
-                    checkAnnotations()
+                    checkTrianglePicks(x: x, y: y) { [self] in checkAnnotations() }
                 }
             }
         }
         probe(0)
+    }
+
+    // With a mesh open: the 4 key picks triangles, the one under the pointer is found, a click
+    // selects it and the card shows it, and the 1 key lets it go.
+    private func checkTrianglePicks(x: CGFloat, y: CGFloat, then: @escaping @MainActor () -> Void) {
+        guard engine.selection().meshes, let root = window.contentView,
+            let viewport = Self.views(ViewportView.self, in: root).first
+        else {
+            then()
+            return
+        }
+        window.makeFirstResponder(viewport)
+        pressKey("4", keyCode: 21)
+        func wait(
+            _ tries: Int,
+            until done: @escaping @MainActor () -> Bool,
+            failing: String,
+            next: @escaping @MainActor () -> Void
+        ) {
+            if done() {
+                next()
+            } else if tries == 0 {
+                leaks.append(failing)
+                then()
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    wait(tries - 1, until: done, failing: failing, next: next)
+                }
+            }
+        }
+        let started = ProcessInfo.processInfo.systemUptime
+        post(GeoPointerMove, x: x, y: y)
+        wait(
+            60,
+            until: { [self] in engine.hoveredTriangle() != nil },
+            failing: "the 4 key and a move found no triangle under the pointer",
+            next: { [self] in
+                let hovered = ProcessInfo.processInfo.systemUptime - started
+                for kind in [GeoPointerDown, GeoPointerUp] {
+                    engine.post(
+                        GeoPointerEvent(
+                            kind: kind,
+                            button: GeoButtonLeft,
+                            x: Float(x),
+                            y: Float(y),
+                            delta: 0,
+                            modifiers: 0,
+                            timestamp: ProcessInfo.processInfo.systemUptime
+                        )
+                    )
+                }
+                wait(
+                    60,
+                    until: { [self] in
+                        engine.selection().triangles == 1
+                            && Self.views(NSTextField.self, in: root).contains {
+                                $0.stringValue == "TRIANGLE"
+                            }
+                            && engine.selectedTriangles().first?.number != nil
+                            && Self.views(NSTextField.self, in: root).contains {
+                                $0.stringValue.hasPrefix("Triangle ")
+                            }
+                    },
+                    failing:
+                        "a click in triangle mode selected no triangle, or the card did not show it and its number",
+                    next: { [self] in
+                        // The file's corners come a moment later, from a binary file only.
+                        @MainActor func described(
+                            _ tries: Int,
+                            then report: @escaping @MainActor (String) -> Void
+                        ) {
+                            let picked = engine.selectedTriangles().first
+                            if picked?.exact == true || tries == 0 {
+                                report(
+                                    "number \((picked?.number).map { String($0 + 1) } ?? "?"), "
+                                        + "corners \(picked?.exact == true ? "the file's" : "as drawn")"
+                                )
+                            } else {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                                    described(tries - 1, then: report)
+                                }
+                            }
+                        }
+                        described(20) { [self] described in
+                            pressKey("1", keyCode: 18)
+                            wait(
+                                60,
+                                until: { [self] in
+                                    let summary = engine.selection()
+                                    return summary.triangles == 0
+                                        && summary.mode == GeoSelectFaces.rawValue
+                                },
+                                failing: "the 1 key did not leave triangle mode and its selection",
+                                next: {
+                                    print(
+                                        "chrome-check: a triangle hovered in \(Int(hovered * 1000)) ms, selected (\(described)) and let go"
+                                    )
+                                    then()
+                                }
+                            )
+                        }
+                    }
+                )
+            }
+        )
     }
 
     // The real pointer resting over the window would move the tree's hover off the row being
@@ -198,7 +303,8 @@ final class ChromeCheck {
         }
         let visible = screen.visibleFrame
         var frame = window.frame
-        let leftRoom = pointer.x - visible.minX, rightRoom = visible.maxX - pointer.x
+        let leftRoom = pointer.x - visible.minX
+        let rightRoom = visible.maxX - pointer.x
         frame.size.width = min(frame.width, max(leftRoom, rightRoom) - 2)
         frame.origin.x = leftRoom > rightRoom ? pointer.x - 1 - frame.width : pointer.x + 1
         window.setFrame(frame, display: true)
@@ -356,6 +462,12 @@ final class ChromeCheck {
             finish()
             return
         }
+        // A file of one body, as an STL file is, has no row under the root to check.
+        guard table.numberOfRows > 1 else {
+            print("chrome-check: one row in the tree, so its buttons were not checked")
+            checkEscapeAndClose()
+            return
+        }
         // The buttons of row 1, the first under the root, as the pointer would show them.
         func button(_ index: Int) -> RowButton? {
             table.setHoveredRow(1)
@@ -425,7 +537,10 @@ final class ChromeCheck {
         }
         let opens: [(String, () -> Void)] = [
             ("the section card", { open(button: "Section (S)", key: "s", keyCode: 1) }),
-            ("the shortcuts sheet", { open(button: "Shortcuts (?)", key: "?", keyCode: 44, shift: true) }),
+            (
+                "the shortcuts sheet",
+                { open(button: "Shortcuts (?)", key: "?", keyCode: 44, shift: true) }
+            ),
         ]
         func step(_ index: Int) {
             guard index < opens.count else {
@@ -451,16 +566,25 @@ final class ChromeCheck {
             }
         }
         func closeFile() {
-            guard let close = Self.views(PillButton.self, in: root).first(where: { $0.toolTip == "Close (⌘W)" })
+            guard
+                let close = Self.views(PillButton.self, in: root).first(where: {
+                    $0.toolTip == "Close (⌘W)"
+                })
             else {
                 leaks.append("the masthead's close button is not there")
                 finish()
                 return
             }
+            // What the click lands on, to name when the file stays open.
+            let point = close.convert(NSPoint(x: close.bounds.midX, y: close.bounds.midY), to: nil)
+            let hit = window.contentView?.superview?.hitTest(point)
             click(close)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
                 if window.hasFiles {
-                    leaks.append("the masthead's close button left the file open")
+                    let landed = hit.map { String(describing: type(of: $0)) } ?? "nothing"
+                    leaks.append(
+                        "the masthead's close button left the file open (the click landed on \(landed))"
+                    )
                 }
                 finish()
             }
@@ -485,11 +609,17 @@ final class ChromeCheck {
     ) {
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             if let event = NSEvent.keyEvent(
-                with: type, location: .zero, modifierFlags: modifiers,
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, characters: characters, charactersIgnoringModifiers: characters,
-                isARepeat: false, keyCode: keyCode)
-            {
+                with: type,
+                location: .zero,
+                modifierFlags: modifiers,
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber,
+                context: nil,
+                characters: characters,
+                charactersIgnoringModifiers: characters,
+                isARepeat: false,
+                keyCode: keyCode
+            ) {
                 window.sendEvent(event)
             }
         }

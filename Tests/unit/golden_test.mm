@@ -7,14 +7,20 @@
 #include "core/offscreen_view.h"
 #include "drive_fixture.h"
 #include "engine.h"
+#include "engine/png.h"
+#include "gpu/renderer.h"
+#include "model/face_state.h"
+#include "model/triangles.h"
 #include "render/style.h"
 #include "step/step_import.h"
 #include "step_fixture.h"
 #include "tangent_fixture.h"
+#include "triangle_fixture.h"
 
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
+#import <Metal/Metal.h>
 #include <cstdlib>
 #include <doctest/doctest.h>
 #include <filesystem>
@@ -22,6 +28,9 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <numbers>
+#include <optional>
+#include <span>
 #include <unistd.h>
 #include <vector>
 
@@ -119,6 +128,8 @@ void checkLayout(const std::string& blob, GeoRenderOptions options) {
     geo_thumbnailer_destroy(thumbnailer);
 }
 
+void comparePicture(const std::string& rendered, const std::string& name, bool alpha);
+
 // Renders `options` and compares it with the golden image `name`, or replaces the golden. A picture
 // of a layer has its labels checked too.
 void checkGolden(const std::string& blob, const std::string& name,
@@ -127,16 +138,21 @@ void checkGolden(const std::string& blob, const std::string& name,
     if (options.annotations != nullptr) {
         checkLayout(blob, options);
     }
-    const fs::path goldens = GEO_TEST_GOLDEN_DIR;
     const std::string rendered = (fs::temp_directory_path() / name).string();
     REQUIRE(
         geo_render_blob_to_png(GEO_TEST_SHADER_LIBRARY, blob.c_str(), rendered.c_str(), &options));
+    comparePicture(rendered, name, options.transparent);
+}
+
+// Compares the picture at `rendered` with the golden image `name`, or replaces the golden.
+void comparePicture(const std::string& rendered, const std::string& name, bool alpha) {
+    CAPTURE(name);
+    const fs::path goldens = GEO_TEST_GOLDEN_DIR;
     if (std::getenv("GEOMETRYVIEW_UPDATE_GOLDENS") != nullptr) {
         fs::copy_file(rendered, goldens / name, fs::copy_options::overwrite_existing);
         return;
     }
     u32 w = 0, h = 0, gw = 0, gh = 0;
-    const bool alpha = options.transparent;
     const std::vector<u8> image = readPng(rendered, w, h, alpha);
     const std::vector<u8> golden = readPng((goldens / name).string(), gw, gh, alpha);
     REQUIRE_MESSAGE(!golden.empty(), "no golden image; run with GEOMETRYVIEW_UPDATE_GOLDENS");
@@ -298,6 +314,71 @@ TEST_CASE("annotation tones match their golden images in every style") {
         options.section.position[0] = 0.45f;
         checkGolden(blob, "tones-section.png", options);
         unlink(blob.c_str());
+    }
+}
+
+// Triangle mode's marks on a mesh, seen at a slant so their sides show: the triangle under the
+// pointer; a patch of selected ones, in a dark style; and both, cut by a section through the patch.
+TEST_CASE("triangle marks match their golden images") {
+    @autoreleasepool {
+        std::unique_ptr<gpu::Renderer> renderer =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(renderer != nullptr);
+        const test::TriangleSheet sheet;
+        const auto triangle = [](int x, int y, int half) {
+            return usize((y * test::TriangleSheet::kSquares + x) * 2 + half);
+        };
+        // Four squares by four around the sheet's middle.
+        std::vector<TriangleMark> patch;
+        for (int y = 18; y < 22; ++y) {
+            for (int x = 18; x < 22; ++x) {
+                for (int half = 0; half < 2; ++half) {
+                    const model::PickedTriangle picked{
+                        {0, 0, 0}, 0, 0, sheet.triangles[triangle(x, y, half)]};
+                    patch.push_back(model::markOf(picked, kTriangleMarkSelected));
+                }
+            }
+        }
+        const double azimuth = 30.0 * std::numbers::pi / 180.0;
+        const double elevation = 50.0 * std::numbers::pi / 180.0;
+        const Vec3 slant =
+            simd_make_double3(std::cos(elevation) * std::sin(azimuth),
+                              -std::cos(elevation) * std::cos(azimuth), std::sin(elevation));
+        u32 serial = 0;
+        const auto draw = [&](const test::TriangleLook& look, std::optional<usize> hovered,
+                              bool selected, const char* name) {
+            test::TriangleView view(*renderer, sheet, look);
+            model::FaceState state;
+            state.resize(view.frame.scene.faceCounts());
+            renderer->syncState(state);
+            renderer->syncTriangleMarks({}, false);
+            (void)renderer->renderOffscreen(view.frame.view, nullptr);
+            if (hovered) {
+                const std::optional<TriangleQuery> query =
+                    view.queryAt(*renderer, sheet.middle(*hovered), ++serial);
+                REQUIRE(query.has_value());
+                renderer->queryTriangle(*query);
+            }
+            renderer->syncTriangleMarks(selected ? std::span<const TriangleMark>(patch)
+                                                 : std::span<const TriangleMark>(),
+                                        hovered.has_value());
+            const std::vector<u8> pixels = renderer->renderOffscreen(view.frame.view, nullptr);
+            const std::string rendered = (fs::temp_directory_path() / name).string();
+            REQUIRE(engine::writePng(rendered.c_str(), pixels, test::TriangleView::kWidth,
+                                     test::TriangleView::kHeight));
+            comparePicture(rendered, name, false);
+        };
+        // Close enough that a triangle is some 50 pixels across, then the whole sheet, where the
+        // patch's triangles are small and show as a region.
+        const float close = 12.0f;
+        draw({GeoStyleIllustration, slant, {}, close}, triangle(23, 17, 1), false,
+             "triangle-hover.png");
+        draw({GeoStyleBlueprint, slant, {}, close}, std::nullopt, true, "triangle-selected.png");
+        test::TriangleLook cut{GeoStyleIllustration, slant, {}, close};
+        cut.section.enabled[0] = true;
+        cut.section.position[0] = 0.5f;
+        draw(cut, triangle(16, 20, 0), true, "triangle-section.png");
+        draw({GeoStyleIllustration, slant}, triangle(10, 30, 0), true, "triangle-small.png");
     }
 }
 

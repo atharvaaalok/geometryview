@@ -10,8 +10,11 @@ export const Events = Object.freeze({
   Loading: 0, SceneReady: 1, Failed: 2, Progress: 3, ModelReady: 4, SelectionChanged: 5,
   HoverChanged: 6, LooksChanged: 7, VisibilityChanged: 8, Annotations: 9, FocusChanged: 10,
   AnnotationLayers: 11, DetailChanged: 12, Answer: 13, CameraMoved: 14, Picked: 15,
-  Programs: 16, ProgramsChanged: 17, ProgramCommand: 18,
+  Programs: 16, ProgramsChanged: 17, ProgramCommand: 18, TrianglesChanged: 19,
 });
+// How the pointer picks: what a click selects (engine.h's GeoSelectionMode).
+export const SelectionModes = Object.freeze({ Faces: 0, Bodies: 1, Parts: 2, Triangles: 3 });
+const kHoveredTriangle = 0xFFFFFFFF;
 // What `ask` can ask, and the reports `setReports` turns on (engine.h).
 export const Questions = Object.freeze({ Camera: 0, Pick: 1, Selection: 2, Files: 3 });
 export const Reports = Object.freeze({ Camera: 1, Picks: 2 });
@@ -56,6 +59,7 @@ export class Engine {
   #canvas;
   #handlers;
   #sources = new Map(); // what each open path streams from
+  #originals = new Map(); // the file each open path was imported from, where it can be read again
   #imports = new Map(); // token to its stream's state
   #nextSource = 1;
   #stage = 0;
@@ -113,6 +117,10 @@ export class Engine {
         // An open file's cache file again, for the face records an annotation layer names, which
         // the GPU alone keeps here: answered through geo_web_faces_*, later, never at once.
         readFaces: (read, path) => { this.#readFaces(read, path); },
+        // A few bytes of an open file, or of its cache file: a triangle's number, or its corners.
+        readBytes: (read, path, source, offset, length) => {
+          this.#readBytes(read, path, source, offset, length);
+        },
         snapshot: (pointer, width, height, bgra) => this.#snapshotArrived(pointer, width, height, bgra),
         loadLabelAtlas: () => { this.#loadLabelAtlas(); },
       };
@@ -307,10 +315,13 @@ export class Engine {
   // ---- Files -------------------------------------------------------------------------------
 
   // Opens a cache file from a URL or a File, replacing what is open or added to it. `name` is
-  // what the interface calls it.
-  open(source, name, { add = false } = {}) {
+  // what the interface calls it. `original`, a File or a URL, is the file it was imported from,
+  // for reading single triangles' corners from in triangle mode: one on disk, or one a URL serves
+  // in ranges, never bytes held in memory for it.
+  open(source, name, { add = false, original = null } = {}) {
     const path = `${this.#nextSource++}/${name}`;
     this.#sources.set(path, source);
+    if (original) this.#originals.set(path, original);
     this.#withString(path, (pointer) => this.#module._geo_web_open(pointer, add ? 1 : 0));
   }
 
@@ -536,6 +547,36 @@ export class Engine {
     module._geo_web_faces_end(read, ok ? 1 : 0);
   }
 
+  // Reads `length` bytes at `offset` of the open file at `path`, `source` itself or else its cache
+  // file, answering through geo_web_bytes_read, never within the engine's call. A URL is read in
+  // a range: a server that sends the whole file instead is not read.
+  async #readBytes(read, path, source, offset, length) {
+    const module = this.#module;
+    let bytes = null;
+    try {
+      await null;
+      let from = source ? this.#originals.get(path) : this.#sources.get(path);
+      if (from?.importing) from = await from.kept?.();
+      if (typeof from === "string") {
+        const response = await fetch(from, { headers: { Range: `bytes=${offset}-${offset + length - 1}` } });
+        if (response.status === 206) bytes = new Uint8Array(await response.arrayBuffer());
+        else response.body?.cancel();
+      } else if (from instanceof Blob) {
+        bytes = new Uint8Array(await from.slice(offset, offset + length).arrayBuffer());
+      }
+    } catch {
+      bytes = null;
+    }
+    if (bytes?.length !== length) {
+      module._geo_web_bytes_read(read, 0, -1);
+      return;
+    }
+    const pointer = module._malloc(Math.max(length, 1));
+    module.HEAPU8.set(bytes, pointer);
+    module._geo_web_bytes_read(read, pointer, length);
+    module._free(pointer);
+  }
+
   // Ends the import of `token`: every segment handed over, or failed, as `message` says.
   finishImport(token, message = null) {
     if (message === null) this.#module._geo_web_import_end(token, 0);
@@ -713,12 +754,36 @@ export class Engine {
 
   summary() {
     const m = this.#module;
-    const out = m._malloc(7 * 4);
+    const out = m._malloc(9 * 4);
     m._geo_web_summary(out);
-    const v = new Uint32Array(m.HEAPU8.buffer, out, 7).slice();
+    const v = new Uint32Array(m.HEAPU8.buffer, out, 9).slice();
     m._free(out);
     return { occurrences: v[0], faces: v[1], document: v[2], node: v[3] === 0xFFFFFFFF ? -1 : v[3],
-             mode: v[4], selected: v[5], hidden: v[6] };
+             mode: v[4], selected: v[5], hidden: v[6], triangles: v[7], meshes: v[8] !== 0 };
+  }
+
+  // Triangle mode's selected triangle at `index`, in the order clicked, or null: its document and
+  // body row, its facet's number in the file from 0 (or -1), whether the corners are the file's
+  // own, the corners placed as shown, the unit normal from their order, and the area.
+  triangle(index) {
+    return this.#triangle(index);
+  }
+
+  // The triangle under the pointer in triangle mode, as `triangle` gives it, or null.
+  hoveredTriangle() {
+    return this.#triangle(kHoveredTriangle);
+  }
+
+  #triangle(index) {
+    const m = this.#module;
+    const out = m._malloc(17 * 8);
+    const found = m._geo_web_triangle(index >>> 0, out) !== 0;
+    const v = new Float64Array(m.HEAPU8.buffer, out, 17).slice();
+    m._free(out);
+    if (!found) return null;
+    return { document: v[0], node: v[1], number: v[2], exact: v[3] !== 0,
+             corners: [[v[4], v[5], v[6]], [v[7], v[8], v[9]], [v[10], v[11], v[12]]],
+             normal: [v[13], v[14], v[15]], area: v[16] };
   }
 
   stats() {

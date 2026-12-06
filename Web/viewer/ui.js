@@ -55,6 +55,8 @@ export function segmented(titles, { selected = 0, help, tips = [], onChange } = 
       });
     },
     set enabled(enabled) { element.classList.toggle("disabled", !enabled); },
+    // Shows or leaves out an option, which takes no room while it is out.
+    setShown(index, shown) { buttons[index].hidden = !shown; },
   };
   control.selected = selected;
   return control;

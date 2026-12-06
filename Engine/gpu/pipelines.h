@@ -58,6 +58,9 @@ struct Pipelines {
     // Labels over the composited frame: their halos, then their ink.
     id<MTLRenderPipelineState> label[2];
     id<MTLComputePipelineState> ambientOcclusion;
+    // Triangle mode (ADR 0021): the ray test's three dispatches, and the marks, by section planes.
+    id<MTLComputePipelineState> triangleTest, triangleChoose, triangleFinish;
+    id<MTLRenderPipelineState> triangleMarks[2];
 
     id<MTLDepthStencilState> depthWrite;  // reversed depth
     id<MTLDepthStencilState> depthTest;   // tests, writes nothing

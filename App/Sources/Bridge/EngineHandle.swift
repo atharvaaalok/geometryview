@@ -42,6 +42,38 @@ enum EngineEvent: Sendable {
     case programsChanged
     /// The person used a program's command or control: what to tell its program, as JSON.
     case programCommand(json: String)
+    /// Triangle mode's selection, or the triangle under the pointer, changed: how many are selected
+    /// and whether one is under the pointer. Read them with `triangle(_:)`.
+    case trianglesChanged(selected: UInt32, hovered: Bool)
+}
+
+/// A triangle of a mesh file, picked in triangle mode (GeoTriangleInfo).
+struct PickedTriangle: Equatable, Sendable {
+    var document: UInt32
+    /// The body's tree row, or nil.
+    var node: UInt32?
+    /// Its facet's number in the file, from 0, or nil when not known.
+    var number: UInt32?
+    /// Whether the corners are the file's own numbers, not as drawn.
+    var exact: Bool
+    /// In the model's units, placed as shown, in the file's order.
+    var corners: [SIMD3<Double>]
+    /// Unit, from the corners' order.
+    var normal: SIMD3<Double>
+    var area: Double
+
+    init(_ info: GeoTriangleInfo) {
+        document = info.document
+        node = info.node == UInt32.max ? nil : info.node
+        number = info.number == UInt32.max ? nil : info.number
+        exact = info.exact
+        let c = info.corners
+        corners = [
+            SIMD3(c.0.0, c.0.1, c.0.2), SIMD3(c.1.0, c.1.1, c.1.2), SIMD3(c.2.0, c.2.1, c.2.2),
+        ]
+        normal = SIMD3(info.normal.0, info.normal.1, info.normal.2)
+        area = info.area
+    }
 }
 
 /// The annotation item focused: its layer's id and its own, and while the view frames one place it
@@ -357,6 +389,28 @@ final class EngineHandle {
         geo_engine_selection(engine)
     }
 
+    /// Triangle mode's selected triangle at `index`, in the order clicked.
+    func triangle(_ index: UInt32) -> PickedTriangle? {
+        var info = GeoTriangleInfo()
+        return geo_engine_triangle(engine, index, &info) ? PickedTriangle(info) : nil
+    }
+
+    /// The triangle under the pointer, in triangle mode.
+    func hoveredTriangle() -> PickedTriangle? {
+        triangle(UInt32.max)
+    }
+
+    /// Every triangle selected, in the order clicked.
+    func selectedTriangles() -> [PickedTriangle] {
+        var all: [PickedTriangle] = []
+        var index: UInt32 = 0
+        while let triangle = triangle(index) {
+            all.append(triangle)
+            index += 1
+        }
+        return all
+    }
+
     func hoverNode(document: UInt32, node: UInt32?) {
         geo_engine_hover_node(engine, document, node ?? UInt32.max)
     }
@@ -486,6 +540,8 @@ private func receiveEngineEvent(context: UnsafeMutableRawPointer?, event: Unsafe
     case GeoEventPrograms: translated = .programs(report: message)
     case GeoEventProgramsChanged: translated = .programsChanged
     case GeoEventProgramCommand: translated = .programCommand(json: message)
+    case GeoEventTrianglesChanged:
+        translated = .trianglesChanged(selected: event.done, hovered: event.total != 0)
     default: translated = nil
     }
     if let translated {

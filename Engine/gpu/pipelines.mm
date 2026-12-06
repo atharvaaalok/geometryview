@@ -226,6 +226,18 @@ public:
         return build(descriptor, "Could not create a mark pipeline");
     }
 
+    // Triangle mode's marks blend colour alone: no ids, depth copy, ink or tags.
+    id<MTLRenderPipelineState> triangleMarks(bool section) {
+        MTLFunctionConstantValues* constants = [MTLFunctionConstantValues new];
+        [constants setConstantValue:&section type:MTLDataTypeBool atIndex:kConstantSection];
+        MTL4RenderPipelineDescriptor* descriptor = [MTL4RenderPipelineDescriptor new];
+        descriptor.vertexFunctionDescriptor = function(@"triangleMarkVertex", constants);
+        descriptor.fragmentFunctionDescriptor = function(@"triangleMarkFragment", constants);
+        descriptor.rasterSampleCount = kSampleCount;
+        describeMainPass(descriptor.colorAttachments, {.blended = true, .ids = false});
+        return build(descriptor, "Could not create a triangle mark pipeline");
+    }
+
     id<MTLRenderPipelineState> classic(NSString* vertex, NSString* fragment, Writes writes,
                                        const char* what) {
         MTL4RenderPipelineDescriptor* descriptor = [MTL4RenderPipelineDescriptor new];
@@ -413,6 +425,17 @@ bool Pipelines::create(id<MTLDevice> device, id<MTLLibrary> library) {
     label[1] = builder.label(true);
     ambientOcclusion =
         builder.compute(@"ambientOcclusion", "Could not create the occlusion kernel");
+    triangleTest = builder.compute(@"triangleTest", "Could not create the triangle test kernel");
+    triangleChoose =
+        builder.compute(@"triangleChoose", "Could not create the triangle choice kernel");
+    triangleFinish =
+        builder.compute(@"triangleFinish", "Could not create the triangle answer kernel");
+    triangleMarks[0] = builder.triangleMarks(false);
+    triangleMarks[1] = builder.triangleMarks(true);
+    if (!triangleTest || !triangleChoose || !triangleFinish || !triangleMarks[0] ||
+        !triangleMarks[1]) {
+        return false;
+    }
     if (!shadow[0] || !shadow[1] || !sheet || !cube || !quad || !resolveTile || !composite[0] ||
         !composite[1] || !label[0] || !label[1] || !ambientOcclusion) {
         return false;

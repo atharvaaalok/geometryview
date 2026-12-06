@@ -64,6 +64,8 @@ model::SelectionMode toMode(GeoSelectionMode mode) {
         return model::SelectionMode::Body;
     case GeoSelectParts:
         return model::SelectionMode::Part;
+    case GeoSelectTriangles:
+        return model::SelectionMode::Triangle;
     case GeoSelectFaces:
         return model::SelectionMode::Face;
     }
@@ -213,13 +215,17 @@ void Core::updateHover() {
     u32 id = 0;
     u32 cube = 0;
     u32 label = 0;
+    std::optional<nav::SurfaceHit> surface;
     if (cursorInside_) {
         cube = cubeFaceAt(cursorX_, cursorY_);
         if (const annotate::LabelHit* over = labels_.hitAt(float(cursorX_), float(cursorY_))) {
             label = over->count == 1 ? over->mark + 1 : 0; // a label is no surface to light up
-        } else if (const std::optional<nav::SurfaceHit> hit = pickAt(cursorX_, cursorY_)) {
-            id = hit->id;
+        } else if ((surface = pickAt(cursorX_, cursorY_))) {
+            id = surface->id;
         }
+    }
+    if (triangleMode()) {
+        hoverTriangle(cube == 0 ? surface : std::nullopt);
     }
     if (label != markHover_) {
         markHover_ = label;
@@ -266,7 +272,8 @@ void Core::flyToFit(const Aabb& box) {
 
 // Flies to frame what is selected, or everything if nothing is.
 void Core::fitSelection() {
-    const std::optional<Aabb> selected = selectionBounds();
+    const std::optional<Aabb> selected =
+        triangleMode() && !triangles_.empty() ? triangleBounds() : selectionBounds();
     if (!selected) {
         perform(GeoActionFit);
         return;
@@ -459,6 +466,9 @@ void Core::pointer(const GeoPointerEvent& event) {
         clickLabel(*labelPressed_);
     } else if (response.clicked && markPressed_ != 0) {
         clickMark(markPressed_ - 1);
+    } else if (response.clicked && triangleMode()) {
+        clickTriangle(event.x, event.y,
+                      (event.modifiers & (nav::kModifierShift | nav::kModifierCommand)) != 0);
     } else if (response.clicked) {
         const bool extend = (event.modifiers & (nav::kModifierShift | nav::kModifierCommand)) != 0;
         interaction_.click(response.clickedId.value_or(0), toTool(tool_), extend);
@@ -504,6 +514,9 @@ void Core::perform(GeoAction action) {
         break;
     case GeoActionClearSelection:
         interaction_.clearSelection();
+        if (triangles_.clear()) {
+            trianglesChanged();
+        }
         break;
     case GeoActionShowAll:
         interaction_.showAll();
@@ -572,7 +585,23 @@ void Core::perform(GeoAction action) {
 }
 
 void Core::setSelectionMode(GeoSelectionMode mode) {
-    interaction_.setMode(toMode(mode));
+    const model::SelectionMode next = toMode(mode);
+    if (next == interaction_.mode()) {
+        return;
+    }
+    // Switching between triangles and the rest clears the other kind of selection.
+    if (next == model::SelectionMode::Triangle) {
+        if (!hasMeshes()) {
+            return;
+        }
+        interaction_.clearSelection();
+        interaction_.setMode(next);
+        stateChanged();
+    } else if (triangleMode()) {
+        interaction_.setMode(next);
+        leaveTriangles();
+    }
+    interaction_.setMode(next);
     publishedStateVersion_ = ~u64(0);
     publishState();
     refreshHover();
@@ -790,7 +819,11 @@ void Core::closeAll() {
     look_.setTones({});
     documents_.clear();
     scene_.clear();
+    leaveTriangles();
     interaction_.reset();
+    if (triangleMode()) {
+        interaction_.setMode(model::SelectionMode::Face); // no mesh is left to select in
+    }
     look_.sceneChanged();
     host_.clearModels();
     hasFramed_ = false;
@@ -803,6 +836,12 @@ void Core::closeAll() {
     hoveredId_ = 0;
     hoveredNode_.reset();
     hover_ = {0, 0};
+    // The app labels what was under the pointer: it hears that nothing is, before anything else
+    // about the file closed.
+    if (hoveredPart_) {
+        hoveredPart_.reset();
+        emit(GeoEventHoverChanged, "", 0, GEO_NO_NODE);
+    }
     // See-through and section belong to the file they were set on: the next starts without.
     seeThrough_ = seeThroughTarget_ = seeThroughFrom_ = 0.0f;
     section_ = {};
@@ -1583,6 +1622,10 @@ void Core::addSegment(u64 token, const std::shared_ptr<scene::Segment>& segment)
     if (!hadModel && document.hasModel()) {
         interaction_.sceneChanged();
         look_.sceneChanged();
+        // The summary first, which says whether a mesh is open, for triangle mode, so the model's
+        // arrival finds it.
+        publishedStateVersion_ = ~u64(0);
+        publishState();
         publishModel(*index);
     }
     if (!hasFramed_) {
@@ -1798,8 +1841,13 @@ void Core::publishState() {
     }
     const auto [occurrences, faces] = interaction_.selectionCounts();
     const std::optional<model::NodeRef> focus = interaction_.focus();
-    summary.selection = {occurrences, faces, focus ? focus->document : 0,
-                         focus ? focus->node : GEO_NO_NODE, u32(interaction_.mode())};
+    summary.selection = {occurrences,
+                         faces,
+                         focus ? focus->document : 0,
+                         focus ? focus->node : GEO_NO_NODE,
+                         u32(interaction_.mode()),
+                         u32(triangles_.size()),
+                         hasMeshes()};
     host_.publishSummary(summary);
 }
 
@@ -2124,6 +2172,7 @@ render::ViewState Core::frameView() const {
 std::optional<Frame> Core::frame() {
     // The surface under a still pointer changes as the camera moves, so hover is checked here too.
     updateHover();
+    takeTriangleAnswer();
     if (!heldPicks_.empty()) {
         answerPicks();
         // Asking again reads the ids around the pick's point from the next frame: one is drawn.

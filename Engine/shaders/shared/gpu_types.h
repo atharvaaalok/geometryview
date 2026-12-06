@@ -249,6 +249,51 @@ struct MarkSegment {
     uint32_t pad1;
 };
 
+// Triangle mode (ADR 0021): a mesh's triangle lit up, hovered or selected, drawn as a tinted fill
+// and its three sides. Its corners are in its definition's space, placed by its occurrence.
+struct TriangleMark {
+    simd_float4 a, b, c; // xyz; w unused
+    uint32_t occurrence; // global index
+    uint32_t flags;      // TriangleMarkFlags; none for a mark not drawn
+    uint32_t pad0;
+    uint32_t pad1;
+};
+
+enum TriangleMarkFlags : uint32_t {
+    kTriangleMarkHovered = 1u << 0,
+    kTriangleMarkSelected = 1u << 1,
+};
+
+// A ray test for the triangle under the pointer, on the GPU, since a streamed scene keeps no
+// triangles in memory: the line through `origin`, the point drawn at the pixel, along `direction`,
+// both in definition space. Of the triangles of `face` it meets, the one nearest `origin` wins.
+// No vec3s, so WGSL lays it out the same.
+struct TriangleQuery {
+    simd_float4 origin;    // xyz; w unused
+    simd_float4 direction; // xyz, unit; w unused
+    uint32_t face;         // within the definition
+    uint32_t occurrence;   // global index
+    uint32_t definition;   // global index
+    uint32_t meshletCount; // the definition's, as drawn
+    uint32_t serial;       // echoed by the answer
+    uint32_t pad0;
+    uint32_t pad1;
+    uint32_t pad2;
+};
+
+// What the test found. `best` and `winner` are reduced atomically: the winning distance's bits,
+// a float at least 0, then the least triangle at that distance, within the definition's.
+struct TriangleAnswer {
+    uint32_t best;   // ~0 for none
+    uint32_t winner; // ~0 for none
+    uint32_t serial;
+    uint32_t found; // 1 when a triangle was found, and `mark` is it
+    TriangleMark mark;
+};
+
+// Threads in a ray test's workgroup, one meshlet each.
+#define TRIANGLE_QUERY_GROUP 64
+
 enum OverlayBufferIndex : unsigned {
     kOverlayUniforms = 0,
     kOverlayQuads = 1,

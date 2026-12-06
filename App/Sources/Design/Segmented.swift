@@ -120,6 +120,24 @@ final class SegmentedPill: NSView {
         }
     }
 
+    private var collapsed: [Int: NSLayoutConstraint] = [:]
+
+    /// Shows or leaves out an option, which takes no room while it is out.
+    func setOption(_ index: Int, shown: Bool) {
+        guard segments.indices.contains(index), segments[index].isHidden == shown else {
+            return
+        }
+        let segment = segments[index]
+        segment.isHidden = !shown
+        if shown {
+            collapsed.removeValue(forKey: index)?.isActive = false
+        } else {
+            let none = segment.widthAnchor.constraint(equalToConstant: 0)
+            none.isActive = true
+            collapsed[index] = none
+        }
+    }
+
     @MainActor
     private final class Segment: ChromeControl {
         var isChosen = false {

@@ -89,6 +89,9 @@ public:
     /// Reads the most recent frame's ID and depth from CPU-visible memory. No GPU round trip.
     /// Pixels outside the viewport, or with nothing drawn, return nothing.
     std::optional<PixelHit> readPixel(int x, int y, const render::DepthDecoder& depth) const override;
+    void queryTriangle(const TriangleQuery& query) override;
+    std::optional<TriangleAnswer> triangleAnswer() const override;
+    void syncTriangleMarks(std::span<const TriangleMark> selected, bool hovered) override;
     bool canRead(int x, int y, u64 since) const override;
 
 private:

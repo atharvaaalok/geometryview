@@ -237,7 +237,10 @@ struct GeoEngine final : engine::Host {
     std::atomic<u32> selectedCount{0};
     std::atomic<u32> hiddenCount{0};
     std::mutex summaryMutex;
-    GeoSelectionSummary summary{0, 0, 0, GEO_NO_NODE, GeoSelectFaces};
+    GeoSelectionSummary summary{0, 0, 0, GEO_NO_NODE, GeoSelectFaces, 0, false};
+    // Triangle mode: the selected triangles and the one under the pointer, under summaryMutex.
+    std::vector<GeoTriangleInfo> selectedTriangles;
+    std::optional<GeoTriangleInfo> hoveredTriangle;
     std::mutex modelsMutex;
     std::vector<std::shared_ptr<scene::Segment>> publishedModels;
     // Swatch colours: one per occurrence in global order, and each document's first occurrence.
@@ -453,6 +456,35 @@ struct GeoEngine final : engine::Host {
         });
     }
 
+    // A cache file is mapped, so only the open file itself is read, off the engine thread: a few
+    // bytes, but the file may be on a network volume.
+    bool readBytes(u64 read, const std::string& path, bool fromSource, u64 offset,
+                   u32 length) override {
+        if (!fromSource) {
+            return false;
+        }
+        GeoEngine* engine = this;
+        const std::string file = path; // by value: the block outlives the caller's string
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            std::optional<std::vector<u8>> bytes;
+            const int fd = open(file.c_str(), O_RDONLY | O_CLOEXEC);
+            if (fd >= 0) {
+                std::vector<u8> got(length);
+                if (pread(fd, got.data(), length, off_t(offset)) == ssize_t(length)) {
+                    bytes = std::move(got);
+                }
+                close(fd);
+            }
+            engine->onEngineThread([engine, read, bytes] {
+                if (engine->core) {
+                    engine->core->bytesRead(read, bytes ? std::optional<std::span<const u8>>(*bytes)
+                                                        : std::nullopt);
+                }
+            });
+        });
+        return true;
+    }
+
     void emit(const GeoEvent& event) override {
         if (eventCallback != nullptr) {
             eventCallback(eventContext, &event);
@@ -495,6 +527,13 @@ struct GeoEngine final : engine::Host {
         detailItems = detail != nullptr ? detail->items() : std::vector<GeoGalleryItem>{};
         detailText = detail != nullptr ? detail->textBuffer() : std::string();
         detailHeight = height;
+    }
+
+    void publishTriangles(std::vector<GeoTriangleInfo> selected,
+                          std::optional<GeoTriangleInfo> hovered) override {
+        std::lock_guard lock(summaryMutex);
+        selectedTriangles = std::move(selected);
+        hoveredTriangle = hovered;
     }
 
     void publishSummary(const engine::Summary& counts) override {
@@ -1247,6 +1286,22 @@ void geo_engine_frame_box(GeoEngine* engine, const double min[3], const double m
 GeoSelectionSummary geo_engine_selection(GeoEngine* engine) {
     std::lock_guard lock(engine->summaryMutex);
     return engine->summary;
+}
+
+bool geo_engine_triangle(GeoEngine* engine, uint32_t index, GeoTriangleInfo* out) {
+    std::lock_guard lock(engine->summaryMutex);
+    if (index == GEO_HOVERED_TRIANGLE) {
+        if (!engine->hoveredTriangle) {
+            return false;
+        }
+        *out = *engine->hoveredTriangle;
+        return true;
+    }
+    if (index >= engine->selectedTriangles.size()) {
+        return false;
+    }
+    *out = engine->selectedTriangles[index];
+    return true;
 }
 
 GeoEngineStats geo_engine_stats(const GeoEngine* engine) {

@@ -62,6 +62,8 @@ void Interaction::targetsFor(const Located& located, std::vector<Target>& out) c
     case SelectionMode::Part:
         occurrencesOf(located.part, out);
         break;
+    case SelectionMode::Triangle:
+        break;
     }
 }
 
@@ -87,6 +89,8 @@ std::pair<u32, u32> Interaction::hoverRange(u32 id) const {
         return scene_.idRange(located->pick.document, located->pick.occurrence);
     case SelectionMode::Part:
         return nodeRange(located->part);
+    case SelectionMode::Triangle:
+        return {0, 0};
     }
     return {0, 0};
 }

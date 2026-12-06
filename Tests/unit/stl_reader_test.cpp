@@ -255,3 +255,102 @@ TEST_CASE("a file hashed in pieces hashes as it does whole") {
     }
     CHECK(hash.digest() == hashContents(file));
 }
+
+// ---- Triangles' numbers in the file (ADR 0021)
+
+TEST_CASE("a binary file's triangles keep their numbers when some are dropped") {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<float> corners = manyCorners(5);
+    corners[1 * 9 + 4] = nan;
+    corners[3 * 9] = std::numeric_limits<float>::infinity();
+    TriangleSoup soup;
+    std::string error;
+    REQUIRE(readStl(binaryStl(corners), soup, error));
+    CHECK(soup.numbers == std::vector<u32>{0, 2, 4});
+    CHECK(std::equal(soup.corners.begin() + 9, soup.corners.begin() + 18, corners.begin() + 18));
+
+    // With none dropped, each triangle's place is its number, and none are kept.
+    TriangleSoup whole;
+    REQUIRE(readStl(binaryStl(manyCorners(5)), whole, error));
+    CHECK(whole.numbers.empty());
+}
+
+TEST_CASE("an ASCII file's facets keep their numbers past ones that are not triangles") {
+    constexpr std::string_view text = R"(solid s
+facet normal 0 0 1
+ outer loop
+  vertex 0 0 0
+  vertex 1 0 0
+  vertex 0 1 0
+ endloop
+endfacet
+facet normal 0 0 1
+ outer loop
+  vertex 0 0 0
+  vertex 1 0 0
+ endloop
+endfacet
+facet normal 0 0 1
+ outer loop
+  vertex 0 0 0
+  vertex 1 0
+  vertex 0 1 0
+ endloop
+endfacet
+facet normal 0 0 1
+ outer loop
+  vertex 3 0 0
+  vertex 4 0 0
+  vertex 3 1 0
+ endloop
+endfacet
+endsolid s
+)";
+    TriangleSoup soup;
+    std::string error;
+    REQUIRE(readStl(bytes(text), soup, error));
+    CHECK(soup.numbers == std::vector<u32>{0, 3});
+    CHECK(soup.corners == std::vector<float>{0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0, 0, 4, 0, 0, 3, 1, 0});
+    CHECK(soup.warnings.size() == 1);
+}
+
+TEST_CASE("a large ASCII file read in parallel numbers its facets as it reads them") {
+    std::string text = "solid big\n";
+    std::vector<float> expected;
+    std::vector<u32> numbers;
+    constexpr int kFacets = 200'000;
+    constexpr int kBad = 123'457; // its second vertex lacks a coordinate
+    text.reserve(usize(kFacets) * 160);
+    for (int f = 0; f < kFacets; ++f) {
+        text += "  facet normal 0 0 1\n    outer loop\n";
+        for (int corner = 0; corner < 3; ++corner) {
+            const int x = f, y = corner, z = f % 7;
+            text += f == kBad && corner == 1
+                        ? std::string("      vertex 1 2\n")
+                        : "      vertex " + std::to_string(x) + " " + std::to_string(y) + " " +
+                              std::to_string(z) + "\n";
+            if (f != kBad) {
+                expected.insert(expected.end(), {float(x), float(y), float(z)});
+            }
+        }
+        if (f != kBad) {
+            numbers.push_back(u32(f));
+        }
+        text += "    endloop\n  endfacet\n";
+    }
+    text += "endsolid big\n";
+    TriangleSoup soup;
+    std::string error;
+    REQUIRE(readStl(bytes(text), soup, error));
+    CHECK(soup.corners == expected);
+    CHECK(soup.numbers == numbers);
+
+    // Without the bad facet, nothing is dropped and no numbers are kept.
+    const usize bad = text.find("vertex 1 2\n");
+    REQUIRE(bad != std::string::npos);
+    text.replace(bad, 10, "vertex 1 2 3");
+    TriangleSoup clean;
+    REQUIRE(readStl(bytes(text), clean, error));
+    CHECK(clean.triangleCount() == usize(kFacets));
+    CHECK(clean.numbers.empty());
+}

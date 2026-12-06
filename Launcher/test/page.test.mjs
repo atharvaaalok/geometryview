@@ -530,3 +530,101 @@ test("a program's commands and panel show in the Structure card; the person's cl
     checker.close();
   }
 });
+
+// A flat sheet of squares, each two triangles, as binary STL.
+function sheetStl(squares) {
+  const triangles = [];
+  for (let y = 0; y < squares; ++y) {
+    for (let x = 0; x < squares; ++x) {
+      triangles.push([[x, y, 0], [x + 1, y, 0], [x + 1, y + 1, 0]], [[x, y, 0], [x + 1, y + 1, 0], [x, y + 1, 0]]);
+    }
+  }
+  const bytes = Buffer.alloc(84 + 50 * triangles.length);
+  bytes.writeUInt32LE(triangles.length, 80);
+  triangles.forEach((corners, t) => {
+    const at = 84 + 50 * t;
+    bytes.writeFloatLE(1, at + 8); // the normal, +z
+    corners.flat().forEach((v, k) => bytes.writeFloatLE(v, at + 12 + 4 * k));
+  });
+  return bytes;
+}
+
+test("in triangle mode a mesh's triangles light up under the pointer and are selected by clicks", { skip: !enabled }, async () => {
+  const page = await devtools();
+  const folder = mkdtempSync(join(tmpdir(), "geometry-sheet-"));
+  // A program hears the triangle under the pointer, and those selected.
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "triangles" } });
+  const heard = { hover: [], selection: [] };
+  for (const event of Object.keys(heard)) client.on(event, (params) => heard[event].push(params));
+  const waitFor = async (check, ms = 5000) => {
+    for (const end = Date.now() + ms; Date.now() < end;) {
+      if (check()) return true;
+      await new Promise((done) => setTimeout(done, 5));
+    }
+    return check();
+  };
+  try {
+    await client.subscribe(Object.keys(heard));
+    const file = join(folder, "sheet.stl");
+    writeFileSync(file, sheetStl(20));
+    const info = await stat(file);
+    await viewer.bridge.request("open", { url: viewer.grant(file), name: "sheet.stl", lastModified: info.mtimeMs });
+    assert.ok(await page.until("geometryView.summary().meshes"), "a mesh is open");
+    const fourth = `document.querySelector('[aria-label^="What a click selects"] button:nth-child(4)')`;
+    assert.equal(await page.evaluate(`${fourth}.hidden`), false, "the Triangle option shows");
+
+    await page.key("4", "Digit4");
+    assert.equal(await page.until("geometryView.summary().mode === 3"), true);
+    const middle = await page.evaluate(`(() => {
+      const r = document.querySelector("canvas").getBoundingClientRect();
+      return { x: r.x + r.width / 2 + 3, y: r.y + r.height / 2 + 5 };
+    })()`);
+    await page.move(middle.x, middle.y);
+    const hovered = await page.until("geometryView.hoveredTriangle()");
+    assert.ok(hovered, "a triangle is under the pointer");
+    // As drawn: the cache keeps corners on a grid of 2^16 steps across the model.
+    assert.ok(Math.abs(hovered.area - 0.5) < 2e-3, JSON.stringify(hovered));
+    assert.deepEqual(hovered.normal.map(Math.round), [0, 0, 1]);
+    assert.match(await page.until(`document.querySelector(".chip.hover:not([hidden]) .face")?.textContent`),
+                 /^triangle/);
+    // Its number in the file, read from the cache file kept for it.
+    const numbered = await page.until("geometryView.hoveredTriangle()?.number >= 0 && geometryView.hoveredTriangle()");
+    assert.ok(numbered, "the hovered triangle's number came");
+
+    await page.click(middle.x, middle.y);
+    assert.equal(await page.until("geometryView.summary().triangles === 1"), true);
+    const details = await page.until(`document.querySelector(".selection .triangle-details:not([hidden])")?.textContent`);
+    assert.match(details, /Area 0\.(49|5)/);
+    assert.equal(await page.evaluate(`document.querySelector(".selection .kind").textContent`), "TRIANGLE");
+    // Selected, its corners are read from the file the launcher serves, a range of it: the sheet's
+    // whole numbers, which say which of its triangles it is.
+    const picked = await page.until("geometryView.triangle(0)?.exact && geometryView.triangle(0)");
+    assert.ok(picked, "the selected triangle's corners came from its file");
+    for (const corner of picked.corners) assert.deepEqual(corner.map(Math.round), corner, JSON.stringify(picked));
+    const x = Math.min(...picked.corners.map((c) => c[0])), y = Math.min(...picked.corners.map((c) => c[1]));
+    const half = picked.corners.some(([cx, cy]) => cx === x + 1 && cy === y) ? 0 : 1;
+    assert.equal(picked.number, 2 * (y * 20 + x) + half, JSON.stringify(picked));
+    assert.equal(numbered.number, picked.number);
+    assert.equal(await page.until(`document.querySelector(".selection .name").textContent.startsWith("Triangle ") &&
+                                   document.querySelector(".selection .name").textContent`), `Triangle ${picked.number + 1}`);
+    assert.doesNotMatch(await page.evaluate(`document.querySelector(".selection .triangle-details").textContent`), /≈/);
+    assert.ok(await waitFor(() => heard.hover.some((h) => h.triangle)), JSON.stringify(heard.hover));
+    assert.ok(await waitFor(() => heard.selection.some((s) => s.triangles?.length === 1)), JSON.stringify(heard.selection));
+    assert.ok(await waitFor(() => heard.selection.some((s) => s.triangles?.[0]?.triangle?.exact)), JSON.stringify(heard.selection));
+    const { triangle } = heard.selection.findLast((s) => s.triangles?.length === 1).triangles[0];
+    assert.equal(triangle.corners.length, 3);
+    assert.equal(triangle.number, picked.number);
+    assert.deepEqual(triangle.normal.map(Math.round), [0, 0, 1]);
+    // Hide, ghost and isolate are for faces, bodies and parts.
+    assert.equal(await page.evaluate(`document.querySelector('.toolbar button[title*="Hide everything"]').disabled`), true);
+
+    // Faces again: the triangles are let go, and the face card is back.
+    await page.key("1", "Digit1");
+    assert.equal(await page.until("geometryView.summary().mode === 0 && geometryView.summary().triangles === 0"), true);
+    assert.equal(await page.evaluate(`document.querySelector(".selection .triangle-details").hidden`), true);
+  } finally {
+    client.close();
+    page.close();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});

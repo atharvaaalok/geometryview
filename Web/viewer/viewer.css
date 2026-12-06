@@ -446,6 +446,9 @@ body.phone .tree.notes .row.layer .actions ~ .count, body.phone .tree.notes .row
 .selection .number { font-size: 26px; font-weight: 600; line-height: 1.1; }
 .selection .unit { font-size: var(--text-s); font-weight: 500; color: var(--ink-soft); }
 .selection .actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.selection .actions.two { grid-template-columns: repeat(2, 1fr); }
+.selection .triangle-details { margin: 0; font: inherit; font-size: var(--text-xs); line-height: 1.45;
+                               white-space: pre-wrap; user-select: text; }
 .selection .pill { width: 100%; justify-content: flex-start; }
 
 /* ---- The detail card: a focused item's, in the selection card's place ---------------------- */

@@ -14,9 +14,9 @@ before(async () => { viewer = await startViewer(); });
 after(() => viewer.close());
 
 // A GET with the Host header given, which fetch would not let a test choose.
-function get(path, host = `127.0.0.1:${viewer.port}`) {
+function get(path, host = `127.0.0.1:${viewer.port}`, more = {}) {
   return new Promise((resolve, reject) => {
-    const req = httpRequest({ host: "127.0.0.1", port: viewer.port, path, headers: { host } }, (response) => {
+    const req = httpRequest({ host: "127.0.0.1", port: viewer.port, path, headers: { host, ...more } }, (response) => {
       const chunks = [];
       response.on("data", (c) => chunks.push(c));
       response.on("end", () => resolve({ status: response.statusCode, headers: response.headers,
@@ -64,6 +64,29 @@ test("a model file is served only when granted, and only with the token", async 
     assert.equal((await get(url)).body.toString(), "ISO-10303-21;");
     assert.equal((await get(url.replace(viewer.token, "0".repeat(32)))).status, 403);
     assert.equal((await get(`/file/nothing?token=${viewer.token}`)).status, 403);
+  } finally {
+    await rm(path, { force: true });
+  }
+});
+
+// The page reads a triangle's number from a cache file, and its corners from an STL file, so.
+test("a model file is served in ranges", async () => {
+  const path = join(tmpdir(), `geometry-launcher-range-${process.pid}.stl`);
+  await writeFile(path, "0123456789");
+  try {
+    const url = viewer.grant(path);
+    const host = `127.0.0.1:${viewer.port}`;
+    const part = await get(url, host, { range: "bytes=3-6" });
+    assert.equal(part.status, 206);
+    assert.equal(part.body.toString(), "3456");
+    assert.equal(part.headers["content-range"], "bytes 3-6/10");
+    const tail = await get(url, host, { range: "bytes=8-" });
+    assert.equal(tail.body.toString(), "89");
+    assert.equal((await get(url, host, { range: "bytes=8-20" })).body.toString(), "89");
+    assert.equal((await get(url, host, { range: "bytes=12-13" })).status, 416);
+    const whole = await get(url, host, { range: "bytes=0-1,4-5" });
+    assert.equal(whole.status, 200, "several ranges are not served, the whole file is");
+    assert.equal(whole.body.toString(), "0123456789");
   } finally {
     await rm(path, { force: true });
   }

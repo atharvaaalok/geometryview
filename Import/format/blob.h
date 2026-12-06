@@ -26,12 +26,16 @@ inline constexpr u32 kVersion = 6;
 // mesh file again, and leaves STEP files' caches be. Cache keys carry it for mesh files only, by
 // their extension, and only above 0, so a key made before it is the same (ADR 0011).
 // 1: noise islands join the surface around them (RegionOptions::islandTriangles).
-inline constexpr u32 kMeshImportRevision = 1;
+// 2: triangles know their numbers in the file (SectionKind::TriangleSources). Neither 1 nor 2 was
+//    released apart; 2 leaves out the caches development builds made at 1.
+inline constexpr u32 kMeshImportRevision = 2;
 inline constexpr usize kAlignment = 16384;
 inline constexpr usize kMaxSegments = 512;
 inline constexpr usize kMaxSections = 14;
 inline constexpr usize kSectionAlignment = 16;
 inline constexpr u32 kNoParent = 0xFFFFFFFF;
+/// A triangle whose number in its file is not known.
+inline constexpr u32 kNoTriangleSource = 0xFFFFFFFF;
 
 enum class SectionKind : u32 {
     // The model: what the file contains. A file has one model, usually ahead of its geometry.
@@ -54,6 +58,11 @@ enum class SectionKind : u32 {
     DefinitionSources = 15,
     BodyFaces = 16,
     FaceIds = 17,
+    // A mesh file's: each triangle's number in the file, parallel to Triangles, or
+    // kNoTriangleSource. Read on demand, a few at a time, and never by the GPU, so it is last in
+    // its segment, and where it fills a page, it starts on one, and the segment's GPU bytes end
+    // where it begins (gpuBytes).
+    TriangleSources = 18,
 };
 
 struct SegmentEntry {
@@ -215,7 +224,7 @@ struct BodyFaces {
 static_assert(sizeof(BodyFaces) == 16);
 
 /// The section kinds, as indices: SectionKind's values run from 1 to 17.
-inline constexpr usize kSectionKinds = 18;
+inline constexpr usize kSectionKinds = 19;
 
 /// Where a section lies in its segment, whether or not its bytes are in memory.
 struct SectionPlace {
@@ -256,8 +265,13 @@ struct SegmentView {
     std::span<const BodyFaces> bodyFaces;
     std::span<const u32> faceIds;
 
+    // A mesh file's triangles' numbers, parallel to `triangles`, where they are in memory.
+    std::span<const u32> triangleSources;
+
     /// Every section's place, by SectionKind, including those held only on the GPU.
     std::array<SectionPlace, kSectionKinds> places{};
+    /// The bytes from the segment's start a renderer needs: all but the triangles' sources.
+    u64 gpuSize = 0;
 
     bool hasModel() const { return !modelInfo.empty(); }
     u32 modelFlags() const { return hasModel() ? modelInfo[0].flags : 0; }
@@ -268,6 +282,10 @@ struct SegmentView {
     u64 count(SectionKind kind) const { return places[usize(kind)].count; }
     u64 offset(SectionKind kind) const { return places[usize(kind)].offset; }
 };
+
+/// The bytes from a segment's start a renderer needs: up to its triangles' sources where they are
+/// last and start on a page, as written; otherwise all of it.
+u64 gpuBytes(const SegmentHeader& header, u64 size);
 
 /// Validates a finished file's header and returns its segment table.
 bool parseHeader(std::span<const u8> file, std::span<const SegmentEntry>& segments,

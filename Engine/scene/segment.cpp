@@ -33,6 +33,7 @@ std::shared_ptr<Segment> Segment::open(int fd, u64 offset, u64 size, std::string
     segment->data_ = mapping;
     segment->size_ = usize(size);
     segment->mapped_ = true;
+    segment->fileOffset_ = offset;
     if (!format::parseSegment({static_cast<const u8*>(mapping), usize(size)}, segment->view_,
                               error)) {
         return nullptr;
@@ -40,7 +41,8 @@ std::shared_ptr<Segment> Segment::open(int fd, u64 offset, u64 size, std::string
     return segment;
 }
 
-std::shared_ptr<Segment> Segment::copy(std::span<const u8> bytes, std::string& error) {
+std::shared_ptr<Segment> Segment::copy(std::span<const u8> bytes, std::string& error,
+                                       u64 fileOffset) {
     if (bytes.empty() || bytes.size() % format::kAlignment != 0) {
         error = "A cache segment is misaligned.";
         return nullptr;
@@ -54,6 +56,7 @@ std::shared_ptr<Segment> Segment::copy(std::span<const u8> bytes, std::string& e
     std::shared_ptr<Segment> segment(new Segment);
     segment->data_ = memory;
     segment->size_ = bytes.size();
+    segment->fileOffset_ = fileOffset;
     if (!format::parseSegment({static_cast<const u8*>(memory), bytes.size()}, segment->view_,
                               error)) {
         return nullptr;
@@ -64,8 +67,8 @@ std::shared_ptr<Segment> Segment::copy(std::span<const u8> bytes, std::string& e
 std::shared_ptr<Segment> Segment::resident(const format::SegmentHeader& header, u64 size,
                                            std::shared_ptr<u8[]> held,
                                            const format::SectionBytes& memory,
-                                           std::shared_ptr<Placement> placement,
-                                           std::string& error) {
+                                           std::shared_ptr<Placement> placement, std::string& error,
+                                           u64 fileOffset) {
     if (size == 0 || size % format::kAlignment != 0 || size > u64(SIZE_MAX)) {
         error = "A cache segment is misaligned.";
         return nullptr;
@@ -74,6 +77,7 @@ std::shared_ptr<Segment> Segment::resident(const format::SegmentHeader& header, 
     segment->size_ = usize(size);
     segment->held_ = std::move(held);
     segment->placement_ = std::move(placement);
+    segment->fileOffset_ = fileOffset;
     if (!format::parseSegmentParts(header, size, memory, segment->view_, error)) {
         return nullptr;
     }
@@ -131,8 +135,8 @@ bool readCacheFile(std::span<const u8> file, std::vector<std::shared_ptr<Segment
     }
     segments.clear();
     for (const format::SegmentEntry& entry : entries) {
-        std::shared_ptr<Segment> segment =
-            Segment::copy(file.subspan(usize(entry.offset), usize(entry.size)), error);
+        std::shared_ptr<Segment> segment = Segment::copy(
+            file.subspan(usize(entry.offset), usize(entry.size)), error, entry.offset);
         if (!segment) {
             return false;
         }
@@ -156,6 +160,8 @@ struct CacheStream::Current {
     bool begun = false; // the header is in and checked
     format::SegmentHeader header{};
     std::shared_ptr<Placement> placement;
+    u64 placed = 0; // the bytes from the start that go to the placement
+    u64 fileOffset = Segment::kUnknownOffset;
     std::vector<u8> whole; // the segment's bytes, where it is kept in memory
     std::shared_ptr<u8[]> held;
     std::vector<Held> heldSections;
@@ -164,7 +170,10 @@ struct CacheStream::Current {
     // Bytes at `at` within the segment, to wherever they belong.
     void route(SegmentSink* sink, u64 at, std::span<const u8> bytes) {
         if (placement) {
-            sink->write(*placement, at, bytes);
+            if (at < placed) {
+                sink->write(*placement, at,
+                            bytes.first(usize(std::min<u64>(bytes.size(), placed - at))));
+            }
         } else {
             // Grown as bytes arrive, so a header cannot make memory be taken for bytes that never
             // come.
@@ -273,7 +282,9 @@ bool CacheStream::beginSegment(std::string& error) {
             }
         }
     }
-    c.placement = sink_ != nullptr ? sink_->place(size) : nullptr;
+    // A mesh file's triangles' numbers stay in the file: the CPU reads a few from it on demand.
+    c.placed = format::gpuBytes(c.header, size);
+    c.placement = sink_ != nullptr ? sink_->place(c.placed) : nullptr;
     c.begun = true;
     c.route(sink_, 0, c.headerBytes);
     return true;
@@ -283,8 +294,8 @@ bool CacheStream::endSegment(std::string& error) {
     Current& c = *current_;
     std::shared_ptr<Segment> segment =
         c.placement ? Segment::resident(c.header, c.entry.size, std::move(c.held), c.memory,
-                                        std::move(c.placement), error)
-                    : Segment::copy(c.whole, error);
+                                        std::move(c.placement), error, c.fileOffset)
+                    : Segment::copy(c.whole, error, c.fileOffset);
     if (!segment) {
         return false;
     }
@@ -332,6 +343,7 @@ bool CacheStream::append(std::span<const u8> bytes, std::string& error) {
         if (!current_) {
             current_ = std::make_unique<Current>();
             current_->entry = entry;
+            current_->fileOffset = entry.offset;
         }
         Current& c = *current_;
         u64 at = position - entry.offset;
@@ -358,7 +370,7 @@ bool CacheStream::append(std::span<const u8> bytes, std::string& error) {
     return true;
 }
 
-bool CacheStream::takeSegment(std::span<const u8> bytes, std::string& error) {
+bool CacheStream::takeSegment(std::span<const u8> bytes, std::string& error, u64 fileOffset) {
     if (failed_) {
         error = "The cache file was already found invalid.";
         return false;
@@ -369,6 +381,7 @@ bool CacheStream::takeSegment(std::span<const u8> bytes, std::string& error) {
     }
     current_ = std::make_unique<Current>();
     current_->entry = {0, bytes.size()};
+    current_->fileOffset = fileOffset;
     std::memcpy(current_->headerBytes.data(), bytes.data(), sizeof(format::SegmentHeader));
     if (!beginSegment(error)) {
         current_.reset();

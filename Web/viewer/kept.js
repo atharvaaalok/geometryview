@@ -20,7 +20,7 @@ const kNote = "notes", kBlobs = "blobs", kSources = "sources", kThumbs = "thumbs
  * How an STL file is made into a cache, apart from the format (Import/format/blob.h): a new one
  * imports every STL file again, and leaves STEP files' caches be.
  */
-export const kMeshImportRevision = 1;
+export const kMeshImportRevision = 2;
 
 /** The mesh import's revision a file's key carries: an STL file's, by its name; else 0. */
 export function meshRevisionOf(path) {

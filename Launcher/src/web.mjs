@@ -94,6 +94,27 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
   // hold back.
   const sized = (request, size) =>
     request.method === "HEAD" ? { "Content-Length": size } : { "GeometryView-Size": size };
+  // Sends a file, or the one range of it a request asks for, as the page reads a triangle's number
+  // from a cache file or its corners from an STL file.
+  const send = (request, response, path, size, fields) => {
+    const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? "");
+    const start = range ? Number(range[1]) : 0;
+    const end = range ? Math.min(size - 1, range[2] === "" ? size - 1 : Number(range[2])) : size - 1;
+    if (range && start <= end) {
+      response.writeHead(206, { ...headers, ...fields, "Content-Length": end - start + 1,
+                                "Content-Range": `bytes ${start}-${end}/${size}` });
+      if (request.method === "HEAD") response.end();
+      else createReadStream(path, { start, end }).pipe(response);
+      return;
+    }
+    if (range) {
+      response.writeHead(416, { ...headers, "Content-Range": `bytes */${size}` }).end();
+      return;
+    }
+    response.writeHead(200, { ...headers, ...sized(request, size), ...fields });
+    if (request.method === "HEAD") response.end();
+    else createReadStream(path).pipe(response);
+  };
   const ours = (request) => {
     const host = request.headers.host ?? "";
     return host === `127.0.0.1:${server.address().port}` || host === `localhost:${server.address().port}`;
@@ -122,11 +143,8 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
       }
       try {
         const info = await stat(path);
-        response.writeHead(200, { ...headers, ...sized(request, info.size),
-                                  "Content-Type": "application/octet-stream",
-                                  "Last-Modified": info.mtime.toUTCString() });
-        if (request.method === "HEAD") response.end();
-        else createReadStream(path).pipe(response);
+        send(request, response, path, info.size, { "Content-Type": "application/octet-stream",
+                                                   "Last-Modified": info.mtime.toUTCString() });
       } catch {
         response.writeHead(404, headers).end();
       }
@@ -142,10 +160,8 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
     try {
       const info = await stat(file);
       if (!info.isFile()) throw new Error("not a file");
-      response.writeHead(200, { ...headers, ...sized(request, info.size),
-                                "Content-Type": kTypes[extname(file)] ?? "application/octet-stream" });
-      if (request.method === "HEAD") response.end();
-      else createReadStream(file).pipe(response);
+      send(request, response, file, info.size,
+           { "Content-Type": kTypes[extname(file)] ?? "application/octet-stream" });
     } catch {
       response.writeHead(404, headers).end();
     }

@@ -126,9 +126,99 @@ const char* parseFloat(const char* p, const char* end, float& value) {
     return p;
 }
 
-// Appends the vertices of whole lines in [first, last). Anything that is not a vertex line is
-// skipped, which tolerates the non-standard `color` lines some exporters write.
-void parseAsciiRange(const char* first, const char* last, std::vector<float>& out) {
+// The first word of the line at `p`, which starts after any spaces.
+std::string_view firstWord(const char* p, const char* lineEnd) {
+    const char* end = p;
+    while (end < lineEnd && !isSpace(*end)) {
+        ++end;
+    }
+    return {p, usize(end - p)};
+}
+
+// The triangles of an ASCII file's part, with each one's facet number among the part's facets.
+struct AsciiPart {
+    std::vector<float> corners;
+    std::vector<u32> numbers;
+    u32 facets = 0;
+    u32 dropped = 0; // facets that were not three good vertices
+};
+
+// Reads the facets of whole lines in [first, last), which begins at a facet. A facet of other than
+// three readable vertices is dropped, but keeps its number, so the ones after it keep theirs. Other
+// lines are skipped, which tolerates the non-standard `color` lines some exporters write.
+void parseAsciiFacets(const char* first, const char* last, AsciiPart& out) {
+    std::array<float, 9> facet{};
+    u32 vertices = 0;
+    bool open = false, valid = false;
+    const auto close = [&] {
+        if (!open) {
+            return;
+        }
+        if (valid && vertices == 3) {
+            out.corners.insert(out.corners.end(), facet.begin(), facet.end());
+            out.numbers.push_back(out.facets - 1);
+        } else {
+            ++out.dropped;
+        }
+        open = false;
+    };
+    const char* p = first;
+    while (p < last) {
+        p = skipSpaces(p, last);
+        const char* lineEnd = static_cast<const char*>(std::memchr(p, '\n', usize(last - p)));
+        lineEnd = lineEnd ? lineEnd : last;
+        const std::string_view word = firstWord(p, lineEnd);
+        if (word == "vertex") {
+            std::array<float, 3> xyz{};
+            const char* cursor = p + word.size();
+            bool read = true;
+            for (float& coordinate : xyz) {
+                cursor = skipSpaces(cursor, lineEnd);
+                cursor = parseFloat(cursor, lineEnd, coordinate);
+                if (cursor == nullptr) {
+                    read = false;
+                    break;
+                }
+            }
+            if (open && read && vertices < 3) {
+                std::copy(xyz.begin(), xyz.end(), facet.begin() + vertices * 3);
+                ++vertices;
+            } else {
+                valid = false;
+            }
+        } else if (word == "facet") {
+            close();
+            open = true;
+            valid = true;
+            vertices = 0;
+            ++out.facets;
+        } else if (word == "endfacet") {
+            close();
+        }
+        p = lineEnd + 1;
+    }
+    close();
+}
+
+// Moves `p` forward to the start of the next line whose first word is `facet`, so a parallel range
+// starts on a whole facet.
+const char* nextFacet(const char* p, const char* end) {
+    while (p < end) {
+        const char* start = skipSpaces(p, end);
+        const char* lineEnd =
+            static_cast<const char*>(std::memchr(start, '\n', usize(end - start)));
+        lineEnd = lineEnd ? lineEnd : end;
+        if (firstWord(start, lineEnd) == "facet") {
+            return p;
+        }
+        p = lineEnd < end ? lineEnd + 1 : end;
+    }
+    return end;
+}
+
+// Appends the vertices of whole lines in [first, last), three to a triangle, for a file of vertex
+// lines without facets, which some exporters write.
+void parseAsciiVertices(const char* first, const char* last, std::vector<float>& out) {
     static constexpr std::string_view kVertex = "vertex";
     const char* p = first;
     while (p < last) {
@@ -163,38 +253,63 @@ const char* nextLine(const char* p, const char* end) {
     return newline ? newline + 1 : end;
 }
 
-void parseAscii(std::span<const u8> file, std::vector<float>& corners) {
+// Reads an ASCII file's triangles in parallel ranges, each starting on a facet, numbered by facet.
+// A file of bare vertex lines, with no facets, is read three vertices to a triangle.
+void parseAscii(std::span<const u8> file, TriangleSoup& soup) {
     const char* begin = reinterpret_cast<const char*>(file.data());
     const char* end = begin + file.size();
     const usize ranges = parallelRangeCount(file.size(), kParallelGrainBytes);
+    const bool facets = nextFacet(begin, end) != end;
 
-    std::vector<std::vector<float>> parts(ranges);
+    std::vector<AsciiPart> parts(ranges);
     parallelFor(ranges, [&](usize range) {
         const char* first = begin + file.size() * range / ranges;
         const char* last = begin + file.size() * (range + 1) / ranges;
-        if (range != 0) {
-            first = nextLine(first, end);
-        }
-        if (range + 1 != ranges) {
-            last = nextLine(last, end);
-        }
+        const auto start = [&](const char* p) {
+            return facets ? nextFacet(p == begin ? p : nextLine(p - 1, end), end)
+                          : (p == begin ? p : nextLine(p - 1, end));
+        };
+        first = range == 0 ? begin : start(first);
+        last = range + 1 == ranges ? end : start(last);
         if (first < last) {
-            parts[range].reserve(usize(last - first) / 16);
-            parseAsciiRange(first, last, parts[range]);
+            parts[range].corners.reserve(usize(last - first) / 16);
+            if (facets) {
+                parseAsciiFacets(first, last, parts[range]);
+            } else {
+                parseAsciiVertices(first, last, parts[range].corners);
+            }
         }
     });
 
     usize total = 0;
-    for (const std::vector<float>& part : parts) {
-        total += part.size();
+    u32 dropped = 0;
+    for (const AsciiPart& part : parts) {
+        total += part.corners.size();
+        dropped += part.dropped;
     }
-    corners.resize(total);
+    soup.corners.resize(total);
+    // Numbers are kept only where a facet was dropped: otherwise each is its place.
+    if (dropped != 0) {
+        soup.numbers.resize(total / kFloatsPerTriangle);
+    }
     usize offset = 0;
-    for (const std::vector<float>& part : parts) {
-        if (!part.empty()) {
-            std::memcpy(corners.data() + offset, part.data(), part.size() * sizeof(float));
+    u32 facetBase = 0;
+    for (const AsciiPart& part : parts) {
+        if (!part.corners.empty()) {
+            std::memcpy(soup.corners.data() + offset, part.corners.data(),
+                        part.corners.size() * sizeof(float));
         }
-        offset += part.size();
+        if (dropped != 0) {
+            for (usize t = 0; t < part.numbers.size(); ++t) {
+                soup.numbers[offset / kFloatsPerTriangle + t] = facetBase + part.numbers[t];
+            }
+        }
+        offset += part.corners.size();
+        facetBase += part.facets;
+    }
+    if (dropped != 0) {
+        soup.warnings.push_back(
+            fmt("Dropped {} facets that were not three readable corners.", dropped));
     }
 }
 
@@ -232,8 +347,10 @@ bool looksAscii(std::span<const u8> file) {
             head.find("vertex") != std::string_view::npos);
 }
 
-// Removes triangles containing NaN or infinity, which would poison bounds and quantisation.
-usize dropNonFinite(std::vector<float>& corners) {
+// Removes triangles containing NaN or infinity, which would poison bounds and quantisation. The
+// ones kept keep their numbers in the file.
+usize dropNonFinite(TriangleSoup& soup) {
+    std::vector<float>& corners = soup.corners;
     const usize triangles = corners.size() / kFloatsPerTriangle;
     usize kept = 0;
     for (usize t = 0; t < triangles; ++t) {
@@ -242,21 +359,34 @@ usize dropNonFinite(std::vector<float>& corners) {
         for (usize i = 0; i < kFloatsPerTriangle; ++i) {
             finite = finite && std::isfinite(source[i]);
         }
+        if (!finite && soup.numbers.empty()) {
+            // The first dropped: from here on numbers are no longer places.
+            soup.numbers.resize(triangles);
+            for (usize n = 0; n < triangles; ++n) {
+                soup.numbers[n] = u32(n);
+            }
+        }
         if (finite) {
             if (kept != t) {
                 std::memmove(corners.data() + kept * kFloatsPerTriangle, source,
                              kFloatsPerTriangle * sizeof(float));
+                if (!soup.numbers.empty()) {
+                    soup.numbers[kept] = soup.numbers[t];
+                }
             }
             ++kept;
         }
     }
     corners.resize(kept * kFloatsPerTriangle);
+    if (!soup.numbers.empty()) {
+        soup.numbers.resize(kept);
+    }
     return triangles - kept;
 }
 
 // Drops what cannot be drawn, and fails if nothing is left.
 bool finishSoup(TriangleSoup& soup, std::string& error) {
-    if (const usize dropped = dropNonFinite(soup.corners); dropped != 0) {
+    if (const usize dropped = dropNonFinite(soup); dropped != 0) {
         soup.warnings.push_back(fmt("Dropped {} triangles with invalid coordinates.", dropped));
     }
     if (soup.corners.empty()) {
@@ -284,7 +414,7 @@ bool readStl(std::span<const u8> file, TriangleSoup& soup, std::string& error) {
     if (exactBinary) {
         parseBinary(file, declared, soup.corners);
     } else if (looksAscii(file)) {
-        parseAscii(file, soup.corners);
+        parseAscii(file, soup);
         const usize stray = soup.corners.size() % kFloatsPerTriangle;
         if (stray != 0) {
             soup.corners.resize(soup.corners.size() - stray);

@@ -59,6 +59,15 @@ public:
     /// the scene sets every occurrence back to 0.
     virtual void setShellGroups(std::span<const u32> groupOfOccurrence) = 0;
 
+    /// Triangle mode (ADR 0021): runs a ray test for the triangle under the pointer with the next
+    /// frame drawn, replacing one not yet run. Its answer comes back as the frame's ids do.
+    virtual void queryTriangle(const TriangleQuery& query) = 0;
+    /// The answer to the newest ray test that has come back, if any.
+    virtual std::optional<TriangleAnswer> triangleAnswer() const = 0;
+    /// The selected triangles to draw, and whether the newest test's triangle is drawn as hovered.
+    /// With none of either, nothing is bound or drawn.
+    virtual void syncTriangleMarks(std::span<const TriangleMark> selected, bool hovered) = 0;
+
     /// While set, frames leave out feature edges and the cast shadow, for heavy scenes in motion.
     virtual void setReducedDetail(bool reduced) = 0;
 

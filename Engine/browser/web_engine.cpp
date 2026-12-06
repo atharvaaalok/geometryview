@@ -10,6 +10,10 @@
 //                                                      import definitions again, finer, or stop
 //   geoHost.readFaces(read, path)                      stream an open file's cache file again,
 //                                                      for the face records a layer names
+//   geoHost.readBytes(read, path, source, offset, length)
+//                                                      read a few bytes of an open file, or of
+//                                                      its cache file, ending in
+//                                                      geo_web_bytes_read
 //   geoHost.packMeshes(token, pointer, size)           pack an annotation layer's meshes, the
 //                                                      request at `pointer`, copied at once, and
 //                                                      stream the cache file made, for `token`
@@ -71,6 +75,8 @@ EM_JS(void, jsCancelRefinement, (), { Module.geoHost.cancelRefinement(); });
 EM_JS(void, jsLoadLabelAtlas, (), { Module.geoHost.loadLabelAtlas(); });
 EM_JS(void, jsReadFaces, (double read, const char* path),
       { Module.geoHost.readFaces(read, UTF8ToString(path)); });
+EM_JS(void, jsReadBytes, (double read, const char* path, int source, double offset, u32 length),
+      { Module.geoHost.readBytes(read, UTF8ToString(path), source != 0, offset, length); });
 EM_JS(void, jsSnapshot, (const u8* pixels, u32 width, u32 height, int bgra),
       { Module.geoHost.snapshot(pixels, width, height, bgra != 0); });
 // clang-format on
@@ -146,6 +152,9 @@ struct Web {
     std::vector<u32> swatches, swatchBases;
     std::vector<std::vector<model::NodeVisibility>> nodeStates;
     engine::Summary summary;
+    // Triangle mode's selected triangles, in the order clicked, and the one under the pointer.
+    std::vector<GeoTriangleInfo> triangles;
+    std::optional<GeoTriangleInfo> hoveredTriangle;
     // The detail card as published.
     bool detailShown = false;
     std::vector<GeoGalleryItem> detailItems;
@@ -258,6 +267,13 @@ public:
         return true;
     }
 
+    // The page reads them from the cache file or the file it opened, if it has them.
+    bool readBytes(u64 read, const std::string& path, bool source, u64 offset,
+                   u32 length) override {
+        jsReadBytes(double(read), path.c_str(), source ? 1 : 0, double(offset), length);
+        return true;
+    }
+
     // Copies the face records of the definitions wanted out of one segment read again, the first
     // found of each.
     GEO_FOR_SIZE static void takeFaces(u64 read, const scene::Segment& segment) {
@@ -301,6 +317,11 @@ public:
         web.nodeStates = std::move(states);
     }
     void publishSummary(const engine::Summary& summary) override { web.summary = summary; }
+    void publishTriangles(std::vector<GeoTriangleInfo> selected,
+                          std::optional<GeoTriangleInfo> hovered) override {
+        web.triangles = std::move(selected);
+        web.hoveredTriangle = hovered;
+    }
     void publishPrograms(const gallery::Display* programs, float height) override {
         web.programsShown = programs != nullptr;
         web.programsItems = programs != nullptr ? programs->items() : std::vector<GeoGalleryItem>{};
@@ -963,6 +984,16 @@ EMSCRIPTEN_KEEPALIVE void geo_web_faces_end(double read, int ok) {
     endFaceRead(u64(read), ok != 0 && r->reader->finish(error));
 }
 
+/// The bytes geoHost.readBytes was asked for as `read`, `length` of them at `bytes`, or with a
+/// negative length if they couldn't be read.
+EMSCRIPTEN_KEEPALIVE void geo_web_bytes_read(double read, const u8* bytes, int length) {
+    if (web.core) {
+        web.core->bytesRead(u64(read), length >= 0 ? std::optional<std::span<const u8>>(
+                                                         std::span(bytes, usize(length)))
+                                                   : std::nullopt);
+    }
+}
+
 /// Draws the current view with all its samples into a texture and reads it back, with the view
 /// cube and scale bar if `overlay` is nonzero; the pixels arrive through geoHost.snapshot, valid
 /// only during that call.
@@ -1115,17 +1146,48 @@ EMSCRIPTEN_KEEPALIVE u32 geo_web_swatch_base_count() {
 }
 
 /// The selection card's numbers: occurrences, faces, document, node, mode, then the selected and
-/// hidden occurrence counts.
+/// hidden occurrence counts, the selected triangles, and whether a mesh file is open.
 EMSCRIPTEN_KEEPALIVE void geo_web_summary(u32* out) {
     const GeoSelectionSummary& s = web.summary.selection;
-    const u32 values[7] = {s.occurrences,
+    const u32 values[9] = {s.occurrences,
                            s.faces,
                            s.document,
                            s.node,
                            s.mode,
                            web.summary.selectedOccurrences,
-                           web.summary.hiddenOccurrences};
+                           web.summary.hiddenOccurrences,
+                           s.triangles,
+                           s.meshes ? 1u : 0u};
     std::copy(std::begin(values), std::end(values), out);
+}
+
+/// A triangle of triangle mode, as geo_engine_triangle gives it, into 17 numbers: document, node,
+/// number (or -1), exact, the corners' nine, the normal's three, and the area. Returns 0 if there
+/// is none.
+EMSCRIPTEN_KEEPALIVE int geo_web_triangle(u32 index, double* out) {
+    const GeoTriangleInfo* t = nullptr;
+    if (index == GEO_HOVERED_TRIANGLE) {
+        t = web.hoveredTriangle ? &*web.hoveredTriangle : nullptr;
+    } else if (index < web.triangles.size()) {
+        t = &web.triangles[index];
+    }
+    if (t == nullptr) {
+        return 0;
+    }
+    out[0] = t->document;
+    out[1] = t->node;
+    out[2] = t->number == GEO_NO_TRIANGLE ? -1.0 : double(t->number);
+    out[3] = t->exact ? 1.0 : 0.0;
+    for (usize c = 0; c < 3; ++c) {
+        for (usize k = 0; k < 3; ++k) {
+            out[4 + c * 3 + k] = t->corners[c][k];
+        }
+    }
+    for (usize k = 0; k < 3; ++k) {
+        out[13 + k] = t->normal[k];
+    }
+    out[16] = t->area;
+    return 1;
 }
 
 /// For tests and measurements: frames drawn moving and settled, GPU milliseconds of the latest
