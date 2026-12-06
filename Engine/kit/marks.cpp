@@ -1,6 +1,6 @@
 #include "kit/marks.h"
 
-#include "format/mesh_request.h"
+#include "annotate/strokes.h"
 #include "model/visibility.h"
 #include "render/labels.h"
 
@@ -12,81 +12,11 @@
 namespace geo::kit {
 namespace {
 
-using Frame = std::array<float, 12>; // three columns, then the translation, as the cache keeps it
-
-const double kSmoothTurn = std::cos(12.0 * std::numbers::pi / 180.0);
-constexpr Frame kIdentity = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
-
-Vec3 placed(const Frame& t, Vec3 p) {
-    Vec3 q;
-    for (int k = 0; k < 3; ++k) {
-        q[k] =
-            double(t[k]) * p.x + double(t[3 + k]) * p.y + double(t[6 + k]) * p.z + double(t[9 + k]);
-    }
-    return q;
-}
-
-// The meshes of a request, gathered array by array, and written once all are in.
-class MeshRequestWriter {
-public:
-    // Adds a mesh at its placements, unless that would take the request past a limit.
-    bool add(const Shape& shape, const std::vector<Frame>& placements) {
-        if (meshes_.size() + 1 > format::kMaxRequestMeshes ||
-            points_.size() / 3 + shape.points.size() > format::kMaxRequestPoints ||
-            indices_.size() + shape.triangles.size() > format::kMaxRequestIndices ||
-            placements_.size() + placements.size() > format::kMaxRequestPlacements) {
-            return false;
-        }
-        meshes_.push_back({u32(points_.size() / 3), u32(shape.points.size()), u32(indices_.size()),
-                           u32(shape.triangles.size()), u32(placements_.size()),
-                           u32(placements.size())});
-        for (const Point& p : shape.points) {
-            points_.insert(points_.end(), {float(p[0]), float(p[1]), float(p[2])});
-        }
-        indices_.insert(indices_.end(), shape.triangles.begin(), shape.triangles.end());
-        placements_.insert(placements_.end(), placements.begin(), placements.end());
-        return true;
-    }
-
-    std::vector<u8> write() const {
-        if (meshes_.empty()) {
-            return {};
-        }
-        const format::MeshRequestHeader header{format::kMeshRequestMagic,
-                                               format::kMeshRequestVersion,
-                                               u32(meshes_.size()),
-                                               u32(placements_.size()),
-                                               u32(points_.size() / 3),
-                                               u32(indices_.size()),
-                                               0};
-        std::vector<u8> out;
-        const auto append = [&](const void* data, usize size) {
-            const auto* bytes = static_cast<const u8*>(data);
-            out.insert(out.end(), bytes, bytes + size);
-        };
-        out.reserve(sizeof(header) + meshes_.size() * sizeof(format::MeshRequestMesh) +
-                    placements_.size() * sizeof(Frame) + points_.size() * sizeof(float) +
-                    indices_.size() * sizeof(u32));
-        append(&header, sizeof(header));
-        append(meshes_.data(), meshes_.size() * sizeof(format::MeshRequestMesh));
-        append(placements_.data(), placements_.size() * sizeof(Frame));
-        append(points_.data(), points_.size() * sizeof(float));
-        append(indices_.data(), indices_.size() * sizeof(u32));
-        return out;
-    }
-
-private:
-    std::vector<format::MeshRequestMesh> meshes_;
-    std::vector<Frame> placements_;
-    std::vector<float> points_;
-    std::vector<u32> indices_;
-};
-
 // Writes one shape's strokes, placed by a frame or in the file's own.
 class Emitter {
 public:
-    Emitter(Marks& out, u32 mark, u32 flags, const Frame* frame, Aabb& bounds, bool& any)
-        : out_(out), mark_(mark), flags_(flags), frame_(frame), bounds_(bounds), any_(any) {}
+    Emitter(Marks& out, u32 mark, u32 flags, const Frame* frame)
+        : out_(out), mark_(mark), flags_(flags), frame_(frame), strokes_(out, mark, flags) {}
 
     void text(Vec3 from, Vec3 to, const std::string& utf8) {
         if (!utf8.empty()) {
@@ -101,61 +31,17 @@ public:
     }
 
     void stroke(Vec3 a, Vec3 b, double along, u32 stroke, u32 more = 0) {
-        MarkSegment s{};
-        s.a = simd_make_float4(float(a.x), float(a.y), float(a.z), float(along));
-        s.b = simd_make_float4(float(b.x), float(b.y), float(b.z), 0.0f);
-        s.flags = flags_ | (stroke << kMarkStrokeShift) | more;
-        s.mark = mark_;
-        out_.segments.push_back(s);
-        include(a);
-        include(b);
+        strokes_.stroke(a, b, along, stroke, more);
     }
-
-    // Straight strokes through `points`, the length along them running on from one to the next,
-    // each end that turns less than 12 degrees into its neighbour marked smooth. A drawing turns
-    // the same seen from anywhere, near enough, so this is known here, once.
-    void line(const std::vector<Vec3>& points, bool closed) {
-        double along = 0.0;
-        const usize count = points.size();
-        const usize strokes = count < 2 ? 0 : count - 1 + (closed ? 1 : 0);
-        const auto at = [&](usize k) { return points[k % count]; };
-        // Whether the stroke k runs smoothly into the stroke k + 1.
-        const auto smooth = [&](usize k) {
-            if (!closed && k + 1 >= strokes) {
-                return false;
-            }
-            const Vec3 d0 = at(k + 1) - at(k), d1 = at(k + 2) - at(k + 1);
-            const double l0 = simd_length(d0), l1 = simd_length(d1);
-            return l0 > 0.0 && l1 > 0.0 && simd_dot(d0, d1) > kSmoothTurn * l0 * l1;
-        };
-        bool smoothBefore = closed && strokes > 1 && smooth(strokes - 1);
-        for (usize k = 0; k < strokes; ++k) {
-            const bool smoothAfter = strokes > 1 && smooth(k);
-            stroke(at(k), at(k + 1), along, kStrokeLine,
-                   (smoothBefore ? u32(kMarkSmoothA) : 0u) |
-                       (smoothAfter ? u32(kMarkSmoothB) : 0u));
-            along += simd_length(at(k + 1) - at(k));
-            smoothBefore = smoothAfter;
-        }
-    }
+    void line(const std::vector<Vec3>& points, bool closed) { strokes_.line(points, closed); }
+    std::optional<Aabb> bounds() const { return strokes_.bounds(); }
 
 private:
-    void include(Vec3 p) {
-        if (!any_) {
-            bounds_ = Aabb{p, p};
-            any_ = true;
-        } else {
-            bounds_.min = simd_min(bounds_.min, p);
-            bounds_.max = simd_max(bounds_.max, p);
-        }
-    }
-
     Marks& out_;
     u32 mark_;
     u32 flags_;
     const Frame* frame_;
-    Aabb& bounds_;
-    bool& any_;
+    StrokeWriter strokes_;
 };
 
 void emit(const Shape& shape, Emitter& e) {
@@ -386,7 +272,7 @@ Marks buildMarks(const LayerSet& layers, const scene::Scene& scene) {
                 }
                 std::vector<Frame> placements;
                 if (!shape.in) {
-                    placements.push_back(kIdentity);
+                    placements.push_back(kIdentityFrame);
                 } else if (listed) {
                     for (const u32 node : frames[nextFrame].resolution.nodes) {
                         if (const std::optional<Frame> frame = nodeFrame(model, node)) {
@@ -395,12 +281,14 @@ Marks buildMarks(const LayerSet& layers, const scene::Scene& scene) {
                     }
                 }
                 if (shape.kind == Shape::Kind::Mesh) {
-                    if (placements.empty() || !request.add(shape, placements)) {
+                    if (placements.empty() ||
+                        !request.add(shape.points, shape.triangles, placements)) {
                         continue;
                     }
                     share(placements);
                     opened.resize(boxes.size(), false);
-                    out.meshes.push_back({mark, tone, u32(placements.size())});
+                    out.meshes.push_back({mark, tone, u32(placements.size()), std::nullopt, 1.0f,
+                                          MarkMesh::kNoField});
                     // Its box in its own frame, placed by each placement's corners.
                     Aabb own{simd_make_double3(INFINITY, INFINITY, INFINITY),
                              simd_make_double3(-INFINITY, -INFINITY, -INFINITY)};
@@ -430,13 +318,12 @@ Marks buildMarks(const LayerSet& layers, const scene::Scene& scene) {
                 share(placements);
                 opened.resize(boxes.size(), false);
                 for (usize f = 0; f < placements.size(); ++f) {
-                    Aabb at{};
-                    bool drew = false;
-                    Emitter e(out, mark, flags, shape.in ? &placements[f] : nullptr, at, drew);
+                    Emitter e(out, mark, flags, shape.in ? &placements[f] : nullptr);
                     emit(shape, e);
-                    if (!drew) {
+                    if (!e.bounds()) {
                         continue;
                     }
+                    const Aabb at = *e.bounds();
                     bounds =
                         any ? Aabb{simd_min(bounds.min, at.min), simd_max(bounds.max, at.max)} : at;
                     any = true;
@@ -499,7 +386,12 @@ Marks buildMarks(const LayerSet& layers, const scene::Scene& scene) {
             if (!anchors.empty()) {
                 const std::vector<u32> label = shownLabel(item.label);
                 for (const Vec3& anchor : anchors) {
-                    out.pins.push_back({anchor, label, mark, item.markTone()});
+                    MarkPin pin;
+                    pin.anchor = anchor;
+                    pin.label = label;
+                    pin.mark = mark;
+                    pin.tone = item.markTone();
+                    out.pins.push_back(std::move(pin));
                 }
             }
         }

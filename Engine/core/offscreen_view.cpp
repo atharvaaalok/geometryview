@@ -1,6 +1,8 @@
 #include "core/offscreen_view.h"
 
+#include "annotate/appearances.h"
 #include "annotate/check.h"
+#include "annotate/drawings.h"
 #include "annotate/layout.h"
 #include "annotate/marks.h"
 #include "base/fmt.h"
@@ -60,7 +62,7 @@ bool isolateByName(const scene::Scene& scene, std::string_view names, model::Fac
 // focused, they take the context, as in the view.
 bool packMeshes(const GeoRenderOptions& options, const annotate::Marks& marks,
                 const annotate::DrawingFocus& drawing, std::vector<u32> faces,
-                std::shared_ptr<scene::Document>& out, model::FaceState& state,
+                std::shared_ptr<scene::Document>& out, MeshFields& fields, model::FaceState& state,
                 std::string& error) {
     const int fd = options.pack_meshes(marks.meshRequest.data(), marks.meshRequest.size(),
                                        options.pack_meshes_context);
@@ -90,18 +92,36 @@ bool packMeshes(const GeoRenderOptions& options, const annotate::Marks& marks,
         faces.push_back(model.definitionInfos[occurrence.definition].faceCount);
     }
     state.resize(faces);
+    // Drawings' meshes coloured by their fields.
+    std::vector<u32> meshOfOccurrence;
+    meshOfOccurrence.reserve(placements);
+    for (u32 m = 0; m < marks.meshes.size(); ++m) {
+        meshOfOccurrence.insert(meshOfOccurrence.end(), marks.meshes[m].placements, m);
+    }
+    fields = meshFields(marks.meshes, marks.fields, *document, meshOfOccurrence);
     // As the view shows them: by their items' disclosure, and in the context beside a focus.
     const u32 markFocus = drawing.markFocus;
     const u8 context = drawing.meshContext;
     for (const annotate::MarkMesh& mesh : marks.meshes) {
-        const u8 flag =
-            annotate::shownNow(marks.items[mesh.mark], mesh.mark, markFocus) != annotate::Shown::All
-                ? kStateHidden
-            : markFocus != mesh.mark + 1 ? context
-                                         : 0;
+        // A drawing's mesh at its own opacity, with none of the focus.
+        const bool drawn = marks.items[mesh.mark].layer == annotate::kDrawnLayer;
+        const u8 flag = drawn ? (mesh.opacity <= 0.0f  ? kStateHidden
+                                 : mesh.opacity < 1.0f ? kStateGhost
+                                                       : 0)
+                        : annotate::shownNow(marks.items[mesh.mark], mesh.mark, markFocus) !=
+                                annotate::Shown::All
+                            ? kStateHidden
+                        : markFocus != mesh.mark + 1 ? context
+                                                     : 0;
         for (u32 p = 0; p < mesh.placements; ++p, ++o) {
+            const usize at = o - (faces.size() - placements);
+            const bool field =
+                at < fields.ofOccurrence.size() && fields.ofOccurrence[at] != MeshFields::kNone;
             if (flag != 0) {
                 state.set({o, model::Target::kWholeOccurrence}, flag, true);
+            }
+            if (field) {
+                state.setField(o);
             }
         }
     }
@@ -149,7 +169,8 @@ bool prepareOffscreen(render::Backend& backend,
         return false;
     }
     kit::Picture picture;                    // what the layer shows, focused as asked
-    std::shared_ptr<scene::Document> meshes; // the layer's, packed
+    std::shared_ptr<scene::Document> meshes;
+    MeshFields fields; // the layer's, packed
     if (options.annotations != nullptr) {
         if (!picture.make({options.annotations, options.annotations_length}, out.scene,
                           focusing ? options.focus : "", options.focus_place, options.focus_context,
@@ -158,11 +179,41 @@ bool prepareOffscreen(render::Backend& backend,
         }
         out.annotationReport = picture.report();
         annotate::present(state, picture.composed, picture.shown);
-        if (!picture.marks.meshRequest.empty() &&
-            !packMeshes(options, picture.marks, picture.drawing, out.scene.faceCounts(), meshes,
-                        state, error)) {
+    }
+    // Drawings after the layer's marks, as the live view draws them.
+    if (options.drawings != nullptr) {
+        std::vector<annotate::Drawing> given;
+        if (!annotate::readDrawings({options.drawings, options.drawings_length}, given, error)) {
             return false;
         }
+        annotate::Drawings drawings;
+        for (annotate::Drawing& drawing : given) {
+            drawings.set("picture", std::move(drawing), out.scene);
+        }
+        std::vector<annotate::DrawnItem> items;
+        drawings.build(out.scene, picture.marks, items);
+    }
+    // The layer's meshes and the drawings', packed together; without a packer, left out, as the
+    // layer leaves its own.
+    if (!picture.marks.meshRequest.empty() && options.pack_meshes != nullptr &&
+        !packMeshes(options, picture.marks, picture.drawing, out.scene.faceCounts(), meshes, fields,
+                    state, error)) {
+        return false;
+    }
+    // Appearances over the layer's tones and the person's state, as the live view shows them.
+    annotate::Applied applied;
+    if (options.appearances != nullptr) {
+        std::vector<annotate::Appearance> given;
+        if (!annotate::readAppearances({options.appearances, options.appearances_length}, given,
+                                       error)) {
+            return false;
+        }
+        annotate::Appearances appearances;
+        for (annotate::Appearance& appearance : given) {
+            appearances.set("picture", std::move(appearance), out.scene);
+        }
+        applied = appearances.compose(out.scene);
+        annotate::apply(state, applied);
     }
     const annotate::Marks& marks = picture.marks;
     const u32 markFocus = picture.drawing.markFocus;
@@ -174,7 +225,8 @@ bool prepareOffscreen(render::Backend& backend,
     }
     backend.syncScene(drawn);
     backend.syncState(state);
-    backend.syncMarks(marks.segments); // none takes away a picture before's
+    std::vector<MarkSegment> uploaded;
+    backend.syncMarks(marks.uploaded(uploaded)); // none takes away a picture before's
     const float pixelsPerPoint =
         options.pixels_per_point > 0.0f ? std::clamp(options.pixels_per_point, 0.25f, 8.0f) : 2.0f;
     LookState looks;
@@ -187,13 +239,27 @@ bool prepareOffscreen(render::Backend& backend,
         looks.setFirstColors({u32(options.first_color)});
     }
     looks.setTones(std::move(picture.composed.tones));
+    looks.setApplied(
+        applied.paint, applied.alpha,
+        std::any_of(applied.faces.begin(), applied.faces.end(),
+                    [](const annotate::Applied::Face& face) { return face.tone != 0; }));
     if (meshes) {
-        std::vector<u8> tones;
+        std::vector<u32> paint;
+        std::vector<u8> alpha;
         for (const annotate::MarkMesh& mesh : marks.meshes) {
-            const bool other = picture.drawing.quietMeshes && markFocus != mesh.mark + 1;
-            tones.insert(tones.end(), mesh.placements, other ? 0 : annotate::toneCode(mesh.tone));
+            const bool own = marks.items[mesh.mark].layer == annotate::kDrawnLayer;
+            const bool other = !own && picture.drawing.quietMeshes && markFocus != mesh.mark + 1;
+            const u32 code = annotate::Applied::kPaintTone | annotate::toneCode(mesh.tone);
+            paint.insert(paint.end(), mesh.placements,
+                         own && mesh.color ? annotate::Applied::kPaintColor | *mesh.color
+                         : other           ? 0u
+                                           : code);
+            alpha.insert(alpha.end(), mesh.placements,
+                         own ? u8(std::lround(std::clamp(mesh.opacity, 0.0f, 1.0f) * 255.0f))
+                             : u8(255));
         }
-        looks.setMeshTones(std::move(tones));
+        looks.setMeshLooks(std::move(paint), std::move(alpha));
+        looks.setMeshFields(std::move(fields));
     }
     looks.apply(backend, out.scene);
     backend.setTriangleLines(options.triangles);
@@ -326,5 +392,9 @@ GeoRenderOptions geo_default_render_options(void) {
             .section_plane_count = 0,
             .pack_meshes = nullptr,
             .pack_meshes_context = nullptr,
-            .check_layout = GeoLayoutCheckNone};
+            .check_layout = GeoLayoutCheckNone,
+            .drawings = nullptr,
+            .drawings_length = 0,
+            .appearances = nullptr,
+            .appearances_length = 0};
 }

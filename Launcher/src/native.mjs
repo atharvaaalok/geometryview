@@ -298,12 +298,13 @@ export function annotateCheck(args) {
 
 /// Renders the cache file and returns the PNG's bytes.
 /// A picture of a cache file as `view` asks, with an annotation layer's text, an item of it
-/// focused and its context, and section planes, if given. Returns the PNG, and the layer's report
-/// if a layer was shown.
+/// focused and its context, section planes, and lists of drawings and appearances as text, if
+/// given. Returns the PNG, and the layer's report if a layer was shown.
 export async function render(blob, view) {
   const { gcli, shaders } = binaries();
   const stem = join(tmpdir(), `geometry-view-${process.pid}-${Date.now()}`);
-  const png = `${stem}.png`, layer = `${stem}.annotations.json`;
+  const png = `${stem}.png`, layer = `${stem}.annotations.json`, drawings = `${stem}.drawings.json`;
+  const appearances = `${stem}.appearances.json`;
   const args = [
     "render", shaders, blob, png,
     "--size", `${view.width}x${view.height}`,
@@ -316,6 +317,14 @@ export async function render(blob, view) {
     ...(view.triangles ? ["--triangles"] : []),
     ...(view.planes ?? []).flatMap(({ point, normal }) => ["--plane", [...point, ...normal].join(",")]),
   ];
+  if (view.appearances !== undefined) {
+    await writeFile(appearances, view.appearances);
+    args.push("--appearances", appearances);
+  }
+  if (view.drawings !== undefined) {
+    await writeFile(drawings, view.drawings);
+    args.push("--drawings", drawings);
+  }
   if (view.annotations !== undefined) {
     await writeFile(layer, view.annotations);
     args.push("--annotations", layer, "--report");
@@ -332,6 +341,8 @@ export async function render(blob, view) {
   } finally {
     await rm(png, { force: true });
     await rm(layer, { force: true });
+    await rm(drawings, { force: true });
+    await rm(appearances, { force: true });
   }
 }
 

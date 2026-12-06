@@ -21,18 +21,31 @@ build fuzz_part21 $root/Import/step/part21.cpp
 build fuzz_stl $root/Import/stl/stl_reader.cpp
 build fuzz_blob $root/Import/format/blob.cpp $root/Engine/annotate/address.cpp
 build fuzz_stream $root/Engine/scene/segment.cpp $root/Import/format/blob.cpp
-build fuzz_annotations $root/Engine/kit/layer.cpp $root/Engine/annotate/address.cpp \
+build fuzz_annotations $root/Engine/kit/layer.cpp $root/Engine/annotate/read.cpp \
+    $root/Engine/annotate/address.cpp \
     $root/Engine/annotate/drawing.cpp $root/Engine/annotate/marks.cpp \
     $root/Engine/render/labels.cpp $root/Engine/annotate/layout.cpp $root/Engine/render/style.cpp \
     $root/Engine/render/looks.cpp $root/Engine/scene/scene.cpp $root/Engine/kit/detail.cpp \
     $root/Engine/gallery/panel.cpp $root/Engine/gallery/display.cpp $root/Engine/gallery/text.cpp \
     $root/Import/format/blob.cpp
+build fuzz_drawings $root/Engine/annotate/drawings.cpp $root/Engine/annotate/strokes.cpp \
+    $root/Engine/annotate/read.cpp $root/Engine/annotate/address.cpp \
+    $root/Engine/annotate/drawing.cpp $root/Engine/annotate/marks.cpp \
+    $root/Engine/render/labels.cpp $root/Engine/annotate/layout.cpp $root/Engine/render/style.cpp \
+    $root/Engine/render/looks.cpp $root/Engine/scene/scene.cpp $root/Import/format/blob.cpp \
+    $root/Import/format/mesh_request.cpp $root/Engine/nav/camera.cpp \
+    $root/Engine/render/colour_maps.cpp
+build fuzz_appearances $root/Engine/annotate/appearances.cpp $root/Engine/annotate/read.cpp \
+    $root/Engine/annotate/address.cpp $root/Engine/annotate/drawing.cpp \
+    $root/Engine/model/face_state.cpp $root/Engine/scene/scene.cpp $root/Import/format/blob.cpp \
+    $root/Import/format/mesh_request.cpp
 build fuzz_mesh_request $root/Import/format/mesh_request.cpp
 build fuzz_programs $root/Engine/annotate/programs.cpp $root/Engine/gallery/panel.cpp \
     $root/Engine/render/style.cpp $root/Engine/render/looks.cpp $root/Engine/scene/scene.cpp \
     $root/Engine/gallery/display.cpp $root/Engine/gallery/text.cpp $root/Import/format/blob.cpp \
     $root/Engine/annotate/address.cpp
-for name in fuzz_part21 fuzz_stl fuzz_blob fuzz_stream fuzz_annotations fuzz_mesh_request fuzz_programs; do
+for name in fuzz_part21 fuzz_stl fuzz_blob fuzz_stream fuzz_annotations fuzz_drawings \
+            fuzz_appearances fuzz_mesh_request fuzz_programs; do
     mkdir -p $out/corpus/$name
     # Valid inputs to start from, where a target has them: a fuzzer seldom finds its way past a
     # format's header from nothing.

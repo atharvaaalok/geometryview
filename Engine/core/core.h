@@ -3,6 +3,8 @@
 // all its state, and reaches the platform only through its Host and render Backend.
 #pragma once
 
+#include "annotate/appearances.h"
+#include "annotate/drawings.h"
 #include "annotate/hooks.h"
 #include "annotate/layout.h"
 #include "annotate/marks.h"
@@ -102,6 +104,16 @@ public:
     void setAnnotations(std::string_view text) { kit_.setAnnotations(text); }
     /// Takes away the annotation layer `id`, or every layer if `id` is empty.
     void clearAnnotations(std::string_view id) { kit_.clearAnnotations(id); }
+    /// Shows `owner`'s drawing (geo_engine_set_drawing), its report as GeoEventDrawing with
+    /// `request`.
+    void setDrawing(std::string owner, u32 request, std::string_view text);
+    /// Takes away `owner`'s drawing `id`, or all of the owner's for an empty id.
+    void clearDrawings(std::string_view owner, std::string_view id);
+    /// Shows `owner`'s appearance, `text` being appearance.set's params, over the person's state
+    /// (ADR 0023). Its report is a GeoEventDrawing, as a drawing's is, with `request` as its done.
+    void setAppearance(std::string owner, u32 request, std::string_view text);
+    /// Takes away `owner`'s appearance `id`, or all of its own for an empty id.
+    void clearAppearances(std::string_view owner, std::string_view id);
     const kit::LayerSet& annotations() const { return kit_.layers(); }
     /// Focuses an item of a shown layer (geo_engine_focus); an empty `item` leaves the focus.
     void focus(std::string_view layer, std::string_view item) { kit_.focus(layer, item); }
@@ -247,9 +259,14 @@ private:
     void publishPrograms();
     void requestMeshes();
     void dropMeshes();
+    void forgetDrawnMeshes();
     void meshesPacked(const ImportResult& result);
     std::optional<u32> meshAt(u32 id) const;
-    std::vector<u8> meshTones() const;
+    struct MeshLooks {
+        std::vector<u32> paint; // as LookState::setMeshLooks takes them
+        std::vector<u8> alpha;  // none for all opaque
+    };
+    MeshLooks meshLooks() const;
     void presentMeshes(model::FaceState& state) const;
     void syncScene();
     /// Lays the labels out for the view, and gives the renderer them if they changed.
@@ -264,6 +281,15 @@ private:
     std::optional<render::PixelHit> pixelAt(double x, double y) const;
     scene::Scene drawnScene() const;
     void clickLabel(const annotate::LabelHit& hit);
+    /// The kit's marks and the drawings', merged into marks_ and given the renderer.
+    void mergeMarks();
+    /// Whether the item `mark` of marks_ is a drawing's, not the kit's.
+    bool drawnMark(u32 mark) const { return mark >= kitItems_ && mark < marks_.items.size(); }
+    /// What a pick or hover says of the item `mark`: the kit's say, or a drawing's owner, id and
+    /// item.
+    std::string describeMark(u32 mark) const;
+    /// A click on the item `mark`: the kit's are the kit's to answer; a drawing's do nothing yet.
+    void clickMark(u32 mark);
     void syncStateAndLooks();
     void frameScene(bool reset);
     void evictCache();
@@ -288,7 +314,7 @@ private:
     bool drawsMeshes() const override { return host_.packsMeshes(); }
     render::StyleName style() const override { return look_.settings().style; }
     void setMarks(annotate::Marks marks) override;
-    const annotate::Marks& marks() const override { return marks_; }
+    const annotate::Marks& marks() const override { return kitApart_ ? kitMarks_ : marks_; }
     void setLabelHover(u32 mark) override;
     void setComposed(const annotate::Composed& composed) override;
     void setPresentation(const annotate::Presentation& shown,
@@ -469,20 +495,51 @@ private:
     annotate::Composed composed_;
     annotate::Presentation shown_;
     annotate::DrawingFocus drawingFocus_;
-    // The lines, pins, labels and values drawn, and where each item's are.
+    // The kit's marks, as it gave them, kept apart while extensions' drawings (ADR 0023) are drawn
+    // after them; else they are marks_ itself. The items of marks_ from kitItems_ on are
+    // drawnItems_.
+    annotate::Marks kitMarks_;
+    bool kitApart_ = false;
+    bool marksSent_ = false; // the renderer holds some
+    annotate::Drawings drawings_;
+    // Extensions' appearances, and what they give together, applied over the kit's presentation.
+    annotate::Appearances appearances_;
+    annotate::Applied applied_;
+    bool appearancesDirty_ = false;
+    std::vector<annotate::DrawnItem> drawnItems_;
+    u32 kitItems_ = 0;
+    bool drawingsDirty_ = false; // merged again before the next frame
+    // The lines, pins, labels and values drawn, and where each item's are: the kit's, then the
+    // drawings'.
     annotate::Marks marks_;
     // The marks' meshes (ADR 0020, decision 6): packed by the host from marks_.meshRequest into a
     // document of their own, drawn after the scene's documents but never one of them, so the
     // tree, framing, the facts, see-through and the person's own state all leave it out. The one
     // drawn, and one packing; a new request drops the one drawn, whose meshes are no longer
     // marks_.meshes.
+    // Packed meshes, drawn as the marks they were packed for were last: while the next are packed,
+    // the marks may have moved on, and these stay drawn as they were, so a new time step's shapes
+    // replace the last's without a frame of neither.
     struct MeshDocument {
         u64 token = 0;
         std::shared_ptr<scene::Document> document;
-        std::vector<u32> meshOfOccurrence; // a place in marks_.meshes
+        std::vector<u32> meshOfOccurrence; // a place in `marks`
         double askedAt = 0.0;              // host time, for the trace
+        std::vector<annotate::MarkMesh> marks;
+        std::vector<annotate::MarkField> fields;
+        u32 kitItems = 0; // the kit's items then: a mesh of a later item was a drawing's
+        std::string blobPath;
     };
+    /// Takes the marks' meshes as the drawn ones', theirs being the same request.
+    void meshesAsMarks();
+    /// Whether the drawn mesh `m` is a drawing's.
+    bool drawnMesh(u32 m) const {
+        return meshes_->marks[m].mark >= meshes_->kitItems && drawnMark(meshes_->marks[m].mark);
+    }
     std::optional<MeshDocument> meshes_, meshesPacking_;
+    u64 fieldsVersion_ = 0;        // drawn meshes' fields, as they change
+    u64 fieldsAt_ = 0;             // as the looks have them
+    std::vector<u32> meshFieldOf_; // each mesh occurrence's field, or MeshFields::kNone
     std::vector<u8> meshRequest_; // the request drawn or packing
     annotate::LabelLayout labels_; // as the renderer has them
     // The close view the owner gives, and where it is drawn.

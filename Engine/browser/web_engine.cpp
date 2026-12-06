@@ -729,6 +729,31 @@ EMSCRIPTEN_KEEPALIVE void geo_web_clear_annotations(const char* id) {
     web.core->clearAnnotations(id);
 }
 
+/// Shows `owner`'s drawing, `length` bytes of draw.set's params at `text`, as
+/// geo_engine_set_drawing does. Its report comes as an event, with `request` as its done.
+EMSCRIPTEN_KEEPALIVE void geo_web_set_drawing(const char* owner, u32 request, const char* text,
+                                              u32 length) {
+    web.core->setDrawing(owner, request, {text, length});
+}
+
+/// Takes away `owner`'s drawing `id`, or all of its drawings if `id` is empty.
+EMSCRIPTEN_KEEPALIVE void geo_web_clear_drawings(const char* owner, const char* id) {
+    web.core->clearDrawings(owner, id);
+}
+
+/// Shows `owner`'s appearance, `length` bytes of appearance.set's params at `text`, as
+/// geo_engine_set_appearance does. Its report comes as a drawing's does, with `request` as its
+/// done.
+EMSCRIPTEN_KEEPALIVE void geo_web_set_appearance(const char* owner, u32 request, const char* text,
+                                                 u32 length) {
+    web.core->setAppearance(owner, request, {text, length});
+}
+
+/// Takes away `owner`'s appearance `id`, or all of its own if `id` is empty.
+EMSCRIPTEN_KEEPALIVE void geo_web_clear_appearances(const char* owner, const char* id) {
+    web.core->clearAppearances(owner, id);
+}
+
 /// Focuses item `item` of the annotation layer `layer`, or leaves the focus if `item` is empty.
 EMSCRIPTEN_KEEPALIVE void geo_web_focus(const char* layer, const char* item) {
     web.core->focus(layer, item);

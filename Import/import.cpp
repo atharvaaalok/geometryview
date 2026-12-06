@@ -85,11 +85,12 @@ bool importMeshRequest(std::span<const u8> file, int outputFd, SegmentListener* 
         const format::MeshRequestMesh& mesh = request.meshes[m];
         TriangleSoup soup;
         soup.corners.reserve(usize(mesh.indexCount) * 3);
+        soup.cornerSources.reserve(mesh.indexCount);
         for (u32 k = 0; k < mesh.indexCount; ++k) {
-            const float* point =
-                &request
-                     .points[(usize(mesh.firstPoint) + request.indices[mesh.firstIndex + k]) * 3];
+            const u32 index = request.indices[mesh.firstIndex + k];
+            const float* point = &request.points[(usize(mesh.firstPoint) + index) * 3];
             soup.corners.insert(soup.corners.end(), point, point + 3);
+            soup.cornerSources.push_back(index); // so values given for its points can colour it
         }
         PackedDefinition packed = packMesh(buildIndexedMesh(std::move(soup)));
         result.triangles += packed.triangles.size();

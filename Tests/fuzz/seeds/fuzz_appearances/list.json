@@ -1,0 +1,2 @@
+[{"id": "a", "items": [{"target": {"part": "#5"}, "lit": true, "hidden": false}]},
+ {"id": "b", "items": [{"target": {"occurrence": ["#1"]}, "tone": "critical", "opacity": 0}]}]

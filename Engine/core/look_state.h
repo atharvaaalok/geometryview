@@ -1,6 +1,7 @@
 // The look the user chose, and what of it the renderer has yet to hear about.
 #pragma once
 
+#include "core/fields.h"
 #include "engine.h"
 #include "render/looks.h"
 #include "render/style.h"
@@ -54,12 +55,36 @@ public:
             paletteDirty_ = true;
         }
     }
-    /// The tones of annotation meshes, drawn after the scene's occurrences: a code each
-    /// (annotate::toneCode), 0 for the quiet look. Their looks follow the scene's own, and the
-    /// palette gains the tones' looks while there are any.
-    void setMeshTones(std::vector<u8> tones) {
-        if (tones != meshTones_) {
-            meshTones_ = std::move(tones);
+    /// The looks of annotation meshes, drawn after the scene's occurrences: a paint each, as
+    /// annotate::Applied has it, a tone or a drawing's colour, or 0 for the quiet look; and an
+    /// alpha each, 255 for opaque, or none for all opaque. Their looks follow the scene's own, and
+    /// the palette gains the tones' looks while there are any.
+    void setMeshLooks(std::vector<u32> paint, std::vector<u8> alpha) {
+        if (paint != meshPaint_ || alpha != meshAlpha_) {
+            meshPaint_ = std::move(paint);
+            meshAlpha_ = std::move(alpha);
+            paletteDirty_ = true;
+        }
+    }
+    /// The meshes' fields, which take the place of their paint. Each is a look of its own, whose
+    /// second texel is where its values start in the palette and whose third is where its map's
+    /// colours do; the maps and the values follow every look. Its occurrences are to carry
+    /// kStateField, and none other.
+    void setMeshFields(MeshFields fields) {
+        if (!fields.empty() || !meshFields_.empty()) {
+            meshFields_ = std::move(fields);
+            paletteDirty_ = true;
+        }
+    }
+    /// What extensions give the parts (annotate::Applied): a paint per occurrence, a colour or a
+    /// tone, and an alpha per occurrence, 255 for opaque; each empty for none. `faceTones` says
+    /// some face is given a tone, whose look the palette must hold. Each colour, and each look
+    /// made fainter, is a look of its own, after the tones'.
+    void setApplied(std::vector<u32> paint, std::vector<u8> alpha, bool faceTones) {
+        if (paint != appliedPaint_ || alpha != appliedAlpha_ || faceTones != appliedFaceTones_) {
+            appliedPaint_ = std::move(paint);
+            appliedAlpha_ = std::move(alpha);
+            appliedFaceTones_ = faceTones;
             paletteDirty_ = true;
         }
     }
@@ -81,7 +106,12 @@ private:
     render::LookAssignment looks_;
     std::vector<u8> shells_;
     std::vector<u8> tones_;
-    std::vector<u8> meshTones_;
+    std::vector<u32> meshPaint_;
+    std::vector<u8> meshAlpha_;
+    MeshFields meshFields_;
+    std::vector<u32> appliedPaint_;
+    std::vector<u8> appliedAlpha_;
+    bool appliedFaceTones_ = false;
     u32 toneLooks_ = 0; // where the tones' looks start in the palette
     std::vector<std::optional<u32>> firstColors_;
     render::Raster raster_;

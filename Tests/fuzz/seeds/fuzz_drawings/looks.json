@@ -1,0 +1,9 @@
+{"id": "looks", "look": {"colour": "#d03030", "width": 2, "pattern": [6, 2, 1, 2], "hidden": "faint", "lift": 1.5},
+ "items": [
+  {"kind": "line", "points": [[0, 0, 0], [40, 0, 0], [40, 20, 0]], "closed": true, "opacity": 0.5},
+  {"kind": "line", "points": [[0, 0, 0], [0, 0, 30]], "pattern": "centre", "tone": "accent", "hidden": "over"},
+  {"kind": "point", "at": [40, 20, 0], "shape": "diamond", "size": 8},
+  {"kind": "point", "at": [10, 10, 10], "shape": "cross", "tone": "critical"},
+  {"kind": "text", "at": [40, 20, 0], "text": "Max 0.42 mm", "offset": [8, -8], "align": "start", "size": 14},
+  {"kind": "text", "at": [0, 0, 0], "text": "Inlet", "layout": "service", "tone": "caution"},
+  {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "frame": {"part": "#12"}}]}

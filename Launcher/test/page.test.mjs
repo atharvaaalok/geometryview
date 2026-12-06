@@ -14,6 +14,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { connect } from "../client/index.mjs";
 import { startViewer } from "../src/web.mjs";
+import { boxMesh } from "./box-mesh.mjs";
 
 const chromePath = process.env.GEOMETRYVIEW_CHROME ?? {
   darwin: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -504,6 +505,132 @@ test("a program drives the page over the protocol, and hears what the person doe
   } finally {
     page.close();
     client.close();
+  }
+});
+
+test("protocol 2: a program draws on the model and the view, and hears of its items alone", { skip: !enabled }, async () => {
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "drawer" },
+                                 protocols: [2, 1] });
+  const other = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "other" } });
+  const page = await devtools();
+  const heard = { mine: [], theirs: [] };
+  client.on("hover", (params) => heard.mine.push(params));
+  other.on("hover", (params) => heard.theirs.push(params));
+  const waitFor = async (check, ms = 5000) => {
+    for (const end = Date.now() + ms; Date.now() < end;) {
+      if (check()) return true;
+      await new Promise((done) => setTimeout(done, 5));
+    }
+    return check();
+  };
+  try {
+    assert.equal(client.welcome.protocol, "2.0");
+    const { min, max } = await client.request("open", { path: model });
+    const middle = min.map((v, k) => (v + max[k]) / 2);
+    await page.key("f", "KeyF");
+    await new Promise((done) => setTimeout(done, 800));
+    const view = await client.request("camera.get");
+    // Below the middle of the clear area, where the label below isn't.
+    const x = Math.round(view.clear.left + (view.viewport.width - view.clear.left - view.clear.right) / 2);
+    const y = Math.round(view.clear.top + (view.viewport.height - view.clear.top - view.clear.bottom) * 0.8);
+
+    // A thick line on the view across there, a line across the model, and a label the service
+    // places at the model's middle.
+    const report = await client.request("draw.set", { id: "probe", items: [
+      { kind: "line", anchor: "view", points: [[x - 80, y], [x + 80, y]], colour: "#ff0000", width: 8 },
+      { kind: "line", points: [min, max], colour: "#00a000", pattern: "dashed", hidden: "over" },
+      { kind: "text", at: middle, text: "Middle", layout: "service", tone: "accent" },
+      { kind: "wave" }] });
+    assert.deepEqual({ ...report, skipped: report.skipped?.length },
+                     { drawing: "probe", items: 4, drawn: 3, skipped: 1 });
+
+    // Picked and hovered: its own item, to it; nothing, to the other session.
+    assert.deepEqual(await client.request("pick", { x, y }), { drawing: "probe", item: 0 });
+    assert.deepEqual(await other.request("pick", { x, y }), {});
+    await client.subscribe(["hover"]);
+    await other.subscribe(["hover"]);
+    await page.move(x - 200, y - 150);
+    await page.move(x + 40, y);
+    assert.ok(await waitFor(() => heard.mine.some((h) => h.drawing === "probe" && h.item === 0)),
+              JSON.stringify(heard.mine));
+    assert.ok(await waitFor(() => heard.theirs.some((h) => Object.keys(h).length === 0)));
+    assert.ok(!heard.theirs.some((h) => h.drawing !== undefined));
+
+    // What the person sees shows it.
+    const picture = await client.request("picture");
+    assert.equal(Buffer.from(picture.png, "base64").subarray(1, 4).toString("latin1"), "PNG");
+
+    // Cleared, it is gone. Where the model is, in the middle: a line drawn over it by the session
+    // is no part to the other, until the session goes, taking its drawings with it.
+    await client.request("draw.clear", { id: "probe" });
+    assert.equal((await client.request("pick", { x, y })).drawing, undefined);
+    const yMiddle = Math.round(view.clear.top + (view.viewport.height - view.clear.top - view.clear.bottom) / 2);
+    const part = await other.request("pick", { x, y: yMiddle });
+    assert.ok(Number.isInteger(part.part), JSON.stringify(part));
+
+    // Its appearance over that part: coloured and lit, the picture changes; hidden, the part is no
+    // longer what lies there; cleared, it is back as it was.
+    const pickedThere = async (check) => {
+      for (const end = Date.now() + 5000; Date.now() < end;) {
+        if (check(await other.request("pick", { x, y: yMiddle }))) return true;
+        await new Promise((done) => setTimeout(done, 50));
+      }
+      return false;
+    };
+    const plain = (await other.request("picture")).png;
+    assert.deepEqual(await client.request("appearance.set", { id: "look", items: [
+      { target: { occurrence: part.path }, colour: "#ff0000", lit: true }] }), { appearance: "look", items: 1, applied: 1 });
+    assert.notEqual((await other.request("picture")).png, plain, "the part is drawn red");
+    await client.request("appearance.set", { id: "look", items: [{ target: { occurrence: part.path }, hidden: true }] });
+    assert.ok(await pickedThere((picked) => picked.part !== part.part), "hidden, the part isn't picked");
+    await client.request("appearance.clear", { id: "look" });
+    assert.ok(await pickedThere((picked) => picked.part === part.part), "cleared, it is back");
+    assert.equal((await other.request("picture")).png, plain);
+
+    // A mesh drawn around the whole model, once packed, is what lies in the middle: its own, to
+    // the session; nothing, to the other. See-through, it is clicked through, as a fainter part
+    // is. Cleared, the part is there again.
+    const box = boxMesh(min, max);
+    assert.deepEqual(await client.request("draw.set", { id: "box", items: [
+      { kind: "mesh", ...box, tone: "accent" }] }), { drawing: "box", items: 1, drawn: 1 });
+    let boxed = {};
+    for (const end = Date.now() + 10000; Date.now() < end && boxed.drawing === undefined;) {
+      await new Promise((done) => setTimeout(done, 50));
+      boxed = await client.request("pick", { x, y: yMiddle });
+    }
+    assert.deepEqual(boxed, { drawing: "box", item: 0 });
+    assert.deepEqual(await other.request("pick", { x, y: yMiddle }), {});
+    const toned = (await other.request("picture")).png;
+    assert.notEqual(toned, plain, "the mesh is drawn");
+    // Coloured by a field over its corners: the same mesh, so nothing is packed again.
+    const values = [0, 1, 2, 3, 4, 5, 6, 7];
+    await client.request("draw.set", { id: "box", items: [
+      { kind: "mesh", ...box, field: { values, map: "inferno" } }] });
+    let fielded = toned;
+    for (const end = Date.now() + 5000; Date.now() < end && fielded === toned;) {
+      await new Promise((done) => setTimeout(done, 50));
+      fielded = (await other.request("picture")).png;
+    }
+    assert.notEqual(fielded, toned, "the field colours the mesh");
+    await client.request("draw.set", { id: "box", items: [{ kind: "mesh", ...box, tone: "accent", opacity: 0.5 }] });
+    assert.ok(await pickedThere((picked) => picked.part === part.part), "see-through, it is clicked through");
+    await client.request("draw.clear", { id: "box" });
+    assert.ok(await pickedThere((picked) => picked.part === part.part), "cleared, the part is there");
+
+    await client.request("draw.set", { id: "again", items: [
+      { kind: "line", anchor: "view", points: [[x - 80, yMiddle], [x + 80, yMiddle]], colour: "#ff0000", width: 8 }] });
+    assert.deepEqual(await other.request("pick", { x, y: yMiddle }), {});
+    client.close();
+    let after = {};
+    for (const end = Date.now() + 5000; Date.now() < end && after.part === undefined;) {
+      await new Promise((done) => setTimeout(done, 50));
+      after = await other.request("pick", { x, y: yMiddle });
+    }
+    assert.deepEqual(after, part);
+  } finally {
+    page.close();
+    client.close();
+    other.close();
   }
 });
 

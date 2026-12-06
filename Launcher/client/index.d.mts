@@ -217,7 +217,132 @@ export type PickResult =
       layer?: undefined;
     }
   | { layer: string; item: string; point?: undefined; path?: undefined }
+  /** (api/2) An item of this session's own drawing: its place in the drawing's items. */
+  | { drawing: string; item: number; layer?: undefined; point?: undefined; path?: undefined }
   | { layer?: undefined; point?: undefined; path?: undefined };
+
+/** (api/2) How a drawn thing looks (Docs/api/protocol-2.md, "Looks"); the style's where not given. */
+export interface DrawLook {
+  /** "#rrggbb" or "#rrggbbaa". */
+  colour?: string;
+  color?: string;
+  tone?: Tone;
+  opacity?: number;
+  /** A line's, in points. */
+  width?: number;
+  /** A named pattern, or on and off lengths in points. */
+  pattern?: "solid" | "dashed" | "phantom" | "centre" | Role | number[];
+  hidden?: "dashed" | "faint" | "hide" | "over";
+  /** Toward the eye, in points. */
+  lift?: number;
+  anchor?: "model" | "view";
+  /** Drawn at each placement of this node, in its frame. */
+  frame?: Target & { document?: number };
+}
+
+/** (api/2) A point in the model, or `[x, y]` in points on the view. */
+export type DrawnPoint = Point | [number, number];
+
+/** (api/2) A mesh's values, one a point, through a colour map over a range. */
+export interface DrawField {
+  values: number[];
+  /** A name the welcome's `drawing.maps` lists, or 2 to 64 colours `"#rrggbb"`, evenly spaced. */
+  map?: string | string[];
+  /** The values at the map's ends; the values' own least and greatest without it. */
+  range?: [number, number];
+}
+
+/** (api/2) An item of a drawing. */
+export type DrawItem = DrawLook & {
+  /** 1 to 64 letters, digits and . _ : -, unique in its drawing. */
+  id?: string;
+} & (
+    | { kind: "line"; points: DrawnPoint[]; closed?: boolean }
+    | { kind: "point"; at: DrawnPoint; shape?: "disc" | "square" | "diamond" | "cross"; size?: number }
+    | {
+        kind: "text";
+        at: DrawnPoint;
+        text: string;
+        layout?: "fixed" | "service";
+        size?: number;
+        offset?: [number, number];
+        align?: "start" | "middle" | "end";
+      }
+    | {
+        /** A surface in the model: x, y, z a point, flat. */
+        kind: "mesh";
+        positions: number[];
+        /** Three indices into the points a triangle, counter-clockwise seen from outside. */
+        triangles: number[];
+        /** Values at its points, drawn through a colour map in place of its colour. */
+        field?: DrawField;
+      }
+    | {
+        /** A mesh kept from the drawing's last version by its id: its points and triangles. */
+        kind: "mesh";
+        id: string;
+        positions?: undefined;
+        triangles?: undefined;
+        field?: DrawField;
+      }
+    | {
+        /** A key to a colour map, on the view: `at` its top left, in points. */
+        kind: "legend";
+        at: [number, number];
+        range: [number, number];
+        map?: DrawField["map"];
+        title?: string;
+        /** A count, 2 to 11, or up to 11 values within the range. 5 without. */
+        ticks?: number | number[];
+        /** Width and length in points. [12, 160] without. */
+        bar?: [number, number];
+        direction?: "up" | "right";
+        size?: number;
+      }
+  );
+
+/** (api/2) draw.set's params. */
+export interface Drawing {
+  id: string;
+  look?: DrawLook;
+  items: DrawItem[];
+}
+
+/** (api/2) What a drawing came to. */
+export interface DrawingReport {
+  drawing: string;
+  items: number;
+  drawn: number;
+  problems?: Array<{ item: number; status: string; step?: number; count?: number }>;
+  skipped?: string[];
+}
+
+/** Protocol 2: what an appearance's item gives what it names. A face takes a tone, hidden or lit. */
+export interface AppearanceItem {
+  target?: Target & { document?: number };
+  targets?: Array<Target & { document?: number }>;
+  /** "#rrggbb", or "#rrggbbaa" whose alpha is the opacity if none is given. */
+  colour?: string;
+  color?: string;
+  tone?: Tone;
+  opacity?: number;
+  hidden?: boolean;
+  lit?: boolean;
+}
+
+export interface Appearance {
+  id: string;
+  items: AppearanceItem[];
+}
+
+export interface AppearanceReport {
+  appearance: string;
+  items: number;
+  applied: number;
+  problems?: Array<{ item: number; target: number; status: string; step?: number; count?: number;
+                     missingFaces?: number; unreadFaces?: number }>;
+  skipped?: string[];
+}
 
 export interface Camera {
   eye: Point;
@@ -276,6 +401,11 @@ export interface Methods {
   "commands.run": [{ client: string; command: string }, Record<string, never>];
   "panels.set": [Panel, Declared];
   "panels.clear": [{ id?: string }, Record<string, never>];
+  /** (api/2) This session's drawing, in place of the one with its id. */
+  "draw.set": [Drawing, DrawingReport];
+  "draw.clear": [{ id?: string }, Record<string, never>];
+  "appearance.set": [Appearance, AppearanceReport];
+  "appearance.clear": [{ id?: string }, Record<string, never>];
 }
 
 /** Each event's params. */

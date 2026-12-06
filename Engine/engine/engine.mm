@@ -86,6 +86,18 @@ struct PlanesCommand {
     u32 count;
 };
 
+struct DrawingCommand {
+    char* owner; // both owned, released by the engine thread
+    char* bytes;
+    usize length;
+    u32 request;
+};
+
+struct ClearCommand {
+    char* owner; // both owned, released by the engine thread
+    char* id;
+};
+
 struct FocusCommand {
     char* layer; // both owned, released by the engine thread
     char* item;
@@ -143,6 +155,10 @@ struct Command {
         SetCovered,
         SetAnnotations,
         ClearAnnotations,
+        SetDrawing,
+        ClearDrawings,
+        SetAppearance,    // as SetDrawing, its `drawing`
+        ClearAppearances, // as ClearDrawings, its `clear`
         SetSectionPlanes,
         Focus,
         HoverItem,
@@ -169,6 +185,8 @@ struct Command {
         GeoPointerEvent pointer;
         char* path; // owned, released by the engine thread
         TextCommand text;
+        DrawingCommand drawing;
+        ClearCommand clear;
         PlanesCommand planes;
         FocusCommand focus;
         DetailCommand detail;
@@ -287,6 +305,16 @@ struct GeoEngine final : engine::Host {
         case Command::Kind::SetAnnotations:
         case Command::Kind::SetPrograms:
             std::free(command.text.bytes);
+            break;
+        case Command::Kind::SetDrawing:
+        case Command::Kind::SetAppearance:
+            std::free(command.drawing.owner);
+            std::free(command.drawing.bytes);
+            break;
+        case Command::Kind::ClearDrawings:
+        case Command::Kind::ClearAppearances:
+            std::free(command.clear.owner);
+            std::free(command.clear.id);
             break;
         case Command::Kind::SetSectionPlanes:
             std::free(command.planes.planes);
@@ -582,6 +610,28 @@ struct GeoEngine final : engine::Host {
             case Command::Kind::ClearAnnotations:
                 core->clearAnnotations(command->path);
                 std::free(command->path);
+                break;
+            case Command::Kind::SetDrawing:
+                core->setDrawing(command->drawing.owner, command->drawing.request,
+                                 {command->drawing.bytes, command->drawing.length});
+                std::free(command->drawing.owner);
+                std::free(command->drawing.bytes);
+                break;
+            case Command::Kind::ClearDrawings:
+                core->clearDrawings(command->clear.owner, command->clear.id);
+                std::free(command->clear.owner);
+                std::free(command->clear.id);
+                break;
+            case Command::Kind::SetAppearance:
+                core->setAppearance(command->drawing.owner, command->drawing.request,
+                                    {command->drawing.bytes, command->drawing.length});
+                std::free(command->drawing.owner);
+                std::free(command->drawing.bytes);
+                break;
+            case Command::Kind::ClearAppearances:
+                core->clearAppearances(command->clear.owner, command->clear.id);
+                std::free(command->clear.owner);
+                std::free(command->clear.id);
                 break;
             case Command::Kind::SetSectionPlanes:
                 core->setSectionPlanes({command->planes.planes, command->planes.count});
@@ -938,6 +988,56 @@ void geo_engine_clear_annotations(GeoEngine* engine, const char* id) {
     command.kind = Command::Kind::ClearAnnotations;
     command.path = strdup(id != nullptr ? id : "");
     engine->post(command);
+}
+
+namespace {
+
+// Posts an owner's document, a drawing's or an appearance's, copied.
+void postOwned(GeoEngine* engine, Command::Kind kind, const char* owner, uint32_t request,
+               const char* text, size_t length) {
+    Command command{};
+    command.kind = kind;
+    command.drawing.owner = strdup(owner != nullptr ? owner : "");
+    command.drawing.bytes = static_cast<char*>(std::malloc(std::max<size_t>(length, 1)));
+    if (command.drawing.owner == nullptr || command.drawing.bytes == nullptr) {
+        std::free(command.drawing.owner);
+        std::free(command.drawing.bytes);
+        return;
+    }
+    if (length != 0) {
+        std::memcpy(command.drawing.bytes, text, length);
+    }
+    command.drawing.length = length;
+    command.drawing.request = request;
+    engine->post(command);
+}
+
+void postClear(GeoEngine* engine, Command::Kind kind, const char* owner, const char* id) {
+    Command command{};
+    command.kind = kind;
+    command.clear.owner = strdup(owner != nullptr ? owner : "");
+    command.clear.id = strdup(id != nullptr ? id : "");
+    engine->post(command);
+}
+
+} // namespace
+
+void geo_engine_set_drawing(GeoEngine* engine, const char* owner, uint32_t request,
+                            const char* text, size_t length) {
+    postOwned(engine, Command::Kind::SetDrawing, owner, request, text, length);
+}
+
+void geo_engine_clear_drawings(GeoEngine* engine, const char* owner, const char* id) {
+    postClear(engine, Command::Kind::ClearDrawings, owner, id);
+}
+
+void geo_engine_set_appearance(GeoEngine* engine, const char* owner, uint32_t request,
+                               const char* text, size_t length) {
+    postOwned(engine, Command::Kind::SetAppearance, owner, request, text, length);
+}
+
+void geo_engine_clear_appearances(GeoEngine* engine, const char* owner, const char* id) {
+    postClear(engine, Command::Kind::ClearAppearances, owner, id);
 }
 
 void geo_engine_focus(GeoEngine* engine, const char* layer, const char* item) {

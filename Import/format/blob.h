@@ -36,6 +36,8 @@ inline constexpr usize kSectionAlignment = 16;
 inline constexpr u32 kNoParent = 0xFFFFFFFF;
 /// A triangle whose number in its file is not known.
 inline constexpr u32 kNoTriangleSource = 0xFFFFFFFF;
+/// A packed vertex whose point is not known.
+inline constexpr u32 kNoVertexSource = 0xFFFFFFFF;
 
 enum class SectionKind : u32 {
     // The model: what the file contains. A file has one model, usually ahead of its geometry.
@@ -63,6 +65,11 @@ enum class SectionKind : u32 {
     // its segment, and where it fills a page, it starts on one, and the segment's GPU bytes end
     // where it begins (gpuBytes).
     TriangleSources = 18,
+    // A mesh request's (mesh_request.h): each packed vertex's point in its mesh, parallel to
+    // Vertices, or kNoVertexSource. Read by the CPU alone, to colour a mesh by values given for
+    // its points, so it trails the GPU's sections, before any TriangleSources (gpuBytes). Older
+    // readers skip it.
+    VertexSources = 19,
 };
 
 struct SegmentEntry {
@@ -223,8 +230,8 @@ struct BodyFaces {
 };
 static_assert(sizeof(BodyFaces) == 16);
 
-/// The section kinds, as indices: SectionKind's values run from 1 to 17.
-inline constexpr usize kSectionKinds = 19;
+/// The section kinds, as indices: SectionKind's values run from 1 to 19.
+inline constexpr usize kSectionKinds = 20;
 
 /// Where a section lies in its segment, whether or not its bytes are in memory.
 struct SectionPlace {
@@ -267,10 +274,13 @@ struct SegmentView {
 
     // A mesh file's triangles' numbers, parallel to `triangles`, where they are in memory.
     std::span<const u32> triangleSources;
+    // A mesh request's vertices' points, parallel to `vertices`.
+    std::span<const u32> vertexSources;
 
     /// Every section's place, by SectionKind, including those held only on the GPU.
     std::array<SectionPlace, kSectionKinds> places{};
-    /// The bytes from the segment's start a renderer needs: all but the triangles' sources.
+    /// The bytes from the segment's start a renderer needs: all but the triangles' and the
+    /// vertices' sources.
     u64 gpuSize = 0;
 
     bool hasModel() const { return !modelInfo.empty(); }

@@ -1,0 +1,291 @@
+# The GeometryView protocol, version 2
+
+`geometryview.api/2`: version 1 ([protocol-1.md](protocol-1.md)) and more, as ADR 0023 lays it out.
+Its groups land milestone by milestone. This page says what a viewer offers now, and grows with them.
+
+**Status: preview,** as version 1 is. The capability report says what a viewer offers.
+
+**What is in it so far:**
+- everything version 1 has: the same methods, events, limits and errors;
+- **Appearance:** `appearance.set` and `appearance.clear`. The model's own parts and faces in a
+  colour or a tone, fainter, hidden or lit, over the person's state (below).
+- **Drawing:** `draw.set` and `draw.clear`. Lines, points and text on the model or on the view,
+  each in its own colour, width, pattern, opacity and hidden look, or the style's (below).
+
+**Still to come,** in ADR 0023's milestones: colour maps and their legends, meshes and images in
+drawings, hooks, HTML panels, and storage.
+
+## The handshake
+
+A client that speaks both says so, newest first:
+
+```json
+{ "jsonrpc": "2.0", "id": 1, "method": "hello",
+  "params": { "token": "…", "protocols": [2, 1], "client": { "name": "sim", "version": "0.1.0" } } }
+```
+
+**The viewer picks the newest it speaks.** Its capability report then says `"protocol": "2.0"`, and
+adds:
+- `groups`: the groups it offers, of `scene`, `appearance`, `drawing`, `text`, `views`, `events`,
+  `hooks`, `ui`, `pictures` and `storage`;
+- `appearance`: what appearances may give: `most` appearances a session, and what a part and a face
+  may each be given;
+- `drawing`: what drawings may be: `most` drawings a session, the item kinds, point shapes, hidden
+  looks, named patterns, anchors and text layouts;
+- `methods`: version 1's, `appearance.set`, `appearance.clear`, `draw.set` and `draw.clear`.
+
+A client that offers only `[1]` speaks version 1, and can't call version 2's methods (`-32601`).
+
+## Appearance
+
+`appearance.set {id, items}` shows the model's own parts and faces as its items say, in place of
+this session's appearance `id`. `appearance.clear {id}` takes it away, and `appearance.clear {}`
+all of this session's.
+
+```json
+{ "id": "heat", "items": [
+    { "target": { "part": "#41" }, "colour": "#d03030" },
+    { "targets": [{ "names": ["drive", "housing"] }, { "part": "#7" }], "opacity": 0.3 },
+    { "target": { "occurrence": ["#1", "#12"], "faces": ["#203"] }, "tone": "accent", "lit": true },
+    { "target": { "names": ["drive", "cover"] }, "hidden": true } ] }
+```
+
+**An item** names what it shows with `target` or `targets`, as layers name them
+([annotations-1.md](annotations-1.md)), with `document` for a file other than the first. It gives
+any of:
+
+| Field | What it gives | A part | A face |
+|---|---|---|---|
+| `colour` (or `color`) | `#rrggbb`, drawn as a file's colour is, in every style; `#rrggbbaa`'s alpha is its opacity if none is given | ✓ | |
+| `tone` | The style's colour for a tone; a colour in the same item wins | ✓ | ✓ |
+| `opacity` | 0 to 1: fainter, in its own colour, as a ghost is drawn; 0 hides it | ✓ | |
+| `hidden` | `true` hides it; `false` undoes an earlier item's hiding, never the person's | ✓ | ✓ |
+| `lit` | `true` lights it as hover lights a part | ✓ | ✓ |
+
+An item that gives a face a colour or an opacity is skipped, and said.
+
+**What wins:**
+- **Fields apart:** a later item, or a later appearance, wins over an earlier one for each field
+  it gives, and leaves the others as they were. An appearance set again goes after every other.
+- **Over the person's state and the layers:** a colour or tone wins over a layer's tone. Hiding
+  and fading add to what the person hid and ghosted; the person's own state is never written, and
+  the person's selection still shows.
+- **Nothing given is nothing changed:** with no appearance, GeometryView looks as it does.
+
+**The report** says how many items there are, how many were applied to something, the targets
+that didn't resolve, and the items skipped:
+
+```json
+{ "appearance": "heat", "items": 4, "applied": 3,
+  "problems": [{ "item": 2, "target": 0, "status": "missing", "step": 1 }],
+  "skipped": ["Item 3: its colour is not \"#rrggbb\" or \"#rrggbbaa\"."] }
+```
+
+A problem may add `missingFaces` (face ids the part doesn't have) and `unreadFaces` (faces whose
+geometry hasn't arrived). Targets resolve again whenever the files open change.
+
+**When appearances go:** as drawings do, below: with the session, and with the files they were
+over. Pictures include them as they include drawings.
+
+## Drawing
+
+A drawing is a list of items an extension draws, in its own look or the style's. It belongs to the
+session that set it: only that session can replace or clear it, or hear of its items.
+
+| Method | Params | Result |
+|---|---|---|
+| `draw.set` | A drawing: `{id, look, items}` | Its report (below). It replaces this session's drawing with the same `id`. |
+| `draw.clear` | `{id}`, or `{}` for all of this session's | `{}`. `-32003` for an id this session hasn't set. |
+
+```json
+{ "id": "probe",
+  "look": { "colour": "#d03030", "width": 2 },
+  "items": [
+    { "kind": "line", "points": [[0, 0, 0], [40, 0, 0], [40, 20, 0]], "pattern": "dashed" },
+    { "kind": "point", "at": [40, 20, 0], "shape": "diamond", "size": 8 },
+    { "kind": "text", "at": [40, 20, 0], "text": "Max 0.42 mm", "offset": [8, -8], "align": "start" },
+    { "kind": "text", "at": [0, 0, 0], "text": "Inlet", "layout": "service", "tone": "accent" },
+    { "kind": "line", "anchor": "view", "points": [[16, 16], [116, 16]], "colour": "#202020" }
+  ] }
+```
+
+**The id** is 1 to 64 letters, digits and `. _ : -`.
+
+### Items
+
+| Kind | Fields | Draws |
+|---|---|---|
+| `line` | `points`: two or more; `closed`: back to the first | Strokes between the points |
+| `point` | `at`; `shape`: `disc` (the default), `square`, `diamond` or `cross`; `size` in points: 6, or 10 for a cross | A dot, or a cross. It stands off a face by half its size, so one on a face shows whole. |
+| `text` | `at`; `text`: 1 to 1,000 characters; `layout`, `size`, `offset`, `align` (below) | Text, on the engine's atlas |
+| `mesh` | `positions`: `x, y, z` a point, flat, three points or more; `triangles`: three indices into them a triangle, counter-clockwise seen from outside | A surface in the model, drawn as parts are (below) |
+| `legend` | `at`: `[x, y]` on the view; `range`; `map`, `title`, `ticks`, `bar`, `direction` (below) | A key to a colour map: a bar of its colours, ticked, with values and a title |
+
+**An item's `id`**, if it has one, is 1 to 64 letters, digits and `. _ : -`, another than its
+drawing's other items'. A mesh with an id keeps its points: drawn again by its id alone, with no
+`positions` or `triangles`, it has those it had in the drawing's last version (below, "A time
+step").
+
+**A point** is `[x, y, z]` in the model's units and the files' frame. On the view (`"anchor":
+"view"`), it is `[x, y]`, in points from the view's top left.
+
+**A mesh** is drawn as the model's parts are: shaded, outlined in the style, cut by a section, in
+its colour or tone. Below an opacity of 1 it is see-through, and the pointer passes through it to
+what lies behind, as through a fainter part. It is none of the files' parts: it has no place in the
+tree, isn't framed or counted, and a click on it selects nothing. `width`, `pattern`,
+`hidden` and `lift` don't apply to it, and it can't be on the view. Its triangles are packed into
+pieces the renderer draws, beside the layers' meshes. Together they have room for 2,000,000 points,
+4,000,000 triangles, 200,000 meshes and 2,000,000 placements; a mesh past that room is left out.
+Drawn again with other points or triangles, a mesh is packed again; with only another look or
+field, it isn't.
+
+**A mesh's field** colours it by values at its points, in place of its colour or tone:
+
+```json
+{ "kind": "mesh", "positions": [0, 0, 0, 40, 0, 0, 40, 20, 0, 0, 20, 0], "triangles": [0, 1, 2, 0, 2, 3],
+  "field": { "values": [0, 120, 350, 80], "map": "viridis", "range": [0, 350] } }
+```
+
+| Field | What | Default |
+|---|---|---|
+| `values` | One a point, in the order of `positions`, each within 10³⁰ | (needed) |
+| `map` | A name the welcome's `drawing.maps` lists: `viridis`, `inferno` (both perceptually even), `coolwarm` (diverging) or `grey`; or 2 to 64 colours `"#rrggbb"`, evenly spaced | `viridis` |
+| `range` | `[low, high]`, the values at the map's two ends; values past them take the end's colour | The values' least and greatest |
+
+- **Between points the value is blended,** so a colour on a face lies between its corners'. The
+  map's colours are drawn as they are given, shaded by the style's light; in Blueprint and
+  Technical, whose parts have no colour, a field keeps its colours.
+- **Points at the same place share the first's value:** a mesh is welded where its points meet.
+- **A new time step is a new field:** drawn again with the same positions and triangles and other
+  values, the mesh isn't packed again, and only its values reach the GPU. Give the mesh an id and
+  send its values alone (below).
+
+**A legend** is always on the view, `at` its top left, in points from the view's top left:
+
+```json
+{ "kind": "legend", "at": [16, 40], "map": "viridis", "range": [0, 350], "title": "von Mises (MPa)",
+  "ticks": 5 }
+```
+
+| Field | What | Default |
+|---|---|---|
+| `range` | `[low, high]`, the values at the map's ends, as the field's | (needed) |
+| `map` | As a field's | `viridis` |
+| `title` | 1 to 1,000 characters, above the bar | None |
+| `ticks` | A count, 2 to 11, evenly from low to high; or up to 11 values within the range | 5 |
+| `bar` | `[width, length]` in points, each 1 to 1,000 | `[12, 160]` |
+| `direction` | `up`, low at the bottom, its values to the right; or `right`, low at the left, its values below | `up` |
+
+Its outline, ticks and text are in its colour or tone, and `size` is its text's height. A value is
+written in four figures, or three with a power of ten past 10⁵ or below 10⁻³. To key a field, give
+the legend the field's `map` and `range`: a field without a range has none to share.
+- **`fixed`** (the default): just where it is put. `offset` moves it, `[right, down]` in points, and
+  `align` sets which of its ends is at the point: `start`, `middle` (the default) or `end`. `size` is
+  its height in points. Pins, labels and values that the layout service places keep clear of it.
+- **`service`:** the label layout service places it, as layers' pins are placed. It gets a pin at
+  the point, a label kept clear of the others, a leader, and counts where many crowd. It stays
+  steady as the view turns. Text on the view can't use it.
+
+### A time step
+
+A simulation's results change each step; its mesh, often, doesn't. Set the mesh once, with an id,
+and then each step its values alone:
+
+```json
+{ "id": "sim", "items": [
+  { "kind": "mesh", "id": "wing", "positions": [...], "triangles": [...],
+    "field": { "values": [...], "map": "inferno", "range": [0, 350] } },
+  { "kind": "legend", "at": [16, 40], "map": "inferno", "range": [0, 350], "title": "Stress (MPa)" } ] }
+
+{ "id": "sim", "items": [
+  { "kind": "mesh", "id": "wing", "field": { "values": [...], "map": "inferno", "range": [0, 350] } },
+  { "kind": "legend", "at": [16, 40], "map": "inferno", "range": [0, 350], "title": "Stress (MPa)" } ] }
+```
+
+- **Values alone** are read and found at the mesh's packed points, and only they reach the GPU.
+  Without the id, the same step sends and reads the positions and triangles again, to find them
+  the same.
+- **A new shape is packed again:** a deformed mesh, or one that changes its triangles, is welded
+  and cut into the renderer's pieces as a new part. The last shape stays drawn until the new one
+  is, so steps never flicker. Each shape packed is a file in the cache, which keeps to its budget.
+- **Keep the range:** give `range`, the same each step. Without it each step's colours run over
+  its own least and greatest values, and the same colour means another value from step to step.
+
+What a step costs, for a sheet of 90,000 points and 178,802 triangles on an Apple M4 Max, the page
+in Chrome:
+
+| A step | Sent | In the engine, native | `draw.set` through the launcher to the page |
+|---|---|---|---|
+| Values alone, the mesh kept by its id | 0.77 MB | 5 ms | 16 ms |
+| Values, with the same positions and triangles | 7.2 MB | 42 ms | 246 ms |
+| A new shape | 7.2 MB | 42 ms, then packed in 76 ms | 246 ms, then packed: drawn some 320 ms after it was sent |
+
+Send what changed: on the page, a simulation over a fixed mesh can play some sixty steps a second,
+and one whose shape changes about three.
+
+### Looks
+
+A look's fields can be on the drawing's `look`, for every item, or on an item, over the drawing's.
+Whatever none gives is the style's.
+
+| Field | What | Default |
+|---|---|---|
+| `colour` (or `color`) | `"#rrggbb"` or `"#rrggbbaa"` | The tone's colour |
+| `tone` | One of the six: `note`, `accent`, `caution`, `critical`, `partner`, `reference`. The style's colour for it, as layers' tones are. An item's own colour or tone replaces the drawing's; given both, the colour is drawn. | `note` |
+| `opacity` | 0 to 1, times the colour's own alpha | 1 |
+| `width` | A line's, in points, above 0 and at most 100 | The style's |
+| `pattern` | A line's: `solid`, `dashed`, `phantom` or `centre` (or a role's name, as layers' are); or a dash list, 1 to 8 lengths in points, on then off, an odd list repeated | Solid |
+| `hidden` | How it shows where the model hides it: `dashed` (dashed, at half its opacity), `faint` (a third of its opacity), `hide`, or `over` (as where seen) | `dashed` |
+| `lift` | Toward the eye, in points, 0 to 1,000, so it stands off a face it lies on | 0 |
+| `anchor` | `model`, or `view`: over the model and its outlines, fixed on the view as the camera moves | `model` |
+| `frame` | A target, as layers name one (`{"part"}`, `{"names"}` or `{"occurrence"}`, and `document`), whose frame the points are in: the item is drawn at each of its placements | The files' frame |
+
+**Widths, sizes, patterns and offsets are in points,** so a drawing looks alike at any scale and on
+any screen. The engine still draws it, as it draws the kit's marks, so it keeps the style's
+quality.
+
+### The report
+
+```json
+{ "drawing": "probe", "items": 5, "drawn": 4,
+  "problems": [{ "item": 3, "status": "missing", … }],
+  "skipped": ["Item 2: its colour is not \"#rrggbb\" or \"#rrggbbaa\"."] }
+```
+
+- **`drawn`:** the items drawn.
+- **`skipped`:** items that can't be drawn, each with why. The rest are drawn, and the skipped keep
+  their place, so the items' numbers stay the drawing's.
+- **`problems`:** items whose `frame` didn't resolve, as layers' reports give a target's.
+- **A drawing that can't be read at all is refused:** `-32602`, saying why. A drawing without an id
+  or items, past a limit, or not JSON is refused this way.
+
+### What a session hears
+
+- **`hover` and `pick`** name an item of a drawing as `{drawing, item}`, `item` its place in
+  `items`, to the session that drew it, and as `{}` to the others.
+- **A click on a drawing's item** selects nothing and focuses nothing.
+- **Pictures:** what the person sees includes every drawing. On a Mac, another view drawn by
+  `gcli` includes this session's drawings.
+
+### When drawings go
+
+- **A session's drawings go when it closes,** unlike its layers: nothing would be left to clear
+  them.
+- **Every drawing goes with the files it was drawn over:** when everything closes, or `open`
+  replaces what is open. A client that listens to `model` hears of both, and draws again.
+
+### Limits
+
+| What | Limit | Past it |
+|---|---|---|
+| Appearances a session | 64 | `-32002` |
+| An appearance | 16 MB, 100,000 items, 200,000 targets | `-32602` |
+| Drawings a session | 64 | `-32002` |
+| A drawing | 16 MB, 100,000 items, 1,000,000 points, 10,000 texts, 2,000,000 triangles, 16 legends | `-32602` |
+| A text | 1,000 characters | The item is skipped |
+| A coordinate | 1,000 km, as 10⁹ model units | The item is skipped |
+
+## Versions
+
+As version 1's: additions raise the minor version (`2.0`, `2.1`, …). A viewer speaks version 1
+beside version 2, and the handshake picks.

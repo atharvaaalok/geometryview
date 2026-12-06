@@ -1,8 +1,12 @@
 #include "core/look_state.h"
 
+#include "annotate/appearances.h"
 #include "render/backend.h"
 
 #include <algorithm>
+#include <array>
+#include <cstring>
+#include <unordered_map>
 
 namespace geo::engine {
 
@@ -49,6 +53,12 @@ void LookState::apply(render::Backend& renderer, const scene::Scene& scene) {
         const usize count = looks_.ofOccurrence.size();
         const bool shelled = shells_.size() == count;
         const bool toned = tones_.size() == count && count != 0;
+        const bool paintsParts = appliedPaint_.size() == count && count != 0;
+        const bool faded = appliedAlpha_.size() == count && count != 0;
+        const bool paintsTones =
+            paintsParts && std::any_of(appliedPaint_.begin(), appliedPaint_.end(), [](u32 p) {
+                return (p & annotate::Applied::kPaintTone) != 0;
+            });
         const u32 toneLooks = u32(looks_.looks.size());
         if (toneLooks != toneLooks_) {
             toneLooks_ = toneLooks;
@@ -57,9 +67,9 @@ void LookState::apply(render::Backend& renderer, const scene::Scene& scene) {
         const auto lookOf = [&](u8 code) {
             return u16(toneLooks + (code != 0 ? code - 1u : u32(render::kToneCount)));
         };
-        if (shelled || toned || !meshTones_.empty()) {
+        if (shelled || toned || !meshPaint_.empty() || paintsParts || faded || appliedFaceTones_) {
             std::vector<u16> marked = looks_.ofOccurrence;
-            if (toned || !meshTones_.empty()) {
+            if (toned || !meshPaint_.empty() || paintsTones || appliedFaceTones_) {
                 // The tones' looks and the quiet one, after the scene's own.
                 const render::ToneTable& table = render::toneTable(settings_.style);
                 for (const std::array<u32, 3>& texels : table.tones) {
@@ -72,13 +82,119 @@ void LookState::apply(render::Backend& renderer, const scene::Scene& scene) {
                     marked[o] = lookOf(tones_[o]);
                 }
             }
+            // An extension's paint, then its opacity, over the scene's looks and the kit's tones.
+            // Each colour is a look of its own, and so is each look made fainter: its first texel
+            // carries the opacity in its alpha, which the ghost pass reads, the part ghosted in the
+            // state copy. Past the palette's room, a colour or a fainter look is left out.
+            const auto room = [&]() { return palette.size() / 3 < render::kMaxLooks; };
+            std::unordered_map<u32, u16> ofColor;
+            std::unordered_map<u32, u16> ofFaded;
+            const auto painted = [&](u32 paint, u16 otherwise) {
+                if ((paint & annotate::Applied::kPaintTone) != 0) {
+                    return lookOf(u8(paint & kFaceToneCodes));
+                }
+                if ((paint & annotate::Applied::kPaintColor) == 0) {
+                    return otherwise;
+                }
+                const u32 rgb = paint & 0x00FFFFFFu;
+                auto found = ofColor.find(rgb);
+                if (found == ofColor.end() && room()) {
+                    const std::array<u32, 3> texels = render::ownTexels(style, rgb);
+                    found = ofColor.emplace(rgb, u16(palette.size() / 3)).first;
+                    palette.insert(palette.end(), texels.begin(), texels.end());
+                }
+                return found != ofColor.end() ? found->second : otherwise;
+            };
+            const auto fainter = [&](u16 look, u8 alpha) {
+                if (alpha == 0 || alpha == 255) {
+                    return look;
+                }
+                const u32 key = u32(look) << 8 | alpha;
+                auto found = ofFaded.find(key);
+                if (found == ofFaded.end() && room()) {
+                    const usize from = usize(look) * 3;
+                    const std::array<u32, 3> texels = {(palette[from] & 0x00FFFFFFu) | u32(alpha)
+                                                                                           << 24,
+                                                       palette[from + 1], palette[from + 2]};
+                    found = ofFaded.emplace(key, u16(palette.size() / 3)).first;
+                    palette.insert(palette.end(), texels.begin(), texels.end());
+                }
+                return found != ofFaded.end() ? found->second : look;
+            };
+            if (paintsParts) {
+                for (usize o = 0; o < count; ++o) {
+                    marked[o] = painted(appliedPaint_[o], marked[o]);
+                }
+            }
+            if (faded) {
+                for (usize o = 0; o < count; ++o) {
+                    marked[o] = fainter(marked[o], appliedAlpha_[o]);
+                }
+            }
             if (shelled) {
                 for (usize o = 0; o < count; ++o) {
                     marked[o] = u16(marked[o] | (shells_[o] != 0 ? kLookShell : 0));
                 }
             }
-            for (const u8 code : meshTones_) {
-                marked.push_back(lookOf(code));
+            // The meshes', after the scene's occurrences: a tone, the quiet look, or a drawing's
+            // own colour, perhaps fainter; or a field's look, at the mesh's opacity.
+            struct FieldPlace {
+                u16 look;
+                u32 field;
+            };
+            std::vector<FieldPlace> fieldLooks;
+            std::unordered_map<u32, u16> ofField;
+            for (usize m = 0; m < meshPaint_.size(); ++m) {
+                const u8 alpha = m < meshAlpha_.size() ? meshAlpha_[m] : 255;
+                const u32 f = m < meshFields_.ofOccurrence.size() ? meshFields_.ofOccurrence[m]
+                                                                  : MeshFields::kNone;
+                if (f != MeshFields::kNone && f < meshFields_.fields.size()) {
+                    const u32 key = f << 8 | alpha;
+                    auto found = ofField.find(key);
+                    if (found == ofField.end() && room()) {
+                        // Its first texel the map's middle, as a cap or a lost value shows it.
+                        const render::ColourMap& map = meshFields_.fields[f].map;
+                        const u32 middle = render::colourAt(map, 0.5f) & 0x00FFFFFFu;
+                        const std::array<u32, 3> texels = render::ownTexels(style, middle);
+                        found = ofField.emplace(key, u16(palette.size() / 3)).first;
+                        fieldLooks.push_back({found->second, f});
+                        palette.insert(palette.end(),
+                                       {(texels[0] & 0x00FFFFFFu) | u32(alpha) << 24, 0u, 0u});
+                    }
+                    if (found != ofField.end()) {
+                        marked.push_back(found->second);
+                        continue;
+                    }
+                }
+                marked.push_back(fainter(painted(meshPaint_[m], lookOf(0)), alpha));
+            }
+            // Past the looks: each map's colours once, then each field's values.
+            std::vector<u32> rowOf(meshFields_.fields.size(), 0), baseOf(rowOf.size(), 0);
+            std::vector<std::pair<const render::ColourMap*, u32>> rows;
+            for (const FieldPlace& place : fieldLooks) {
+                if (baseOf[place.field] != 0) {
+                    continue;
+                }
+                const FieldLook& field = meshFields_.fields[place.field];
+                const auto same = std::find_if(rows.begin(), rows.end(), [&](const auto& row) {
+                    return *row.first == field.map;
+                });
+                if (same != rows.end()) {
+                    rowOf[place.field] = same->second;
+                } else {
+                    rowOf[place.field] = u32(palette.size());
+                    rows.push_back({&field.map, u32(palette.size())});
+                    palette.insert(palette.end(), field.map.begin(), field.map.end());
+                }
+                baseOf[place.field] = u32(palette.size());
+                const usize at = palette.size();
+                palette.resize(at + field.along.size());
+                std::memcpy(palette.data() + at, field.along.data(),
+                            field.along.size() * sizeof(float));
+            }
+            for (const FieldPlace& place : fieldLooks) {
+                palette[usize(place.look) * 3 + 1] = baseOf[place.field];
+                palette[usize(place.look) * 3 + 2] = rowOf[place.field];
             }
             renderer.syncLooks(marked, palette);
         } else {

@@ -3,7 +3,10 @@
 // They are drawn twice against the scene's depth, after the ghosts: first where the model hides
 // them, faint and in the role's hidden pattern, leaving the model's ink to print over them; then
 // where they are seen, solid, taking away the ink beneath as the view aids do, and writing their
-// item's pick id. annotate.wgsl is the same.
+// item's pick id. An extension's drawing (kMarkOwn, ADR 0023) gives its own colour, width, pattern,
+// how it shows where hidden, and its lift, and may be anchored on the view or be a dot. One on the
+// view is over the model: in the main pass it writes its pick id alone, and its colour comes in a
+// third pass, after the outlines, as labels do. annotate.wgsl is the same.
 #include "geometry.h"
 #include "noise.h"
 #include "shared/gpu_types.h"
@@ -14,12 +17,33 @@ using namespace metal;
 constant bool kHiddenPass [[function_constant(12)]];
 // Section planes are on, so marks are cut with the model.
 constant bool kSection [[function_constant(4)]];
+// The pass over the composited frame, for marks on the view alone.
+constant bool kOverPass [[function_constant(14)]];
 
 // Patterns, as a drawing's lines are, in points: on, off, ... over one period.
 constant uint kSolid = 0;
 constant uint kDashed = 1;  // a hidden line: 5 on, 3 off
 constant uint kPhantom = 2; // a limit: long, short, short
 constant uint kCentre = 3;  // a centre line: long, short
+
+// A pattern as the fragments read it: up to four stretches on, start and end in points, over a
+// period in points; a period of 0 is solid.
+struct Pattern {
+    float4 on0;
+    float4 on1;
+    float period;
+};
+
+static inline Pattern builtInPattern(uint pattern) {
+    if (pattern == kDashed) {
+        return {float4(0.0, 5.0, 0.0, 0.0), float4(0.0), 8.0};
+    } else if (pattern == kPhantom) {
+        return {float4(0.0, 14.0, 16.0, 18.0), float4(20.0, 22.0, 0.0, 0.0), 24.0};
+    } else if (pattern == kCentre) {
+        return {float4(0.0, 13.0, 15.0, 17.0), float4(0.0), 20.0};
+    }
+    return {float4(0.0), float4(0.0), 0.0};
+}
 
 struct MarkVertex {
     float4 position [[position]];
@@ -28,7 +52,10 @@ struct MarkVertex {
     float along [[center_no_perspective]];  // pixels along its line, for its pattern
     float4 color [[flat]];                  // with the stroke's own alpha
     float width [[flat]];                   // pixels
-    uint pattern [[flat]];
+    float4 on0 [[flat]];                    // its pattern (Pattern)
+    float4 on1 [[flat]];
+    float period [[flat]];
+    uint dotShape [[flat]]; // 0 for a stroke; a dot's MarkDotShape plus one
     uint mark [[flat]];
 };
 
@@ -38,7 +65,10 @@ struct MarkFragmentIn {
     float along [[center_no_perspective]];
     float4 color [[flat]];
     float width [[flat]];
-    uint pattern [[flat]];
+    float4 on0 [[flat]];
+    float4 on1 [[flat]];
+    float period [[flat]];
+    uint dotShape [[flat]];
     uint mark [[flat]];
 };
 
@@ -73,6 +103,9 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
     const uint role = (s.flags & kMarkRoleMask) >> kMarkRoleShift;
     const uint tone = min(s.flags & kMarkToneMask, 5u);
     const bool second = (s.flags & kMarkSecond) != 0;
+    const bool own = (s.flags & kMarkOwn) != 0;
+    const bool onView = own && (s.flags & kMarkView) != 0;
+    const uint hiddenMode = own ? (s.look & kMarkHiddenMask) >> kMarkHiddenShift : kHiddenDashed;
 
     MarkVertex v;
     v.position = float4(0.0, 0.0, 2.0, 1.0);
@@ -80,25 +113,38 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
     v.along = 0.0;
     v.color = float4(0.0);
     v.width = 0.0;
-    v.pattern = kSolid;
+    v.on0 = float4(0.0);
+    v.on1 = float4(0.0);
+    v.period = 0.0;
+    v.dotShape = 0;
     v.mark = s.mark;
     if (kSection) {
         for (uint p = 0; p < kMaxSectionPlanes; ++p) {
             v.clip[p] = 1.0;
         }
     }
-    // Its item's disclosure: left out, and so never chosen, while it doesn't show.
+    if (stroke == kStrokeNone || (kOverPass && !onView)) {
+        return v; // a pattern, not a stroke; or not the pass's
+    }
+    // Its item's disclosure: left out, and so never chosen, while it doesn't show. An extension's
+    // drawing has none of the kit's focus.
     const uint hide = frame.markFocus == 0 ? kMarkHideIdle : kMarkHideAside;
-    if ((s.flags & hide) != 0 && frame.markFocus != s.mark + 1) {
+    if (!own && (s.flags & hide) != 0 && frame.markFocus != s.mark + 1) {
+        return v;
+    }
+    // Where hidden, an own mark shows as it asks; one on the view is never hidden.
+    if (kHiddenPass && (onView || hiddenMode == kHiddenHide)) {
         return v;
     }
 
+    const float pt = style.pixelsPerPoint;
+    const float2 halfViewport = 0.5 * frame.viewport;
     float3 a = s.a.xyz, b = s.b.xyz;
     float alongA = s.a.w;
     // Strokes drawn about one point on screen: a point's cross, an axis seen end on, an arrow.
     const bool aboutA = stroke == kStrokeCross || stroke == kStrokeEndOn || stroke == kStrokeArrow;
     // In perspective, a line reaching behind the camera is cut where it crosses the near plane.
-    if (frame.perspective != 0) {
+    if (frame.perspective != 0 && !onView) {
         const float near = frame.depthNear * 1.001;
         const float wa = dot(a - frame.eye, frame.forward), wb = dot(b - frame.eye, frame.forward);
         if (wa < near && (aboutA || wb < near)) {
@@ -112,37 +158,66 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
         }
     }
     const float alongB = alongA + distance(a, b);
-    // Toward the eye by half again the edges' floor, so a mark drawn on a face is seen on it.
+    // Toward the eye by half again the edges' floor, so a mark drawn on a face is seen on it, and
+    // by an own mark's lift.
+    const float bias = own ? float((s.look & kMarkBiasMask) >> kMarkBiasShift) * 0.25 : 0.0;
     const auto lift = [&](float3 p) {
-        const float offset = 1.5 * frame.edgeFloor * style.pixelsPerPoint * pixelWorldAt(p, frame);
+        const float offset = (1.5 * frame.edgeFloor + bias) * pt * pixelWorldAt(p, frame);
         const float3 toward = frame.perspective != 0 ? normalize(frame.eye - p) : -frame.forward;
         return p + toward * offset;
     };
-    const float4 clipA = frame.viewProjection * float4(lift(a), 1.0);
-    const float4 clipB = frame.viewProjection * float4(lift(b), 1.0);
+    float4 clipA, clipB;
+    if (onView) {
+        // Points from the view's top left, nearest of all in the reversed depth.
+        const auto onScreen = [&](float3 p) {
+            return float4((p.x * pt - halfViewport.x) / halfViewport.x,
+                          (halfViewport.y - p.y * pt) / halfViewport.y, 1.0, 1.0);
+        };
+        clipA = onScreen(a);
+        clipB = onScreen(b);
+    } else {
+        clipA = frame.viewProjection * float4(lift(a), 1.0);
+        clipB = frame.viewProjection * float4(lift(b), 1.0);
+    }
     if (clipA.w <= 1e-6 || (!aboutA && clipB.w <= 1e-6)) {
         return v;
     }
-    const float2 halfViewport = 0.5 * frame.viewport;
     const float2 screenA = clipA.xy / clipA.w * halfViewport;
     const float2 screenB = clipB.w > 1e-6 ? clipB.xy / clipB.w * halfViewport : screenA;
-    const float pt = style.pixelsPerPoint;
 
     // The stroke's two ends on screen, and its width by role: a result heavy, a measure and a
-    // limit thin, as on a drawing; fainter and a little thinner where hidden.
+    // limit thin, as on a drawing; fainter and a little thinner where hidden. An own mark's width
+    // is its own.
     const float base = max(style.highlight, pt);
     const float roleWidth[4] = {1.0, 0.7, 0.6, 1.6};
-    float width = base * roleWidth[role] * (kHiddenPass ? 0.8 : 1.0);
+    float width =
+        own && s.b.w > 0.0 ? s.b.w * pt : base * roleWidth[role] * (kHiddenPass ? 0.8 : 1.0);
     float2 p0 = screenA, p1 = screenB;
     bool screenAlong = false; // the pattern measured on screen rather than along the model
     const float2 span = screenB - screenA;
     const float spanLength = length(span);
     const float endOn = 2.0 * pt; // an axis shorter than this on screen is seen end on
-    uint pattern = kSolid;
+    Pattern pattern = builtInPattern(kSolid);
+    uint dotShape = 0;
     if (stroke == kStrokeLine) {
         const uint seen[4] = {kSolid, kPhantom, kSolid, kSolid};
         const uint hidden[4] = {kDashed, kPhantom, kSolid, kDashed};
-        pattern = kHiddenPass ? hidden[role] : seen[role];
+        if (!own) {
+            pattern = builtInPattern(kHiddenPass ? hidden[role] : seen[role]);
+        } else if (kHiddenPass && hiddenMode == kHiddenDashed) {
+            pattern = builtInPattern(kDashed);
+        } else if ((s.look & kMarkPatternMask) != 0) {
+            const device MarkPattern& given =
+                *(const device MarkPattern*)&marks[(s.look & kMarkPatternMask) - 1];
+            pattern = {given.on0, given.on1, given.period};
+        }
+        screenAlong = onView;
+    } else if (stroke == kStrokeDot) {
+        // A shape about a, `width` across, with a pixel more each way for its soft edge.
+        const float reach = 0.5 * width + 1.0;
+        p0 = screenA - float2(reach, 0.0);
+        p1 = screenA + float2(reach, 0.0);
+        dotShape = 1 + ((s.look & kMarkDotMask) >> kMarkDotShift);
     } else if (stroke == kStrokeAxis) {
         if (spanLength < endOn) {
             return v; // its centre cross stands for it
@@ -151,16 +226,19 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
         const float2 d = span / spanLength;
         p0 = screenA - d * 6.0 * pt;
         p1 = screenB + d * 6.0 * pt;
-        pattern = kCentre;
+        pattern = builtInPattern(kCentre);
         screenAlong = true;
     } else if (stroke == kStrokeEndOn || stroke == kStrokeCross) {
+        // A cross an extension draws is `width` across, its strokes as heavy as the style's.
         if (stroke == kStrokeEndOn && spanLength >= endOn) {
             return v;
         }
         const float2 d = stroke == kStrokeCross
                              ? (second ? float2(0.7071, -0.7071) : float2(0.7071, 0.7071))
                              : (second ? float2(0.0, 1.0) : float2(1.0, 0.0));
-        const float reach = (stroke == kStrokeCross ? 5.0 : 8.0) * pt;
+        const float reach = own && stroke == kStrokeCross && s.b.w > 0.0
+                                ? 0.5 * width
+                                : (stroke == kStrokeCross ? 5.0 : 8.0) * pt;
         p0 = screenA - d * reach;
         p1 = screenA + d * reach;
         width = min(width, base);
@@ -183,34 +261,51 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
     const float2 normal = float2(-direction.y, direction.x);
     const float halfWidth = 0.5 * width + 1.0; // a pixel more, for the soft edge
 
-    float alpha = kHiddenPass ? (role == kRoleLimit || role == kRoleMeasure ? 0.35 : 0.5) : 1.0;
-    // While an item is focused, the others' marks step back.
-    if (frame.markFocus != 0 && frame.markFocus != s.mark + 1) {
-        alpha *= 0.3;
+    float alpha;
+    float4 color = unpackColor(style.toneSwatches[tone / 4][tone % 4]);
+    if (own) {
+        // Its own colour, or its tone's, at its opacity; where hidden, as it asks.
+        const float4 given = unpackColor(s.color);
+        const float opacity = float((s.color >> 24) & 0xFF) / 255.0;
+        if ((s.flags & kMarkToneColor) == 0) {
+            color = given;
+        }
+        alpha = opacity * (!kHiddenPass                  ? 1.0
+                           : hiddenMode == kHiddenDashed ? 0.5
+                           : hiddenMode == kHiddenFaint  ? 1.0 / 3.0
+                                                         : 1.0);
+    } else {
+        alpha = kHiddenPass ? (role == kRoleLimit || role == kRoleMeasure ? 0.35 : 0.5) : 1.0;
+        // While an item is focused, the others' marks step back.
+        if (frame.markFocus != 0 && frame.markFocus != s.mark + 1) {
+            alpha *= 0.3;
+        }
     }
-    const float4 color = unpackColor(style.toneSwatches[tone / 4][tone % 4]);
 
     const float t = float(k >> 1);
     const float side = (k & 1) != 0 ? 1.0 : -1.0;
     // Carried past each end by half its half width, to fill a corner, but not into a stroke it
     // runs on into smoothly.
-    const bool runsOn = (s.flags & (t == 0.0 ? kMarkSmoothA : kMarkSmoothB)) != 0;
+    const bool runsOn = dotShape != 0 || (s.flags & (t == 0.0 ? kMarkSmoothA : kMarkSmoothB)) != 0;
     float2 q = mix(p0, p1, t) + direction * (t * 2.0 - 1.0) * (runsOn ? 0.0 : halfWidth * 0.5) +
                normal * side * halfWidth;
     // The composite samples outlines at pixel + wobble; marks move with the model's lines.
     const float2 pixel = float2(q.x + halfViewport.x, halfViewport.y - q.y);
     const float2 wobble = wobbleOffset(pixel, style);
     q -= float2(wobble.x, -wobble.y);
-    const float4 clip = aboutA ? clipA : mix(clipA, clipB, t);
+    const float4 clip = aboutA || dotShape != 0 ? clipA : mix(clipA, clipB, t);
     v.position = float4(q / halfViewport * clip.w, clip.z, clip.w);
     v.across = side * halfWidth;
-    v.along = screenAlong || aboutA
+    v.along = screenAlong || aboutA || dotShape != 0
                   ? t * lineLength
                   : mix(alongA / pixelWorldAt(a, frame), alongB / pixelWorldAt(b, frame), t);
-    v.color = float4(color.rgb, alpha);
+    v.color = float4(color.rgb, onView && !kOverPass ? 0.0 : alpha); // its colour comes over
     v.width = width;
-    v.pattern = pattern;
-    if (kSection) {
+    v.on0 = pattern.on0;
+    v.on1 = pattern.on1;
+    v.period = pattern.period;
+    v.dotShape = dotShape;
+    if (kSection && !onView) {
         const float3 at = aboutA ? a : mix(a, b, t);
         for (uint p = 0; p < kMaxSectionPlanes; ++p) {
             const float4 plane = frame.sectionPlanes[p];
@@ -220,21 +315,11 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
     return v;
 }
 
-// How much of a pattern is on at `along` pixels, softened across a pixel.
-static inline float patternCover(uint pattern, float along, float pt) {
-    if (pattern == kSolid) {
+// How much of a pattern is on at `along` pixels, softened across a pixel: each stretch on from its
+// start to its end, in points, over its period.
+static inline float patternCover(float4 on0, float4 on1, float period, float along, float pt) {
+    if (period <= 0.0) {
         return 1.0;
-    }
-    // Each pattern's on stretches as the start and end of each over its period, in points.
-    float period = 8.0;
-    float4 on0 = float4(0.0, 5.0, 0.0, 0.0), on1 = float4(0.0);
-    if (pattern == kPhantom) {
-        period = 24.0;
-        on0 = float4(0.0, 14.0, 16.0, 18.0);
-        on1 = float4(20.0, 22.0, 0.0, 0.0);
-    } else if (pattern == kCentre) {
-        period = 20.0;
-        on0 = float4(0.0, 13.0, 15.0, 17.0);
     }
     const float x = fract(along / (period * pt)) * period;
     const float soft = max(fwidth(along) / pt, 1e-3);
@@ -243,14 +328,39 @@ static inline float patternCover(uint pattern, float along, float pt) {
                             : smoothstep(start - soft, start + soft, x) *
                                   (1.0 - smoothstep(end - soft, end + soft, x));
     };
-    return max(max(stretch(on0.x, on0.y), stretch(on0.z, on0.w)), stretch(on1.x, on1.y));
+    return max(max(stretch(on0.x, on0.y), stretch(on0.z, on0.w)),
+               max(stretch(on1.x, on1.y), stretch(on1.z, on1.w)));
+}
+
+// How much of a dot covers a pixel `x` along and `y` across from its middle: a disc, a square or a
+// diamond `radius` pixels from its middle to its edge.
+static inline float dotCover(uint shape, float x, float y, float radius) {
+    const float distance = shape == kDotSquare    ? max(abs(x), abs(y)) - radius
+                           : shape == kDotDiamond ? (abs(x) + abs(y) - radius) * 0.7071
+                                                  : length(float2(x, y)) - radius;
+    return 1.0 - smoothstep(-0.5, 0.5, distance);
+}
+
+// How much of a pixel a stroke or dot covers.
+static inline float markCover(MarkFragmentIn in, constant StyleUniforms& style) {
+    if (in.dotShape != 0) {
+        const float reach = 0.5 * in.width + 1.0;
+        return dotCover(in.dotShape - 1, in.along - reach, in.across, 0.5 * in.width);
+    }
+    const float distance = abs(in.across);
+    return (1.0 - smoothstep(0.5 * in.width - 0.5, 0.5 * in.width + 0.5, distance)) *
+           patternCover(in.on0, in.on1, in.period, in.along, style.pixelsPerPoint);
 }
 
 fragment MarkOutput markFragment(MarkFragmentIn in [[stage_in]],
                                  constant StyleUniforms& style [[buffer(kBufferStyle)]]) {
-    const float distance = abs(in.across);
-    const float cover = 1.0 - smoothstep(0.5 * in.width - 0.5, 0.5 * in.width + 0.5, distance);
-    const float alpha =
-        in.color.a * cover * patternCover(in.pattern, in.along, style.pixelsPerPoint);
+    const float alpha = in.color.a * markCover(in, style);
     return {float4(in.color.rgb, alpha), kMarkIdBase + in.mark, float4(0.0, 0.0, 0.0, alpha)};
+}
+
+// Over the composited frame, premultiplied, as labels are.
+fragment float4 markOverFragment(MarkFragmentIn in [[stage_in]],
+                                 constant StyleUniforms& style [[buffer(kBufferStyle)]]) {
+    const float alpha = in.color.a * markCover(in, style);
+    return float4(in.color.rgb * alpha, alpha);
 }

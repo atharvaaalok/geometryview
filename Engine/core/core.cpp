@@ -130,14 +130,16 @@ u32 Core::markAt(double x, double y) const {
 // The annotation mark a pick id falls on, a line's or a mesh's, as markAt gives it.
 u32 Core::markOf(u32 id) const {
     if (const std::optional<u32> mesh = meshAt(id)) {
-        return marks_.meshes[*mesh].mark + 1;
+        const u32 mark = meshes_->marks[*mesh].mark;
+        return mark < marks_.items.size() ? mark + 1 : 0;
     }
     return id >= kMarkIdBase && id < kCubeIdBase && id - kMarkIdBase < marks_.items.size()
                ? id - kMarkIdBase + 1
                : 0;
 }
 
-// The mesh a pick id falls on, as its place in marks_.meshes: the meshes' ids follow the scene's.
+// The mesh a pick id falls on, as its place in the drawn meshes' marks: their ids follow the
+// scene's.
 std::optional<u32> Core::meshAt(u32 id) const {
     if (!meshes_ || id == 0 || id >= kMarkIdBase) {
         return std::nullopt;
@@ -193,7 +195,10 @@ void Core::refreshHover() {
     // The app labels what is under the pointer, so it hears when that changes, not per frame:
     // an item, a part, or nothing.
     std::optional<std::pair<model::NodeRef, u32>> part;
-    const std::string item = hooks_->hovered();
+    std::string item = hooks_->hovered();
+    if (item.empty() && markHover_ != 0 && drawnMark(markHover_ - 1)) {
+        item = describeMark(markHover_ - 1); // a drawing's item
+    }
     if (!hoveredNode_ && item.empty()) {
         part = interaction_.partAt(hoveredId_);
     }
@@ -252,9 +257,12 @@ void Core::updateHover() {
     bool changed = id != hoveredId_;
     hoveredId_ = id;
     if (mark != markHover_) {
+        const bool drawn =
+            (mark != 0 && drawnMark(mark - 1)) || (markHover_ != 0 && drawnMark(markHover_ - 1));
         markHover_ = mark;
         requestFrame();
-        changed = hooks_->hover(mark) || changed;
+        // The kit hears of its own items only.
+        changed = hooks_->hover(mark != 0 && drawnMark(mark - 1) ? 0 : mark) || drawn || changed;
     }
     if (changed) {
         refreshHover();
@@ -485,7 +493,7 @@ void Core::pointer(const GeoPointerEvent& event) {
     } else if (response.clicked && labelPressed_) {
         clickLabel(*labelPressed_);
     } else if (response.clicked && markPressed_ != 0) {
-        hooks_->click(markPressed_ - 1);
+        clickMark(markPressed_ - 1);
     } else if (response.clicked && triangleMode()) {
         clickTriangle(event.x, event.y,
                       (event.modifiers & (nav::kModifierShift | nav::kModifierCommand)) != 0);
@@ -813,10 +821,26 @@ void Core::closeAll() {
     refining_ = false;
     classifying_.reset();
     hooks_->closeAll(); // its layers hold views of the documents' models
-    if (!marks_.empty()) {
+    if (marksSent_) {
         renderer_.syncMarks({});
+        marksSent_ = false;
     }
     marks_ = {};
+    kitMarks_ = {};
+    kitApart_ = false;
+    kitItems_ = 0;
+    drawnItems_.clear();
+    // Drawings go with the files they were drawn over, as layers do: said, so whoever keeps a copy
+    // for pictures lets it go.
+    drawingsDirty_ = false;
+    appearancesDirty_ = false;
+    applied_ = {};
+    look_.setApplied({}, {}, false);
+    if (!drawings_.empty() || !appearances_.empty()) {
+        drawings_.clearAll();
+        appearances_.clearAll();
+        emit(GeoEventDrawing, R"({"cleared": true})", 0, GEO_NO_NODE, 0);
+    }
     dropMeshes();
     markPressed_ = 0;
     faceReads_.clear();
@@ -890,19 +914,115 @@ std::optional<u64> Core::readFaces(u32 document, const std::vector<u32>& definit
     return read;
 }
 
-// What is drawn on the model from now on. Meshes are packed again only when they changed.
+// What the kit draws on the model from now on, drawn with the drawings'.
 void Core::setMarks(annotate::Marks marks) {
-    const bool had = !marks_.empty();
-    marks_ = std::move(marks);
+    (kitApart_ ? kitMarks_ : marks_) = std::move(marks);
     labelHistory_ = {}; // the items' places have changed
+    mergeMarks();
+}
+
+// The kit's marks, then the drawings', as the renderer and the labels take them. With no drawings,
+// the kit's are drawn as they are, never copied. Meshes are packed again only when they changed.
+void Core::mergeMarks() {
+    drawingsDirty_ = false;
+    drawnItems_.clear();
+    if (drawings_.empty()) {
+        if (kitApart_) {
+            marks_ = std::move(kitMarks_);
+            kitMarks_ = {};
+            kitApart_ = false;
+        }
+        kitItems_ = u32(marks_.items.size());
+    } else {
+        if (!kitApart_) {
+            kitMarks_ = std::move(marks_);
+            kitApart_ = true;
+        }
+        marks_ = kitMarks_;
+        kitItems_ = u32(marks_.items.size());
+        drawings_.build(scene_, marks_, drawnItems_);
+    }
     markHover_ = 0;
-    if (had || !marks_.empty()) {
-        renderer_.syncMarks(marks_.segments);
+    std::vector<MarkSegment> scratch;
+    const std::span<const MarkSegment> upload = marks_.uploaded(scratch);
+    if (marksSent_ || !upload.empty()) {
+        renderer_.syncMarks(upload);
+        marksSent_ = !upload.empty();
     }
     if (marks_.meshRequest != meshRequest_) {
         requestMeshes();
-    } else if (meshes_) {
-        ++presentation_; // the same meshes, whose items' tones may have changed
+    } else if (meshes_ && !meshesPacking_) {
+        meshesAsMarks(); // the same meshes, whose looks and values may have changed
+    }
+}
+
+void Core::setDrawing(std::string owner, u32 request, std::string_view text) {
+    annotate::Drawing drawing;
+    std::string error, report;
+    if (annotate::readDrawing(text, drawing, error)) {
+        report = drawings_.set(owner, std::move(drawing), scene_);
+        drawingsDirty_ = true;
+        requestFrame();
+    } else {
+        report = "{\"error\": ";
+        json::writeString(report, error);
+        report += "}";
+    }
+    // Whose it is, ahead of the rest.
+    std::string said = "{\"owner\": ";
+    json::writeString(said, owner);
+    said += ", " + report.substr(1);
+    emit(GeoEventDrawing, said.c_str(), 0, GEO_NO_NODE, request);
+}
+
+void Core::clearDrawings(std::string_view owner, std::string_view id) {
+    if (drawings_.clear(owner, id)) {
+        drawingsDirty_ = true;
+        requestFrame();
+    }
+}
+
+void Core::setAppearance(std::string owner, u32 request, std::string_view text) {
+    annotate::Appearance appearance;
+    std::string error, report;
+    if (annotate::readAppearance(text, appearance, error)) {
+        report = appearances_.set(owner, std::move(appearance), scene_);
+        appearancesDirty_ = true;
+        requestFrame();
+    } else {
+        report = "{\"error\": ";
+        json::writeString(report, error);
+        report += "}";
+    }
+    std::string said = "{\"owner\": ";
+    json::writeString(said, owner);
+    said += ", " + report.substr(1);
+    emit(GeoEventDrawing, said.c_str(), 0, GEO_NO_NODE, request);
+}
+
+void Core::clearAppearances(std::string_view owner, std::string_view id) {
+    if (appearances_.clear(owner, id)) {
+        appearancesDirty_ = true;
+        requestFrame();
+    }
+}
+
+std::string Core::describeMark(u32 mark) const {
+    if (!drawnMark(mark)) {
+        return hooks_->describe(mark);
+    }
+    const annotate::DrawnItem& drawn = drawnItems_[mark - kitItems_];
+    std::string out = "{\"owner\": ";
+    json::writeString(out, drawings_.owner(drawn.drawing));
+    out += ", \"drawing\": ";
+    json::writeString(out, drawings_.id(drawn.drawing));
+    out += fmt(", \"item\": {}}}", drawn.item);
+    return out;
+}
+
+void Core::clickMark(u32 mark) {
+    if (!drawnMark(mark)) {
+        hooks_->click(mark);
     }
 }
 
@@ -1031,15 +1151,22 @@ void Core::syncLabels(const render::ViewState& view) {
     renderer_.syncLabels(labels_.glyphs);
 }
 
-// Asks the host to pack the marks' meshes, dropping those drawn, which are no longer the marks'.
+// Asks the host to pack the marks' meshes. Those drawn stay, as they were, until these are packed;
+// with no meshes asked for, they go now.
 void Core::requestMeshes() {
-    dropMeshes();
-    meshRequest_ = marks_.meshRequest;
-    if (meshRequest_.empty()) {
+    if (marks_.meshRequest.empty()) {
+        dropMeshes();
         return;
     }
-    meshesPacking_ =
-        MeshDocument{nextToken_++, std::make_shared<scene::Document>(), {}, host_.now()};
+    if (meshesPacking_) {
+        host_.cancelImport(meshesPacking_->token);
+        meshesPacking_.reset();
+    }
+    meshRequest_ = marks_.meshRequest;
+    meshesPacking_.emplace();
+    meshesPacking_->token = nextToken_++;
+    meshesPacking_->document = std::make_shared<scene::Document>();
+    meshesPacking_->askedAt = host_.now();
     meshesPacking_->document->setAnnotation(true);
     host_.packMeshes(meshesPacking_->token, meshRequest_);
 }
@@ -1049,14 +1176,27 @@ void Core::dropMeshes() {
         host_.cancelImport(meshesPacking_->token);
         meshesPacking_.reset();
     }
+    forgetDrawnMeshes();
+    meshRequest_.clear();
+}
+
+void Core::forgetDrawnMeshes() {
     if (meshes_) {
         meshes_.reset();
-        look_.setMeshTones({});
+        look_.setMeshLooks({}, {});
+        ++fieldsVersion_;
         sceneChanged_ = true;
         ++presentation_;
         requestFrame();
     }
-    meshRequest_.clear();
+}
+
+void Core::meshesAsMarks() {
+    meshes_->marks = marks_.meshes;
+    meshes_->fields = marks_.fields;
+    meshes_->kitItems = kitItems_;
+    ++presentation_;
+    ++fieldsVersion_;
 }
 
 // The meshes asked for are packed: drawn from now on, if the document is the one asked for, a part
@@ -1081,6 +1221,7 @@ void Core::meshesPacked(const ImportResult& result) {
                          result.ok ? "the packed document is not the one asked for"
                                    : result.message.c_str());
         }
+        forgetDrawnMeshes(); // the last request's, no longer the marks'
         return;
     }
     if (traceLaunch_) {
@@ -1090,10 +1231,13 @@ void Core::meshesPacked(const ImportResult& result) {
             marks_.meshes.size(), packed.meshOfOccurrence.size(),
             (host_.now() - packed.askedAt) * 1000.0, result.fromCache ? ", from the cache" : "");
     }
+    packed.blobPath = result.blobPath;
     meshes_ = std::move(packed);
+    meshesAsMarks();
     sceneChanged_ = true;
-    ++presentation_;
     requestFrame();
+    // A new time step is a new pack, and a new cache file: kept to the cache's budget.
+    evictCache();
 }
 
 // Brings the renderer's scene up to date, before the state that goes with it: the marks first,
@@ -1104,6 +1248,11 @@ void Core::syncScene() {
         return;
     }
     sceneChanged_ = false;
+    // Extensions' drawings' frames and appearances' targets resolve again, against the new scene.
+    drawings_.sceneChanged();
+    drawingsDirty_ = drawingsDirty_ || !drawings_.empty();
+    appearances_.sceneChanged();
+    appearancesDirty_ = appearancesDirty_ || !appearances_.empty();
     if (meshes_) {
         renderer_.syncScene(drawnScene());
     } else {
@@ -1125,18 +1274,36 @@ scene::Scene Core::drawnScene() const {
 
 // Each mesh occurrence's tone code: its item's tone, or, while another item is focused and the
 // context is quiet, or another is hovered, the quiet look.
-std::vector<u8> Core::meshTones() const {
-    std::vector<u8> tones;
+Core::MeshLooks Core::meshLooks() const {
+    MeshLooks out;
     if (!meshes_) {
-        return tones;
+        return out;
     }
-    tones.reserve(meshes_->meshOfOccurrence.size());
+    out.paint.reserve(meshes_->meshOfOccurrence.size());
     for (const u32 m : meshes_->meshOfOccurrence) {
-        const annotate::MarkMesh& mesh = marks_.meshes[m];
+        const annotate::MarkMesh& mesh = meshes_->marks[m];
+        if (drawnMesh(m)) {
+            // A drawing's: its own colour or tone, at its own opacity, whatever the kit focuses.
+            out.paint.push_back(mesh.color ? annotate::Applied::kPaintColor | *mesh.color
+                                           : annotate::Applied::kPaintTone |
+                                                 annotate::toneCode(mesh.tone));
+            const u8 alpha = u8(std::lround(std::clamp(mesh.opacity, 0.0f, 1.0f) * 255.0f));
+            if (alpha != 255 && out.alpha.empty()) {
+                out.alpha.assign(out.paint.size() - 1, 255);
+            }
+            if (!out.alpha.empty()) {
+                out.alpha.push_back(alpha);
+            }
+            continue;
+        }
         const bool quiet = drawingFocus_.quietMeshes && drawingFocus_.markFocus != mesh.mark + 1;
-        tones.push_back(quiet ? 0 : annotate::toneCode(mesh.tone));
+        out.paint.push_back(quiet ? 0
+                                  : annotate::Applied::kPaintTone | annotate::toneCode(mesh.tone));
+        if (!out.alpha.empty()) {
+            out.alpha.push_back(255);
+        }
     }
-    return tones;
+    return out;
 }
 
 // Sizes the renderer's copy of the state for the meshes too, which no one can hide or select;
@@ -1152,9 +1319,26 @@ void Core::presentMeshes(model::FaceState& state) const {
     state.resize(faces);
     const u8 context = drawingFocus_.meshContext;
     for (usize o = 0; o < meshes_->meshOfOccurrence.size(); ++o) {
-        const u32 mark = marks_.meshes[meshes_->meshOfOccurrence[o]].mark;
-        const u8 flag = annotate::shownNow(marks_.items[mark], mark, drawingFocus_.markFocus) !=
-                                annotate::Shown::All
+        const u32 m = meshes_->meshOfOccurrence[o];
+        const annotate::MarkMesh& mesh = meshes_->marks[m];
+        const u32 mark = mesh.mark;
+        if (drawnMesh(m)) {
+            // A drawing's: fainter as its opacity says, none of the kit's focus; coloured by its
+            // field, if it has one.
+            if (o < meshFieldOf_.size() && meshFieldOf_[o] != MeshFields::kNone) {
+                state.setField(u32(first + o));
+            }
+            const u8 flag = mesh.opacity <= 0.0f  ? kStateHidden
+                            : mesh.opacity < 1.0f ? kStateGhost
+                                                  : 0;
+            if (flag != 0) {
+                state.set({u32(first + o), model::Target::kWholeOccurrence}, flag, true);
+            }
+            continue;
+        }
+        const u8 flag = mark >= marks_.items.size() ||
+                                annotate::shownNow(marks_.items[mark], mark,
+                                                   drawingFocus_.markFocus) != annotate::Shown::All
                             ? kStateHidden
                         : drawingFocus_.markFocus != mark + 1 ? context
                                                               : 0;
@@ -1169,14 +1353,14 @@ void Core::presentMeshes(model::FaceState& state) const {
 // its items' pins, which part as the view comes closer.
 void Core::clickLabel(const annotate::LabelHit& hit) {
     if (hit.count <= 1) {
-        hooks_->click(hit.mark);
+        clickMark(hit.mark);
         return;
     }
     // A count brings the view nearer its items, looking the same way, by as much as parts them;
     // one of items on one spot, which no nearer view parts, focuses the first of them, and the
     // keys step through the rest.
     if (hit.zoom <= 0.0f) {
-        hooks_->click(hit.mark);
+        clickMark(hit.mark);
         return;
     }
     const Vec3 middle = hit.anchors.center();
@@ -1199,6 +1383,32 @@ void Core::clickLabel(const annotate::LabelHit& hit) {
 // toned; the copy made again when either it or your state changes.
 void Core::syncStateAndLooks() {
     hooks_->syncAppearance();
+    if (drawingsDirty_) {
+        mergeMarks();
+    }
+    if (appearancesDirty_) {
+        appearancesDirty_ = false;
+        annotate::Applied applied = appearances_.compose(scene_);
+        if (applied != applied_) {
+            applied_ = std::move(applied);
+            const bool faceTones =
+                std::any_of(applied_.faces.begin(), applied_.faces.end(),
+                            [](const annotate::Applied::Face& face) { return face.tone != 0; });
+            look_.setApplied(applied_.paint, applied_.alpha, faceTones);
+            ++presentation_;
+        }
+    }
+    // Drawn meshes' fields, found again at their packed vertices only when the fields or the
+    // packed meshes change.
+    if (fieldsAt_ != fieldsVersion_) {
+        fieldsAt_ = fieldsVersion_;
+        MeshFields fields = meshes_ ? meshFields(meshes_->marks, meshes_->fields,
+                                                 *meshes_->document, meshes_->meshOfOccurrence)
+                                    : MeshFields{};
+        meshFieldOf_ = fields.ofOccurrence;
+        look_.setMeshFields(std::move(fields));
+        ++presentation_;
+    }
     const model::FaceState& own = interaction_.state();
     if (presentedAt_ != presentation_ || composedFrom_ != own.version()) {
         presentedAt_ = presentation_;
@@ -1206,17 +1416,20 @@ void Core::syncStateAndLooks() {
         const annotate::Presentation& shown = shown_;
         const bool wasPresenting = presenting_;
         // The meshes are drawn after the scene, so the state the renderer has must reach them.
-        presenting_ = meshes_ || annotate::needsCopy(own, composed_, shown);
+        presenting_ =
+            meshes_ || annotate::needsCopy(own, composed_, shown) || applied_.changesState();
         if (presenting_) {
             presentedState_ = own;
             annotate::present(presentedState_, composed_, shown);
+            annotate::apply(presentedState_, applied_); // extensions' over the kit's
             if (meshes_) {
                 presentMeshes(presentedState_);
             }
         } else if (wasPresenting) {
             presentedState_ = {}; // its memory back
         }
-        look_.setMeshTones(meshTones());
+        MeshLooks looks = meshLooks();
+        look_.setMeshLooks(std::move(looks.paint), std::move(looks.alpha));
     }
     renderer_.syncState(presenting_ ? presentedState_ : own);
     look_.apply(renderer_, scene_);
@@ -1315,6 +1528,9 @@ void Core::evictCache() {
         if (!open.blobPath.empty()) {
             keep.push_back(open.blobPath);
         }
+    }
+    if (meshes_ && !meshes_->blobPath.empty()) {
+        keep.push_back(meshes_->blobPath);
     }
     host_.evictCache(std::move(keep));
 }

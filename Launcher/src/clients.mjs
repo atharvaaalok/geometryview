@@ -1,5 +1,7 @@
 // Programs that drive the viewer: the GeometryView protocol, geometryview.api/1
-// (Docs/api/protocol-1.md), spoken over the launcher's /client WebSocket.
+// (Docs/api/protocol-1.md) and api/2 (Docs/api/protocol-2.md, ADR 0023), spoken over the
+// launcher's /client WebSocket. A client says which it speaks in `hello`; version 2 is version 1's
+// methods and events with drawing, and more as its milestones land.
 //
 // A client presents the token from run.json in `hello`, and is then trusted as the person is: it
 // could read the model's file itself. Its requests go over the bridge to the viewer: a page in the
@@ -14,6 +16,7 @@ import { basename, resolve } from "node:path";
 import { viewOf } from "./view.mjs";
 
 export const kProtocol = "1.0";
+export const kProtocol2 = "2.0";
 const kMessageBytes = 16 << 20;
 const kRequestsPerSecond = 1000;
 const kOutstanding = 64; // requests a session may have waiting at once
@@ -31,6 +34,32 @@ const kMethods = ["open", "describe", "structure", "layers.set", "layers.patch",
                   "layers.list", "focus", "focus.step", "focus.context", "camera.get", "camera.set",
                   "camera.frame", "section", "picture", "pick", "subscribe", "commands.set",
                   "commands.list", "commands.run", "panels.set", "panels.clear"];
+// Version 2's own (ADR 0023): drawing on the model and the view, and showing its parts, each
+// drawing and appearance its session's.
+const kMethods2 = ["draw.set", "draw.clear", "appearance.set", "appearance.clear"];
+
+// A drawing as the viewer keeps it, for pictures drawn elsewhere: a mesh given by its id alone has
+// the positions and triangles it had in the drawing's `last` version, as the engine gives it them.
+function withKeptMeshes(params, last) {
+  const kept = (item) => item?.kind === "mesh" && typeof item.id === "string" &&
+    item.positions === undefined && item.triangles === undefined;
+  if (!params.items.some(kept)) return params;
+  const meshes = new Map((last?.items ?? [])
+    .filter((item) => item?.kind === "mesh" && typeof item.id === "string" && item.positions !== undefined)
+    .map((item) => [item.id, item]));
+  return {
+    ...params,
+    items: params.items.map((item) => {
+      const was = kept(item) ? meshes.get(item.id) : undefined;
+      return was ? { ...item, positions: was.positions, triangles: was.triangles } : item;
+    }),
+  };
+}
+// The groups version 2 offers so far (Docs/api/protocol-2.md): version 1's, appearance and drawing.
+const kGroups = ["scene", "appearance", "drawing", "views", "events", "ui", "pictures"];
+const kDrawingIdLength = 64;
+const kDrawingsPerSession = 64;
+const kAppearancesPerSession = 64;
 // A program's commands and panels, all together: sixteen programs' fit the core's limit
 // (annotate/programs.h), which it shows the first of.
 const kDeclaredBytes = 32 << 10;
@@ -49,10 +78,13 @@ class ProtocolError extends Error {
   }
 }
 
-/// The capability report `hello` answers with (welcome-1.schema.json).
-export function welcome(version, surface = "browser") {
+/// The capability report `hello` answers with (welcome-1.schema.json; version 2's adds `groups`
+/// and `drawing`).
+export function welcome(version, surface = "browser", protocol = 1) {
+  const two = protocol === 2;
   return {
-    protocol: kProtocol,
+    protocol: two ? kProtocol2 : kProtocol,
+    ...(two ? { groups: kGroups } : {}),
     preview: true,
     host: { version, surface },
     schemas: ["geometryview.annotations/1"],
@@ -66,8 +98,25 @@ export function welcome(version, surface = "browser") {
       // events name the item hovered.
       features: ["places", "show", "hover", "facts", "group", "detail"],
     },
-    methods: kMethods,
+    methods: two ? [...kMethods, ...kMethods2] : kMethods,
     events: [...kEvents, ...kOwnEvents],
+    ...(two ? {
+      appearance: {
+        most: kAppearancesPerSession,
+        parts: ["colour", "tone", "opacity", "hidden", "lit"],
+        faces: ["tone", "hidden", "lit"],
+      },
+      drawing: {
+        most: kDrawingsPerSession,
+        items: ["line", "point", "text", "mesh", "legend"],
+        maps: ["viridis", "inferno", "coolwarm", "grey"],
+        shapes: ["disc", "square", "diamond", "cross"],
+        hidden: ["dashed", "hide", "faint", "over"],
+        patterns: ["solid", "dashed", "phantom", "centre"],
+        anchors: ["model", "view"],
+        layouts: ["fixed", "service"],
+      },
+    } : {}),
     limits: { messageBytes: kMessageBytes, documentBytes: kMessageBytes, items: 100000,
               vertices: 1000000, labels: 10000, sectionPlanes: 6 },
   };
@@ -148,7 +197,9 @@ export class Clients {
 
   /// Takes a client's connection, from acceptWebSocket.
   attach(connection) {
-    const session = { id: this.#next++, connection, client: null, events: new Set(), layers: new Map(),
+    const session = { id: this.#next++, connection, client: null, protocol: 1, events: new Set(), layers: new Map(),
+                      drawings: new Map(), // id to its params, for pictures gcli draws
+                      appearances: new Map(), // the same
                       commands: [], panels: new Map(), declared: 0,
                       window: [], outstanding: 0, waiting: [], pending: new Map() };
     this.#sessions.add(session);
@@ -158,8 +209,15 @@ export class Clients {
       this.#sessions.delete(session);
       this.#subscribe();
       if (session.client) this.#listSessions();
-      // Its commands and panels go with it: nothing would answer them.
+      // Its commands and panels go with it: nothing would answer them. So do its drawings and
+      // appearances, a presentation nobody is left to clear.
       if (session.declared > 0) this.#declare().catch(() => {});
+      for (const [kept, method] of [[session.drawings, "drawing.clear"], [session.appearances, "appearance.clear"]]) {
+        if (kept.size > 0 && this.#bridge.connected) {
+          this.#bridge.request(method, { owner: this.#owner(session) }, { waitMs: 0, timeoutMs: 10_000 })
+            .catch(() => {});
+        }
+      }
     };
   }
 
@@ -262,14 +320,15 @@ export class Clients {
       session.connection.close(1008);
       return;
     }
-    if (!Array.isArray(protocols) || !protocols.includes(1)) {
-      this.#fail(session, id, new ProtocolError(Codes.NotOffered, "This viewer speaks protocol 1.",
-                                                { protocols: [1] }));
+    if (!Array.isArray(protocols) || !(protocols.includes(1) || protocols.includes(2))) {
+      this.#fail(session, id, new ProtocolError(Codes.NotOffered, "This viewer speaks protocols 2 and 1.",
+                                                { protocols: [2, 1] }));
       return;
     }
     const text = (value, most) => (typeof value === "string" ? value.slice(0, most) : "");
     session.client = { name: text(client?.name, 64) || "client", version: text(client?.version, 32) };
-    this.#answer(session, id, welcome(this.#version, this.#bridge.kind === "mac" ? "mac" : "browser"));
+    session.protocol = protocols.includes(2) ? 2 : 1;
+    this.#answer(session, id, welcome(this.#version, this.#bridge.kind === "mac" ? "mac" : "browser", session.protocol));
     this.#listSessions();
   }
 
@@ -334,6 +393,9 @@ export class Clients {
         ? "The Mac app pictures other views of one file open at a time: leave the view out for what the person sees."
         : "Other views from the Mac app need gcli, the native engine: leave the view out for what the person sees.");
     }
+    // The session's own drawings and appearances, as the person's view shows them.
+    if (session.drawings.size > 0) view.drawings = JSON.stringify([...session.drawings.values()]);
+    if (session.appearances.size > 0) view.appearances = JSON.stringify([...session.appearances.values()]);
     const { png, annotations } = await this.#renderNative(files[0].path, { ...viewOf(params), context: "quiet", ...view });
     const size = viewOf(params);
     return { png: png.toString("base64"), width: size.width, height: size.height, ...(annotations ? { annotations } : {}) };
@@ -351,14 +413,24 @@ export class Clients {
     return `c${session.id}:${id}`;
   }
 
+  // Who a session's drawings are, to the viewer.
+  #owner(session) {
+    return `c${session.id}`;
+  }
+
   // The client's own id for one the viewer knows, if this session made it.
   #ownId(session, id) {
     const prefix = `c${session.id}:`;
     return typeof id === "string" && id.startsWith(prefix) ? id.slice(prefix.length) : null;
   }
 
-  // A report, a focus or a pick, with this session's layer ids as it gave them.
+  // A report, a focus or a pick, with this session's layer ids as it gave them. An item of a
+  // drawing is its owner's to hear of: {drawing, item} to it, nothing to the rest.
   #ownIds(session, value) {
+    if (value && typeof value === "object" && typeof value.owner === "string") {
+      const { owner, ...rest } = value;
+      return owner === this.#owner(session) ? rest : {};
+    }
     if (!value || typeof value !== "object" || typeof value.layer !== "string") return value;
     const own = this.#ownId(session, value.layer);
     return own === null ? value : { ...value, layer: own };
@@ -558,6 +630,68 @@ export class Clients {
         return { events: [...session.events] };
       }
 
+      case "draw.set": {
+        if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, "draw.set is protocol 2's: say hello with protocols [2, 1].");
+        if (typeof params.id !== "string" || params.id.length > kDrawingIdLength ||
+            !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(params.id)) {
+          throw new ProtocolError(Codes.InvalidParams, "A drawing needs an id: 1 to 64 letters, digits and . _ : -");
+        }
+        if (!Array.isArray(params.items)) throw new ProtocolError(Codes.InvalidParams, "A drawing's items are a list.");
+        if (!session.drawings.has(params.id) && session.drawings.size >= kDrawingsPerSession) {
+          throw new ProtocolError(Codes.OverLimit, `A session shows ${kDrawingsPerSession} drawings at most: clear one first.`);
+        }
+        const report = await this.#page("drawing.set", { owner: this.#owner(session), params });
+        if (report?.error) throw new ProtocolError(Codes.InvalidParams, report.error);
+        session.drawings.set(params.id, withKeptMeshes(params, session.drawings.get(params.id)));
+        const { owner, ...rest } = report ?? {};
+        return rest;
+      }
+
+      case "draw.clear": {
+        if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, "draw.clear is protocol 2's: say hello with protocols [2, 1].");
+        if (params.id !== undefined && !session.drawings.has(params.id)) {
+          throw new ProtocolError(Codes.NotYours, `This session has no drawing ${params.id}.`);
+        }
+        if (session.drawings.size > 0 && this.#bridge.connected) {
+          await this.#page("drawing.clear", { owner: this.#owner(session), ...(params.id !== undefined ? { id: params.id } : {}) });
+        }
+        if (params.id === undefined) session.drawings.clear();
+        else session.drawings.delete(params.id);
+        return {};
+      }
+
+      case "appearance.set": {
+        if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, "appearance.set is protocol 2's: say hello with protocols [2, 1].");
+        if (typeof params.id !== "string" || params.id.length > kDrawingIdLength ||
+            !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(params.id)) {
+          throw new ProtocolError(Codes.InvalidParams, "An appearance needs an id: 1 to 64 letters, digits and . _ : -");
+        }
+        if (!Array.isArray(params.items)) throw new ProtocolError(Codes.InvalidParams, "An appearance's items are a list.");
+        if (!session.appearances.has(params.id) && session.appearances.size >= kAppearancesPerSession) {
+          throw new ProtocolError(Codes.OverLimit, `A session shows ${kAppearancesPerSession} appearances at most: clear one first.`);
+        }
+        const report = await this.#page("appearance.set", { owner: this.#owner(session), params });
+        if (report?.error) throw new ProtocolError(Codes.InvalidParams, report.error);
+        // Set again, it goes last, as the viewer has it: it wins where another gives the same.
+        session.appearances.delete(params.id);
+        session.appearances.set(params.id, params);
+        const { owner, ...rest } = report ?? {};
+        return rest;
+      }
+
+      case "appearance.clear": {
+        if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, "appearance.clear is protocol 2's: say hello with protocols [2, 1].");
+        if (params.id !== undefined && !session.appearances.has(params.id)) {
+          throw new ProtocolError(Codes.NotYours, `This session has no appearance ${params.id}.`);
+        }
+        if (session.appearances.size > 0 && this.#bridge.connected) {
+          await this.#page("appearance.clear", { owner: this.#owner(session), ...(params.id !== undefined ? { id: params.id } : {}) });
+        }
+        if (params.id === undefined) session.appearances.clear();
+        else session.appearances.delete(params.id);
+        return {};
+      }
+
       default:
         throw new ProtocolError(kMethods.includes(method) ? Codes.NotOffered : Codes.NoMethod,
                                 `This viewer offers no ${method}.`);
@@ -644,6 +778,15 @@ export class Clients {
   #event(event, params) {
     if (event === "client.disconnect") {
       for (const session of this.#sessions) if (session.id === params?.id) session.connection.close(1000);
+      return;
+    }
+    // Every drawing and appearance went, as everything closed: pictures gcli draws leave them out
+    // too.
+    if (event === "drawings.cleared") {
+      for (const session of this.#sessions) {
+        session.drawings.clear();
+        session.appearances.clear();
+      }
       return;
     }
     // The person used a program's command or control: that program alone is told.

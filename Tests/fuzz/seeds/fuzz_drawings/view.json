@@ -1,0 +1,5 @@
+[{"id": "hud", "look": {"anchor": "view"}, "items": [
+   {"kind": "line", "points": [[16, 16], [116, 16], [116, 40], [16, 40]], "closed": true, "colour": "#202020"},
+   {"kind": "point", "at": [24, 28], "colour": "#ff0000ff", "size": 12, "shape": "square"},
+   {"kind": "text", "at": [36, 28], "text": "On the view", "align": "start"}]},
+ {"id": "second", "items": [{"kind": "line", "points": [[0, 0, 0], [5, 5, 5]], "hidden": "hide"}]}]

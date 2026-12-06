@@ -168,8 +168,11 @@ bool BlobStream::flush() {
     // Mesh files' triangles know their numbers in the file; a segment says so for every triangle
     // in it or for none.
     bool numbered = false;
+    // A mesh request's vertices know their points; the same for every vertex or for none.
+    bool pointed = false;
     for (const Pending& item : pending_) {
         numbered = numbered || !item.definition.triangleSources.empty();
+        pointed = pointed || !item.definition.vertexSources.empty();
         segments += item.definition.edgeSegments.size();
         chunks += item.definition.edgeChunks.size();
         meshlets += item.definition.meshlets.size();
@@ -190,8 +193,10 @@ bool BlobStream::flush() {
     segment.reserve<EdgeChunk>(SectionKind::EdgeChunks, chunks);
     // On a page of their own where they fill one, so renderers can leave them out; a small mesh's
     // go with the rest, costing less than the page would.
+    segment.reserve<u32>(SectionKind::VertexSources, pointed ? vertices : 0,
+                         vertices * sizeof(u32) >= kAlignment);
     segment.reserve<u32>(SectionKind::TriangleSources, numbered ? triangles : 0,
-                         triangles * sizeof(u32) >= kAlignment);
+                         !pointed && triangles * sizeof(u32) >= kAlignment);
     segment.allocate();
 
     auto* records = segment.at<DefinitionRecord>(SectionKind::Definitions);
@@ -203,6 +208,7 @@ bool BlobStream::flush() {
     auto* segmentOut = segment.at<EdgeSegment>(SectionKind::EdgeSegments);
     auto* chunkOut = segment.at<EdgeChunk>(SectionKind::EdgeChunks);
     auto* sourceOut = segment.at<u32>(SectionKind::TriangleSources);
+    auto* pointOut = segment.at<u32>(SectionKind::VertexSources);
 
     u32 meshletAt = 0, vertexAt = 0, highAt = 0, triangleAt = 0, faceAt = 0, segmentAt = 0,
         chunkAt = 0;
@@ -241,6 +247,13 @@ bool BlobStream::flush() {
                           sourceOut + triangleAt);
             } else {
                 std::fill_n(sourceOut + triangleAt, d.triangles.size(), kNoTriangleSource);
+            }
+        }
+        if (pointOut != nullptr) {
+            if (d.vertexSources.size() == d.vertices.size()) {
+                std::copy(d.vertexSources.begin(), d.vertexSources.end(), pointOut + vertexAt);
+            } else {
+                std::fill_n(pointOut + vertexAt, d.vertices.size(), format::kNoVertexSource);
             }
         }
         std::copy(item.faces.begin(), item.faces.end(), faceOut + faceAt);

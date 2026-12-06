@@ -93,6 +93,92 @@ themes do. A style names a built-in one as its base and overrides its settings: 
 backdrop, the ink, the studio lights (the tables in `Engine/render/style.h`). It adds no shader code
 (decision 10), so it draws as well as the built-in styles, on every surface, in pictures too.
 
+**As built (X2, drawing):** [protocol-2.md](../api/protocol-2.md) is the reference.
+- **The handshake picks version 2** when a client offers it: `hello {protocols: [2, 1]}`. The
+  capability report adds `groups` and `drawing`.
+- **`draw.set` and `draw.clear`:** lines, points and text, anchored in the model, in a node's
+  frame at each of its placements, or on the view. Each has an explicit look or the style's.
+  Meshes and images come later in X2 and after it.
+- **`annotate::Drawings` reads, keeps and builds them** (`Engine/annotate/drawings.h`), by owner.
+  The core merges their marks after the kit's, so the kit's items keep their places.
+- **A drawing's items have none of the kit's focus.** They don't step back, and they aren't left out
+  while an item is focused. Their hover, pick and click are their owner's: the launcher passes
+  `{drawing, item}` to that session alone, and the kit hears nothing of them.
+- **Explicit looks reach the shaders through the marks buffer:**
+  - **`kMarkOwn` segments** carry their colour, width, hidden look, lift and dot shape. Their dash
+    patterns are records at the start of the buffer, made to draw nothing.
+  - **Marks on the view** write their pick id in the main pass, and their colour in a pass after the
+    outlines, as labels are drawn, so no outline crosses them. That pass runs only while there are
+    any.
+- **Drawings go with their session,** and with the files they were drawn over, as layers do.
+  Pictures of what the person sees include every drawing. Other views, which gcli draws, include
+  the asking session's.
+
+**As built (X2, appearance):**
+- **`appearance.set {id, items}` and `appearance.clear`,** each item naming targets as layers do
+  and giving any of a colour, a tone, an opacity, hidden and lit. An id the extension chooses,
+  rather than a handle returned, as drawings have: a time step replaces one appearance in one call.
+- **A later setting wins, field by field** (`annotate::Appearances`, `appearances.h`). Each field
+  is painted a node at a time, in the order last given, so nesting resolves either way and a node
+  named again costs nothing more.
+- **Over the kit's presentation, never into the person's state:** the core writes hidden, ghosted
+  and lit into the renderer's copy after the kit's tones and focus. The person's selection still
+  shows.
+- **What reaches the GPU:**
+  - **A colour is a palette look of its own,** after the tones', drawn as a file's colour is, in
+    Blueprint and Technical too.
+  - **An opacity is a copy of the part's look** with the opacity in its first texel's alpha. The
+    part is ghosted in the copy, and the see-through pass draws it in its own colour that faint.
+  - **Lit is a new state bit,** `kStateLit` for a part and `kFaceLit` in a face's byte. The surface
+    shaders tint it as hover does.
+- **Faces take a tone, hidden or lit;** a face's colour and opacity wait for a per-face look.
+
+**As built (X2, meshes):**
+- **`{kind: "mesh", positions, triangles}`** in a drawing, in the model or a frame's placements,
+  never on the view. `edges` (crease, all, none) waits: a mesh is outlined as parts are.
+- **Packed with the layers' meshes in one request.** `Drawings::build` reads the kit's request back
+  and writes it again with the drawings' meshes after it, so the importer packs both into the one
+  annotation document the renderer already draws. Drawn again with the same points, nothing is
+  packed again; only the looks change.
+- **Its own look, none of the kit's focus.** `MarkMesh` carries a drawing's colour and opacity;
+  `LookState::setMeshLooks` gives meshes the parts' paint and fainter looks, and the core skips the
+  kit's quiet look and context for a drawn mesh. Below an opacity of 1 the mesh is ghosted, so the
+  pointer passes through it, as through a fainter part.
+- **Hover and pick go to the owner** through the marks' items, as a drawing's strokes do.
+
+**As built (X2, fields):**
+- **Fields are on drawn meshes, not on the model's parts.** A part's packed vertices are welded,
+  split at creases, reordered and copied between meshlets, and a refinement replaces them, so
+  "vertex k of part P" can't be named stably. A field over a part is drawn as the part's own mesh,
+  with the part hidden by an appearance: the route the deformed shapes already take. A program
+  has that mesh from its own solver, or, once the geometry queries are built, from `scene.mesh`
+  (below). The table's "per-vertex scalars" in Appearance is met this way.
+- **Values are a mesh's points', mapped to packed vertices by the importer.** Packing a request
+  records each packed vertex's point (`SectionKind::VertexSources`, which older readers skip), and
+  the core gathers the values there, scaled to the range. A new time step with the same points
+  is not packed again: only the values reach the GPU.
+- **On the GPU, through the palette.** A field mesh's occurrence carries `kStateField`; its look's
+  second texel is where its values start in the palette and its third where its map's 256 colours
+  do, both after every look. The mesh or vertex stage reads its vertex's value, and the fragment
+  stage blends the map's colours, shaded by the style. Neither renderer gains a binding; WebGPU's
+  palette becomes visible to the vertex stage.
+- **Maps:** viridis, inferno, coolwarm and grey, or 2 to 64 stops. turbo is left out: its table is
+  Apache-licensed, and a program can give its stops.
+- **A time step (X2's measure):** on the page, a 90,000-point sheet's step took 464 ms through
+  the launcher, its values alone 109 ms. Two changes made those 246 ms and 16 ms:
+  - **Meshes kept by id:** a mesh drawn again by its id alone keeps its last version's points and
+    triangles, so a step sends its values alone. The launcher's copy, for the Mac's pictures,
+    takes them too.
+  - **Numbers read without strtod where it is exact** (Clinger's fast path): WebAssembly's strtod
+    was some twenty times slower than the native engine's whole read.
+  A new shape is packed again (76 ms natively, about 190 ms in WebAssembly, for 179,000
+  triangles), and the last stays drawn until it is. `scene.mesh` is left to the geometry queries:
+  on the page a part's vertices are only on the GPU, and reading them back needs the file's cache,
+  which those queries need too.
+- **The legend is a drawing item,** `kind: "legend"`, built in `Drawings::build` from strokes and
+  text on the view: 128 abutting strokes of the map's colours, an outline, ticks and values. It
+  needs nothing new from the renderers, and it reads as drawn in the style, wobble included.
+
 ### 3. Hooks replace a default, within limits
 
 A hook point has a default, which the kit or the core gives. An extension that registers for it

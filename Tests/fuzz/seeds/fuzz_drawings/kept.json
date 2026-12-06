@@ -1,0 +1,3 @@
+[{"id": "sim", "items": [{"kind": "mesh", "id": "s", "positions": [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], "triangles": [0, 1, 2, 0, 2, 3], "field": {"values": [0, 1, 2, 3], "range": [0, 3]}}, {"kind": "point", "id": "p", "at": [0, 0, 1e-7]}]},
+ {"id": "sim", "items": [{"kind": "mesh", "id": "s", "field": {"values": [3, 2, 1.5e2, 0.125]}}, {"kind": "mesh", "id": "p"}, {"kind": "mesh", "id": "t"}]},
+ {"id": "sim", "items": [{"kind": "mesh", "id": "s", "colour": "#ff0000"}]}]

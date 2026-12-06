@@ -17,6 +17,9 @@ struct IndexedMesh {
     std::vector<u32> indices;      // three per triangle
     /// Each triangle's number in its file, where it is not its place: see TriangleSoup::numbers.
     std::vector<u32> numbers;
+    /// Each vertex's point, where the soup gave its corners' (TriangleSoup::cornerSources): the
+    /// first corner welded into it. Empty otherwise.
+    std::vector<u32> sources;
     u32 faceCount = 0;
     bool closed = false; // every edge is shared by exactly two triangles
     /// Face ids are already in spatial order and must not change, as with STEP faces, whose ids

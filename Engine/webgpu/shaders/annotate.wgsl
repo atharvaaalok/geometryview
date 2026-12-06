@@ -1,14 +1,16 @@
 // Annotation marks: each stroke of a shape a screen-space quad in its tone's colour, drawn twice
-// against the scene's depth, first where the model hides them and then where they are seen.
-// Ported from annotate.metal; a strip of four vertices a stroke, one instance each.
+// against the scene's depth, first where the model hides them and then where they are seen. An
+// extension's drawing gives its own look; one on the view writes its pick id alone there, and its
+// colour comes in a pass over the composited frame. Ported from annotate.metal; a strip of four
+// vertices a stroke, one instance each.
 
 struct MarkSegment {
     a: vec4f, // xyz in world units, then the length along its line to a
-    b: vec4f,
+    b: vec4f, // w: an own mark's width in points
     flags: u32,
     mark: u32,
-    pad0: u32,
-    pad1: u32,
+    color: u32,
+    look: u32,
 }
 
 @group(1) @binding(0) var<storage, read> marks: array<MarkSegment>;
@@ -16,6 +18,8 @@ struct MarkSegment {
 // The pass for where marks are hidden; the other draws where they are seen.
 override kHiddenPass: bool = false;
 override kSection: bool = false;
+// The pass over the composited frame, for marks on the view alone.
+override kOverPass: bool = false;
 
 const kMarkIdBase = 0xFF000000u;
 const kMarkToneMask = 0x7u;
@@ -28,13 +32,30 @@ const kMarkSmoothA = 0x200u;
 const kMarkSmoothB = 0x400u;
 const kMarkHideIdle = 0x800u;
 const kMarkHideAside = 0x1000u;
+const kMarkOwn = 0x2000u;
+const kMarkToneColor = 0x4000u;
+const kMarkView = 0x8000u;
 const kStrokeLine = 0u;
 const kStrokeCross = 1u;
 const kStrokeAxis = 2u;
 const kStrokeEndOn = 3u;
 const kStrokeArrow = 4u;
+const kStrokeDot = 5u;
+const kStrokeNone = 7u;
 const kRoleLimit = 1u;
 const kRoleMeasure = 2u;
+const kMarkPatternMask = 0xFFFFu;
+const kMarkHiddenShift = 16u;
+const kMarkHiddenMask = 0x30000u;
+const kMarkDotShift = 18u;
+const kMarkDotMask = 0xC0000u;
+const kMarkBiasShift = 20u;
+const kMarkBiasMask = 0xFFF00000u;
+const kHiddenDashed = 0u;
+const kHiddenHide = 1u;
+const kHiddenFaint = 2u;
+const kDotSquare = 1u;
+const kDotDiamond = 2u;
 
 const kSolid = 0u;
 const kDashed = 1u;
@@ -45,15 +66,44 @@ const kRoleWidth = array<f32, 4>(1.0, 0.7, 0.6, 1.6);
 const kSeenPattern = array<u32, 4>(0u, 2u, 0u, 0u);
 const kHiddenPattern = array<u32, 4>(1u, 2u, 0u, 1u);
 
+// A pattern as the fragments read it: up to four stretches on, start and end in points, over a
+// period in points; a period of 0 is solid.
+struct Pattern {
+    on0: vec4f,
+    on1: vec4f,
+    period: f32,
+}
+
+fn builtInPattern(pattern: u32) -> Pattern {
+    if (pattern == kDashed) {
+        return Pattern(vec4f(0.0, 5.0, 0.0, 0.0), vec4f(0.0), 8.0);
+    } else if (pattern == kPhantom) {
+        return Pattern(vec4f(0.0, 14.0, 16.0, 18.0), vec4f(20.0, 22.0, 0.0, 0.0), 24.0);
+    } else if (pattern == kCentre) {
+        return Pattern(vec4f(0.0, 13.0, 15.0, 17.0), vec4f(0.0), 20.0);
+    }
+    return Pattern(vec4f(0.0), vec4f(0.0), 0.0);
+}
+
+// A MarkPattern kept among the segments: its stretches in a and b, its period in mark's place.
+fn givenPattern(index: u32) -> Pattern {
+    let record = marks[index];
+    return Pattern(record.a, record.b, bitcast<f32>(record.mark));
+}
+
 struct MarkVertex {
     @builtin(position) position: vec4f,
     @location(0) @interpolate(linear) across: f32,
     @location(1) @interpolate(linear) along: f32,
     @location(2) @interpolate(flat) color: vec4f,
     @location(3) @interpolate(flat) width: f32,
-    @location(4) @interpolate(flat) pattern: u32,
+    @location(4) @interpolate(flat) on0: vec4f,
     @location(5) @interpolate(flat) mark: u32,
     @location(6) world: vec3f,
+    @location(7) @interpolate(flat) on1: vec4f,
+    @location(8) @interpolate(flat) period: f32,
+    @location(9) @interpolate(flat) dotShape: u32, // 0 for a stroke; a dot's shape plus one
+    @location(10) @interpolate(flat) cut: u32, // 1 where a section cuts it
 }
 
 struct MarkOutput {
@@ -67,8 +117,8 @@ fn unpackColor(rgba: u32) -> vec4f {
            255.0;
 }
 
-fn liftMark(p: vec3f) -> vec3f {
-    let offset = 1.5 * frame.edgeFloor * style.pixelsPerPoint * pixelWorldOf(p);
+fn liftMark(p: vec3f, bias: f32) -> vec3f {
+    let offset = (1.5 * frame.edgeFloor + bias) * style.pixelsPerPoint * pixelWorldOf(p);
     var toward = -frame.forward;
     if (frame.perspective != 0u) {
         toward = normalize(frame.eye - p);
@@ -85,6 +135,9 @@ fn markVertex(@builtin(vertex_index) vertexId: u32,
     let role = (s.flags & kMarkRoleMask) >> kMarkRoleShift;
     let tone = min(s.flags & kMarkToneMask, 5u);
     let second = (s.flags & kMarkSecond) != 0u;
+    let own = (s.flags & kMarkOwn) != 0u;
+    let onView = own && (s.flags & kMarkView) != 0u;
+    let hiddenMode = select(kHiddenDashed, (s.look & kMarkHiddenMask) >> kMarkHiddenShift, own);
 
     var v: MarkVertex;
     v.position = vec4f(0.0, 0.0, 2.0, 1.0);
@@ -92,20 +145,34 @@ fn markVertex(@builtin(vertex_index) vertexId: u32,
     v.along = 0.0;
     v.color = vec4f(0.0);
     v.width = 0.0;
-    v.pattern = kSolid;
+    v.on0 = vec4f(0.0);
+    v.on1 = vec4f(0.0);
+    v.period = 0.0;
+    v.dotShape = 0u;
+    v.cut = 0u;
     v.mark = s.mark;
     v.world = vec3f(0.0);
-    // Its item's disclosure: left out, and so never chosen, while it doesn't show.
+    if (stroke == kStrokeNone || (kOverPass && !onView)) {
+        return v; // a pattern, not a stroke; or not the pass's
+    }
+    // Its item's disclosure: left out, and so never chosen, while it doesn't show. An extension's
+    // drawing has none of the kit's focus.
     let hide = select(kMarkHideAside, kMarkHideIdle, frame.markFocus == 0u);
-    if ((s.flags & hide) != 0u && frame.markFocus != s.mark + 1u) {
+    if (!own && (s.flags & hide) != 0u && frame.markFocus != s.mark + 1u) {
+        return v;
+    }
+    // Where hidden, an own mark shows as it asks; one on the view is never hidden.
+    if (kHiddenPass && (onView || hiddenMode == kHiddenHide)) {
         return v;
     }
 
+    let pt = style.pixelsPerPoint;
+    let halfViewport = 0.5 * frame.viewport;
     var a = s.a.xyz;
     var b = s.b.xyz;
     var alongA = s.a.w;
     let aboutA = stroke == kStrokeCross || stroke == kStrokeEndOn || stroke == kStrokeArrow;
-    if (frame.perspective != 0u) {
+    if (frame.perspective != 0u && !onView) {
         let near = frame.depthNear * 1.001;
         let wa = dot(a - frame.eye, frame.forward);
         let wb = dot(b - frame.eye, frame.forward);
@@ -120,27 +187,55 @@ fn markVertex(@builtin(vertex_index) vertexId: u32,
         }
     }
     let alongB = alongA + distance(a, b);
-    let clipA = frame.viewProjection * vec4f(liftMark(a), 1.0);
-    let clipB = frame.viewProjection * vec4f(liftMark(b), 1.0);
+    var bias = 0.0;
+    if (own) {
+        bias = f32((s.look & kMarkBiasMask) >> kMarkBiasShift) * 0.25;
+    }
+    var clipA: vec4f;
+    var clipB: vec4f;
+    if (onView) {
+        // Points from the view's top left, nearest of all in the reversed depth.
+        clipA = vec4f((a.x * pt - halfViewport.x) / halfViewport.x,
+                      (halfViewport.y - a.y * pt) / halfViewport.y, 1.0, 1.0);
+        clipB = vec4f((b.x * pt - halfViewport.x) / halfViewport.x,
+                      (halfViewport.y - b.y * pt) / halfViewport.y, 1.0, 1.0);
+    } else {
+        clipA = frame.viewProjection * vec4f(liftMark(a, bias), 1.0);
+        clipB = frame.viewProjection * vec4f(liftMark(b, bias), 1.0);
+    }
     if (clipA.w <= 1e-6 || (!aboutA && clipB.w <= 1e-6)) {
         return v;
     }
-    let halfViewport = 0.5 * frame.viewport;
     let screenA = clipA.xy / clipA.w * halfViewport;
     let screenB = select(screenA, clipB.xy / clipB.w * halfViewport, clipB.w > 1e-6);
-    let pt = style.pixelsPerPoint;
 
     let base = max(style.highlight, pt);
     var width = base * kRoleWidth[role] * select(1.0, 0.8, kHiddenPass);
+    if (own && s.b.w > 0.0) {
+        width = s.b.w * pt;
+    }
     var p0 = screenA;
     var p1 = screenB;
     var screenAlong = false;
     let span = screenB - screenA;
     let spanLength = length(span);
     let endOn = 2.0 * pt;
-    var pattern = kSolid;
+    var pattern = builtInPattern(kSolid);
+    var dotShape = 0u;
     if (stroke == kStrokeLine) {
-        pattern = select(kSeenPattern[role], kHiddenPattern[role], kHiddenPass);
+        if (!own) {
+            pattern = builtInPattern(select(kSeenPattern[role], kHiddenPattern[role], kHiddenPass));
+        } else if (kHiddenPass && hiddenMode == kHiddenDashed) {
+            pattern = builtInPattern(kDashed);
+        } else if ((s.look & kMarkPatternMask) != 0u) {
+            pattern = givenPattern((s.look & kMarkPatternMask) - 1u);
+        }
+        screenAlong = onView;
+    } else if (stroke == kStrokeDot) {
+        let reach = 0.5 * width + 1.0;
+        p0 = screenA - vec2f(reach, 0.0);
+        p1 = screenA + vec2f(reach, 0.0);
+        dotShape = 1u + ((s.look & kMarkDotMask) >> kMarkDotShift);
     } else if (stroke == kStrokeAxis) {
         if (spanLength < endOn) {
             return v;
@@ -148,7 +243,7 @@ fn markVertex(@builtin(vertex_index) vertexId: u32,
         let d = span / spanLength;
         p0 = screenA - d * 6.0 * pt;
         p1 = screenB + d * 6.0 * pt;
-        pattern = kCentre;
+        pattern = builtInPattern(kCentre);
         screenAlong = true;
     } else if (stroke == kStrokeEndOn || stroke == kStrokeCross) {
         if (stroke == kStrokeEndOn && spanLength >= endOn) {
@@ -159,6 +254,9 @@ fn markVertex(@builtin(vertex_index) vertexId: u32,
         if (stroke == kStrokeCross) {
             d = select(vec2f(0.7071, 0.7071), vec2f(0.7071, -0.7071), second);
             reach = 5.0 * pt;
+            if (own && s.b.w > 0.0) {
+                reach = 0.5 * width; // a cross an extension draws is `width` across
+            }
         }
         p0 = screenA - d * reach;
         p1 = screenA + d * reach;
@@ -181,37 +279,57 @@ fn markVertex(@builtin(vertex_index) vertexId: u32,
     let halfWidth = 0.5 * width + 1.0;
 
     var alpha = 1.0;
-    if (kHiddenPass) {
-        alpha = select(0.5, 0.35, role == kRoleLimit || role == kRoleMeasure);
+    var color = unpackColor(style.toneSwatches[tone / 4u][tone % 4u]);
+    if (own) {
+        // Its own colour, or its tone's, at its opacity; where hidden, as it asks.
+        if ((s.flags & kMarkToneColor) == 0u) {
+            color = unpackColor(s.color);
+        }
+        alpha = f32((s.color >> 24u) & 0xFFu) / 255.0;
+        if (kHiddenPass) {
+            if (hiddenMode == kHiddenDashed) {
+                alpha *= 0.5;
+            } else if (hiddenMode == kHiddenFaint) {
+                alpha *= 1.0 / 3.0;
+            }
+        }
+    } else {
+        if (kHiddenPass) {
+            alpha = select(0.5, 0.35, role == kRoleLimit || role == kRoleMeasure);
+        }
+        // While an item is focused, the others' marks step back.
+        if (frame.markFocus != 0u && frame.markFocus != s.mark + 1u) {
+            alpha *= 0.3;
+        }
     }
-    if (frame.markFocus != 0u && frame.markFocus != s.mark + 1u) {
-        alpha *= 0.3;
-    }
-    let color = unpackColor(style.toneSwatches[tone / 4u][tone % 4u]);
 
     let t = f32(k >> 1u);
     let side = select(-1.0, 1.0, (k & 1u) != 0u);
-    let runsOn = (s.flags & select(kMarkSmoothA, kMarkSmoothB, t != 0.0)) != 0u;
+    let runsOn = dotShape != 0u || (s.flags & select(kMarkSmoothA, kMarkSmoothB, t != 0.0)) != 0u;
     let carry = select(halfWidth * 0.5, 0.0, runsOn);
     var q = mix(p0, p1, t) + direction * (t * 2.0 - 1.0) * carry + normal * side * halfWidth;
     let pixel = vec2f(q.x + halfViewport.x, halfViewport.y - q.y);
     let wobble = wobbleOffset(pixel);
     q -= vec2f(wobble.x, -wobble.y);
     var clip = clipA;
-    if (!aboutA) {
+    if (!aboutA && dotShape == 0u) {
         clip = mix(clipA, clipB, t);
     }
     v.position = vec4f(q / halfViewport * clip.w, clip.z, clip.w);
     v.across = side * halfWidth;
-    if (screenAlong || aboutA) {
+    if (screenAlong || aboutA || dotShape != 0u) {
         v.along = t * lineLength;
     } else {
         v.along = mix(alongA / pixelWorldOf(a), alongB / pixelWorldOf(b), t);
     }
-    v.color = vec4f(color.rgb, alpha);
+    v.color = vec4f(color.rgb, select(alpha, 0.0, onView && !kOverPass)); // its colour comes over
     v.width = width;
-    v.pattern = pattern;
-    v.world = select(mix(a, b, t), a, aboutA);
+    v.on0 = pattern.on0;
+    v.on1 = pattern.on1;
+    v.period = pattern.period;
+    v.dotShape = dotShape;
+    v.cut = select(1u, 0u, onView);
+    v.world = select(mix(a, b, t), a, aboutA || dotShape != 0u);
     return v;
 }
 
@@ -223,22 +341,42 @@ fn stretch(x: f32, start: f32, end: f32, soft: f32) -> f32 {
     return smoothstep(start - soft, start + soft, x) * (1.0 - smoothstep(end - soft, end + soft, x));
 }
 
-fn patternCover(pattern: u32, along: f32, soft: f32) -> f32 {
-    let pt = style.pixelsPerPoint;
-    if (pattern == kPhantom) {
-        let x = fract(along / (24.0 * pt)) * 24.0;
-        return max(max(stretch(x, 0.0, 14.0, soft), stretch(x, 16.0, 18.0, soft)),
-                   stretch(x, 20.0, 22.0, soft));
+fn patternCover(on0: vec4f, on1: vec4f, period: f32, along: f32, soft: f32) -> f32 {
+    if (period <= 0.0) {
+        return 1.0;
     }
-    if (pattern == kCentre) {
-        let x = fract(along / (20.0 * pt)) * 20.0;
-        return max(stretch(x, 0.0, 13.0, soft), stretch(x, 15.0, 17.0, soft));
+    let x = fract(along / (period * style.pixelsPerPoint)) * period;
+    return max(max(stretch(x, on0.x, on0.y, soft), stretch(x, on0.z, on0.w, soft)),
+               max(stretch(x, on1.x, on1.y, soft), stretch(x, on1.z, on1.w, soft)));
+}
+
+// How much of a dot covers a pixel x along and y across from its middle.
+fn dotCover(shape: u32, x: f32, y: f32, radius: f32) -> f32 {
+    var distance = length(vec2f(x, y)) - radius;
+    if (shape == kDotSquare) {
+        distance = max(abs(x), abs(y)) - radius;
+    } else if (shape == kDotDiamond) {
+        distance = (abs(x) + abs(y) - radius) * 0.7071;
     }
-    if (pattern == kDashed) {
-        let x = fract(along / (8.0 * pt)) * 8.0;
-        return stretch(x, 0.0, 5.0, soft);
+    return 1.0 - smoothstep(-0.5, 0.5, distance);
+}
+
+// How much of a pixel a stroke or dot covers, `across` and `along` it.
+fn markCover(in: MarkVertex, across: f32, along: f32, soft: f32) -> f32 {
+    if (in.dotShape != 0u) {
+        let reach = 0.5 * in.width + 1.0;
+        return dotCover(in.dotShape - 1u, along - reach, across, 0.5 * in.width);
     }
-    return 1.0;
+    return (1.0 - smoothstep(0.5 * in.width - 0.5, 0.5 * in.width + 0.5, abs(across))) *
+           patternCover(in.on0, in.on1, in.period, along, soft);
+}
+
+// Over the composited frame, one sample at the pixel's centre, premultiplied as labels are.
+@fragment
+fn markOverFragment(in: MarkVertex) -> @location(0) vec4f {
+    let soft = max(fwidth(in.along) / style.pixelsPerPoint, 1e-3);
+    let alpha = in.color.a * markCover(in, in.across, in.along, soft);
+    return vec4f(in.color.rgb * alpha, alpha);
 }
 
 @fragment
@@ -249,7 +387,7 @@ fn markFragment(in: MarkVertex) -> MarkOutput {
     let across = in.across + dpdx(in.across) * toCentre.x + dpdy(in.across) * toCentre.y;
     let along = in.along + dpdx(in.along) * toCentre.x + dpdy(in.along) * toCentre.y;
     let soft = max(fwidth(along) / style.pixelsPerPoint, 1e-3);
-    if (kSection) {
+    if (kSection && in.cut != 0u) {
         for (var p = 0u; p < frame.sectionPlaneCount; p++) {
             let plane = frame.sectionPlanes[p];
             if (dot(plane.xyz, in.world) + plane.w > 0.0) {
@@ -257,8 +395,7 @@ fn markFragment(in: MarkVertex) -> MarkOutput {
             }
         }
     }
-    let cover = 1.0 - smoothstep(0.5 * in.width - 0.5, 0.5 * in.width + 0.5, abs(across));
-    let alpha = in.color.a * cover * patternCover(in.pattern, along, soft);
+    let alpha = in.color.a * markCover(in, across, along, soft);
     var out: MarkOutput;
     out.color = vec4f(in.color.rgb, alpha);
     out.id = kMarkIdBase + in.mark;

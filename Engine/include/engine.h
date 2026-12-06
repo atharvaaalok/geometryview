@@ -232,6 +232,10 @@ typedef enum GeoEventKind {
     // In triangle mode, the triangle under the pointer or those selected changed: read them with
     // geo_engine_triangle. done: how many are selected; total: 1 while one is under the pointer.
     GeoEventTrianglesChanged = 19,
+    // message: a drawing's or an appearance's report, as JSON (Docs/api/protocol-2.md); done: the
+    // request number geo_engine_set_drawing or geo_engine_set_appearance was given. With done 0,
+    // {"cleared": true}: every drawing and appearance went, as everything closed.
+    GeoEventDrawing = 20,
 } GeoEventKind;
 
 #define GEO_NO_NODE UINT32_MAX
@@ -358,6 +362,30 @@ void geo_engine_set_annotations(GeoEngine* engine, const char* text, size_t leng
 
 /// Takes away the annotation layer `id`, or every layer if `id` is NULL or empty.
 void geo_engine_clear_annotations(GeoEngine* engine, const char* id);
+
+/// Shows an extension's drawing (ADR 0023; Docs/api/protocol-2.md, "Drawing"): `length` bytes of
+/// draw.set's params, {id, look, items}, at `text`. It is `owner`'s, and replaces its drawing with
+/// the same id. Lines, points and text, each with its own look or the style's, drawn after the
+/// annotation layers', with none of their focus. Its report arrives as GeoEventDrawing, with
+/// `request` as its done, so several in flight can be told apart. Drawings last until cleared:
+/// those with a frame follow the files open, and draw nothing while it names nothing.
+void geo_engine_set_drawing(GeoEngine* engine, const char* owner, uint32_t request,
+                            const char* text, size_t length);
+
+/// Takes away `owner`'s drawing `id`, or every drawing of `owner`'s if `id` is NULL or empty.
+void geo_engine_clear_drawings(GeoEngine* engine, const char* owner, const char* id);
+
+/// Shows an extension's appearance (ADR 0023; Docs/api/protocol-2.md, "Appearance"): `length`
+/// bytes of appearance.set's params, {id, items}, at `text`, each item giving the parts or faces it
+/// names a colour or a tone, an opacity, hidden or lit. It is `owner`'s, replaces its own with the
+/// same id, and wins where an earlier one gives the same thing. Over the person's state and the
+/// annotation layers' tones, never written into them. Its report arrives as GeoEventDrawing, with
+/// `request` as its done. Appearances last until cleared, or everything closes.
+void geo_engine_set_appearance(GeoEngine* engine, const char* owner, uint32_t request,
+                               const char* text, size_t length);
+
+/// Takes away `owner`'s appearance `id`, or every one of `owner`'s if `id` is NULL or empty.
+void geo_engine_clear_appearances(GeoEngine* engine, const char* owner, const char* id);
 
 /// How a focused annotation item shows the parts it doesn't name.
 typedef enum GeoFocusContext {
@@ -726,6 +754,13 @@ typedef struct GeoRenderOptions {
     // overlaps, leaves the clear area or crosses, the focus's place, and, asked for, how steadily
     // the labels hold while the view turns round once.
     GeoLayoutCheck check_layout;
+    // Drawings to show over the look and the layer (ADR 0023; Docs/api/protocol-2.md, "Drawing"):
+    // `drawings_length` bytes of a JSON list of draw.set params, or null for none.
+    const char* drawings;
+    size_t drawings_length;
+    // `appearances_length` bytes of a JSON list of appearance.set params, or null for none.
+    const char* appearances;
+    size_t appearances_length;
 } GeoRenderOptions;
 
 /// The options gcli render starts from: 1600 by 1000 pixels at 2 per point, from the front right

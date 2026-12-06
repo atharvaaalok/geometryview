@@ -249,3 +249,5 @@ The JSON-RPC codes (`-32700`, `-32600`, `-32601`, `-32602`, `-32603`), plus Geom
   method, event, shape kind or field.
 - **A breaking change needs `api/2` and an ADR.** A viewer may then speak both, and the handshake
   picks.
+- **Version 2** ([protocol-2.md](protocol-2.md), ADR 0023) is version 1 and more: a client that
+  offers `[2, 1]` gets it, and with it drawing on the model and the view.

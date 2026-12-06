@@ -1,0 +1,445 @@
+// Extensions' drawings (ADR 0023, decision 2, "Drawing"; annotate/drawings.h): draw.set's params
+// read with a common look and items' own over it, what can't be drawn skipped and said, limits
+// refusing the whole, and the items built into marks with their explicit looks, after the kit's.
+#include "annotate/drawings.h"
+#include "render/colour_maps.h"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+using namespace geo;
+using namespace geo::annotate;
+
+namespace {
+
+Drawing read(const std::string& text) {
+    Drawing drawing;
+    std::string error;
+    REQUIRE_MESSAGE(readDrawing(text, drawing, error), error);
+    return drawing;
+}
+
+std::string refusal(const std::string& text, const DrawingLimits& limits = {}) {
+    Drawing drawing;
+    std::string error;
+    CHECK_FALSE(readDrawing(text, drawing, error, limits));
+    return error;
+}
+
+u32 strokeOf(const MarkSegment& s) {
+    return (s.flags >> kMarkStrokeShift) & 0x7u;
+}
+
+} // namespace
+
+TEST_CASE("a drawing's look is every item's, under the item's own, wherever it is written") {
+    const Drawing drawing = read(R"({"id": "d", "items": [
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "width": 3},
+        {"kind": "point", "at": [0, 0, 0], "shape": "cross", "tone": "critical"},
+        {"kind": "line", "points": [[0, 0, 0], [0, 1, 0]], "pattern": "solid", "colour": "#00000080"},
+        {"kind": "text", "at": [10, 20], "anchor": "view", "text": "Hi", "align": "start",
+         "offset": [2, -3], "size": 14},
+        {"kind": "text", "at": [0, 0, 1], "text": "Pin", "layout": "service"}],
+      "look": {"color": "#336699", "width": 2, "pattern": [4], "opacity": 0.5, "hidden": "faint",
+               "lift": 2}})");
+    CHECK(drawing.id == "d");
+    REQUIRE(drawing.items.size() == 5);
+    CHECK(drawing.skipped.empty());
+
+    const DrawItem& line = drawing.items[0];
+    CHECK(line.kind == DrawItem::Kind::Line);
+    CHECK(line.look.color == 0xFF996633u);
+    CHECK(line.look.width == 3.0f);
+    CHECK(line.look.dashes == std::vector<float>{4, 4}); // an odd list repeats
+    CHECK(line.look.opacity == 0.5f);
+    CHECK(line.look.hidden == kHiddenFaint);
+    CHECK(line.look.lift == 2.0f);
+
+    // A tone of its own takes the place of the drawing's colour.
+    const DrawItem& cross = drawing.items[1];
+    CHECK(cross.shape == DrawItem::Shape::Cross);
+    CHECK_FALSE(cross.look.color.has_value());
+    CHECK(cross.look.tone == Tone::Critical);
+    // Solid, over the drawing's dashes; its own colour, its alpha kept.
+    CHECK(drawing.items[2].look.dashes.empty());
+    CHECK(drawing.items[2].look.color == 0x80000000u);
+
+    const DrawItem& fixed = drawing.items[3];
+    CHECK(fixed.look.onView);
+    CHECK(fixed.points[0][0] == 10.0);
+    CHECK(fixed.align == DrawItem::Align::Start);
+    CHECK(fixed.offset == std::array<float, 2>{2, -3});
+    CHECK(fixed.size == 14.0f);
+    CHECK_FALSE(fixed.service);
+    CHECK(drawing.items[4].service);
+}
+
+TEST_CASE("an item that can't be drawn is skipped in its place, and said; the rest are drawn") {
+    const Drawing drawing = read(R"({"id": "d", "items": [
+        {"kind": "line", "points": [[0, 0, 0]]},
+        {"kind": "point", "at": [0, 0, 0], "color": "red"},
+        {"kind": "wave", "at": [0, 0, 0]},
+        {"kind": "point", "at": [1, 2]},
+        {"kind": "text", "at": [0, 0, 0], "text": "Here", "layout": "service", "anchor": "view"},
+        {"kind": "point", "at": [0, 0, 0], "anchor": "view", "frame": {"names": ["a"]}},
+        {"kind": "line", "points": [[0, 0, 0], [1e10, 0, 0]]},
+        "nothing",
+        {"kind": "point", "at": [0, 0, 0]},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1], "triangles": [0, 1, 2]},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2, 0]},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 1.5]},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 9]},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "triangles": [0, 1, 2]},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [2, 1, 0]}]})");
+    REQUIRE(drawing.items.size() == 15);
+    CHECK(drawing.skipped ==
+          std::vector<std::string>{
+              "Item 0: a line has two points or more.",
+              "Item 1: its colour is not \"#rrggbb\" or \"#rrggbbaa\".",
+              "Item 2: its kind, wave, is not line, point, text, mesh or legend.",
+              "Item 3: a point in the model is three numbers; two are for the view.",
+              "Item 4: the label service lays out text in the model, not on the view.",
+              "Item 5: one on the view has no frame.",
+              "Item 6: a point is not two or three numbers within a thousand kilometres.",
+              "Item 7: it is not an object.",
+              "Item 9: its positions are not three numbers a point.",
+              "Item 10: a mesh has three positions or more, and three indices a triangle.",
+              "Item 11: its triangles are not indices into its positions.",
+              "Item 12: a triangle's index is past its positions.",
+              "Item 13: a line has no triangles.",
+          });
+    // Kept in their places as nothing, so the items' numbers stay the drawing's.
+    CHECK(drawing.items[0].points.empty());
+    CHECK(drawing.items[8].points.size() == 1);
+    const DrawItem& mesh = drawing.items[14];
+    CHECK(mesh.kind == DrawItem::Kind::Mesh);
+    CHECK(mesh.points.size() == 3);
+    CHECK(mesh.points[1] == Point{1, 0, 0});
+    CHECK(mesh.triangles == std::vector<u32>{2, 1, 0});
+}
+
+TEST_CASE("a drawing without an id or items, or past a limit, is refused whole") {
+    CHECK(refusal(R"([])") == "A drawing is a JSON object.");
+    CHECK(refusal(R"({"items": []})") == "The drawing has no id.");
+    CHECK(refusal(R"({"id": "d"})") == "The drawing has no items.");
+    CHECK(refusal(R"({"id": "a b", "items": []})") ==
+          "The drawing's id is not 1 to 64 letters, digits and . _ : -.");
+    CHECK(refusal(R"({"id": "d", "items": {}})") == "The drawing's items are not a list.");
+    CHECK(refusal(R"({"id": "d", "items": [], "look": {"width": -1}})") ==
+          "The drawing's look: its width is not above 0 and at most 100 points.");
+    CHECK(refusal(R"({"id": "d", "items": []} [])") == "There is more after the drawing.");
+
+    DrawingLimits small;
+    small.items = 2;
+    small.points = 3;
+    small.texts = 1;
+    const std::string point = R"({"kind": "point", "at": [0, 0, 0]})";
+    CHECK(refusal(R"({"id": "d", "items": [)" + point + "," + point + "," + point + "]}", small) ==
+          "The drawing has more than 2 items.");
+    CHECK(refusal(R"({"id": "d", "items": [{"kind": "line", "points": [[0,0,0],[1,0,0],[2,0,0],
+        [3,0,0]]}]})",
+                  small) == "The drawing's items have more than 3 points.");
+    CHECK(refusal(R"({"id": "d", "items": [{"kind": "text", "at": [0,0,0], "text": "a"},
+        {"kind": "text", "at": [0,0,0], "text": "b"}]})",
+                  small) == "The drawing has more than 1 texts.");
+    small.triangles = 1;
+    CHECK(refusal(R"({"id": "d", "items": [{"kind": "mesh", "positions": [0,0,0, 1,0,0, 0,1,0],
+        "triangles": [0, 1, 2, 2, 1, 0]}]})",
+                  small) == "The drawing's meshes have more than 1 triangles.");
+    small = {};
+    small.bytes = 16;
+    CHECK(refusal(R"({"id": "d", "items": []})", small) == "A drawing is at most 16 bytes.");
+}
+
+TEST_CASE("drawings build into marks after what is there, each item its drawing's, by owner") {
+    const scene::Scene scene;
+    Drawings drawings;
+    CHECK(drawings.empty());
+    const std::string report = drawings.set("c1", read(R"({"id": "d", "items": [
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0], [1, 1, 0]], "closed": true,
+         "color": "#ff0000", "opacity": 0.5, "width": 2, "pattern": "dashed", "lift": 1.5,
+         "hidden": "over"},
+        {"kind": "point", "at": [0, 0, 5], "shape": "diamond", "tone": "caution"},
+        {"kind": "line", "points": [[0, 0, 0]]},
+        {"kind": "line", "points": [[10, 10], [50, 10]], "anchor": "view"},
+        {"kind": "text", "at": [0, 0, 1], "text": "Pin", "layout": "service"},
+        {"kind": "text", "at": [4, 8], "text": "Note", "anchor": "view", "align": "end"}]})"),
+                                            scene);
+    CHECK(report.starts_with(R"({"drawing": "d", "items": 6, "drawn": 5, "skipped": [)"));
+    drawings.set("c2", read(R"({"id": "d", "items": [{"kind": "point", "at": [0, 0, 0]}]})"),
+                 scene);
+
+    // After what the kit drew: one item of it there already.
+    Marks marks;
+    marks.items.push_back({0, 0, std::nullopt, Show{}});
+    marks.segments.push_back({});
+    std::vector<DrawnItem> items;
+    drawings.build(scene, marks, items);
+    REQUIRE(items.size() == 6);
+    REQUIRE(marks.items.size() == 7);
+    for (u32 m = 1; m < 7; ++m) {
+        CHECK(marks.items[m].layer == kDrawnLayer);
+    }
+    CHECK(items[0].drawing == 0);
+    CHECK(items[0].item == 0);
+    CHECK(items[2].item == 3); // the skipped item has no marks, and no place among them
+    CHECK(items[5].drawing == 1);
+    CHECK(drawings.owner(1) == "c2");
+    CHECK(drawings.id(1) == "d");
+
+    // The closed line: three strokes, its own colour at half opacity, the dashes it names, lifted
+    // and drawn over what hides it.
+    REQUIRE(marks.patterns.size() == 1);
+    CHECK(marks.patterns[0].period == 8.0f);
+    usize s = 1;
+    for (; s < 4; ++s) {
+        const MarkSegment& stroke = marks.segments[s];
+        CHECK(stroke.mark == 1);
+        CHECK((stroke.flags & kMarkOwn) != 0);
+        CHECK((stroke.flags & (kMarkToneColor | kMarkView)) == 0);
+        CHECK(stroke.color == 0x800000FFu);
+        CHECK(stroke.b.w == 2.0f);
+        CHECK((stroke.look & kMarkPatternMask) == 1);
+        CHECK(((stroke.look & kMarkHiddenMask) >> kMarkHiddenShift) == kHiddenOver);
+        CHECK(((stroke.look & kMarkBiasMask) >> kMarkBiasShift) == 6); // quarter points
+    }
+    // The point: a diamond dot, the tone's colour, lifted by half its size so it shows whole.
+    const MarkSegment& dot = marks.segments[s++];
+    CHECK(strokeOf(dot) == kStrokeDot);
+    CHECK(((dot.look >> kMarkDotShift) & 0x3u) == kDotDiamond);
+    CHECK((dot.flags & kMarkToneColor) != 0);
+    CHECK((dot.flags & kMarkToneMask) == u32(Tone::Caution));
+    CHECK(dot.b.w == 6.0f);
+    CHECK(((dot.look & kMarkBiasMask) >> kMarkBiasShift) == 12); // in quarter points
+    // On the view: its points as given, flagged so.
+    const MarkSegment& onView = marks.segments[s++];
+    CHECK((onView.flags & kMarkView) != 0);
+    CHECK(onView.a.x == 10.0f);
+    CHECK(onView.b.x == 50.0f);
+    CHECK(onView.mark == 3);
+    // The other owner's point.
+    CHECK(marks.segments[s++].mark == 6);
+    CHECK(marks.segments.size() == s);
+
+    // Text: the service's as a pin, the fixed as a label where it was put.
+    REQUIRE(marks.pins.size() == 1);
+    CHECK(marks.pins[0].mark == 4);
+    REQUIRE(marks.labels.size() == 1);
+    CHECK(marks.labels[0].mark == 5);
+    CHECK(marks.labels[0].onView);
+    CHECK(marks.labels[0].align == 2);
+
+    // Cleared by their owner alone.
+    CHECK_FALSE(drawings.clear("c3", ""));
+    CHECK(drawings.clear("c1", "d"));
+    CHECK_FALSE(drawings.clear("c1", "d"));
+    CHECK(drawings.clear("c2", ""));
+    CHECK(drawings.empty());
+}
+
+TEST_CASE("a mesh's field: a value a point, through a named map or stops, over its range") {
+    const Drawing drawing = read(R"({"id": "d", "items": [
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "field": {"values": [-1, 0, 3]}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "field": {"values": [1, 2, 3], "map": ["#000000", "#ff0000"], "range": [0, 10]}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "field": {"values": [1, 2]}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "field": {"values": [1, 2, 3], "map": "jet"}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "field": {"values": [1, 2, 3], "map": ["#000000"]}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "field": {"values": [1, 2, 3], "range": [5, 5]}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "field": {"values": [1, "two", 3]}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "field": {"map": "grey"}},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "field": {"values": [1, 2]}}]})");
+    REQUIRE(drawing.items.size() == 9);
+    CHECK(drawing.skipped ==
+          std::vector<std::string>{
+              "Item 2: its field has 2 values, and it has 3 points: one a point.",
+              "Item 3: its field's map, jet, is not viridis, inferno, coolwarm or grey.",
+              "Item 4: its field's map is not 2 to 64 colours like \"#rrggbb\".",
+              "Item 5: its field's range is not two numbers, the first below the second.",
+              "Item 6: its field's values are not numbers within 10^30.",
+              "Item 7: its field has no values.",
+              "Item 8: a line has no field; a mesh has.",
+          });
+    // Viridis over the values' own range, without one given.
+    REQUIRE(drawing.items[0].field.has_value());
+    const DrawField& own = *drawing.items[0].field;
+    CHECK(own.values == std::vector<float>{-1, 0, 3});
+    CHECK(own.low == -1.0f);
+    CHECK(own.high == 3.0f);
+    CHECK(own.map == *render::namedColourMap("viridis"));
+    // Stops, red in the low byte, blended evenly; the range as given.
+    const DrawField& given = *drawing.items[1].field;
+    CHECK(given.low == 0.0f);
+    CHECK(given.high == 10.0f);
+    CHECK(given.map[0] == 0xFF000000u);
+    CHECK(given.map[255] == 0xFF0000FFu);
+    CHECK(render::colourAt(given.map, 0.5f) == 0xFF000080u);
+}
+
+TEST_CASE("colour maps: named ones run as matplotlib's, and lookups blend between colours") {
+    const render::ColourMap viridis = *render::namedColourMap("viridis");
+    CHECK(viridis[0] == 0xFF540144u);   // #440154, red in the low byte
+    CHECK(viridis[255] == 0xFF25E7FDu); // #FDE725
+    CHECK(render::colourAt(viridis, -1.0f) == viridis[0]);
+    CHECK(render::colourAt(viridis, 2.0f) == viridis[255]);
+    const render::ColourMap grey = *render::namedColourMap("gray");
+    CHECK(grey[128] == 0xFF808080u);
+    CHECK_FALSE(render::namedColourMap("turbo").has_value());
+}
+
+TEST_CASE("a legend: a bar of its map on the view, its ticks' values and its title") {
+    const Drawing drawing = read(R"({"id": "d", "items": [
+        {"kind": "legend", "at": [10, 20], "map": "inferno", "range": [0, 350], "title": "Stress"},
+        {"kind": "legend", "at": [10, 20], "range": [-1, 1], "ticks": [-1, 0, 0.5], "bar": [8, 90],
+         "direction": "right"},
+        {"kind": "legend", "at": [10, 20, 0], "range": [0, 1]},
+        {"kind": "legend", "at": [10, 20]},
+        {"kind": "legend", "at": [10, 20], "range": [0, 1], "ticks": [2]},
+        {"kind": "legend", "at": [10, 20], "range": [0, 1], "ticks": 1},
+        {"kind": "legend", "at": [10, 20], "range": [0, 1], "direction": "down"},
+        {"kind": "legend", "at": [10, 20], "range": [0, 1], "bar": [0, 10]},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "map": "grey"}]})");
+    REQUIRE(drawing.items.size() == 9);
+    CHECK(drawing.skipped ==
+          std::vector<std::string>{
+              "Item 2: a legend has one point, its at, two numbers on the view.",
+              "Item 3: a legend has a range: the values at its map's ends.",
+              "Item 4: a tick is outside its range.",
+              "Item 5: its ticks are not 2 to 11, or up to 11 values.",
+              "Item 6: its direction is not up or right.",
+              "Item 7: its bar is not a width and a length, each 1 to 1,000 points.",
+              "Item 8: a line has no map; a legend has.",
+          });
+    const DrawItem& first = drawing.items[0];
+    CHECK(first.kind == DrawItem::Kind::Legend);
+    CHECK(first.look.onView);
+    CHECK(first.text == "Stress");
+    CHECK(first.tickCount == 5);
+    REQUIRE(first.field.has_value());
+    CHECK(first.field->map == *render::namedColourMap("inferno"));
+    CHECK(first.field->high == 350.0f);
+    CHECK(drawing.items[1].ticks == std::vector<double>{-1, 0, 0.5});
+    CHECK(drawing.items[1].tickCount == 0);
+    CHECK(drawing.items[1].across);
+
+    // Built: 128 pieces of the bar, its outline, a tick and a value each, and the title.
+    const scene::Scene scene;
+    Drawings drawings;
+    drawings.set("c1", drawing, scene);
+    Marks marks;
+    std::vector<DrawnItem> items;
+    drawings.build(scene, marks, items);
+    usize pieces = 0, ink = 0;
+    for (const MarkSegment& s : marks.segments) {
+        CHECK((s.flags & kMarkView) != 0);
+        ((s.flags & kMarkSmoothA) != 0 && (s.flags & kMarkSmoothB) != 0 && s.b.w > 1.0f ? pieces
+                                                                                        : ink)++;
+    }
+    CHECK(pieces == 2 * 128);
+    CHECK(ink == 4 + 5 + 4 + 3); // outlines and ticks
+    std::vector<std::string> texts;
+    for (const MarkLabel& label : marks.labels) {
+        CHECK(label.onView);
+        std::string text;
+        for (const u32 code : label.text) {
+            text += char(code);
+        }
+        texts.push_back(text);
+    }
+    CHECK(texts ==
+          std::vector<std::string>{"0", "87.5", "175", "262.5", "350", "Stress", "-1", "0", "0.5"});
+    // Low at the bottom of an upright bar: the first piece is the map's first colour, lowest.
+    const MarkSegment& lowest = marks.segments[0];
+    CHECK(lowest.color == render::colourAt(*render::namedColourMap("inferno"), 0.5f / 128.0f));
+    CHECK(lowest.a.y > lowest.b.y);
+    CHECK(lowest.a.y == doctest::Approx(20.0 + 1.6 * 11.0 + 160.0));
+}
+
+TEST_CASE("a legend's values are short, and a drawing has 16 legends at most") {
+    const scene::Scene scene;
+    Drawings drawings;
+    drawings.set("c1", read(R"({"id": "d", "items": [{"kind": "legend", "at": [0, 0],
+        "range": [-1, 2e6], "ticks": [0, 1e6, 0.000025, -0.5, 123456, 1.23456]}]})"),
+                 scene);
+    Marks marks;
+    std::vector<DrawnItem> items;
+    drawings.build(scene, marks, items);
+    std::vector<std::string> texts;
+    for (const MarkLabel& label : marks.labels) {
+        texts.push_back(std::string(label.text.begin(), label.text.end()));
+    }
+    CHECK(texts == std::vector<std::string>{"0", "1e6", "2.5e-5", "-0.5", "123000", "1.235"});
+
+    std::string many = R"({"id": "d", "items": [)";
+    for (u32 k = 0; k < 17; ++k) {
+        many += std::format(R"({}{{"kind": "legend", "at": [0, 0], "range": [0, 1]}})",
+                            k == 0 ? "" : ", ");
+    }
+    CHECK(refusal(many + "]}") == "The drawing has more than 16 legends.");
+}
+
+TEST_CASE("a mesh given by its id alone keeps the points and triangles of the last version's") {
+    const scene::Scene scene;
+    Drawings drawings;
+    const std::string first = drawings.set("c1", read(R"({"id": "sim", "items": [
+        {"kind": "mesh", "id": "sheet", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0],
+         "triangles": [0, 1, 2], "field": {"values": [0, 1, 2]}},
+        {"kind": "point", "id": "probe", "at": [0, 0, 0]}]})"),
+                                           scene);
+    CHECK(first.starts_with(R"({"drawing": "sim", "items": 2, "drawn": 2)"));
+    Marks before;
+    std::vector<DrawnItem> items;
+    drawings.build(scene, before, items);
+
+    // The next step: the values alone. Its id says which; unknown, it is skipped, as is a field
+    // of another length, and an id given twice.
+    const std::string next = drawings.set("c1", read(R"({"id": "sim", "items": [
+        {"kind": "mesh", "id": "sheet", "field": {"values": [2, 1, 0]}, "colour": "#ff0000"},
+        {"kind": "mesh", "id": "wing", "field": {"values": [1, 2, 3]}},
+        {"kind": "mesh", "id": "probe"},
+        {"kind": "point", "id": "sheet", "at": [0, 0, 0]}]})"),
+                                          scene);
+    CAPTURE(next);
+    CHECK(next ==
+          R"({"drawing": "sim", "items": 4, "drawn": 1, "skipped": [)"
+          R"("Item 1: it has no positions, and the drawing's last version has no mesh wing.", )"
+          R"("Item 2: it has no positions, and the drawing's last version has no mesh probe.", )"
+          R"("Item 3: its id, sheet, is another item's."]})");
+    Marks after;
+    items.clear();
+    drawings.build(scene, after, items);
+    REQUIRE(after.meshes.size() == 1);
+    CHECK(after.meshRequest == before.meshRequest); // the same points: nothing to pack again
+    REQUIRE(after.fields.size() == 1);
+    CHECK(after.fields[0].values == std::vector<float>{2, 1, 0});
+    CHECK(after.meshes[0].color == 0x0000FFu); // red in the low byte
+
+    // Kept again: the arrays carry on from version to version. A field of the wrong length
+    // skips it, and then there is none to keep.
+    drawings.set("c1", read(R"({"id": "sim", "items": [{"kind": "mesh", "id": "sheet"}]})"), scene);
+    Marks third;
+    drawings.build(scene, third, items);
+    CHECK(third.meshRequest == before.meshRequest);
+    const std::string wrong =
+        drawings.set("c1", read(R"({"id": "sim", "items": [{"kind": "mesh", "id": "sheet",
+                    "field": {"values": [1, 2]}}]})"),
+                     scene);
+    CHECK(wrong.find("Item 0: its field has 2 values, and it has 3 points: one a point.") !=
+          std::string::npos);
+    const std::string gone = drawings.set(
+        "c1", read(R"({"id": "sim", "items": [{"kind": "mesh", "id": "sheet"}]})"), scene);
+    CHECK(gone.find("has no mesh sheet") != std::string::npos);
+    // Another owner's drawing of the same id is not this one's last version.
+    const std::string other = drawings.set(
+        "c2", read(R"({"id": "sim", "items": [{"kind": "mesh", "id": "sheet"}]})"), scene);
+    CHECK(other.find("has no mesh sheet") != std::string::npos);
+}

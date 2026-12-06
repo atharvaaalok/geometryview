@@ -289,6 +289,8 @@ struct Renderer::State {
     // the pass draws where they are hidden, then section planes; their strokes, and how many.
     wgpu::ShaderModule markModule;
     wgpu::RenderPipeline markPipelines[2][2];
+    wgpu::RenderPipeline markOverPipeline; // those on the view, over the composited frame
+    bool viewMarks = false;                // some drawn on the view
     wgpu::Buffer markBuffer;
     wgpu::BindGroup markGroup;
     u64 markCapacity = 0;
@@ -549,16 +551,18 @@ struct Renderer::State {
         using TS = wgpu::TextureSampleType;
         const Stage geometryStages = Stage::Vertex | Stage::Compute;
         const Stage all = Stage::Vertex | Stage::Fragment | Stage::Compute;
-        sceneLayout = makeLayout(device, {
-                                             bufferLayout(0, all, B::Uniform, true),
-                                             bufferLayout(1, all, B::Uniform),
-                                             bufferLayout(2, geometryStages, B::ReadOnlyStorage),
-                                             bufferLayout(3, geometryStages, B::ReadOnlyStorage),
-                                             bufferLayout(4, geometryStages, B::ReadOnlyStorage),
-                                             bufferLayout(5, geometryStages, B::ReadOnlyStorage),
-                                             bufferLayout(6, Stage::Vertex, B::ReadOnlyStorage),
-                                             bufferLayout(7, Stage::Fragment, B::ReadOnlyStorage),
-                                         });
+        sceneLayout = makeLayout(
+            device, {
+                        bufferLayout(0, all, B::Uniform, true),
+                        bufferLayout(1, all, B::Uniform),
+                        bufferLayout(2, geometryStages, B::ReadOnlyStorage),
+                        bufferLayout(3, geometryStages, B::ReadOnlyStorage),
+                        bufferLayout(4, geometryStages, B::ReadOnlyStorage),
+                        bufferLayout(5, geometryStages, B::ReadOnlyStorage),
+                        bufferLayout(6, Stage::Vertex, B::ReadOnlyStorage),
+                        // The vertex stage reads drawings' fields from it.
+                        bufferLayout(7, Stage::Vertex | Stage::Fragment, B::ReadOnlyStorage),
+                    });
         cullLayout = makeLayout(device, {
                                             bufferLayout(0, Stage::Compute, B::Uniform),
                                             bufferLayout(1, Stage::Compute, B::ReadOnlyStorage),
@@ -772,7 +776,31 @@ struct Renderer::State {
                 }
             }
         }
-        return true;
+        // Marks on the view over the composited frame, premultiplied, nothing else attached.
+        wgpu::BlendState over{};
+        over.color = {wgpu::BlendOperation::Add, wgpu::BlendFactor::One,
+                      wgpu::BlendFactor::OneMinusSrcAlpha};
+        over.alpha = over.color;
+        wgpu::ColorTargetState target{};
+        target.format = outputFormat;
+        target.blend = &over;
+        const std::array<wgpu::ConstantEntry, 1> constants = {constant("kOverPass", 1.0)};
+        wgpu::FragmentState fragment{};
+        fragment.module = markModule;
+        fragment.entryPoint = "markOverFragment";
+        fragment.targetCount = 1;
+        fragment.targets = &target;
+        wgpu::RenderPipelineDescriptor descriptor{};
+        descriptor.label = "marks on the view";
+        descriptor.layout = edgePipelineLayout;
+        descriptor.vertex.module = markModule;
+        descriptor.vertex.entryPoint = "markVertex";
+        descriptor.vertex.constantCount = constants.size();
+        descriptor.vertex.constants = constants.data();
+        descriptor.primitive.topology = wgpu::PrimitiveTopology::TriangleStrip;
+        descriptor.fragment = &fragment;
+        markOverPipeline = device.CreateRenderPipeline(&descriptor);
+        return bool(markOverPipeline);
     }
 
     // Triangle mode's module, pipelines and buffers, made the first time it is used.
@@ -2237,6 +2265,11 @@ struct Renderer::State {
             pass.SetBindGroup(1, detailGroup);
             pass.Draw(4);
         }
+        if (viewMarks && markCount != 0) {
+            pass.SetBindGroup(1, markGroup);
+            pass.SetPipeline(markOverPipeline);
+            pass.Draw(4, markCount);
+        }
         encodeLabels(pass, target.GetWidth(), target.GetHeight());
         pass.End();
         Readback* probeReadback = encodeProbe(encoder);
@@ -2745,6 +2778,7 @@ void Renderer::syncMarks(std::span<const MarkSegment> segments) {
         s.markGroup = nullptr;
         s.markCapacity = 0;
         s.markCount = 0;
+        s.viewMarks = false;
         return;
     }
     if (!s.markModule && !s.createMarkPipelines()) {
@@ -2758,6 +2792,9 @@ void Renderer::syncMarks(std::span<const MarkSegment> segments) {
     }
     s.queue.WriteBuffer(s.markBuffer, 0, segments.data(), segments.size_bytes());
     s.markCount = u32(segments.size());
+    s.viewMarks = std::any_of(segments.begin(), segments.end(), [](const MarkSegment& m) {
+        return (m.flags & kMarkOwn) != 0 && (m.flags & kMarkView) != 0;
+    });
 }
 
 void Renderer::queryTriangle(const TriangleQuery& query) {

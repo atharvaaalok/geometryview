@@ -19,6 +19,9 @@ namespace geo::format {
 
 inline constexpr std::array<char, 8> kMeshRequestMagic = {'G', 'E', 'O', 'M', 'E', 'S', 'H', '\0'};
 inline constexpr u32 kMeshRequestVersion = 1;
+/// How a request is packed, apart from the format: a cached pack of an older revision is packed
+/// again. 1: packed vertices know their points (SectionKind::VertexSources).
+inline constexpr u32 kMeshPackRevision = 1;
 
 struct MeshRequestHeader {
     std::array<char, 8> magic;

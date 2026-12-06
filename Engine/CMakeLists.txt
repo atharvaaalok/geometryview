@@ -6,7 +6,10 @@ target_link_libraries(geo_base PUBLIC geo_options PRIVATE geo_warnings)
 # The release, written once: base/about.cpp gives it to every app.
 target_compile_definitions(geo_base PRIVATE GEO_VERSION="${PROJECT_VERSION}")
 
-add_library(geo_format STATIC "${CMAKE_SOURCE_DIR}/Import/format/blob.cpp")
+# The cache file's format, and the mesh request: read by the importer, and by the engine to pack
+# drawings' meshes with the layers'.
+add_library(geo_format STATIC "${CMAKE_SOURCE_DIR}/Import/format/blob.cpp"
+                              "${CMAKE_SOURCE_DIR}/Import/format/mesh_request.cpp")
 target_include_directories(geo_format PUBLIC "${CMAKE_SOURCE_DIR}/Import")
 target_link_libraries(geo_format PUBLIC geo_base PRIVATE geo_warnings)
 

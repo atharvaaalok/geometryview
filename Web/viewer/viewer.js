@@ -1884,8 +1884,7 @@ function bridgeHandlers() {
           break;
         case Events.HoverChanged:
           if (event.message) {
-            const { layer, item } = JSON.parse(event.message);
-            emit("hover", { layer, item });
+            emit("hover", JSON.parse(event.message)); // {layer, item}, or a drawing's {owner, drawing, item}
           } else {
             emit("hover", event.node === 0xFFFFFFFF ? {} : { ...placed(event.document, event.node), face: event.done });
           }
@@ -1924,6 +1923,8 @@ function bridgeHandlers() {
     let declared = [];
     listeners.add((event) => {
       if (event.kind === Events.ProgramCommand) sendProtocolEvent("command", JSON.parse(event.message));
+      // Every drawing went, as everything closed: the launcher lets its copies go.
+      if (event.kind === Events.Drawing) sendProtocolEvent("drawings.cleared", {});
     });
 
     return {
@@ -1994,6 +1995,29 @@ function bridgeHandlers() {
 
       async "annotations.clear"({ id }) {
         engine.clearAnnotations(id);
+        return {};
+      },
+
+      // An extension's drawing (api/2's draw.set): its params as it gave them, as `owner`'s. The
+      // engine reads and checks them; its report is the answer.
+      async "drawing.set"({ owner, params }) {
+        return engine.setDrawing(String(owner), JSON.stringify(params ?? {}));
+      },
+
+      // `owner`'s drawing `id`, or all of its drawings without one.
+      async "drawing.clear"({ owner, id = "" }) {
+        engine.clearDrawings(String(owner), String(id));
+        return {};
+      },
+
+      // An extension's appearance over the person's state, `owner`'s: its report, or {error}.
+      async "appearance.set"({ owner, params }) {
+        return engine.setAppearance(String(owner), JSON.stringify(params ?? {}));
+      },
+
+      // `owner`'s appearance `id`, or all of its own without one.
+      async "appearance.clear"({ owner, id = "" }) {
+        engine.clearAppearances(String(owner), String(id));
         return {};
       },
 

@@ -168,6 +168,10 @@ const kMaxSectionPlanes = 6u;
 const kStateHidden = 1u;
 const kStateGhost = 2u;
 const kStateSelected = 4u;
+const kStateLit = 8u; // a composed copy's: an extension lights the part (ADR 0023)
+// A composed copy's: a drawing's mesh coloured by its field, its look saying where its values and
+// its map are in the palette.
+const kStateField = 0x80u;
 const kStateFaceHidden = 16u;
 const kStateFaceGhost = 32u;
 const kStateFaceSelected = 64u;
@@ -183,6 +187,7 @@ const kGhostTagValues = 63u;
 const kLookShell = 0x8000u;
 const kLookIndex = 0x7FFFu;
 const kFaceToneShift = 3u;
+const kFaceLit = 0x40u; // a face an extension lights
 const kFaceToneCodes = 7u;
 
 const kGhostShell = 1u;
@@ -308,6 +313,11 @@ fn faceByte(page: u32, face: u32) -> u32 {
 fn faceFlags(state: State, face: u32) -> u32 {
     return (state.flags | faceByte(state.facePage, face)) &
            (kStateHidden | kStateGhost | kStateSelected);
+}
+
+// Whether an extension lights the face, or its whole occurrence (ADR 0023).
+fn faceLit(state: State, face: u32) -> bool {
+    return (state.flags & kStateLit) != 0u || (faceByte(state.facePage, face) & kFaceLit) != 0u;
 }
 
 // The tone code an annotation gives a face, 0 for none.

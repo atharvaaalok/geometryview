@@ -514,6 +514,14 @@ std::array<u32, 3> bodyTexels(const Style& style, const Look& look) {
     return bandTexels(kCeramic);
 }
 
+std::array<u32, 3> ownTexels(const Style& style, u32 rgb) {
+    const Look look{.kind = Look::Kind::Color, .color = (rgb & 0x00FFFFFFu) | 0xFF000000u};
+    if (style.name == StyleName::Blueprint || style.name == StyleName::Technical) {
+        return bandTexels(illustrated(look));
+    }
+    return bodyTexels(style, look);
+}
+
 u32 swatch(const Style& style, const Look& look) {
     switch (style.name) {
     case StyleName::Illustration:

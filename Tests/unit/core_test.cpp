@@ -4,11 +4,15 @@
 #include "cache/blob_writer.h"
 #include "core/core.h"
 #include "core/offscreen_view.h"
+#include "format/mesh_request.h"
 #include "import.h"
 #include "kit/detail.h"
+#include "render/colour_maps.h"
 #include "scene/segment.h"
 
+#include <bit>
 #include <doctest/doctest.h>
+#include <set>
 #include <unistd.h>
 
 #if defined(GEO_TEST_WORKER_PATH)
@@ -36,9 +40,18 @@ public:
         ++sceneSyncs;
         sceneOccurrences = scene.occurrenceCount();
         annotationIds = 1;
+        annotationBases.clear();
         for (u32 d = 0; d < scene.documentCount(); ++d) {
             if (!scene.document(d).annotation()) {
                 annotationIds += scene.document(d).idCount();
+            }
+        }
+        for (u32 d = 0; d < scene.documentCount(); ++d) {
+            const scene::Document& document = scene.document(d);
+            if (document.annotation() && document.hasModel()) {
+                for (u32 o = 0; o < document.model().occurrences.size(); ++o) {
+                    annotationBases.push_back(annotationIds + document.idBase(o));
+                }
             }
         }
     }
@@ -50,6 +63,7 @@ public:
     void syncLooks(std::span<const u16> lookOf, std::span<const u32> palette) override {
         looks.assign(lookOf.begin(), lookOf.end());
         paletteTexels = palette.size();
+        paletteWords.assign(palette.begin(), palette.end());
     }
     void setShellGroups(std::span<const u32>) override {}
     void syncMarks(std::span<const MarkSegment> segments) override {
@@ -118,6 +132,7 @@ public:
     std::vector<u8> faceBytes;
     std::vector<u16> looks;
     usize paletteTexels = 0;
+    std::vector<u32> paletteWords;
     u32 toneLooks = 0;
     std::vector<MarkSegment> marks;
     u32 markSyncs = 0;
@@ -129,6 +144,7 @@ public:
     u32 sceneSyncs = 0, offscreenRenders = 0, width = 0, height = 0;
     u32 sceneOccurrences = 0; // in the scene last synced, annotation meshes and all
     u32 annotationIds = 0;    // where the annotation meshes' pick ids start in it
+    std::vector<u32> annotationBases; // each annotation mesh occurrence's first pick id
     bool reducedDetail = false;
     bool triangleLines = false;
     std::vector<TriangleQuery> triangleQueries;
@@ -172,6 +188,7 @@ public:
         events.push_back(event.kind);
         messages.push_back(event.message);
         nodes.push_back(event.node);
+        dones.push_back(event.done);
         if (event.kind == GeoEventAnswer) {
             answers.push_back({event.done, GeoQuestion(event.total), event.message});
         }
@@ -253,6 +270,7 @@ public:
     std::vector<GeoEventKind> events;
     std::vector<std::string> messages;
     std::vector<u32> nodes;
+    std::vector<u32> dones;
     struct Answer {
         u32 ask;
         GeoQuestion question;
@@ -798,10 +816,14 @@ TEST_CASE("meshes are packed by the host and drawn after the files, but are none
     REQUIRE(rig.core.frame().has_value());
     CHECK(rig.host.meshes.size() == 1);
     CHECK(rig.renderer.sceneOccurrences == 2);
+    const u32 drawnSyncs = rig.renderer.sceneSyncs;
     rig.core.setAnnotations(meshLayer("m", 9.0));
     REQUIRE(rig.core.frame().has_value());
     REQUIRE(rig.host.meshes.size() == 2);
-    CHECK(rig.renderer.sceneOccurrences == 1); // the old meshes are no longer the layer's
+    // The old meshes stay drawn, as they were, until the new are packed: no frame of neither.
+    CHECK(rig.renderer.sceneOccurrences == 2);
+    CHECK(rig.renderer.sceneSyncs == drawnSyncs);
+    CHECK(rig.renderer.looks[1] == rig.renderer.toneLooks + u32(annotate::Tone::Critical));
     rig.core.setAnnotations(meshLayer("m", 12.0));
     REQUIRE(rig.core.frame().has_value());
     REQUIRE(rig.host.meshes.size() == 3);
@@ -810,10 +832,11 @@ TEST_CASE("meshes are packed by the host and drawn after the files, but are none
     // A late result for the pack given up is ignored: nothing to draw again.
     packFor(rig, rig.host.meshes[1].first, rig.host.meshes[1].second);
     CHECK_FALSE(rig.core.frame().has_value());
-    CHECK(rig.renderer.sceneOccurrences == 1);
+    CHECK(rig.renderer.sceneSyncs == drawnSyncs);
     packFor(rig, rig.host.meshes[2].first, rig.host.meshes[2].second);
     REQUIRE(rig.core.frame().has_value());
     CHECK(rig.renderer.sceneOccurrences == 2);
+    CHECK(rig.renderer.sceneSyncs == drawnSyncs + 1);
 
     // Taken away, the meshes go, and the renderer is given your own state again.
     rig.core.clearAnnotations("m");
@@ -2060,6 +2083,263 @@ TEST_CASE("marks go to the renderer only while some layer draws them, and a clic
     unlink(blob.c_str());
 }
 
+TEST_CASE("drawings: after the kit's marks, their owners' to hear of, theirs to clear") {
+    Rig rig;
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    rig.core.resize(800, 600, 2.0f);
+    rig.core.setAnnotations(std::format(R"({{"schema": "geometryview.annotations/1", "id": "row",
+        "title": "Row", "items": [
+          {{"id": "axes", "title": "Axes", "shapes": [
+            {{"kind": "axis", "from": [2, 2, 0], "to": [2, 2, 12], "in": {{"part": "#{}"}}}}]}}]}})",
+                                        bolt));
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(rig.renderer.marks.size() == 9);
+    const auto drawingReport = [&] {
+        for (usize e = rig.host.events.size(); e-- > 0;) {
+            if (rig.host.events[e] == GeoEventDrawing) {
+                return std::pair(rig.host.dones[e], rig.host.messages[e]);
+            }
+        }
+        return std::pair(0u, std::string());
+    };
+
+    // Refused whole: why, for the request it was.
+    rig.core.setDrawing("c1", 7, R"({"items": []})");
+    CHECK(drawingReport() ==
+          std::pair(7u, std::string(R"({"owner": "c1", "error": "The drawing has no id."})")));
+
+    // A line, dashed; a point; one item it can't read, kept in its place and said.
+    rig.core.setDrawing("c1", 8, R"({"id": "probe", "items": [
+        {"kind": "line", "points": [[0, 0, 0], [10, 0, 0]], "color": "#ff8000", "pattern": "dashed"},
+        {"kind": "point", "at": [5, 5, 5], "size": 8},
+        {"kind": "arc"}]})");
+    const auto [request, report] = drawingReport();
+    CHECK(request == 8);
+    CHECK(report.starts_with(
+        R"({"owner": "c1", "drawing": "probe", "items": 3, "drawn": 2, "skipped": ["Item 2: )"));
+    std::optional<engine::Frame> frame = rig.core.frame();
+    REQUIRE(frame.has_value());
+    // The pattern first, where the line finds it; the kit's marks; then the drawing's.
+    REQUIRE(rig.renderer.marks.size() == 1 + 9 + 2);
+    CHECK(((rig.renderer.marks[0].flags >> kMarkStrokeShift) & 0x7u) == kStrokeNone);
+    for (usize s = 1; s < 10; ++s) {
+        CHECK((rig.renderer.marks[s].flags & kMarkOwn) == 0);
+        CHECK(rig.renderer.marks[s].mark == 0);
+    }
+    const MarkSegment& line = rig.renderer.marks[10];
+    CHECK((line.flags & kMarkOwn) != 0);
+    CHECK((line.flags & kMarkToneColor) == 0);
+    CHECK(line.mark == 1);
+    CHECK((line.look & kMarkPatternMask) == 1);
+    CHECK(line.color == 0xFF0080FFu); // RGBA8, little-endian: ff, 80, 00, ff
+    const MarkSegment& dot = rig.renderer.marks[11];
+    CHECK(((dot.flags >> kMarkStrokeShift) & 0x7u) == kStrokeDot);
+    CHECK(dot.mark == 2);
+    CHECK(dot.b.w == 8.0f);
+
+    // Hovered, the drawing's item is said with its owner; the kit hears nothing of it.
+    const auto move = [&](double x, double y, double at) {
+        rig.core.pointer({GeoPointerMove, GeoButtonLeft, float(x), float(y), 0, 0, at});
+        rig.core.requestFrame();
+        return rig.core.frame();
+    };
+    rig.renderer.pixel = render::PixelHit{kMarkIdBase + 1, 10.0};
+    frame = move(20, 20, 1.0);
+    REQUIRE(frame.has_value());
+    CHECK(hoverEvents(rig.host).back() == R"({"owner": "c1", "drawing": "probe", "item": 0})");
+    // A click on it focuses nothing, selects nothing.
+    const usize selections =
+        std::count(rig.host.events.begin(), rig.host.events.end(), GeoEventSelectionChanged);
+    rig.core.pointer({GeoPointerDown, GeoButtonLeft, 20, 20, 0, 0, 2.0});
+    rig.core.pointer({GeoPointerUp, GeoButtonLeft, 20, 20, 0, 0, 2.05});
+    CHECK(focusEvents(rig.host).empty());
+    CHECK(usize(std::count(rig.host.events.begin(), rig.host.events.end(),
+                           GeoEventSelectionChanged)) == selections);
+    // Picked, the same.
+    rig.core.ask(21, GeoAskPick, 20, 20);
+    CHECK(rig.host.answers.back().json == R"({"owner": "c1", "drawing": "probe", "item": 0})");
+    // The kit's own item, still the kit's.
+    rig.renderer.pixel = render::PixelHit{kMarkIdBase + 0, 10.0};
+    REQUIRE(move(30, 20, 3.0).has_value());
+    CHECK(hoverEvents(rig.host).back() == R"({"layer": "row", "item": "axes"})");
+
+    // Another owner's clear takes nothing; set again by its owner, it is replaced, not added.
+    rig.core.clearDrawings("c2", "");
+    rig.core.setDrawing("c1", 9, R"({"id": "probe", "items": [
+        {"kind": "text", "at": [0, 0, 0], "text": "Here", "anchor": "model"}]})");
+    rig.renderer.pixel.reset();
+    REQUIRE(move(25, 25, 4.0).has_value());
+    CHECK(rig.renderer.marks.size() == 9); // text is labels, not segments
+    CHECK(drawingReport().second ==
+          R"({"owner": "c1", "drawing": "probe", "items": 1, "drawn": 1})");
+
+    // The kit's layer going leaves the drawing; the owner's clear takes it.
+    rig.core.clearAnnotations("row");
+    rig.core.setDrawing("c1", 10, R"({"id": "probe", "items": [
+        {"kind": "line", "points": [[0, 0, 0], [10, 0, 0]]}]})");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.marks.size() == 1);
+    rig.core.clearDrawings("c1", "");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.marks.empty());
+
+    // Drawings go with the files they were drawn over, as layers do, and that is said.
+    rig.core.setDrawing("c1", 11, R"({"id": "probe", "items": [
+        {"kind": "line", "points": [[0, 0, 0], [10, 0, 0]]}]})");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.marks.size() == 1);
+    rig.core.close();
+    CHECK(drawingReport() == std::pair(0u, std::string(R"({"cleared": true})")));
+    rig.core.frame();
+    CHECK(rig.renderer.marks.empty());
+    unlink(blob.c_str());
+}
+
+TEST_CASE("appearances: over the person's state and the kit's tones, their owners' to clear") {
+    Rig rig;
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    rig.core.resize(800, 600, 2.0f);
+    REQUIRE(rig.core.frame().has_value());
+    const std::vector<u16> plain = rig.renderer.looks;
+    REQUIRE(plain.size() == 4); // three bolts, then the plate
+    const auto report = [&] {
+        for (usize e = rig.host.events.size(); e-- > 0;) {
+            if (rig.host.events[e] == GeoEventDrawing) {
+                return std::pair(rig.host.dones[e], rig.host.messages[e]);
+            }
+        }
+        return std::pair(0u, std::string());
+    };
+    // The plate's first face, by the file's id for it, read from the file as the viewer opened it.
+    scene::Scene opened;
+    {
+        const int in = open(blob.c_str(), O_RDONLY);
+        REQUIRE(in >= 0);
+        std::vector<std::shared_ptr<scene::Segment>> segments;
+        std::string error;
+        REQUIRE_MESSAGE(scene::openCacheFile(in, segments, error), error);
+        close(in);
+        scene::Document& added = opened.document(opened.addDocument());
+        for (std::shared_ptr<scene::Segment>& segment : segments) {
+            REQUIRE_MESSAGE(added.add(std::move(segment), error), error);
+        }
+    }
+    const scene::Document& document = opened.document(0);
+    const u32 plate = document.model().occurrences[3].definition;
+    REQUIRE(plate != document.model().occurrences[0].definition);
+    const format::DefinitionRecord* geometry = document.geometry(plate);
+    REQUIRE(geometry != nullptr);
+    const u32 faceId = document.geometrySegment(plate)->view().faces[geometry->firstFace].sourceId;
+    REQUIRE(faceId != 0);
+
+    // Refused whole: why, for the request it was.
+    rig.core.setAppearance("c1", 2, R"({"id": "a"})");
+    CHECK(
+        report() ==
+        std::pair(2u, std::string(R"({"owner": "c1", "error": "The appearance has no items."})")));
+
+    // The bolts red at half opacity and lit; the plate's face toned and hidden.
+    rig.core.setAppearance("c1", 3,
+                           std::format(R"({{"id": "a", "items": [
+        {{"target": {{"part": "#{}"}}, "colour": "#ff0000", "opacity": 0.5, "lit": true}},
+        {{"target": {{"names": ["row", "plate"], "faces": ["#{}"]}}, "tone": "critical",
+          "hidden": true}}]}})",
+                                       bolt, faceId));
+    CHECK(report() ==
+          std::pair(
+              3u, std::string(R"({"owner": "c1", "appearance": "a", "items": 2, "applied": 2})")));
+    REQUIRE(rig.core.frame().has_value());
+    const std::array<u32, 3> red =
+        render::ownTexels(render::styleNamed(render::StyleName::Illustration), 0x0000FFu);
+    const auto boltsShown = [&] {
+        for (u32 o = 0; o < 3; ++o) {
+            // A look of its own, past the tones': red, its opacity in its first texel's alpha.
+            const u32 look = rig.renderer.looks[o] & kLookIndex;
+            CHECK(look >= rig.renderer.toneLooks + 7);
+            REQUIRE(look * 3 + 2 < rig.renderer.paletteWords.size());
+            CHECK(rig.renderer.paletteWords[look * 3] == ((red[0] & 0x00FFFFFFu) | 128u << 24));
+            CHECK(rig.renderer.paletteWords[look * 3 + 1] == red[1]);
+            // Ghosted, so the see-through pass draws it, and lit: in the renderer's copy alone.
+            CHECK((rig.renderer.words[o].flags & (kStateGhost | kStateLit)) ==
+                  (kStateGhost | kStateLit));
+        }
+    };
+    boltsShown();
+    CHECK(rig.renderer.looks[3] == plain[3]);
+    const auto plateFace = [&] {
+        return rig.renderer.faceBytes[rig.renderer.words[3].facePage + 0];
+    };
+    CHECK((plateFace() & kStateHidden) != 0);
+    CHECK(((plateFace() >> kFaceToneShift) & kFaceToneCodes) ==
+          annotate::toneCode(annotate::Tone::Critical));
+    CHECK((rig.renderer.words[3].flags & (kStateHidden | kStateGhost | kStateLit)) == 0);
+
+    // A layer toning the bolts: the extension's colour is over it.
+    rig.core.setAnnotations(std::format(R"({{"schema": "geometryview.annotations/1", "id": "row",
+        "title": "Row", "items": [{{"id": "b", "title": "Bolts",
+          "emphasis": [{{"target": {{"part": "#{}"}}, "tone": "caution"}}]}}]}})",
+                                        bolt));
+    REQUIRE(rig.core.frame().has_value());
+    boltsShown();
+
+    // Another owner's clear takes nothing; the owner's own takes it, and the layer's tone shows.
+    rig.core.clearAppearances("c2", "");
+    rig.core.frame(); // nothing changed, so no frame is due
+    boltsShown();
+    rig.core.clearAppearances("c1", "a");
+    REQUIRE(rig.core.frame().has_value());
+    for (u32 o = 0; o < 3; ++o) {
+        CHECK(rig.renderer.looks[o] ==
+              rig.renderer.toneLooks + annotate::toneCode(annotate::Tone::Caution) - 1);
+        CHECK((rig.renderer.words[o].flags & (kStateGhost | kStateLit)) == 0);
+    }
+    CHECK((plateFace() & kStateHidden) == 0);
+
+    // Appearances go with the files they were over, and that is said, as drawings' going is.
+    rig.core.setAppearance("c1", 4,
+                           std::format(R"({{"id": "a", "items": [
+        {{"target": {{"part": "#{}"}}, "hidden": true}}]}})",
+                                       bolt));
+    REQUIRE(rig.core.frame().has_value());
+    CHECK((rig.renderer.words[0].flags & kStateHidden) != 0);
+    rig.core.close();
+    CHECK(report() == std::pair(0u, std::string(R"({"cleared": true})")));
+    unlink(blob.c_str());
+}
+
+TEST_CASE("a drawing in a part's frame is drawn at each of its placements, or said not") {
+    Rig rig;
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    rig.core.setDrawing("c1", 1,
+                        std::format(R"({{"id": "axes", "items": [
+        {{"kind": "line", "points": [[2, 2, 0], [2, 2, 12]], "frame": {{"part": "#{}"}}}},
+        {{"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "frame": {{"names": ["row", "nut"]}}}}]}})",
+                                    bolt));
+    const std::string report = rig.host.last(GeoEventDrawing);
+    CHECK(report.starts_with(
+        R"({"owner": "c1", "drawing": "axes", "items": 2, "drawn": 1, "problems": [{"item": 1, )"));
+    REQUIRE(rig.core.frame().has_value());
+    // One line, at each of the three bolts, each where its bolt is.
+    REQUIRE(rig.renderer.marks.size() == 3);
+    std::vector<double> xs;
+    for (const MarkSegment& s : rig.renderer.marks) {
+        CHECK(s.mark == 0);
+        CHECK(s.b.z - s.a.z == doctest::Approx(12.0));
+        xs.push_back(s.a.x);
+    }
+    std::sort(xs.begin(), xs.end());
+    CHECK(xs[0] == doctest::Approx(2.0)); // the bolts are placed at 0, 20 and 40 along x
+    CHECK(xs[1] == doctest::Approx(22.0));
+    CHECK(xs[2] == doctest::Approx(42.0));
+    unlink(blob.c_str());
+}
+
 TEST_CASE("dimensions' values are laid out for the view, and sent only while there are any") {
     Rig rig;
     int bolt = 0;
@@ -2839,4 +3119,289 @@ TEST_CASE("a triangle selected while another's corners are read has its own read
     rig.core.bytesRead(rig.host.byteReads[0].read, std::nullopt);
     REQUIRE(rig.host.byteReads.size() == 2);
     CHECK(rig.host.byteReads[1].offset != rig.host.byteReads[0].offset);
+}
+
+TEST_CASE("a drawing's meshes are packed with a layer's, in their own looks, none of its focus") {
+    Rig rig;
+    rig.core.resize(64, 48, 1.0f);
+    rig.openMesh();
+    REQUIRE(rig.core.frame().has_value());
+    rig.core.setAnnotations(meshLayer("m", 5.0));
+    rig.core.setDrawing("c1", 1, R"({"id": "sim", "items": [
+        {"kind": "mesh", "positions": [0, 0, 0, 2, 0, 0, 0, 2, 0], "triangles": [0, 1, 2],
+         "colour": "#00ff00", "opacity": 0.5},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0], "triangles": [0, 1, 2]},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 3]},
+        {"kind": "mesh", "anchor": "view", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0],
+         "triangles": [0, 1, 2]},
+        {"kind": "mesh", "positions": [0, 0, 5, 1, 0, 5, 0, 1, 5], "triangles": [0, 1, 2],
+         "tone": "accent"}]})");
+    const auto report = [&] {
+        for (usize e = rig.host.events.size(); e-- > 0;) {
+            if (rig.host.events[e] == GeoEventDrawing) {
+                return rig.host.messages[e];
+            }
+        }
+        return std::string();
+    };
+    CHECK(report() ==
+          R"({"owner": "c1", "drawing": "sim", "items": 5, "drawn": 2, "skipped": [)"
+          R"("Item 1: a mesh has three positions or more, and three indices a triangle.", )"
+          R"("Item 2: a triangle's index is past its positions.", )"
+          R"("Item 3: a mesh is drawn in the model, not on the view."]})");
+    REQUIRE(rig.core.frame().has_value());
+    // One request, the layer's mesh, then the drawing's two.
+    REQUIRE_FALSE(rig.host.meshes.empty());
+    const auto [token, request] = rig.host.meshes.back();
+    format::MeshRequest asked;
+    std::string error;
+    REQUIRE_MESSAGE(format::readMeshRequest(request, asked, error), error);
+    CHECK(asked.meshes.size() == 3);
+    packFor(rig, token, request);
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(rig.renderer.looks.size() == 4);
+    const auto drawnShown = [&] {
+        // Its colour, half as opaque, ghosted for the see-through pass; the other in its tone.
+        const u32 green = rig.renderer.looks[2] & kLookIndex;
+        REQUIRE(green * 3 < rig.renderer.paletteWords.size());
+        const std::array<u32, 3> own =
+            render::ownTexels(render::styleNamed(render::StyleName::Illustration), 0x00FF00u);
+        CHECK(rig.renderer.paletteWords[green * 3] == ((own[0] & 0x00FFFFFFu) | 128u << 24));
+        CHECK((rig.renderer.words[2].flags & kStateGhost) != 0);
+        CHECK(rig.renderer.looks[3] ==
+              rig.renderer.toneLooks + annotate::toneCode(annotate::Tone::Accent) - 1);
+        CHECK(rig.renderer.words[3].flags == 0);
+    };
+    CHECK(rig.renderer.looks[1] == rig.renderer.toneLooks + u32(annotate::Tone::Critical));
+    drawnShown();
+
+    // Hovered or picked, a drawn mesh is its owner's: the second, the drawing's item 4.
+    REQUIRE(rig.renderer.annotationBases.size() == 3);
+    rig.renderer.pixel = render::PixelHit{rig.renderer.annotationBases[2], 10.0};
+    rig.core.pointer({GeoPointerMove, GeoButtonLeft, 20, 20, 0, 0, 1.0});
+    rig.core.requestFrame();
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(messagesOf(rig.host, GeoEventHoverChanged).back() ==
+          R"({"owner": "c1", "drawing": "sim", "item": 4})");
+    rig.core.ask(21, GeoAskPick, 20, 20);
+    CHECK(rig.host.answers.back().json == R"({"owner": "c1", "drawing": "sim", "item": 4})");
+    rig.core.pointer({GeoPointerDown, GeoButtonLeft, 20, 20, 0, 0, 2.0});
+    rig.core.pointer({GeoPointerUp, GeoButtonLeft, 20, 20, 0, 0, 2.05});
+    CHECK(messagesOf(rig.host, GeoEventFocusChanged).empty());
+    rig.renderer.pixel.reset();
+
+    // Another item of the layer focused, in glass, then quiet: the layer's mesh takes the context,
+    // the drawing's are as they were.
+    rig.core.focus("m", "spot");
+    rig.core.setFocusContext(GeoFocusGlass);
+    REQUIRE(rig.core.frame().has_value());
+    CHECK((rig.renderer.words[1].flags & kStateGhost) != 0);
+    drawnShown();
+    rig.core.setFocusContext(GeoFocusQuiet);
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.looks[1] == rig.renderer.toneLooks + annotate::kToneCount);
+    drawnShown();
+    rig.core.focus("m", "");
+
+    // Cleared, the layer's mesh alone is packed again.
+    rig.core.clearDrawings("c1", "");
+    REQUIRE(rig.core.frame().has_value());
+    const auto [again, alone] = rig.host.meshes.back();
+    REQUIRE_MESSAGE(format::readMeshRequest(alone, asked, error), error);
+    CHECK(asked.meshes.size() == 1);
+}
+
+TEST_CASE("a drawing's mesh is coloured by its field: its values at its packed vertices") {
+    Rig rig;
+    rig.core.resize(64, 48, 1.0f);
+    rig.openMesh();
+    REQUIRE(rig.core.frame().has_value());
+    // Two triangles, four points; the values run 0 to 30 over a range of 0 to 30.
+    rig.core.setDrawing("c1", 1, R"({"id": "sim", "items": [
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0],
+         "triangles": [0, 1, 2, 0, 2, 3], "field": {"values": [0, 10, 20, 30], "map": "grey"}}]})");
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE_FALSE(rig.host.meshes.empty());
+    const auto [token, request] = rig.host.meshes.back();
+    packFor(rig, token, request);
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(rig.renderer.words.size() == 2);
+    CHECK((rig.renderer.words[1].flags & kStateField) != 0);
+    CHECK((rig.renderer.words[0].flags & kStateField) == 0);
+    // Its look's second texel is where its values start, its third where its map's colours do.
+    const u32 look = rig.renderer.looks[1] & kLookIndex;
+    const std::vector<u32>& palette = rig.renderer.paletteWords;
+    REQUIRE(look * 3 + 2 < palette.size());
+    const u32 base = palette[look * 3 + 1], row = palette[look * 3 + 2];
+    REQUIRE(row + render::kColourMapEntries <= palette.size());
+    CHECK(palette[row] == 0xFF000000u);
+    CHECK(palette[row + 255] == 0xFFFFFFFFu);
+    // Four packed vertices or more, each one of the four values along the range.
+    REQUIRE(base < palette.size());
+    std::set<float> along;
+    for (u32 v = base; v < palette.size(); ++v) {
+        along.insert(std::bit_cast<float>(palette[v]));
+    }
+    CHECK(along == std::set<float>{0.0f, 1.0f / 3.0f, 2.0f / 3.0f, 1.0f});
+
+    // Drawn again with other values, the same mesh: nothing is packed again; the values change.
+    const usize packs = rig.host.meshes.size();
+    rig.core.setDrawing("c1", 2, R"({"id": "sim", "items": [
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0],
+         "triangles": [0, 1, 2, 0, 2, 3], "field": {"values": [30, 30, 30, 30],
+         "range": [0, 60]}}]})");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.host.meshes.size() == packs);
+    const u32 again = rig.renderer.looks[1] & kLookIndex;
+    const u32 at = rig.renderer.paletteWords[again * 3 + 1];
+    CHECK(std::bit_cast<float>(rig.renderer.paletteWords[at]) == 0.5f);
+    CHECK((rig.renderer.words[1].flags & kStateField) != 0);
+
+    // Without a field, it is its tone's again, and carries no field.
+    rig.core.setDrawing("c1", 3, R"({"id": "sim", "items": [
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0],
+         "triangles": [0, 1, 2, 0, 2, 3]}]})");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK((rig.renderer.words[1].flags & kStateField) == 0);
+}
+
+TEST_CASE("a new pack's meshes replace the last's when packed, keep its cache file, or both go") {
+    Rig rig;
+    rig.core.resize(64, 48, 1.0f);
+    rig.openMesh();
+    REQUIRE(rig.core.frame().has_value());
+    rig.core.setAnnotations(meshLayer("m", 5.0));
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(rig.host.meshes.size() == 1);
+    packFor(rig, rig.host.meshes[0].first, rig.host.meshes[0].second);
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.sceneOccurrences == 2);
+    // Packed, the cache is kept to its budget, sparing the open file's and the meshes' own.
+    REQUIRE_FALSE(rig.host.evictions.empty());
+    CHECK(std::find(rig.host.evictions.back().begin(), rig.host.evictions.back().end(),
+                    "/cache/mesh.geoblob") != rig.host.evictions.back().end());
+
+    // Another pack, failed: the last meshes aren't the layer's, and go too.
+    rig.core.setAnnotations(meshLayer("m", 9.0));
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(rig.host.meshes.size() == 2);
+    CHECK(rig.renderer.sceneOccurrences == 2);
+    rig.core.importFinished(rig.host.meshes[1].first, {false, false, "no room", ""});
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.sceneOccurrences == 1);
+    CHECK(rig.renderer.words.size() == 1);
+
+    // A layer with fewer items, while the last meshes are still drawn: never past its items.
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "m", "title": "M",
+        "items": [{"id": "spot", "title": "S", "shapes": [{"kind": "point", "at": [0, 0, 0]}]},
+                  {"id": "late", "title": "L", "shapes": [{"kind": "mesh",
+          "positions": [0, 0, 0, 2, 0, 0, 0, 2, 0], "triangles": [0, 1, 2]}]}]})");
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(rig.host.meshes.size() == 3);
+    packFor(rig, rig.host.meshes[2].first, rig.host.meshes[2].second);
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(rig.renderer.words.size() == 2);
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "m", "title": "M",
+        "items": [{"id": "only", "title": "O", "shapes": [{"kind": "mesh",
+          "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2]}]}]})");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.sceneOccurrences == 2);
+    CHECK((rig.renderer.words[1].flags & kStateHidden) != 0); // its item is gone
+    rig.renderer.pixel = render::PixelHit{rig.renderer.annotationIds, 10.0};
+    rig.core.pointer({GeoPointerMove, GeoButtonNone, 20, 20, 0, 0, 20.0}); // over it: no item
+    rig.core.frame();
+    rig.core.pointer({GeoPointerDown, GeoButtonLeft, 20, 20, 0, 0, 21.0});
+    rig.core.pointer({GeoPointerUp, GeoButtonLeft, 20, 20, 0, 0, 21.05});
+    rig.core.frame();
+}
+
+TEST_CASE("a time step of a field over a large mesh: values alone, or the shape too") {
+    // A sheet of 300 by 300 points, 178,802 triangles: a solver's surface, drawn as a drawing.
+    constexpr u32 kSide = 300;
+    const auto drawingAt = [&](double lift, double phase) {
+        std::string positions, values, triangles;
+        positions.reserve(kSide * kSide * 30);
+        for (u32 j = 0; j < kSide; ++j) {
+            for (u32 i = 0; i < kSide; ++i) {
+                const double h = std::sin(i * 0.05 + phase) * std::cos(j * 0.04);
+                positions += std::format("{}{}, {}, {}", positions.empty() ? "" : ", ", i * 0.5,
+                                         j * 0.5, lift * h);
+                values += std::format("{}{:.4f}", values.empty() ? "" : ", ", h);
+                if (i + 1 < kSide && j + 1 < kSide) {
+                    const u32 a = j * kSide + i, b = a + 1, c = a + kSide, d = c + 1;
+                    triangles += std::format("{}{}, {}, {}, {}, {}, {}",
+                                             triangles.empty() ? "" : ", ", a, b, d, a, d, c);
+                }
+            }
+        }
+        return std::format(R"({{"id": "sim", "items": [{{"kind": "mesh", "id": "sheet",
+            "positions": [{}], "triangles": [{}], "field": {{"values": [{}], "map": "coolwarm",
+            "range": [-1, 1]}}}}]}})",
+                           positions, triangles, values);
+    };
+    using Clock = std::chrono::steady_clock;
+    const auto ms = [](Clock::time_point from) {
+        return std::chrono::duration<double, std::milli>(Clock::now() - from).count();
+    };
+    Rig rig;
+    rig.core.resize(640, 480, 1.0f);
+    rig.openMesh();
+    REQUIRE(rig.core.frame().has_value());
+
+    const std::string first = drawingAt(4.0, 0.0);
+    Clock::time_point start = Clock::now();
+    rig.core.setDrawing("c1", 1, first);
+    REQUIRE(rig.core.frame().has_value());
+    const double read = ms(start);
+    REQUIRE(rig.host.meshes.size() == 1);
+    start = Clock::now();
+    packFor(rig, rig.host.meshes[0].first, rig.host.meshes[0].second);
+    const double packed = ms(start);
+    start = Clock::now();
+    REQUIRE(rig.core.frame().has_value());
+    const double shown = ms(start);
+    REQUIRE(rig.renderer.words.size() == 2);
+    CHECK((rig.renderer.words[1].flags & kStateField) != 0);
+
+    // Values alone: read, found at the packed vertices, and the palette sent; nothing packed.
+    const std::string next = drawingAt(4.0, 0.3);
+    std::string values = drawingAt(4.0, 0.0);
+    {
+        // The same positions, the next values.
+        const usize from = next.find("\"values\"");
+        values = values.substr(0, values.find("\"values\"")) + next.substr(from);
+    }
+    start = Clock::now();
+    rig.core.setDrawing("c1", 2, values);
+    REQUIRE(rig.core.frame().has_value());
+    const double step = ms(start);
+    CHECK(rig.host.meshes.size() == 1);
+
+    // Values alone, the mesh kept by its id: a tenth of the text, and of the time.
+    const std::string kept =
+        R"({"id": "sim", "items": [{"kind": "mesh", "id": "sheet", "field": )" +
+        next.substr(next.find("{\"values\""));
+    start = Clock::now();
+    rig.core.setDrawing("c1", 4, kept);
+    REQUIRE(rig.core.frame().has_value());
+    const double keptStep = ms(start);
+    CHECK(rig.host.meshes.size() == 1);
+    CHECK((rig.renderer.words[1].flags & kStateField) != 0);
+
+    // The shape too: read, packed again, and the last drawn until it is.
+    start = Clock::now();
+    rig.core.setDrawing("c1", 3, next);
+    REQUIRE(rig.core.frame().has_value());
+    const double reread = ms(start);
+    REQUIRE(rig.host.meshes.size() == 2);
+    CHECK(rig.renderer.sceneOccurrences == 2);
+    start = Clock::now();
+    packFor(rig, rig.host.meshes[1].first, rig.host.meshes[1].second);
+    REQUIRE(rig.core.frame().has_value());
+    const double repacked = ms(start);
+    MESSAGE(std::format("a {:.1f} MB drawing of {} points: read {:.1f} ms, packed {:.1f} ms, "
+                        "shown {:.1f} ms; a step of values {:.1f} ms, or {:.1f} ms in {:.2f} MB "
+                        "with the mesh kept; of shape {:.1f} ms read, {:.1f} ms packed and shown",
+                        double(first.size()) / 1e6, kSide * kSide, read, packed, shown, step,
+                        keptStep, double(kept.size()) / 1e6, reread, repacked));
 }

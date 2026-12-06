@@ -1,0 +1,3 @@
+{"id": "key", "items": [
+  {"kind": "legend", "at": [16, 40], "map": "coolwarm", "range": [-3, 3], "title": "dp", "ticks": [-3, 0, 1.5]},
+  {"kind": "legend", "at": [16, 240], "map": ["#000000", "#ffffff"], "range": [0, 1e6], "direction": "right", "bar": [6, 90], "size": 8}]}

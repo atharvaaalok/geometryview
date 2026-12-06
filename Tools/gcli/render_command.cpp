@@ -98,6 +98,8 @@ void parseSection(std::string_view text, GeoSection& section) {
 struct Shot {
     std::string blob, png, isolate;
     std::string annotations; // a layer's text
+    std::string drawings;    // a list of drawings' text
+    std::string appearances; // a list of appearances' text
     std::string focus;       // an item of it
     std::vector<GeoPlane> planes;
     GeoRenderOptions options = geo_default_render_options();
@@ -197,6 +199,23 @@ bool applyFlags(const std::vector<std::string>& args, usize from, Shot& shot, bo
                 return false;
             }
             shot.annotations.assign(std::istreambuf_iterator<char>(in), {});
+        } else if (flag == "--drawings") {
+            // A list of draw.set params (Docs/api/protocol-2.md), read whole now; the engine
+            // checks it.
+            std::ifstream in(value, std::ios::binary);
+            if (!in) {
+                error = "could not read " + value;
+                return false;
+            }
+            shot.drawings.assign(std::istreambuf_iterator<char>(in), {});
+        } else if (flag == "--appearances") {
+            // A list of appearance.set params, read whole now; the engine checks it.
+            std::ifstream in(value, std::ios::binary);
+            if (!in) {
+                error = "could not read " + value;
+                return false;
+            }
+            shot.appearances.assign(std::istreambuf_iterator<char>(in), {});
         } else if (flag == "--focus") {
             shot.focus = value;
         } else if (flag == "--place") {
@@ -343,6 +362,10 @@ int drawShots(const char* shaders, std::vector<Shot>& shots, bool sameScale, boo
         shot.options.isolate = shot.isolate.empty() ? nullptr : shot.isolate.c_str();
         shot.options.annotations = shot.annotations.empty() ? nullptr : shot.annotations.data();
         shot.options.annotations_length = shot.annotations.size();
+        shot.options.drawings = shot.drawings.empty() ? nullptr : shot.drawings.data();
+        shot.options.drawings_length = shot.drawings.size();
+        shot.options.appearances = shot.appearances.empty() ? nullptr : shot.appearances.data();
+        shot.options.appearances_length = shot.appearances.size();
         shot.options.focus = shot.focus.empty() ? nullptr : shot.focus.c_str();
         shot.options.section_planes = shot.planes.empty() ? nullptr : shot.planes.data();
         shot.options.section_plane_count = u32(shot.planes.size());
@@ -385,7 +408,9 @@ int usage() {
     std::println(stderr,
                  "usage: gcli render <metallib> <blob> <png> [--size WxH] [--az A] "
                  "[--el E] [--perspective] [--style S] [--colour C] [--section x0.5,z-0.3] "
-                 "[--isolate a,b] [--annotations layer.json [--focus ITEM [--place N]] "
+                 "[--isolate a,b] [--drawings list.json] [--appearances list.json] [--annotations "
+                 "layer.json [--focus ITEM "
+                 "[--place N]] "
                  "[--context quiet|glass|hidden]] "
                  "[--plane px,py,pz,nx,ny,nz]... [--overlay] [--transparent] [--supersample N] "
                  "[--world-per-pixel X] [--line-scale X] [--pixels-per-point X] "

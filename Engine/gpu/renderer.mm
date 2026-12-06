@@ -103,6 +103,7 @@ struct Renderer::State {
     // Annotation marks' strokes, none while no layer draws any.
     id<MTLBuffer> marks;
     u32 markCount = 0;
+    bool viewMarks = false; // some drawn on the view, whose colour comes after the outlines
     // Labels, written into this frame's slot as it is encoded; the atlas read on the first.
     std::vector<LabelGlyph> labels;
     FrameRing<LabelUniforms> labelUniforms;
@@ -350,6 +351,18 @@ struct Renderer::State {
                         vertexCount:6
                       instanceCount:overlay.uniforms.quadCount];
         }
+    }
+
+    // Marks on the view over the composited frame, its outlines included, under the labels.
+    void encodeMarksOver(id<MTL4RenderCommandEncoder> encoder) {
+        [markTable setAddress:marks.gpuAddress atIndex:kBufferMarks];
+        [encoder setArgumentTable:markTable atStages:MTLRenderStageVertex | MTLRenderStageFragment];
+        [encoder setCullMode:MTLCullModeNone];
+        [encoder setRenderPipelineState:pipelines.marksOver];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip
+                    vertexStart:0
+                    vertexCount:4
+                  instanceCount:markCount];
     }
 
     // Labels over the composited frame: every glyph's halo, then every glyph's ink, so no halo
@@ -736,6 +749,9 @@ struct Renderer::State {
         if (detail != nullptr) {
             encodeDetailCopy(composite, *detail);
         }
+        if (viewMarks && markCount != 0) {
+            encodeMarksOver(composite);
+        }
         encodeLabels(composite);
         [composite endEncoding];
         [commandBuffer endCommandBuffer];
@@ -857,10 +873,14 @@ void Renderer::syncMarks(std::span<const MarkSegment> segments) {
             s.marks = nil;
         }
         s.markCount = 0;
+        s.viewMarks = false;
         return;
     }
     s.replace(s.marks, segments.data(), segments.size_bytes());
     s.markCount = u32(segments.size());
+    s.viewMarks = std::any_of(segments.begin(), segments.end(), [](const MarkSegment& m) {
+        return (m.flags & kMarkOwn) != 0 && (m.flags & kMarkView) != 0;
+    });
 }
 
 void Renderer::syncLabels(std::span<const LabelGlyph> glyphs) {
