@@ -108,7 +108,7 @@
           "uniqueItems": true
         },
         "styles": {
-          "description": "Styles it adds to the person's list (open question 4).",
+          "description": "Styles it adds to the person's list (ADR 0023, decision 2): each a JSON file naming a built-in style as its base and overriding its settings, with no shader code.",
           "type": "array",
           "maxItems": 8,
           "items": { "$ref": "#/$defs/packagePath" }

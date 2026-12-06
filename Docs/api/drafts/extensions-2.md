@@ -1,18 +1,19 @@
 # The GeometryView protocol, version 2 (outline)
 
 `geometryview.api/2`: what an extension can do, from inside the viewer or outside it. **An outline
-for ADR 0023, to be discussed:** names and shapes may change, and nothing here is built.
+for ADR 0023, accepted:** names and shapes may still change as each milestone makes its part the
+reference, and nothing here is built yet.
 
-Everything in [protocol-1.md](../protocol-1.md) carries over unless this says otherwise: JSON-RPC 2.0,
-millimetres in the files' frame, points on the view from its top left, nodes as `{document, node,
-path}`, the limits and the errors.
+Everything in [protocol-1.md](../protocol-1.md) carries over unless this says otherwise: JSON-RPC
+2.0, millimetres in the files' frame, points on the view from its top left, nodes as `{document,
+node, path}`, the limits and the errors.
 
 ## Connecting
 
 | Runtime | How | Who it is |
 |---|---|---|
 | Outside | `ws://127.0.0.1:<port>/client`, `hello` with the token, `protocols: [2, 1]` | Named by its `hello`, or by `GEOMETRYVIEW_PROGRAM` when the launcher started it |
-| Inside | The module's `self` receives a port; the runtime's library wraps it as the same client | Its manifest's `id` |
+| Inside | The module runs in a Worker, in a frame with an origin of its own (ADR 0023, decision 4); its `self` receives a port, which the runtime's library wraps as the same client | Its manifest's `id` |
 
 The capability report gains `groups` (those of the table below the viewer offers), `hooks` and
 `permissions` (what this extension was granted).
@@ -50,10 +51,10 @@ it is disabled. The person's own state (hidden, ghosted, selected) is never writ
 | `text` | `at`, `text`, `size` in points, `align`, `offset` in points, `layout` (`service` to let the label layout place it, `fixed` to keep it where given) |
 | `image` | `at` or a view rectangle, a PNG in base64, `size` in points |
 
-**A look:** `colour` or `tone`; `opacity`; `width` in points; `pattern` (a role's name, or a dash list
-in points); `hidden` (`hide`, `faint`, `dashed`, `over`); `anchor` (`model`, or `view` for points
-from the top left); `frame` (a node, to draw at each of its placements). Any not given are the
-style's.
+**A look:** `colour` or `tone`; `opacity`; `width` in points; `pattern` (a role's name, or a dash
+list in points); `hidden` (`hide`, `faint`, `dashed`, `over`); `anchor` (`model`, or `view` for
+points from the top left); `frame` (a node, to draw at each of its placements). Any not given are
+the style's.
 
 ## Text
 

@@ -1,16 +1,17 @@
 # ADR 0023: Extensions, version 2: capabilities, hooks, two runtimes, the kit and catalogues
 
-Status: **proposed, a draft for discussion** (2026-12-06). Nothing here is built until it is
-accepted. Outlines of the reference are in `Docs/api/drafts/`: `extensions-2.md`,
-`manifest-1.schema.json` and `catalogue-1.schema.json`. Once accepted, it replaces ADR 0020's decisions 3 ("what, never how"), 12, 13 and 14, and
-moves ADR 0022's features into the kit (decision 6).
+Status: **accepted** (2026-12-06), with the person's answers to its six questions (the last
+section). It replaces ADR 0020's decisions 3 ("what, never how"), 12, 13 and 14, and moves ADR
+0022's features into the kit (decision 6). Outlines of the reference are in `Docs/api/drafts/`:
+`extensions-2.md`, `manifest-1.schema.json` and `catalogue-1.schema.json`; each milestone makes its
+part of them the reference.
 
 ## Context
 
-ADR 0020 let extensions in on one rule: **an extension says what, GeometryView decides how.** A layer
-names parts, tones and shapes; GeometryView chooses colours, line patterns, label places, what hover
-does and how a focus shows the rest. That kept every surface alike and every picture testable, and it
-worked for the first extension, a geometry linter.
+ADR 0020 let extensions in on one rule: **an extension says what, GeometryView decides how.** A
+layer names parts, tones and shapes; GeometryView chooses colours, line patterns, label places, what
+hover does and how a focus shows the rest. That kept every surface alike and every picture testable,
+and it worked for the first extension, a geometry linter.
 
 It also meant that **every behaviour an extension needed became a feature of the core.** Each brief
 from the linter's project asked for one more:
@@ -54,8 +55,8 @@ fixed into GeometryView for everyone. The core was growing a review tool's polic
   model so it never lags the camera.
 
 **Everything else is an extension's,** the bundled kit's included. A request from an extension is a
-test of the capabilities: if the capabilities can't build it, they widen; the request itself does not
-become a feature.
+test of the capabilities: if the capabilities can't build it, they widen; the request itself does
+not become a feature.
 
 **With nothing given, GeometryView looks as it does.** An extension that gives a colour gets that
 colour; one that gives a tone gets the style's. Defaults are the person's style and the kit.
@@ -87,6 +88,11 @@ well; it can ask for what it likes.
 **Changes are batched by frame.** Appearance and drawing calls between two frames land together in
 the next, so a program that recolours 10,000 parts costs one upload, not 10,000.
 
+**Styles from extensions are data.** A package may add styles to the person's list, as VS Code
+themes do. A style names a built-in one as its base and overrides its settings: the palettes, the
+backdrop, the ink, the studio lights (the tables in `Engine/render/style.h`). It adds no shader code
+(decision 10), so it draws as well as the built-in styles, on every surface, in pictures too.
+
 ### 3. Hooks replace a default, within limits
 
 A hook point has a default, which the kit or the core gives. An extension that registers for it
@@ -107,11 +113,14 @@ replaces the default while it is enabled.
 - **From outside:** 50 ms for `hover`, 200 ms for the rest. A program over the WebSocket can't do
   better, and its hover must feel no worse than the default's; past the limit, the default shows
   and is replaced when the answer comes, if the pointer is still there.
-- **Three late answers in a row** turn the hook off for the session, and the Extensions page says so.
+- **Three late answers in a row** turn the hook off for the session, and the Extensions page says
+  so.
 
 **One owner a hook point, in the person's order.** The Extensions page lists enabled extensions in
 an order the person can change; the first that registers for a hook point owns it. A hook may answer
-`default` to pass, and the next in order is asked.
+`default` to pass, and the next in order is asked. A new install goes to the end of the order, and
+the page shows which extension owns each hook point. The order, not who registered first, decides:
+otherwise what hover does would change between launches with which program happened to start first.
 
 ### 4. Two runtimes
 
@@ -122,24 +131,35 @@ starts them (decision 7), and they may register hooks.
 
 | Surface | Where it runs | Network |
 |---|---|---|
-| The page, and the iPhone shell (the page in WKWebView) | A dedicated Worker per extension: no DOM, no access to the page's state but through the API | None by itself (`connect-src 'none'`); `fetch` is the host's, which allows only the origins the manifest lists. The iPhone shell is offline: none |
-| The Mac app | See below | Only through the network service, which checks the manifest's origins |
+| The page, and the iPhone shell (the page in WKWebView) | Per extension, a sandboxed frame with an origin of its own (`sandbox="allow-scripts"`, an opaque origin), its Worker inside it: no DOM of the viewer's, no access to the page's state but through the API | None by itself (`connect-src 'none'`); `fetch` is the host's, which allows only the origins the manifest lists. The iPhone shell is offline: none |
+| The Mac app | A hidden WKWebView running the page's extension host, the same frames and Workers (below) | Only through the network service, which checks the manifest's origins |
 | `gcli` and the MCP tools' pictures | No extension code runs. What extensions have drawn and coloured is state in the core, and a picture of what the person sees includes it | — |
 
-**On the Mac, two ways, to be settled by a spike** (start cost, memory, a message's round trip, and
-what the sandbox allows):
-- **(a) JavaScriptCore in an XPC service of its own,** sandboxed, without network: one service for
-  all extensions, a `JSContext` each. Small and fast, but a second JavaScript host to keep alike with
-  the page's.
-- **(b) A hidden WKWebView running the page's extension host,** so every surface runs the same code.
-  WebKit puts it in processes of its own; it needs no network entitlement while it loads nothing
-  remote, since fetches go to the app's network service.
+**Why a frame of its own, and not a plain Worker.** A Worker runs on the origin of the page that
+made it, and the page keeps the person's models (the browser's private file storage, `kept.js`) and
+library (IndexedDB, `library-store.js`) on that origin: a same-origin Worker could read both. An
+opaque origin has no storage of the page's, so an extension keeps its own through the API (Storage,
+decision 2). The frame makes its Worker from a `blob:` URL of its own, which shares its opaque
+origin; X4 checks this in Chrome, Safari and Firefox. The frame is made only while its extension is
+enabled.
 
-The draft prefers **(b)**, for one host everywhere, unless the spike finds it slow to start or heavy.
+**On the Mac: a hidden WKWebView running the page's extension host** (option (b) of the draft), so
+every surface runs the same host, and an extension finds the same timers, `fetch`, WebAssembly and
+Workers everywhere. WebKit puts it in processes of its own; it needs no network entitlement while it
+loads nothing remote, since fetches go to the app's network service. The HTML panels (decision 5)
+need WebKit in the Mac app anyway, which has none today.
+- **The alternative,** (a) JavaScriptCore in an XPC service of its own, would be smaller, but bare
+  JavaScriptCore has no timers, `fetch` or Workers: a second host, with stand-ins that must behave
+  as a browser's. Both run extensions out of process, so (a)'s speed is less of an advantage than it
+  looks.
+- **A spike comes first** (milestone X5): a hover's round trip from the app to an extension and back
+  must fit the 4 ms deadline (decision 3), and the start cost and memory are measured (a WebKit
+  process, shared by every extension, made only while one is enabled). If the round trip doesn't
+  fit, the Mac uses (a).
 
-**One program, either runtime.** The client libraries (Node, Python) and the inside runtime's library
-offer the same calls. A program that uses only the API, and the network as its manifest allows, runs
-in either; one that reads files or starts processes runs outside.
+**One program, either runtime.** The client libraries (Node, Python) and the inside runtime's
+library offer the same calls. A program that uses only the API, and the network as its manifest
+allows, runs in either; one that reads files or starts processes runs outside.
 
 **Extension code never runs on the draw loop.** The engine draws the state extensions leave, every
 frame; extensions change the state between frames.
@@ -153,8 +173,8 @@ An extension may show its own HTML, in its own style, in a panel beside the view
   its extension's permitted origins.
 - **The viewer passes its theme** (the style's colours, light or dark, font sizes) as CSS variables,
   so a panel can match it if it likes.
-- **Panels are chrome:** they are not in pictures, and nothing anchored to the model is drawn in them.
-  What belongs on the model is drawn by the engine (decision 2).
+- **Panels are chrome:** they are not in pictures, and nothing anchored to the model is drawn in
+  them. What belongs on the model is drawn by the engine (decision 2).
 
 ### 6. The kit: today's annotation features, as a bundled extension
 
@@ -175,12 +195,23 @@ GeometryView does with it:
 extension may switch it off for its own layers, override any of its hook points, or use it and add
 its own looks.
 
-**It stays native code,** in `Engine/annotate`, as now: its layouts must agree to the bit natively
-and in WebAssembly, and it runs on every surface, `gcli` included, where no extension code runs. What
-changes is that it sits on the capability layer and its hook points, as an extension would, rather
-than inside the core's decisions. Rewriting it in JavaScript would prove the API harder, but cost the
-bit-identical layouts and the pictures; the draft keeps it native, and proves the API with the worked
-examples instead (below).
+**It stays native code,** in `Engine/annotate`, as now, for three reasons:
+- **Pictures:** `gcli` and the MCP tools run no extension code. A JavaScript kit would leave every
+  picture an AI app takes of an annotated model without its labels and pins.
+- **Labels that follow the camera:** the label layout runs again as the view moves (7.4 ms at 50,000
+  pins). From a Worker it would trail the camera by a frame or more while the person orbits.
+- **The same layout everywhere:** native and WebAssembly layouts agree to the bit, which the layout
+  check and `annotate-check` rely on.
+
+**It proves the API anyway, two ways:**
+- **It uses only the capability layer and the hook points,** no private way into the core. The
+  layer check (`Tools/check_layers.py`) enforces it, so what the kit builds, an extension can.
+- **A real JavaScript extension ships beside it,** built only on `api/2`: a simulation viewer (a
+  colour map and its legend, time steps, its controls in an HTML panel), as an example in the
+  default catalogue.
+
+The kit's interface (the list, its search, the facts) may move to JavaScript later, if the API has
+proved itself; nothing here needs it.
 
 ### 7. Packages, programs started from the viewer, and the login item
 
@@ -194,7 +225,7 @@ examples instead (below).
 
 **Where they live:** `~/.geometryview/extensions/<id>/<version>/`, with `extensions.json` recording
 which are installed, enabled and in what order. The hosted site and the iPhone keep inside-only
-packages in the browser's own storage.
+packages in the browser's own storage, apart from the person's models and library.
 
 **Local programs without a package:** `geometryview programs add <description.json>`, `list`,
 `remove`, as planned for 0.11; a description is a manifest with `outside` alone.
@@ -209,8 +240,8 @@ as a LaunchAgent on the Mac, so programs and the Mac app find one. Off by defaul
 ### 8. Catalogues and the Extensions page
 
 **A catalogue** is one JSON file (`catalogue-1.schema.json`) at a URL, usually a GitHub repository's
-raw file: a list of entries, each a package's manifest summary, its versions, and per platform a URL,
-SHA-256 and size.
+raw file: a list of entries, each a package's manifest summary, its versions, and per platform a
+URL, SHA-256 and size.
 - **The default catalogue** is `geometryview-catalogue.json` at the root of this repository, with
   GeometryView's examples and, once it publishes, the linter.
 - **The person may add others** by URL. Each is marked "Not checked by GeometryView", on its
@@ -220,20 +251,25 @@ SHA-256 and size.
 disable, order, settings, update and uninstall; an entry's page with its description, publisher,
 version, permissions and catalogue.
 
+**The hosted site has extensions from the start,** inside-only ones, with the same page, install
+sheet and "Not checked by GeometryView" marks as the desktops. It is where people without the app
+meet extensions, and its runtime is the first built (milestone X4).
+
 **Installing takes the person's click,** on a sheet that lists the permissions:
 - the launcher downloads the package, checks its SHA-256 and size, and unpacks it into the folder,
   refusing links, absolute paths and `..`;
 - a package's signature, when it has one, is shown with its publisher;
 - nothing runs until the sheet's Install.
 
-**AI apps may propose,** never install: MCP's `search_extensions` finds, `install_extension` shows the
-sheet in the viewer and answers once the person chose. `list_programs` and `start_program` cover
+**AI apps may propose,** never install: MCP's `search_extensions` finds, `install_extension` shows
+the sheet in the viewer and answers once the person chose. `list_programs` and `start_program` cover
 programs.
 
 ### 9. Performance and safety
 
-- **Zero cost while nothing is enabled:** no Worker, no service, no hook asked, no event made, as
-  version 1's events are made only while asked for. The kit costs what layers cost today.
+- **Zero cost while nothing is enabled:** no frame, Worker or web view, no service, no hook asked,
+  no event made, as version 1's events are made only while asked for. The kit costs what layers cost
+  today.
 - **Budgets:** a hook's deadlines (decision 3); an inside extension's memory (256 MB on desktops,
   64 MB on the iPhone) and CPU (a Worker busy for 5 s on end is stopped, and the person told).
 - **Safe mode:** holding Shift while opening the viewer, or `?safe` on the page, starts with every
@@ -270,9 +306,12 @@ programs.
 - **Dimension stand-offs:** lines and text placed by the linter with offsets in points, using the
   label service for the value if it likes.
 
-**A simulation viewer:** per-vertex scalars on parts through a colour map with a legend (Appearance);
-time steps by sending the next field, batched by frame; its controls as an HTML panel. Deforming the
-mesh by a displacement field is **not** covered: an open question.
+**A simulation viewer:** per-vertex scalars on parts through a colour map with a legend
+(Appearance); time steps by sending the next field, batched by frame; its controls as an HTML panel.
+**Deformed shapes are meshes the extension draws** (Drawing), coloured by the field, with the part
+itself shown faintly or hidden: the core does not move vertices by a displacement field. Moving them
+would touch culling bounds, picking, sections and edges in both renderers, and cost every model. If
+replacing a large mesh at each time step proves too slow (X2 measures it), this is looked at again.
 
 **Review pins and measure,** today's examples: unchanged on `api/1`, and on `api/2` with their own
 pin looks if they want them.
@@ -282,31 +321,35 @@ pin looks if they want them.
 | | Milestone | Brings |
 |---|---|---|
 | X0 | This ADR, and its drafts in `Docs/api/drafts/` made the reference | |
-| X1 | The kit split: the annotate code onto a capability layer and hook points, no visible change | Proves the split |
-| X2 | `api/2` Appearance and Drawing with explicit looks; colour maps and a legend | The linter's asks, outside |
-| X3 | Hooks, from outside | |
-| X4 | The inside runtime on the page and the iPhone (Worker), permissions | |
-| X5 | The Mac runtime, after the spike | |
-| X6 | HTML panels | |
-| X7 | Packages, programs started from the viewer, the login item | |
-| X8 | Catalogues, the Extensions page, MCP | The VS Code-like experience |
+| X1 | The kit split: the annotate code onto a capability layer and hook points, no visible change; the layer check keeps the kit to them | Proves the split |
+| X2 | `api/2` Appearance and Drawing with explicit looks; colour maps and a legend; the cost of replacing a large mesh each time step | The linter's asks, outside |
+| X3 | Hooks, from outside; the person's order | |
+| X4 | The inside runtime on the page and the iPhone: a frame with an opaque origin per extension, its Worker inside; permissions | |
+| X5 | The Mac runtime: the spike (a hover's round trip within 4 ms, start cost, memory), then the hidden WKWebView, or JavaScriptCore if it doesn't fit | |
+| X6 | HTML panels; the simulation viewer example, in JavaScript on `api/2` | Proves the API |
+| X7 | Packages, styles as data, programs started from the viewer, the login item | |
+| X8 | Catalogues, the Extensions page (the hosted site's included), MCP | The VS Code-like experience |
 | X9 | The default catalogue: GeometryView's examples; the linter once it publishes | |
 
 Each lands on Metal and WebGPU, the Mac app and the page (and with it the iPhone), `gcli` and MCP
 together, as ADR 0020's milestones did.
 
-## Open questions for the person
+## The questions, settled (the person, 2026-12-06)
 
-1. **The kit: native, as proposed, or rewritten as a JavaScript extension?** Native keeps layouts and
-   pictures identical everywhere; JavaScript would prove the API on the largest extension there is.
-2. **The Mac runtime: (a) JavaScriptCore in a service, or (b) a hidden WKWebView?** The spike decides
-   unless you have a preference.
-3. **Extensions on the hosted site:** inside-only packages installed into the browser from
-   catalogues, from the start, or desktops first?
-4. **Styles as extensions:** may an extension add a style to the person's list (as VS Code themes do)?
-5. **Deformation:** should Appearance move vertices by a displacement field (simulation), or leave
-   that to meshes an extension draws?
-6. **Hook order:** the person's order on the Extensions page, as proposed, or the first to register?
+1. **The kit stays native,** on the capability layer, and a JavaScript example proves the API
+   (decision 6).
+2. **The Mac runs extensions in a hidden WKWebView,** after a spike on a hover's round trip; if it
+   doesn't fit 4 ms, JavaScriptCore in a service of its own (decision 4).
+3. **The hosted site has extensions from the start,** with the desktops' page, sheet and marks
+   (decision 8).
+4. **Styles may come from extensions, as data** over a built-in style, no shader code (decision 2).
+5. **Deformation is left to meshes** an extension draws; the core moves no vertices (worked
+   examples).
+6. **Hooks go in the person's order,** new installs last (decision 3).
+
+**Found while settling them:** a plain Worker on the page could read the person's models and
+library, which live on the page's origin; each extension runs in a frame with an origin of its own
+(decision 4).
 
 ## Consequences
 
@@ -316,3 +359,5 @@ together, as ADR 0020's milestones did.
   milestone adds its goldens and end-to-end tests, as ADR 0020's did.
 - **More to keep safe:** a code sandbox and a download path. Both get their own review before they
   ship, and safe mode is there from the first.
+- **WebKit in the Mac app,** for HTML panels and the extension host, made only while an extension
+  needs it.
