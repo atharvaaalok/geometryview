@@ -163,6 +163,12 @@ struct Raster {
 /// every style's creases. Drawn in ink at a share of the style's own (surface.metal).
 inline constexpr float kTriangleLinePoints = 0.6f;
 
+/// A tangent edge, where two of a part's surfaces meet smoothly, as CAD drawings draw them: thinner
+/// than the style's creases, at this share of their width (but never under a pixel where creases
+/// are wider), and lighter, at this share of their ink. A style with no creases draws none.
+inline constexpr float kTangentWidthShare = 0.6f;
+inline constexpr float kTangentInk = 0.55f;
+
 /// The style's uniforms for shaders, rasterised as `raster` says.
 StyleUniforms makeStyleUniforms(const Style& style, const LookSettings& settings,
                                 const Raster& raster);

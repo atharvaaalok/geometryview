@@ -52,7 +52,7 @@ struct Meshlet {
 // What a feature edge is, which decides when it is drawn.
 enum EdgeClass : uint32_t {
     kEdgeCrease = 0,   // faces meet at an angle: always inked
-    kEdgeSmooth = 1,   // faces meet tangentially: inked only around a highlighted face
+    kEdgeSmooth = 1,   // faces meet tangentially: a tangent edge on a STEP part, drawn lightly
     kEdgeBoundary = 2, // a face on one side only: the rim of an open surface
 };
 

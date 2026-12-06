@@ -85,7 +85,7 @@ TEST_CASE("a thin wall hides what is just behind it, in an assembly with a coars
     }
 }
 
-TEST_CASE("a smooth edge is inked where it borders a hidden or ghosted face, and nowhere else") {
+TEST_CASE("a smooth edge is drawn lightly, and inked where it borders a hidden or ghosted face") {
     @autoreleasepool {
         const std::string blob = test::importBoxes(test::splitTopBox(), GEO_TEST_WORKER_PATH);
         std::unique_ptr<gpu::Renderer> renderer =
@@ -156,7 +156,9 @@ TEST_CASE("a smooth edge is inked where it borders a hidden or ghosted face, and
         const auto inked = [&](const std::vector<u8>& bgra) { return marked(bgra, 40); };
         CAPTURE(left);
         CAPTURE(right);
-        CHECK(inked(plain) < 0.1); // a smooth edge between two shown faces: no line
+        // A smooth edge between two shown faces of a STEP part: a tangent edge, lighter than ink.
+        CHECK(marked(plain, 200) > 0.9);
+        CHECK(inked(plain) < 0.1);
         state.set({0, left}, kStateHidden, true);
         renderer->syncState(state);
         CHECK(inked(renderer->renderOffscreen(frame.view)) > 0.9); // the rim of what it opened

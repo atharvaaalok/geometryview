@@ -1197,7 +1197,9 @@ struct Renderer::State {
                     out.vertexCount = record->vertexCount;
                     out.faceCount = record->faceCount;
                     out.meshletCount = record->meshletCount;
-                    out.flags = record->flags;
+                    // The renderer's own bit, cleared from what the untrusted file says.
+                    out.flags = (record->flags & ~u32(kDefinitionTangentEdges)) |
+                                (document.surfaceFaces() ? u32(kDefinitionTangentEdges) : 0);
                     for (int a = 0; a < 3; ++a) {
                         out.boundsMin[a] = record->boundsMin[a];
                         out.decodeScale[a] = record->decodeScale[a];

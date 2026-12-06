@@ -95,6 +95,8 @@ struct Style {
     sheetAlpha: f32,
     triangleLine: f32,
     toneLooks: u32,
+    tangent: f32,
+    tangentInk: f32,
     toneSwatches: array<vec4u, 2>,
 }
 
@@ -160,6 +162,7 @@ struct Meshlet {
 
 const kDefinitionWide = 1u;
 const kDefinitionOpen = 2u;
+const kDefinitionTangentEdges = 0x80000000u;
 const kMaxSectionPlanes = 6u;
 
 const kStateHidden = 1u;

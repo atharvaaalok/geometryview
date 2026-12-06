@@ -22,6 +22,9 @@ struct StepOptions {
     /// needs to lay a file out before it is drawn. Fails for a file that only a whole read can
     /// open.
     bool structureOnly = false;
+    /// Bytes of STEP text per chunk (definitions.h), zero for the usual. Tests set it small, so a
+    /// small file's bodies are meshed in slices, as a large file's are.
+    usize chunkBytes = 0;
 };
 
 struct StepStats {

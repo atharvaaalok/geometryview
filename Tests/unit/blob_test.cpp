@@ -126,6 +126,51 @@ TEST_CASE("a model keeps the file's own ids") {
     CHECK(view.faceIds.size() == 2);
 }
 
+// A STEP model's faces are its surfaces, so a smooth edge between two is a tangent edge, drawn; a
+// mesh's are groups of its triangles, and its smooth edges are not. Caches written before the
+// flag say so by their ids, or a Body node.
+TEST_CASE("a model says whether its faces are a file's own surfaces") {
+    const auto modelWith = [](u32 flags, NodeKind kind) {
+        import::ModelData model;
+        model.info.flags = flags;
+        model.definitions.push_back({{0, 0, 0}, {1, 1, 1}, 1, 0});
+        model.occurrences.push_back({});
+        NodeRecord root{};
+        root.parent = kNoParent;
+        root.subtreeEnd = 1;
+        root.occurrenceEnd = 1;
+        root.kind = u32(kind);
+        model.nodes.push_back(root);
+        char path[] = "/tmp/geoblobXXXXXX";
+        const int fd = mkstemp(path);
+        REQUIRE(fd >= 0);
+        import::BlobStream stream(fd, nullptr);
+        REQUIRE(stream.writeModel(model));
+        REQUIRE(stream.finish({}));
+        Sample sample;
+        sample.file.resize(usize(lseek(fd, 0, SEEK_END)));
+        REQUIRE(pread(fd, sample.file.data(), sample.file.size(), 0) ==
+                ssize_t(sample.file.size()));
+        close(fd);
+        unlink(path);
+        SegmentView view;
+        std::string error;
+        REQUIRE_MESSAGE(parseSegment(sample.segment(0), view, error), error);
+        return view.facesAreSurfaces();
+    };
+    CHECK(modelWith(kModelSurfaceFaces, NodeKind::Part));
+    CHECK(modelWith(kModelSourceIds, NodeKind::Part)); // a sliced STEP import before the flag
+    CHECK(modelWith(0, NodeKind::Body));               // a whole-file STEP import before it
+    CHECK_FALSE(modelWith(0, NodeKind::Part));         // a mesh
+
+    const Sample stl = writeSample();
+    SegmentView view;
+    std::string error;
+    REQUIRE_MESSAGE(parseSegment(stl.segment(stl.modelIndex()), view, error), error);
+    REQUIRE(view.hasModel());
+    CHECK_FALSE(view.facesAreSurfaces());
+}
+
 TEST_CASE("tables of ids out of order or out of bounds are rejected") {
     Sample sample = writeIdsSample();
     sample.first<UsageRun>(0, SectionKind::Usages).last = 25; // past the next run's

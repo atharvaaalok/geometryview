@@ -179,6 +179,7 @@ TEST_CASE("studio draws polished metal on a dark sheet, with no lines but highli
     CHECK(u.partLine == 0.0f);
     CHECK(u.crease == 0.0f);
     CHECK(u.fold == 0.0f);
+    CHECK(u.tangent == 0.0f); // no creases, so no tangent edges either
     CHECK_FALSE(drawsOutlines(u));
     CHECK(u.highlight > 0.0f);
     CHECK(u.ghostLine > 0.0f); // ghosts drawn as lines have no skin to show them otherwise
@@ -202,6 +203,14 @@ TEST_CASE("the other styles keep their lines and their satin metal") {
         CHECK(u.fold == 0.85f);
         CHECK(u.metalDiffuse == 0.4f);
         CHECK(u.ghostLine == u.crease); // dashed ghost lines as wide as creases, as before
+        // Tangent edges thinner than creases where those are wider than a pixel, never thinner
+        // than one, and lighter.
+        const StyleUniforms sharp = makeStyleUniforms(styleNamed(name), LookSettings{}, 2.0f);
+        CHECK(sharp.tangent < sharp.crease);
+        CHECK(sharp.tangent >= 1.0f);
+        CHECK(u.tangent == std::min(u.crease, 1.0f));
+        CHECK(u.tangentInk > 0.0f);
+        CHECK(u.tangentInk < 1.0f);
     }
 }
 

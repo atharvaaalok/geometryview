@@ -25,6 +25,7 @@ bool Document::attachModel(const std::shared_ptr<Segment>& segment, std::string&
         return false;
     }
     idCount_ = u32(ids);
+    surfaceFaces_ = view.facesAreSurfaces();
     model_ = segment;
     return true;
 }

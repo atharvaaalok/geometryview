@@ -10,6 +10,7 @@
 #include "render/style.h"
 #include "step/step_import.h"
 #include "step_fixture.h"
+#include "tangent_fixture.h"
 
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
@@ -520,6 +521,35 @@ TEST_CASE("the gallery's small pictures match their golden images") {
     }
 }
 
+// Tangent edges, where a part's surfaces meet smoothly: thinner and lighter than creases, in every
+// style with lines, and in the gallery's small pictures too.
+TEST_CASE("tangent edges match their golden images in every style") {
+    @autoreleasepool {
+        const std::string blob = test::importTangentBlock(GEO_TEST_WORKER_PATH);
+        const char* styles[] = {"illustration", "metal",     "clay",
+                                "blueprint",    "technical", "studio"};
+        for (u32 style = 0; style < render::kStyleCount; ++style) {
+            GeoRenderOptions options = geo_default_render_options();
+            options.width = kWidth;
+            options.height = kHeight;
+            options.overlay = false;
+            options.azimuth_degrees = 30.0;
+            options.elevation_degrees = 30.0;
+            options.look.style = GeoStyle(style);
+            options.look.cast_shadow = geo_style_casts_shadow(options.look.style);
+            checkGolden(blob, std::format("tangents-{}.png", styles[style]), options);
+
+            options.width = options.height = 256;
+            options.look.color_mode = GeoColorParts;
+            options.line_scale = 0.4f;
+            options.first_color = 2;
+            options.transparent = true;
+            checkGolden(blob, std::format("thumb-tangents-{}.png", styles[style]), options);
+        }
+        unlink(blob.c_str());
+    }
+}
+
 // Kept pictures are keyed by kPictureDrawing, not the app's version (core/offscreen_view.h), so
 // they are drawn again only when they look different. The thumbnail goldens show how they look:
 // each drawing's goldens are recorded here, and new goldens need a new drawing.
@@ -529,12 +559,21 @@ TEST_CASE("the gallery's pictures look different only under a new kPictureDrawin
     const std::map<int, u64> drawings = {
         {1, 0x40b3f856cc0fc489ull}, // 0.5.0's pictures
         {2, 0x1e88528ae8b4e7bbull}, // 0.6.1's: no face covers a line lying on it
+        {3, 0x2a1c0e8929cb4766ull}, // 0.9.0's: tangent edges, from here hashed with the drive's
     };
-    u64 hash = 0xcbf29ce484222325ull;
+    // From drawing 3, the tangent block's pictures too: the drive has no smooth edges.
+    std::vector<std::string> names;
     for (const char* style :
          {"illustration", "metal", "clay", "blueprint", "technical", "studio"}) {
-        std::ifstream in(fs::path(GEO_TEST_GOLDEN_DIR) / std::format("thumb-{}.png", style),
-                         std::ios::binary);
+        names.push_back(std::format("thumb-{}.png", style));
+    }
+    for (const char* style :
+         {"illustration", "metal", "clay", "blueprint", "technical", "studio"}) {
+        names.push_back(std::format("thumb-tangents-{}.png", style));
+    }
+    u64 hash = 0xcbf29ce484222325ull;
+    for (const std::string& name : names) {
+        std::ifstream in(fs::path(GEO_TEST_GOLDEN_DIR) / name, std::ios::binary);
         const std::vector<char> bytes{std::istreambuf_iterator<char>(in), {}};
         REQUIRE(!bytes.empty());
         for (const char byte : bytes) { // FNV-1a, over every golden in turn

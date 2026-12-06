@@ -18,6 +18,7 @@
 #include "render/shell.h"
 #include "render/style.h"
 #include "scene/segment.h"
+#include "tangent_fixture.h"
 #include "triangles_fixture.h"
 #include "webgpu/renderer.h"
 #include "webgpu/wgsl.h"
@@ -291,7 +292,7 @@ TEST_CASE("the WebGPU renderer draws a focus and sections at any plane as Metal 
 TEST_CASE("the WGSL uniforms are laid out as the C++ ones") {
     Dawn dawn = makeDawn();
     const std::string code = std::string(webgpu::wgsl::kCommon) + R"wgsl(
-@group(1) @binding(0) var<storage, read_write> fields: array<f32, 23>;
+@group(1) @binding(0) var<storage, read_write> fields: array<f32, 25>;
 @compute @workgroup_size(1)
 fn readFields() {
     fields[0] = frame.halfWidth;
@@ -317,6 +318,8 @@ fn readFields() {
     fields[20] = style.sheetAlpha;
     fields[21] = style.triangleLine;
     fields[22] = f32(style.toneLooks);
+    fields[23] = style.tangent;
+    fields[24] = style.tangentInk;
 }
 )wgsl";
     FrameUniforms frame{};
@@ -344,9 +347,11 @@ fn readFields() {
     style.sheetAlpha = 0.875f;
     style.triangleLine = 1.25f;
     style.toneLooks = 42;
-    const float expected[23] = {1.5f,   7,      20,     12,   -0.9f,  -3.25f, 0.75f,  4.5f,
-                                1,      0.6f,   0.5f,   9,    0.4f,   0.25f,  0.125f, 1,
-                                0.375f, 0.375f, 0.625f, 2.5f, 0.875f, 1.25f,  42};
+    style.tangent = 1.75f;
+    style.tangentInk = 0.4375f;
+    const float expected[25] = {1.5f,   7,    20,     12,    -0.9f, -3.25f, 0.75f,  4.5f,   1,
+                                0.6f,   0.5f, 9,      0.4f,  0.25f, 0.125f, 1,      0.375f, 0.375f,
+                                0.625f, 2.5f, 0.875f, 1.25f, 42,    1.75f,  0.4375f};
 
     const wgpu::Device& device = dawn.device;
     const auto makeBuffer = [&](u64 size, wgpu::BufferUsage usage) {
@@ -588,6 +593,79 @@ TEST_CASE("the WebGPU renderer inks every crease of a grooved block wherever it 
         CAPTURE(sweep.worstView);
         CHECK(sweep.views > 300);
         CHECK(sweep.short_ == 0);
+    }
+}
+
+// Tangent edges in every style, as Metal draws them, and measured as tangent_test.mm measures
+// Metal's: drawn all along, lighter than creases, and at a crease's weight around a hidden face.
+TEST_CASE("the WebGPU renderer draws tangent edges as Metal does") {
+    @autoreleasepool {
+        const std::string blob = test::importTangentBlock(GEO_TEST_WORKER_PATH);
+        Dawn dawn = makeDawn();
+        std::string error;
+        std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
+            dawn.instance, dawn.device, wgpu::TextureFormat::BGRA8Unorm, error);
+        REQUIRE_MESSAGE(web != nullptr, error);
+        std::unique_ptr<gpu::Renderer> metal =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(metal != nullptr);
+        const char* keep = std::getenv("GEOMETRYVIEW_WEBGPU_IMAGES");
+
+        const char* styles[] = {"illustration", "metal",     "clay",
+                                "blueprint",    "technical", "studio"};
+        static_assert(std::size(styles) == render::kStyleCount);
+        for (u32 style = 0; style < render::kStyleCount; ++style) {
+            const std::string name = std::format("tangents-{}", styles[style]);
+            CAPTURE(name);
+            GeoRenderOptions options = test::TangentView::options(GeoStyle(style));
+            options.width = kWidth;
+            options.height = kHeight;
+            options.azimuth_degrees = 30.0;
+            options.elevation_degrees = 30.0;
+            const std::vector<u8> expected = renderWith(*metal, blob, options);
+            const std::vector<u8> image = renderWith(*web, blob, options);
+            REQUIRE(image.size() == expected.size());
+            if (keep != nullptr) {
+                engine::writePng(std::format("{}/{}-metal.png", keep, name).c_str(), expected,
+                                 kWidth, kHeight);
+                engine::writePng(std::format("{}/{}-webgpu.png", keep, name).c_str(), image, kWidth,
+                                 kHeight);
+            }
+            const Difference d = compare(image, expected);
+            CAPTURE(d.mean);
+            CAPTURE(d.changed);
+            CHECK(d.mean < 1.0);
+            CHECK(d.changed < 0.005);
+        }
+
+        // The fillet to hide, from Metal's picks: WebGPU's come back frames late.
+        test::TangentView picked(*metal, blob, GeoStyleTechnical);
+        model::FaceState metalState;
+        metalState.resize(picked.frame.scene.faceCounts());
+        metal->syncState(metalState);
+        metal->renderOffscreen(picked.frame.view, nullptr);
+        const auto [fx, fy] = picked.pixelOf(test::frontFillet());
+        const auto hit = metal->readPixel(fx, fy, picked.frame.view.depth);
+        REQUIRE(hit.has_value());
+        const auto fillet = picked.frame.scene.resolve(hit->id);
+        REQUIRE(fillet.has_value());
+
+        test::TangentView view(*web, blob, GeoStyleTechnical);
+        unlink(blob.c_str());
+        model::FaceState state;
+        state.resize(view.frame.scene.faceCounts());
+        web->syncState(state);
+        const std::vector<u8> plain = web->renderOffscreen(view.frame.view, nullptr);
+        for (const auto* line : {&test::kTopTangent, &test::kFrontTangent}) {
+            CHECK(view.darker(plain, (*line)[0], (*line)[1], 200) > 0.9);
+            CHECK(view.darker(plain, (*line)[0], (*line)[1], 40) < 0.1);
+        }
+        state.set({fillet->globalOccurrence, fillet->face}, kStateHidden, true);
+        web->syncState(state);
+        const std::vector<u8> opened = web->renderOffscreen(view.frame.view, nullptr);
+        for (const auto* line : {&test::kTopTangent, &test::kFrontTangent}) {
+            CHECK(view.darker(opened, (*line)[0], (*line)[1], 40) > 0.9);
+        }
     }
 }
 

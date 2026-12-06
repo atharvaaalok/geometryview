@@ -2,6 +2,7 @@
 #include "format/blob.h"
 #include "step/step_import.h"
 #include "step_fixture.h"
+#include "tangent_fixture.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -129,6 +130,48 @@ TEST_CASE("a cavity is subtracted") {
     std::string error;
     REQUIRE_MESSAGE(importText(writer.text(), GEO_TEST_WORKER_PATH, totals, stats, error), error);
     CHECK(totals.volume == doctest::Approx(64.0 - 8.0).epsilon(1e-4));
+}
+
+// A body meshed a face at a time meets itself along every edge, as one meshed whole does: the
+// shared edges are meshed alike on both sides, so a tangent edge never falls apart into two open
+// rims, which would be inked as creases (ADR 0009).
+TEST_CASE("a body meshed in slices has the same edges as one meshed whole") {
+    const auto edgesOf = [](const std::string& blob) {
+        std::ifstream in(blob, std::ios::binary);
+        const std::vector<u8> bytes{std::istreambuf_iterator<char>(in), {}};
+        std::span<const format::SegmentEntry> segments;
+        std::string error;
+        REQUIRE_MESSAGE(format::parseHeader(bytes, segments, error), error);
+        std::array<usize, 3> classes{};
+        bool surfaces = false;
+        for (const format::SegmentEntry& entry : segments) {
+            format::SegmentView view;
+            REQUIRE_MESSAGE(
+                format::parseSegment(std::span<const u8>(bytes).subspan(entry.offset, entry.size),
+                                     view, error),
+                error);
+            surfaces = surfaces || (view.hasModel() && view.facesAreSurfaces());
+            for (const EdgeSegment& segment : view.edgeSegments) {
+                ++classes[std::min<u32>(segment.faceB >> kEdgeClassShift, 2)];
+            }
+        }
+        CHECK(surfaces);
+        return classes;
+    };
+    import::StepStats wholeStats, slicedStats;
+    const std::string whole = test::importTangentBlock(GEO_TEST_WORKER_PATH, 0, &wholeStats);
+    const std::string sliced = test::importTangentBlock(GEO_TEST_WORKER_PATH, 1, &slicedStats);
+    CHECK(wholeStats.chunks == 2);                  // a chunk for each body, read whole
+    CHECK(slicedStats.chunks == slicedStats.faces); // a chunk for each face
+    const std::array<usize, 3> a = edgesOf(whole), b = edgesOf(sliced);
+    unlink(whole.c_str());
+    unlink(sliced.c_str());
+    CHECK(a[kEdgeSmooth] > 100); // every fillet's two borders
+    CHECK(a[kEdgeCrease] > 0);   // the block's bottom border
+    CHECK(a[kEdgeBoundary] == 0);
+    CHECK(b[kEdgeBoundary] == 0);
+    CHECK(b[kEdgeSmooth] == a[kEdgeSmooth]);
+    CHECK(b[kEdgeCrease] == a[kEdgeCrease]);
 }
 
 TEST_CASE("a crashing worker fails the import without taking the caller down") {

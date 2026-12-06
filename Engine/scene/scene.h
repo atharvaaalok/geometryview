@@ -48,6 +48,11 @@ public:
     bool annotation() const { return annotation_; }
     void setAnnotation(bool annotation) { annotation_ = annotation; }
 
+    /// Whether its faces are a file's own surfaces, as a STEP file's are, so that a smooth edge
+    /// between two of them is a tangent edge, drawn lightly. False for a mesh, whose smooth edges
+    /// are only where its triangles were grouped. See format::SegmentView::facesAreSurfaces.
+    bool surfaceFaces() const { return surfaceFaces_; }
+
 private:
     struct DefinitionState {
         const format::DefinitionRecord* record = nullptr;
@@ -64,6 +69,7 @@ private:
     u32 idCount_ = 0;
     usize readyCount_ = 0;
     bool annotation_ = false;
+    bool surfaceFaces_ = false;
 };
 
 /// What a pick id refers to.

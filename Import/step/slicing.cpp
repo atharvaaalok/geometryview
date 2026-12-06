@@ -187,7 +187,7 @@ void addMergedFaces(const Part21& index, const Structure& structure, const Defin
 ModelData modelFrom(const Part21& index, const Structure& structure,
                     const Definitions& definitions) {
     ModelData model;
-    model.info.flags = format::kModelSourceIds | format::kModelFaceIds;
+    model.info.flags = format::kModelSourceIds | format::kModelFaceIds | format::kModelSurfaceFaces;
     model.definitions.reserve(definitions.items.size());
     for (const Definition& d : definitions.items) {
         format::DefinitionInfo info{};
@@ -659,7 +659,8 @@ bool StepImport::begin(std::span<const u8> file, int outputFd, SegmentListener* 
         return true;
     }
 
-    definitions_ = buildDefinitions(index_, structure_);
+    definitions_ = buildDefinitions(
+        index_, structure_, options.chunkBytes != 0 ? options.chunkBytes : kChunkTargetBytes);
     stats.definitions = definitions_.items.size();
     stats.chunks = definitions_.chunks.size();
     stats.faces = definitions_.faces.size();

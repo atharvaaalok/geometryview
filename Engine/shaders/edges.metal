@@ -22,6 +22,7 @@ constant uint kNoOccurrence = 0xFFFFFFFF;
 constant float kMinChunkPixels = 3.0;
 constant uint kInked = 1;       // a crease, or a ghost's line
 constant uint kHighlighted = 2; // around a hovered or selected face
+constant uint kTangent = 4;     // where two of a part's surfaces meet smoothly, drawn lightly
 
 struct EdgePayload {
     uint visible[kBatchMeshlets]; // edge chunks of the run's occurrence, or indices of refs
@@ -179,6 +180,11 @@ void edgeMesh(EdgeMesh out, object_data const EdgePayload& payload [[payload]],
     // The rim of a hidden or ghosted face, the border of what it opened, is drawn even where the
     // faces meet smoothly; elsewhere a smooth edge is drawn only as a highlight.
     const bool rim = solidA != solidB;
+    // A smooth edge between two of a part's own surfaces, as a STEP file's faces are, is a tangent
+    // edge, drawn thinner and lighter than a crease, as CAD drawings draw it. A mesh's smooth
+    // edges are only where its triangles were grouped, and stay undrawn.
+    const bool tangent = edgeClass == kEdgeSmooth && !rim &&
+                         (definition.flags & kDefinitionTangentEdges) != 0 && style.tangent > 0.0;
     const uint idA = occurrence.idBase + faceA + 1, idB = occurrence.idBase + faceB + 1;
     const bool hovered = (shownA && idA >= frame.hoverFirst && idA < frame.hoverEnd) ||
                          (shownB && idB >= frame.hoverFirst && idB < frame.hoverEnd);
@@ -192,7 +198,7 @@ void edgeMesh(EdgeMesh out, object_data const EdgePayload& payload [[payload]],
                    : 0;
     } else {
         kind = (solid && (edgeClass != kEdgeSmooth || rim) && style.crease > 0.0 ? kInked : 0) |
-               (hovered || selected ? kHighlighted : 0);
+               (solid && tangent ? kTangent : 0) | (hovered || selected ? kHighlighted : 0);
     }
 
     EdgeVertex v;
@@ -260,8 +266,8 @@ void edgeMesh(EdgeMesh out, object_data const EdgePayload& payload [[payload]],
     const float2 direction = length > 1e-4 ? span / length : float2(1.0, 0.0);
     const float2 normal = float2(-direction.y, direction.x);
     const float inked = kGhostLinePass ? style.ghostLine : style.crease;
-    const float width = max((kind & kInked) != 0 ? inked : 0.0,
-                            (kind & kHighlighted) != 0 ? style.highlight : 0.0);
+    const float lined = (kind & kInked) != 0 ? inked : (kind & kTangent) != 0 ? style.tangent : 0.0;
+    const float width = max(lined, (kind & kHighlighted) != 0 ? style.highlight : 0.0);
     const float halfWidth = 0.5 * width + 1.0; // a pixel more, for the soft edge
 
     v.kind = kind;
@@ -307,7 +313,11 @@ fragment InkOutput edgeFragment(EdgeFragmentIn in [[stage_in]],
                           (1.0 - smoothstep(4.0 / 7.0 - soft, 4.0 / 7.0 + soft, phase))
                     : 0.0;
     } else {
-        ink.r = (in.kind & kInked) != 0 ? cover(style.crease) : 0.0;
+        // A tangent's lighter ink goes where a crease's would, so where the two meet, the larger
+        // value kept by the blend is the crease's.
+        ink.r = (in.kind & kInked) != 0     ? cover(style.crease)
+                : (in.kind & kTangent) != 0 ? style.tangentInk * cover(style.tangent)
+                                            : 0.0;
         ink.b = (in.kind & kHighlighted) != 0 ? cover(style.highlight) : 0.0;
     }
     return {ink};
