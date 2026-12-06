@@ -223,6 +223,10 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     assert.ok(await until(() => used.length === 2, 5000), JSON.stringify(used) + said().slice(-400));
     assert.deepEqual(used, [{ command: "thin", panel: "checks", value: true }, { command: "next" }]);
     assert.match(said(), /programs' keys: checker n/);
+    const waited = /programs control in place after (\d+) ms/.exec(said());
+    assert.ok(waited && Number(waited[1]) < 2000, said().slice(-400));
+    test.diagnostic?.(`app: the panel's control was in place after ${waited[1]} ms`);
+    console.log(`# app: the panel's control was in place after ${waited[1]} ms`);
   } finally {
     checker.close();
   }
