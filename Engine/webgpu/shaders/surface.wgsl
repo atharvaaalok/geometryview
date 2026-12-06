@@ -471,8 +471,7 @@ struct ParityOutput {
     @location(2) mesh: vec4f,
 }
 
-@fragment
-fn parityFragment(in: SurfaceVertex) -> ParityOutput {
+fn parityCounts(in: SurfaceVertex) -> ParityOutput {
     if (kSection && sectionCutsBefore(in.world)) {
         discard;
     }
@@ -483,6 +482,23 @@ fn parityFragment(in: SurfaceVertex) -> ParityOutput {
     }
     let high = (vec4u(tag) >> vec4u(3u, 4u, 5u, 6u)) & vec4u(1u);
     return ParityOutput(vec4f(1.0, vec3f(low)), vec4f(high), vec4f(0.0));
+}
+
+@fragment
+fn parityFragment(in: SurfaceVertex) -> ParityOutput {
+    return parityCounts(in);
+}
+
+// For a scene with no annotation's mesh: the parts' two targets alone.
+struct PartsParityOutput {
+    @location(0) low: vec4f,
+    @location(1) high: vec4f,
+}
+
+@fragment
+fn parityPartsFragment(in: SurfaceVertex) -> PartsParityOutput {
+    let counts = parityCounts(in);
+    return PartsParityOutput(counts.low, counts.high);
 }
 
 struct CapOutput {

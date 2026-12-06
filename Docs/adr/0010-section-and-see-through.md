@@ -57,7 +57,9 @@ textures. Both draws come after the opaque path, so its hidden-surface removal i
 as a finding's region, has its cap, and the part keeps its own around it; counted together, the
 two overlapped and neither had one. Their code is the top bit and the low three bits of their tag:
 on Metal the attachment is R16Uint, parts in the low byte and meshes in the high one; on WebGPU a
-third target, RGBA8Unorm, counts them in steps of 1/255. A mesh's cap keeps 1/1024² of the way
+third target, RGBA8Unorm, counts them in steps of 1/255, only while the scene holds a mesh: with
+none, the pass is as before, and costs what it did (0.10.0 and 0.10.1 alike on the 100k-part rack
+cut at x = 0.5, 2880×1800). A mesh's cap keeps 1/1024² of the way
 back to its own depth, so it lies over the cap of the part it is in.
 
 **Known limits:**
