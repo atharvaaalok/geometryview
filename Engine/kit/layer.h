@@ -6,6 +6,7 @@
 
 #include "annotate/address.h"
 #include "annotate/drawing.h"
+#include "annotate/files.h"
 #include "base/types.h"
 #include "kit/names.h"
 
@@ -106,13 +107,6 @@ struct ModelRef {
     std::string name;
     std::optional<u64> bytes;
     std::optional<std::array<u8, 16>> hash; // XXH3-128, as the cache keeps it
-};
-
-/// The file shown, to compare with a layer's ModelRef: what is known of it.
-struct FileFacts {
-    std::string name; // no folders; empty if not known
-    std::optional<u64> bytes;
-    std::optional<std::array<u8, 16>> hash;
 };
 
 struct Layer {

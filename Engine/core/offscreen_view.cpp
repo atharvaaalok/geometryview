@@ -5,9 +5,7 @@
 #include "annotate/marks.h"
 #include "base/fmt.h"
 #include "core/look_state.h"
-#include "kit/emphasis.h"
-#include "kit/focus.h"
-#include "kit/marks.h"
+#include "kit/picture.h"
 #include "model/face_state.h"
 #include "model/visibility.h"
 #include "nav/camera.h"
@@ -60,9 +58,10 @@ bool isolateByName(const scene::Scene& scene, std::string_view names, model::Fac
 // Packs the layer's meshes with the caller's packer, into a document drawn after the file's, and
 // sizes `state` for them, `faces` being the file's occurrences' face counts: while another item is
 // focused, they take the context, as in the view.
-bool packMeshes(const GeoRenderOptions& options, const annotate::Marks& marks, u32 markFocus,
-                bool focusing, std::vector<u32> faces, std::shared_ptr<scene::Document>& out,
-                model::FaceState& state, std::string& error) {
+bool packMeshes(const GeoRenderOptions& options, const annotate::Marks& marks,
+                const annotate::DrawingFocus& drawing, std::vector<u32> faces,
+                std::shared_ptr<scene::Document>& out, model::FaceState& state,
+                std::string& error) {
     const int fd = options.pack_meshes(marks.meshRequest.data(), marks.meshRequest.size(),
                                        options.pack_meshes_context);
     std::vector<std::shared_ptr<scene::Segment>> segments;
@@ -92,9 +91,8 @@ bool packMeshes(const GeoRenderOptions& options, const annotate::Marks& marks, u
     }
     state.resize(faces);
     // As the view shows them: by their items' disclosure, and in the context beside a focus.
-    const u8 context = !focusing || options.focus_context == GeoFocusQuiet ? 0
-                       : options.focus_context == GeoFocusGlass            ? kStateGhost
-                                                                           : kStateHidden;
+    const u32 markFocus = drawing.markFocus;
+    const u8 context = drawing.meshContext;
     for (const annotate::MarkMesh& mesh : marks.meshes) {
         const u8 flag =
             annotate::shownNow(marks.items[mesh.mark], mesh.mark, markFocus) != annotate::Shown::All
@@ -150,82 +148,25 @@ bool prepareOffscreen(render::Backend& backend,
         error = "The focus context is not quiet, glass or hidden.";
         return false;
     }
-    kit::LayerSet layers;
-    annotate::Composed toned;
-    const kit::Item* focused = nullptr;
-    const kit::Place* place = nullptr; // the focused item's, if one it gives is asked for
-    std::optional<Aabb> focusBox; // what a focus fits in view
-    std::optional<Aabb> placementBox; // a placement of a part it names, if one is asked for
-    annotate::Marks marks;
-    u32 markFocus = 0;
+    kit::Picture picture;                    // what the layer shows, focused as asked
     std::shared_ptr<scene::Document> meshes; // the layer's, packed
     if (options.annotations != nullptr) {
-        layers.setMeshesDrawn(options.pack_meshes != nullptr);
-        const std::vector<kit::OpenFile> files{{{}, true}};
-        const std::optional<kit::LayerSet::Reported> report =
-            layers.set({options.annotations, options.annotations_length}, files, out.scene);
-        out.annotationReport = report ? report->json : "null";
-        std::optional<kit::Focus> focus;
-        for (usize l = 0; focusing && l < layers.layers().size(); ++l) {
-            const std::vector<kit::Item>& items = layers.layers()[l].layer.items;
-            for (u32 i = 0; i < items.size() && !focus; ++i) {
-                if (items[i].id == options.focus) {
-                    focus = kit::Focus{l, i};
-                    focused = &items[i];
-                }
-            }
-        }
-        if (focusing && !focus) {
-            error = std::string("The annotation layer has no item ") + options.focus + ".";
+        if (!picture.make({options.annotations, options.annotations_length}, out.scene,
+                          focusing ? options.focus : "", options.focus_place, options.focus_context,
+                          options.pack_meshes != nullptr, error)) {
             return false;
         }
-        if (options.focus_place > 0 && !focusing) {
-            error = "A place needs a focus.";
-            return false;
-        }
-        if (focus && options.focus_place > 0) {
-            const u32 number = options.focus_place;
-            if (number <= focused->places.size()) {
-                place = &focused->places[number - 1];
-                focus->place = i32(number - 1);
-            } else if (focused->places.empty()) {
-                const kit::LayerSet::Shown& shown = layers.layers()[focus->layer];
-                const std::vector<u32> nodes = kit::placementNodes(shown, focus->item, out.scene);
-                if (number <= nodes.size()) {
-                    placementBox = kit::nodeBox(out.scene, shown.document, nodes[number - 1]);
-                }
-            }
-            if (place == nullptr && !placementBox) {
-                error = fmt("The item {} has no place {}.", options.focus, number);
-                return false;
-            }
-        }
-        toned = kit::compose(layers, out.scene, focus ? &*focus : nullptr);
-        marks = kit::buildMarks(layers, out.scene);
-        std::optional<Aabb> marked;
-        if (const std::optional<u32> mark =
-                focus ? marks.find(u32(focus->layer), focus->item) : std::nullopt) {
-            marked = marks.items[*mark].bounds;
-            markFocus = *mark + 1;
-        } else if (focus) {
-            markFocus = kMarkFocusElsewhere; // focused, with no marks: the rest are all aside
-        }
-        if (placementBox) {
-            focusBox = placementBox;
-        } else if (focused != nullptr) {
-            focusBox =
-                kit::focusBox(*focused, out.scene, toned, place ? std::nullopt : marked, place);
-        }
-        annotate::present(state, toned,
-                          {.focused = focused != nullptr,
-                           .context = annotate::Context(options.focus_context),
-                           .reveal = focused == nullptr || focused->reveal});
-        if (!marks.meshRequest.empty() &&
-            !packMeshes(options, marks, markFocus, focused != nullptr, out.scene.faceCounts(),
-                        meshes, state, error)) {
+        out.annotationReport = picture.report();
+        annotate::present(state, picture.composed, picture.shown);
+        if (!picture.marks.meshRequest.empty() &&
+            !packMeshes(options, picture.marks, picture.drawing, out.scene.faceCounts(), meshes,
+                        state, error)) {
             return false;
         }
     }
+    const annotate::Marks& marks = picture.marks;
+    const u32 markFocus = picture.drawing.markFocus;
+    const std::optional<Aabb>& focusBox = picture.focusBox;
     // The file, then the meshes, drawn as parts are but never classified for see-through.
     scene::Scene drawn = out.scene;
     if (meshes) {
@@ -245,12 +186,11 @@ bool prepareOffscreen(render::Backend& backend,
     if (options.first_color >= 0) {
         looks.setFirstColors({u32(options.first_color)});
     }
-    looks.setTones(std::move(toned.tones));
+    looks.setTones(std::move(picture.composed.tones));
     if (meshes) {
         std::vector<u8> tones;
-        const bool quiet = focused != nullptr && options.focus_context == GeoFocusQuiet;
         for (const annotate::MarkMesh& mesh : marks.meshes) {
-            const bool other = quiet && markFocus != mesh.mark + 1;
+            const bool other = picture.drawing.quietMeshes && markFocus != mesh.mark + 1;
             tones.insert(tones.end(), mesh.placements, other ? 0 : annotate::toneCode(mesh.tone));
         }
         looks.setMeshTones(std::move(tones));
@@ -269,9 +209,7 @@ bool prepareOffscreen(render::Backend& backend,
     nav::Camera camera;
     camera.perspective = options.perspective;
     camera.lookAt(fitted.center() + direction, fitted.center(), simd_make_double3(0.0, 0.0, 1.0));
-    if (focusBox && !placementBox) {
-        kit::lookFrom(*focused, *focusBox, camera, place);
-    }
+    picture.look(camera);
     nav::fit(camera, fitted, viewport, kFitMargin);
     if (options.world_per_pixel > 0.0 && !options.perspective) {
         camera.orthoHalfHeight = options.world_per_pixel * double(height) * 0.5;
@@ -304,8 +242,8 @@ bool prepareOffscreen(render::Backend& backend,
             section.position[axis] = options.section.position[axis];
             section.flip[axis] = options.section.flip[axis];
         }
-        if (!section.any() && focused != nullptr) {
-            section = kit::focusSection(*focused, place);
+        if (!section.any()) {
+            section = picture.section();
         }
     }
     // Across the whole file, as the live view places it, whatever is isolated.
@@ -330,12 +268,8 @@ bool prepareOffscreen(render::Backend& backend,
         .detail = nullptr};
     // The focused item's detail view, or its place's, as the live view shows it.
     std::optional<annotate::DetailPlacement> detail;
-    if (focused != nullptr) {
-        const std::optional<annotate::DetailView>& given =
-            place != nullptr && place->view.detail ? place->view.detail : focused->view.detail;
-        if (given) {
-            detail = annotate::placeDetail(*given, labelView);
-        }
+    if (const std::optional<annotate::DetailView> given = picture.detail()) {
+        detail = annotate::placeDetail(*given, labelView);
     }
     if (detail) {
         labelView.detail = &*detail;
@@ -350,7 +284,7 @@ bool prepareOffscreen(render::Backend& backend,
             steadiness = annotate::checkSteadiness(marks, labelView);
         }
         std::optional<annotate::FocusSeen> seen;
-        if (focused != nullptr) {
+        if (picture.focused()) {
             seen = annotate::checkFocus(
                 marks, labelView, labels,
                 markFocus != 0 && markFocus != kMarkFocusElsewhere ? markFocus - 1 : ~0u, focusBox);

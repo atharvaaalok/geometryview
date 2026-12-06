@@ -3,6 +3,7 @@
 // all its state, and reaches the platform only through its Host and render Backend.
 #pragma once
 
+#include "annotate/hooks.h"
 #include "annotate/layout.h"
 #include "annotate/marks.h"
 #include "annotate/programs.h"
@@ -11,8 +12,7 @@
 #include "core/look_state.h"
 #include "engine.h"
 #include "gallery/display.h"
-#include "kit/emphasis.h"
-#include "kit/layer_set.h"
+#include "kit/kit.h"
 #include "math/geometry.h"
 #include "model/interaction.h"
 #include "model/triangles.h"
@@ -45,7 +45,9 @@ struct Frame {
     double inputTime = 0.0; // when the earliest input it answers arrived, or 0
 };
 
-class Core {
+/// The core implements the capability layer (annotate/hooks.h) for the owner of its hook points:
+/// the kit, which it holds (ADR 0023, decision 6).
+class Core final : private annotate::Capabilities {
 public:
     Core(render::Backend& renderer, Host& host);
 
@@ -97,28 +99,28 @@ public:
     /// first, replacing one with the same id. Its report comes as GeoEventAnnotations: at once if
     /// the document is refused, else once its file has finished opening. Layers go when
     /// everything closes.
-    void setAnnotations(std::string_view text);
+    void setAnnotations(std::string_view text) { kit_.setAnnotations(text); }
     /// Takes away the annotation layer `id`, or every layer if `id` is empty.
-    void clearAnnotations(std::string_view id);
-    const kit::LayerSet& annotations() const { return layers_; }
+    void clearAnnotations(std::string_view id) { kit_.clearAnnotations(id); }
+    const kit::LayerSet& annotations() const { return kit_.layers(); }
     /// Focuses an item of a shown layer (geo_engine_focus); an empty `item` leaves the focus.
-    void focus(std::string_view layer, std::string_view item);
+    void focus(std::string_view layer, std::string_view item) { kit_.focus(layer, item); }
     /// The item whose row in the Annotations list is under the pointer (geo_engine_hover_item);
     /// an empty `item` for none. While nothing is focused it shows as its focus would.
-    void hoverItem(std::string_view layer, std::string_view item);
+    void hoverItem(std::string_view layer, std::string_view item) { kit_.hoverRow(layer, item); }
     /// Focuses the next item, or the one before, through the shown layers in order.
-    void focusStep(i32 step);
+    void focusStep(i32 step) { kit_.focusStep(step); }
     /// Frames the focused item's next place, or the one before: each place it gives, in order, else
     /// each placement of a part it names, in tree order. Announced by GeoEventFocusChanged with the
     /// place and their count, even where there is nothing to step through.
-    void focusPlacement(i32 step);
+    void focusPlacement(i32 step) { kit_.focusPlacement(step); }
     /// Frames the focused item's place `number`, from 1, as stepping would reach it; 0 frames the
     /// item as a whole again. Announced as stepping is.
-    void focusPlace(u32 number);
+    void focusPlace(u32 number) { kit_.focusPlace(number); }
     /// Shows or hides the annotation layer `id`; hidden, it tones nothing, and a focus on one of
     /// its items ends.
-    void showAnnotations(std::string_view id, bool shown);
-    void setFocusContext(GeoFocusContext context);
+    void showAnnotations(std::string_view id, bool shown) { kit_.showAnnotations(id, shown); }
+    void setFocusContext(GeoFocusContext context) { kit_.setFocusContext(context); }
     /// Lands a flight at once, so a picture taken now shows where the view was going.
     void settleCamera();
     /// Answers a question (geo_engine_ask) as GeoEventAnswer, `x` and `y` in points. A pick the
@@ -148,14 +150,16 @@ public:
     /// Frames `box` in the clear area, looking from `from` (toward the eye) if given.
     void frameBox(const Aabb& box, const std::optional<Vec3>& from, bool fly);
     /// The layer and item focused, if any.
-    std::optional<std::pair<std::string, std::string>> focused() const;
+    std::optional<std::pair<std::string, std::string>> focused() const { return kit_.focused(); }
     /// The focused item's detail card, `width` points wide: its display list, and its height in
     /// `height`. Null while nothing is focused; valid until the next call.
-    const gallery::Display* detail(float width, float& height);
+    const gallery::Display* detail(float width, float& height) {
+        return hooks_->card(width, height);
+    }
     /// Which occurrences see-through fades, one flag each in global order; empty until it has been
     /// asked for. For tests and tools.
     const std::vector<u8>& shells() const { return look_.shells(); }
-    void requestFrame();
+    void requestFrame() override;
 
     // ---- From the platform
     // -----------------------------------------------------------------------
@@ -167,7 +171,7 @@ public:
     /// The face records `Host::readFaces` was asked for as `read`: those found, and the hash of the
     /// file they came from, from its header. Nothing found leaves the faces unread.
     void facesRead(u64 read, const std::optional<std::array<u8, 16>>& sourceHash,
-                   const kit::ReadFaces& faces);
+                   const annotate::ReadFaces& faces);
     /// The bytes `Host::readBytes` was asked for as `read`, or nothing if they couldn't be read.
     void bytesRead(u64 read, std::optional<std::span<const u8>> bytes);
     /// The view has been still long enough: draw in full again, and ask for finer geometry.
@@ -231,19 +235,9 @@ private:
     std::optional<u32> documentOf(u64 token) const;
     void closeAll();
     void publishModel(u32 index);
-    std::vector<kit::OpenFile> openFiles() const;
-    void emitReports(const std::vector<kit::LayerSet::Reported>& reports);
-    void emitLayers();
-    void emitFocus();
-    /// How many places the focused item at `at` has: those it gives, else the nodes it names; and
-    /// those nodes, in tree order.
-    u32 placesOf(const kit::Focus& at, std::vector<u32>* nodes = nullptr) const;
-    /// Frames place `index` of the focused item at `at`, among `placesOf`'s.
-    void showPlace(const kit::Focus& at, i32 index);
     std::string cameraJson() const;
     /// What is at a pixel, as GeoAskPick answers; nothing while the renderer can't tell yet.
     std::optional<std::string> pickJson(double x, double y, u64 since);
-    std::string itemJson(u32 mark) const;
     std::string selectionJson(u32 max) const;
     std::string filesJson() const;
     /// Answers the held picks the renderer can answer now, oldest first.
@@ -251,8 +245,6 @@ private:
     void reportCamera();
     void publishDetail();
     void publishPrograms();
-    void emphasisChanged();
-    void refreshMarks();
     void requestMeshes();
     void dropMeshes();
     void meshesPacked(const ImportResult& result);
@@ -263,24 +255,15 @@ private:
     /// Lays the labels out for the view, and gives the renderer them if they changed.
     void syncLabels(const render::ViewState& view);
     annotate::LabelView labelView(const render::ViewState& view) const;
-    /// The detail view the focused item, or the place of it framed, gives; null for none.
-    const annotate::DetailView* focusDetail() const;
-    /// Where that detail view goes in a frame of `view`, kept for the labels and picks, and its
-    /// own frame; none where it has no room or the view shows its spot as large.
+    /// Where the detail view the hook points' owner gives goes in a frame of `view`, kept for the
+    /// labels and picks, and its own frame; none where it has no room or the view shows its spot as
+    /// large.
     std::optional<render::DetailFrame> placeDetail(const render::ViewState& view);
     /// What a frame drew at a point of the view: nothing over the detail view's square, which
     /// shows another view.
     std::optional<render::PixelHit> pixelAt(double x, double y) const;
     scene::Scene drawnScene() const;
-    void updateMarkFocus(const std::optional<kit::Focus>& focus);
-    std::optional<kit::Focus> lookFocus() const;
-    void clickMark(u32 mark);
     void clickLabel(const annotate::LabelHit& hit);
-    void recompose();
-    std::optional<kit::Focus> findFocus() const;
-    std::optional<kit::Focus> findItem(std::string_view layer, std::string_view item) const;
-    void endFocus();
-    void leaveFocus();
     void syncStateAndLooks();
     void frameScene(bool reset);
     void evictCache();
@@ -297,6 +280,30 @@ private:
     render::OverlayLayout overlayLayout() const;
     render::ViewState frameView() const;
     bool validNode(u32 document, u32 node) const;
+
+    // ---- annotate::Capabilities, for the kit
+    const scene::Scene& scene() const override { return scene_; }
+    std::vector<annotate::OpenFile> openFiles() const override;
+    std::optional<u64> readFaces(u32 document, const std::vector<u32>& definitions) override;
+    bool drawsMeshes() const override { return host_.packsMeshes(); }
+    render::StyleName style() const override { return look_.settings().style; }
+    void setMarks(annotate::Marks marks) override;
+    const annotate::Marks& marks() const override { return marks_; }
+    void setLabelHover(u32 mark) override;
+    void setComposed(const annotate::Composed& composed) override;
+    void setPresentation(const annotate::Presentation& shown,
+                         const annotate::DrawingFocus& drawing) override;
+    nav::Camera camera() const override {
+        return flight_.active() ? flight_.destination() : camera_;
+    }
+    void frame(const Aabb& box, const nav::Camera& looking, bool turnAbout) override;
+    void flyBack(const std::optional<nav::Camera>& camera) override;
+    void setSection(const render::Section& section) override;
+    void setExtraView(const std::optional<annotate::DetailView>& view) override;
+    void setCardShown(bool shown) override;
+    void cardChanged() override { publishDetail(); }
+    void hoverChanged() override { refreshHover(); }
+    void emit(GeoEventKind kind, std::string_view message) override;
 
     render::Backend& renderer_;
     Host& host_;
@@ -338,7 +345,6 @@ private:
     nav::Insets insetPoints_; // as the app gives them
     nav::Insets detailPoints_; // the detail card's, added while an item is focused
     float detailWidth_ = 0.0f;
-    gallery::Display detail_; // the focused item's card, as last laid out
     std::vector<annotate::Program> programs_;
     std::vector<std::string> takenKeys_;
     float programsWidth_ = 0.0f;
@@ -455,19 +461,20 @@ private:
         double started = 0.0;
     };
     std::optional<ShellClassification> classifying_;
-    // Annotation layers, attached to the open files, and what they tone, composed: all of them, or
-    // while an item is focused, what it names.
-    kit::LayerSet layers_;
+    // What is drawn on the model, as the kit (or, later, an extension) gives it (annotate/hooks.h).
     std::vector<std::pair<u64, u64>> faceReads_; // reads of face records, with the file's token
     u64 nextRead_ = 1;
+    // The tones over the person's state, how the rest shows while something is focused, and how
+    // the items drawn show beside the one emphasised.
     annotate::Composed composed_;
-    // The lines the shown layers' shapes draw, made again when the layers change.
+    annotate::Presentation shown_;
+    annotate::DrawingFocus drawingFocus_;
+    // The lines, pins, labels and values drawn, and where each item's are.
     annotate::Marks marks_;
-    bool marksDirty_ = false;
-    // The shown layers' meshes (ADR 0020, decision 6): packed by the host from marks_.meshRequest
-    // into a document of their own, drawn after the scene's documents but never one of them, so
-    // the tree, framing, the facts, see-through and the person's own state all leave it out. The
-    // one drawn, and one packing; a new request drops the one drawn, whose meshes are no longer
+    // The marks' meshes (ADR 0020, decision 6): packed by the host from marks_.meshRequest into a
+    // document of their own, drawn after the scene's documents but never one of them, so the
+    // tree, framing, the facts, see-through and the person's own state all leave it out. The one
+    // drawn, and one packing; a new request drops the one drawn, whose meshes are no longer
     // marks_.meshes.
     struct MeshDocument {
         u64 token = 0;
@@ -477,32 +484,17 @@ private:
     };
     std::optional<MeshDocument> meshes_, meshesPacking_;
     std::vector<u8> meshRequest_; // the request drawn or packing
-    u32 markFocus_ = 0; // the focused item's place among marks_.items, plus one; 0 for none
     annotate::LabelLayout labels_; // as the renderer has them
-    std::optional<annotate::DetailPlacement> detailPlacement_; // where the detail view is drawn
+    // The close view the owner gives, and where it is drawn.
+    std::optional<annotate::DetailView> extraView_;
+    std::optional<annotate::DetailPlacement> detailPlacement_;
     annotate::LabelHistory labelHistory_;
-    u32 markHover_ = 0; // the item under the pointer, its pin, label, marks or meshes: mark + 1
-    u32 rowMark_ = 0;   // the item whose list row is under the pointer: its mark plus one, or 0
-    bool emphasisDirty_ = false;
-    // The item focused, by ids, so a layer sent again keeps its focus; the view and section
-    // there were before it; its own section, until you set one.
-    struct Focused {
-        std::string layer, item;
-        bool operator==(const Focused&) const = default;
-    };
-    std::optional<Focused> focused_;
-    // The item hovered, by ids: its row in the list, else what of it is under the pointer; and
-    // whether it shows as its focus would, which it does while nothing is focused.
-    std::optional<Focused> hoveredRow_, hoveredItem_;
-    bool previewing_ = false;
-    bool previewWaits_ = false; // the item just left, still hovered: not shown again until it isn't
-    std::string saidHover_;     // what the last GeoEventHoverChanged said, to say each change once
-    i32 placement_ = -1; // of the focused item's places, the one framed; -1 for the whole item
-    u32 placements_ = 0; // how many there are, once stepped through
-    GeoFocusContext focusContext_ = GeoFocusQuiet;
-    bool focusReveals_ = true; // the focused item's `reveal`
-    std::optional<nav::Camera> cameraBeforeFocus_;
+    u32 markHover_ = 0;     // the item under the pointer, its pin, label, marks or meshes: mark + 1
+    u32 labelHover_ = 0;    // the item whose label shows as hovered though the pointer isn't on it
+    std::string saidHover_; // what the last GeoEventHoverChanged said, to say each change once
+    // The owner's section, drawn until you set one; whether its card shows, framed clear of.
     render::Section focusSection_;
+    bool cardShown_ = false;
     // What the renderer draws while faces are toned or a focus hides, ghosts or reveals: a copy of
     // your state with the presentation in it.
     model::FaceState presentedState_;
@@ -518,6 +510,11 @@ private:
     double lastActivity_ = 0.0;
     double pendingInputTime_ = 0.0;
     const bool traceLaunch_;
+
+    // The owner of the hook points: the kit, built on the capabilities above. Last, so all it
+    // reaches is made before it.
+    kit::Kit kit_{*this};
+    annotate::Hooks* hooks_ = &kit_;
 };
 
 } // namespace geo::engine

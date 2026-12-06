@@ -18,22 +18,6 @@
 
 namespace geo::kit {
 
-/// What is known of an open file.
-struct OpenFile {
-    FileFacts facts;
-    bool ready = false; // it has finished opening, its model and geometry all here
-};
-
-/// Face records read again from a file, where its geometry keeps none in memory: those of the
-/// definitions asked for.
-struct ReadFaces {
-    std::vector<u32> definitions;                       // sorted
-    std::vector<std::vector<format::FaceRecord>> faces; // parallel: empty where not found
-
-    /// `definition`'s records, or none if they were not read.
-    std::span<const format::FaceRecord> of(u32 definition) const;
-};
-
 /// Face records some layers need from a file, which its geometry doesn't keep in memory.
 struct FaceRequest {
     u32 document = 0;

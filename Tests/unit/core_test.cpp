@@ -926,9 +926,9 @@ std::string streamDrive(Rig& rig) {
 }
 
 // What a host reads again of `blob` for `definitions`, as the page's does.
-kit::ReadFaces readFacesOf(const std::string& blob, const std::vector<u32>& definitions) {
-    kit::ReadFaces faces{definitions,
-                         std::vector<std::vector<format::FaceRecord>>(definitions.size())};
+annotate::ReadFaces readFacesOf(const std::string& blob, const std::vector<u32>& definitions) {
+    annotate::ReadFaces faces{definitions,
+                              std::vector<std::vector<format::FaceRecord>>(definitions.size())};
     scene::CacheStream stream(nullptr, [&](std::shared_ptr<scene::Segment> segment) {
         const format::SegmentView& view = segment->view();
         for (const format::DefinitionRecord& record : view.definitions) {
@@ -1032,7 +1032,7 @@ TEST_CASE("faces that can't be read again are reported unread, never guessed") {
         rig.core.setAnnotations(test::driveTones());
         rig.core.setAnnotations(test::driveTones());
         REQUIRE(rig.host.faceReads.size() == 2);
-        const kit::ReadFaces faces = readFacesOf(blob, rig.host.faceReads[0].definitions);
+        const annotate::ReadFaces faces = readFacesOf(blob, rig.host.faceReads[0].definitions);
         rig.core.facesRead(rig.host.faceReads[0].read, std::nullopt, faces);
         CHECK(annotationReports(rig.host).empty()); // the layer that waited on it is gone
         rig.core.facesRead(rig.host.faceReads[1].read, std::nullopt, faces);

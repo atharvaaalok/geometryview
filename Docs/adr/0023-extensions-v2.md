@@ -214,6 +214,19 @@ reasons:
 The kit's interface (the list, its search, the facts) may move to JavaScript later, if the API has
 proved itself; nothing here needs it.
 
+**As built (X1):**
+- **`Engine/annotate` is the capability layer:** addressing, what drawing is made of
+  (`drawing.h`), marks, the appearance over the person's state (`appearance.h`), the label layout
+  and its check, the files' facts, and `hooks.h`: `Capabilities`, what the core does for the owner
+  of its hook points, and `Hooks`, what it asks of it.
+- **`Engine/kit`, between it and the core,** holds the layer format and every decision about it.
+  `kit::Kit` owns the hook points live; `kit::Picture` makes the same decisions for pictures,
+  where no hook is asked.
+- **The core implements `Capabilities` and holds one `Kit`,** forwarding the C API's annotation
+  calls to it. The layer check keeps the kit below the core, and lets the modules above it include
+  only `kit/kit.h` and `kit/picture.h`. `Tests/unit/kit_test.cpp` drives the kit through a stand-in
+  that records only what the capabilities are asked.
+
 ### 7. Packages, programs started from the viewer, and the login item
 
 **A package** is a folder with a manifest (`geometryview-extension.json`, `manifest-1.schema.json`):

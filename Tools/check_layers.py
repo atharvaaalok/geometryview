@@ -3,7 +3,9 @@
 build everywhere reaches for a platform's own headers.
 
 Engine modules may include only modules at or below their own layer, so the dependency graph stays
-acyclic. Import shares only `base` and `format` with the Engine. The portable layers also compile
+acyclic. The kit (ADR 0023) sits on the capability layer, `annotate`, below the core: the layer
+order keeps it from reaching into the core, and the modules above it may include only its two
+entry points, so they hold it as the owner of the hook points and nothing more. Import shares only `base` and `format` with the Engine. The portable layers also compile
 to WebAssembly, so outside the few files that choose between platforms themselves, they may not
 include Apple's headers directly. Nor may they use std::format: in WebAssembly it brings in the
 whole C++ locale, 84 KB of the page's engine, for an option nothing uses; base/fmt.h writes the
@@ -24,6 +26,9 @@ ENGINE_LAYERS = [
     "library", "gpu", "webgpu", "browser",
 ]
 IMPORT_ALLOWED = {"base", "format", "step", "stl", "mesh", "cache", "helper", "occt"}
+# What the modules above the kit may include of it: the kit itself, and the kit in pictures.
+KIT_ENTRY_POINTS = {"kit/kit.h", "kit/picture.h"}
+KIT_INCLUDE = re.compile(r'^\s*#\s*(?:include|import)\s+"(kit/[^"]+)"', re.MULTILINE)
 INCLUDE = re.compile(r'^\s*#\s*(?:include|import)\s+"([a-z_0-9]+)/', re.MULTILINE)
 SOURCE_SUFFIXES = {".h", ".hpp", ".cpp", ".mm", ".metal", ".inl"}
 
@@ -45,11 +50,19 @@ APPLE_INCLUDE = re.compile(
 
 def check_file(path: Path, module: str, allowed: set[str]) -> list[str]:
     text = path.read_text(encoding="utf-8")
-    return [
+    errors = [
         f"{path}: module '{module}' must not include '{target}/'"
         for target in INCLUDE.findall(text)
         if target not in allowed
     ]
+    if module != "kit":
+        errors.extend(
+            f"{path}: module '{module}' may include only the kit's entry points "
+            f"({', '.join(sorted(KIT_ENTRY_POINTS))}), not '{header}'"
+            for header in KIT_INCLUDE.findall(text)
+            if header not in KIT_ENTRY_POINTS
+        )
+    return errors
 
 
 def main() -> int:

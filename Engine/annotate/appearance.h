@@ -41,6 +41,7 @@ struct Presentation {
     bool focused = false; // and then `composed` is what the item names
     Context context = Context::Quiet;
     bool reveal = true; // what the item names shows, even if the person hid it
+    bool operator==(const Presentation&) const = default;
 };
 
 /// Whether the renderer needs a copy of `own`: faces are toned, or a focus hides or ghosts the

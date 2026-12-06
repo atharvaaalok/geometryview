@@ -134,7 +134,7 @@ struct Web {
     struct FaceRead {
         u64 read = 0;
         std::unique_ptr<scene::CacheStream> reader;
-        kit::ReadFaces faces; // its definitions those wanted
+        annotate::ReadFaces faces; // its definitions those wanted
     };
     std::vector<std::unique_ptr<FaceRead>> faceReads; // one or two at a time
 
@@ -282,7 +282,7 @@ public:
         if (r == nullptr) {
             return;
         }
-        kit::ReadFaces& faces = r->faces;
+        annotate::ReadFaces& faces = r->faces;
         const format::SegmentView& view = segment.view();
         for (const format::DefinitionRecord& record : view.definitions) {
             const auto at = std::lower_bound(faces.definitions.begin(), faces.definitions.end(),
@@ -975,7 +975,7 @@ GEO_FOR_SIZE void endFaceRead(u64 read, bool whole) {
     }
     const std::unique_ptr<Web::FaceRead> r = std::move(*found);
     web.faceReads.erase(found);
-    web.core->facesRead(read, r->reader->sourceHash(), whole ? r->faces : kit::ReadFaces{});
+    web.core->facesRead(read, r->reader->sourceHash(), whole ? r->faces : annotate::ReadFaces{});
 }
 } // namespace
 
