@@ -190,7 +190,7 @@ toggle's or a choice's value itself sends its panel again.
 |---|---|---|
 | `model` | `{files: [{name}]}`; `[]` once everything closed | A file finished opening, or everything closed |
 | `selection` | `{count, selected: [{document, node, name, path, face}]}`. The first 1,000 entries: each wholly selected body, and each face selected on its own (with `face`). In triangle mode, `{count, selected: [], triangles: [{document, node, name, path, triangle}]}`, the first 1,000 triangles in the order clicked. | The selection changed |
-| `hover` | As `pick` for a part, or `{}`. In triangle mode, once the triangle under the pointer is known, `{document, node, name, path, triangle}` | It changed |
+| `hover` | As `pick` for a part; `{layer, item}` for an annotation item (0.10), its pin, label, marks or meshes in the view, or its row in the Annotations list; or `{}`. In triangle mode, once the triangle under the pointer is known, `{document, node, name, path, triangle}` | It changed |
 | `pick` | As `pick`'s result | The person clicked in the view, before the click selected anything |
 | `camera` | As `camera.get`'s result | It moved; once a frame drawn at most |
 | `style` | `{style, colour, dark}` | The look changed |

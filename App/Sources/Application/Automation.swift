@@ -156,6 +156,27 @@ enum Automation {
     }
 
     private static var programsUsed = false
+    private static var itemPassed = false
+
+    /// With `--programs-check`, once a layer lists two items: the pointer passes over the second's
+    /// row and off the list, as a person's would, so the program hears the item hovered and then
+    /// nothing (Launcher/test/app.test.mjs).
+    static func passOverItems(_ list: AnnotationList) {
+        guard CommandLine.arguments.contains("--programs-check"), !itemPassed else {
+            return
+        }
+        let items = list.rows.rows.indices.filter { list.rows.rows[$0].item != nil }
+        guard items.count >= 2 else {
+            return
+        }
+        itemPassed = true
+        Task {
+            list.passPointer(over: items[1])
+            try? await Task.sleep(for: .milliseconds(200))
+            list.passPointer(over: nil)
+            report("programs passed over an item")
+        }
+    }
 
     /// With `--programs-check`, once a program's panel shows: presses its first control that is
     /// not a command, then the first key a command was given, with the events a person's click and

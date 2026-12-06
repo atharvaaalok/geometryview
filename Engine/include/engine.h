@@ -373,6 +373,12 @@ typedef enum GeoFocusContext {
 /// Announced by GeoEventFocusChanged; your hide, ghost, selection and undo are never changed.
 void geo_engine_focus(GeoEngine* engine, const char* layer, const char* item);
 
+/// The item whose row in the Annotations list is under the pointer, as the pointer over its pin,
+/// label, marks or meshes in the view says it (0.10). While nothing is focused, the item hovered
+/// shows as its focus would, without the view moving. `item` NULL or empty: none. Announced by
+/// GeoEventHoverChanged, its message {layer, item} as JSON.
+void geo_engine_hover_item(GeoEngine* engine, const char* layer, const char* item);
+
 /// Focuses the next item (`step` 1) or the one before (-1), through the shown layers in order,
 /// from the first or the last when none is focused.
 void geo_engine_focus_step(GeoEngine* engine, int32_t step);

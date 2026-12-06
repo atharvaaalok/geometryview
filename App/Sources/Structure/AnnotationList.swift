@@ -3,7 +3,8 @@ import GeometryViewEngine
 
 /// The Annotations list in the Structure card: each layer shown, which its eye hides or shows and
 /// its row folds, then its items, each with its tone's mark and its title. Choosing an item focuses
-/// it, and choosing it again leaves it; the item focused is drawn as selected. The page's list
+/// it, and choosing it again leaves it; the item focused is drawn as selected. An item's row under
+/// the pointer previews it in the view, and an item hovered there lights its row. The page's list
 /// (structure.js) is the same.
 @MainActor
 final class AnnotationList: NSView, NSTableViewDataSource, NSTableViewDelegate {
@@ -12,6 +13,8 @@ final class AnnotationList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     private let table = TreeTableView()
     private let scroll = NSScrollView()
     private(set) var focus: AnnotationFocus?
+    /// The item hovered in the view, its row lit.
+    private var highlighted: (layer: String, item: String)?
     /// The colour of tone `tone` in the style drawn now.
     var toneColor: ((Int) -> NSColor?)?
 
@@ -31,6 +34,8 @@ final class AnnotationList: NSView, NSTableViewDataSource, NSTableViewDelegate {
         table.target = self
         table.action = #selector(rowClicked)
         table.onToggle = { [weak self] row in self?.fold(row) }
+        table.onHover = { [weak self] row in self?.hover(row) }
+        table.isLit = { [weak self] row in self?.isHighlighted(row) ?? false }
         table.leavesKeysToView = true
         scroll.documentView = table
         scroll.contentView.postsBoundsChangedNotifications = true
@@ -63,6 +68,12 @@ final class AnnotationList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     func layersChanged(_ list: String) {
         rows.set(list: list)
         table.reloadData()
+        Automation.passOverItems(self)
+    }
+
+    /// The pointer over row `index`, or off the list, as a check passes it (Automation).
+    func passPointer(over index: Int?) {
+        table.setHoveredRow(index ?? -1)
     }
 
     /// The item focused, from the engine: drawn as selected, and revealed.
@@ -74,6 +85,12 @@ final class AnnotationList: NSView, NSTableViewDataSource, NSTableViewDelegate {
         } else {
             table.reloadData()
         }
+    }
+
+    /// The item hovered in the view, or nil: its row is lit.
+    func highlight(layer: String?, item: String?) {
+        highlighted = layer.flatMap { layer in item.map { (layer, $0) } }
+        table.refreshHover()
     }
 
     /// Repaints the rows in view: the tones' colours follow the style.
@@ -102,6 +119,24 @@ final class AnnotationList: NSView, NSTableViewDataSource, NSTableViewDelegate {
         } else {
             engine.focus(layer: layer.id, item: layer.items[item].id)
         }
+    }
+
+    /// The item under the pointer here, which the view shows as its focus would.
+    private func hover(_ index: Int?) {
+        guard let index, index < rows.rows.count, let item = rows.rows[index].item else {
+            engine.hoverItem(layer: nil, item: nil)
+            return
+        }
+        let layer = rows.layers[rows.rows[index].layer]
+        engine.hoverItem(layer: layer.id, item: layer.items[item].id)
+    }
+
+    private func isHighlighted(_ index: Int) -> Bool {
+        guard let highlighted, index < rows.rows.count, let item = rows.rows[index].item else {
+            return false
+        }
+        let layer = rows.layers[rows.rows[index].layer]
+        return layer.id == highlighted.layer && layer.items[item].id == highlighted.item
     }
 
     private func fold(_ index: Int) {

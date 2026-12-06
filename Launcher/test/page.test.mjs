@@ -367,6 +367,14 @@ test("a program drives the page over the protocol, and hears what the person doe
     assert.ok(await waitFor(() => heard.focus.at(-1)?.params.layer === undefined));
     assert.deepEqual((await client.request("layers.list")).layers.map((l) => [l.id, l.shown]), [["e2e", true]]);
 
+    // Its row in the list under the pointer: heard as the item hovered, and nothing once left.
+    const itemRow = `[...document.querySelectorAll(".tree.notes .row")].find((r) => r.querySelector(".name")?.textContent === "Housing")`;
+    assert.equal(await page.until(`Boolean(${itemRow})`), true);
+    await page.evaluate(`${itemRow}.dispatchEvent(new PointerEvent("pointerenter"))`);
+    assert.ok(await waitFor(() => heard.hover.some((h) => h.params.layer === "e2e" && h.params.item === "housing")));
+    await page.evaluate(`document.querySelector(".tree.notes").dispatchEvent(new PointerEvent("pointerleave"))`);
+    assert.ok(await waitFor(() => heard.hover.length > 0 && Object.keys(heard.hover.at(-1).params).length === 0));
+
     // Places the item gives: one at once, stepped through, and one it hasn't refused. Items stepped
     // through the program's own layer; the context set.
     const { min, max } = described;

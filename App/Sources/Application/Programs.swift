@@ -796,6 +796,8 @@ final class Programs {
                 }
                 emit("selection", ["count": answer["count"] ?? 0, "selected": selected])
             }
+        case .itemHovered(let layer, let item):
+            emit("hover", ["layer": layer, "item": item])
         case .hoverChanged(let document, let node, let face):
             guard let node else {
                 emit("hover", [:])

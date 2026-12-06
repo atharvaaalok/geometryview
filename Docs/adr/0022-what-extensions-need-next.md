@@ -1,6 +1,6 @@
-# ADR 0022: What extensions need next: places, pins at every placement, disclosure
+# ADR 0022: What extensions need next: places, pins at every placement, disclosure, hover
 
-Status: accepted (2026-12-06), for places, pins and disclosure. Hover previews, card facts and
+Status: accepted (2026-12-06), for places, pins, disclosure and hover previews. Card facts and
 groups, and detail views follow in this record as they land.
 
 ## Context
@@ -24,6 +24,10 @@ on an item with nothing to step through hung for its timeout.
 A layer of many findings showed every one at once: tones over the person's colours, shapes and
 values everywhere, so the model was hard to see before anything was focused. A program could only
 leave things out of the layer, and then a focus had nothing to show either.
+
+Hovering an item lit nothing: its pin only put its label first, its marks, meshes and list row did
+nothing, and the `hover` event named parts only, though the client's types had an item form. A
+person couldn't see what an item was about before choosing it, and a program never heard it.
 
 ## Decisions
 
@@ -76,6 +80,22 @@ nothing to step still answers, so no program waits for nothing. Pictures take `p
   aside, and step back, though the focused item draws nothing of its own. Before, they stayed at
   full ink.
 
+**5. Hover previews an item,** as its focus would show it, where the view is.
+- **What hovers an item:** its pin or label, its marks or meshes, read from the same pixel as the
+  surface under the pointer, so no second read; or its row in the Annotations list, through
+  `geo_engine_hover_item(layer, item)`, which the Mac list and the page's call.
+- **What it shows,** while nothing is focused: compose runs as if it were focused, with the quiet
+  context: its tones and all of its marks, values and label, the rest as beside a focus. No
+  camera, section or detail card. Recomposed when the item hovered changes, never per frame.
+- **While an item is focused** the focus keeps its look; the hovered item's label shows. A preview
+  of another, with the focus's context of glass or hidden, would swap what is shown as the pointer
+  crosses the pins.
+- **An item just left** while the pointer is on it doesn't show as focused again until the pointer
+  leaves it, or a click on a focused pin would seem to do nothing.
+- **`hover` says `{layer, item}`,** once per change: GeoEventHoverChanged with the JSON as its
+  message and no node. Passing from an item to a part is said once, as the part. The welcome's
+  `annotations.features` lists `hover`, and the item's row is lit in the list.
+
 ## Consequences
 
 - Layers made for 0.10 read in 0.9 without their places. An item whose tones are all in its places
@@ -83,5 +103,8 @@ nothing to step still answers, so no program waits for nothing. Pictures take `p
 - Nothing is spent while no item has places: compose checks one flag per emphasis it already reads.
 - The core's part placements moved to `annotate/focus` (`placementNodes`, `nodeBox`), so pictures
   and the live view frame a placement alike.
+- A preview costs what a focus costs, once per change: compose stays within its budgets at a
+  million parts (2 ms, 5 ms with glass), and on the page at 100,000 parts a preview lands within
+  the frame it is asked in.
 - Disclosure costs a flag test per stroke in the vertex shader and a comparison per pin and value
   in the layout; with the defaults nothing else changes, and the goldens are as they were.

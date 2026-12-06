@@ -266,7 +266,8 @@ export interface Methods {
 export interface Events {
   model: { files: Array<{ name: string }> } | [];
   selection: { count: number; selected: Array<{ document: number; node: number; name: string; path: SourceId[]; face?: number }> };
-  hover: PickResult;
+  /** A part, an annotation item (0.10: `annotations.features` lists `hover`), or `{}`. */
+  hover: PickResult | Record<string, never>;
   pick: PickResult;
   camera: Camera;
   style: { style: string; colour: string; dark: boolean };

@@ -1723,6 +1723,12 @@ final class MainWindow: NSWindow {
             hovered = node.map { (document, $0, face) }
             showHover()
             structure.highlight(document: document, node: node)
+            structure.annotations.highlight(layer: nil, item: nil)
+        case .itemHovered(let layer, let item):
+            hovered = nil
+            showHover()
+            structure.highlight(document: 0, node: nil)
+            structure.annotations.highlight(layer: layer, item: item)
         case .looksChanged:
             structure.looksChanged()
         case .visibilityChanged(let hidden, let ghosted):

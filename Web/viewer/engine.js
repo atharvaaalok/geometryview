@@ -364,6 +364,12 @@ export class Engine {
     this.#withString(layer, (l) => this.#withString(item, (i) => this.#module._geo_web_focus(l, i)));
   }
 
+  // The item whose list row is under the pointer, shown as its focus would while nothing is
+  // focused; no item for none. A HoverChanged event follows, its message {layer, item} as JSON.
+  hoverItem(layer = "", item = "") {
+    this.#withString(layer, (l) => this.#withString(item, (i) => this.#module._geo_web_hover_item(l, i)));
+  }
+
   // Focuses the next annotation item (1) or the one before (-1).
   focusStep(step) {
     this.#module._geo_web_focus_step(step);
