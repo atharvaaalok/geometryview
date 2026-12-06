@@ -1,6 +1,7 @@
 #include "ipc/import_job.h"
 
 #include "ipc/cache_eviction.h"
+#include "ipc/volume.h"
 
 #include "base/types.h"
 #include "format/blob.h"
@@ -13,16 +14,21 @@
 #include <array>
 #include <cctype>
 #include <cerrno>
+#include <chrono>
+#include <climits>
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
 #include <format>
 #include <mutex>
+#include <optional>
+#include <poll.h>
 #include <signal.h>
 #include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -44,6 +50,11 @@ public:
     ScopedFd& operator=(const ScopedFd&) = delete;
 
     int get() const { return fd_; }
+    int release() {
+        const int fd = fd_;
+        fd_ = -1;
+        return fd;
+    }
     void reset(int fd = -1) {
         if (fd_ >= 0) {
             close(fd_);
@@ -116,6 +127,10 @@ bool spawnHelper(const std::string& helper, const std::vector<std::string>& opti
 
 } // namespace
 
+std::string lockPathFor(const std::string& blobPath) {
+    return blobPath + ".lock";
+}
+
 std::string cachePathFor(const std::string& sourcePath, const ImportPaths& paths,
                          std::string& error) {
     struct stat info{};
@@ -125,9 +140,17 @@ std::string cachePathFor(const std::string& sourcePath, const ImportPaths& paths
                     : std::format("This file could not be read: {}.", std::strerror(errno));
         return {};
     }
-    std::string identity = std::format(
-        "{}|{}|{}|{}|{}.{}|{}", sourcePath, u64(info.st_dev), u64(info.st_ino), i64(info.st_size),
-        i64(info.st_mtimespec.tv_sec), i64(info.st_mtimespec.tv_nsec), format::kVersion);
+    // A network volume numbers its files afresh each time it is mounted, so there the file is
+    // known by where the volume comes from instead. A local file's key is as it always was.
+    const std::optional<Volume> volume = volumeOf(sourcePath, u64(u32(info.st_dev)));
+    std::string identity =
+        volume && volume->network
+            ? std::format("{}|net|{}|{}|{}.{}|{}", sourcePath, volume->source, i64(info.st_size),
+                          i64(info.st_mtimespec.tv_sec), i64(info.st_mtimespec.tv_nsec),
+                          format::kVersion)
+            : std::format("{}|{}|{}|{}|{}.{}|{}", sourcePath, u64(info.st_dev), u64(info.st_ino),
+                          i64(info.st_size), i64(info.st_mtimespec.tv_sec),
+                          i64(info.st_mtimespec.tv_nsec), format::kVersion);
     // A mesh file is made again when meshes are imported differently; a STEP file's key is as it
     // was. Told by the extension, as everything else here is, never by opening the file.
     const bool mesh = sourcePath.size() >= 4 && [&] {
@@ -187,14 +210,102 @@ std::vector<std::string> refinementsOf(const std::string& blobPath) {
 }
 
 // Runs the helper to write `blobPath`, passing its segments on as they arrive.
+// Copies a file on a network volume beside the cache, in one sequential read, and puts the copy
+// in `source`'s place: the helper then maps a local file. Leaves a file past `limit` bytes where
+// it is. Returns false, with the outcome saying why, if it could not be read or copied. A copy
+// that could not be written, as on a full disk, is no fault of the file: it is transient too.
+bool copyLocally(ScopedFd& source, const std::string& directory, u64 limit, ImportCancel* cancel,
+                 ImportOutcome& outcome) {
+    struct stat info{};
+    if (fstat(source.get(), &info) != 0) {
+        outcome.transient = isTransient(errno);
+        outcome.message = std::format("This file could not be read: {}.", std::strerror(errno));
+        return false;
+    }
+    if (u64(info.st_size) > limit) {
+        return true;
+    }
+    const auto unwritten = [&] {
+        outcome.transient = true;
+        outcome.message = std::format("The cache could not be written: {}.", std::strerror(errno));
+        return false;
+    };
+    std::string path = directory + "/source.XXXXXX";
+    ScopedFd copy(mkostemp(path.data(), O_CLOEXEC));
+    if (copy.get() < 0) {
+        return unwritten();
+    }
+    unlink(path.c_str()); // nothing left behind, however this ends
+    fcntl(source.get(), F_RDAHEAD, 1);
+    std::vector<u8> buffer(usize(8) << 20);
+    for (;;) {
+        if (cancel != nullptr && cancel->cancelled()) {
+            outcome.message = "The import was cancelled.";
+            return false;
+        }
+        const ssize_t count = read(source.get(), buffer.data(), buffer.size());
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+        if (count < 0) {
+            outcome.transient = isTransient(errno);
+            outcome.message = std::format(
+                "This file could not be read from its network volume: {}.", std::strerror(errno));
+            return false;
+        }
+        if (count == 0) {
+            break;
+        }
+        for (ssize_t written = 0; written < count;) {
+            const ssize_t step = write(copy.get(), buffer.data() + written, usize(count - written));
+            if (step < 0 && errno == EINTR) {
+                continue;
+            }
+            if (step <= 0) {
+                return unwritten();
+            }
+            written += step;
+        }
+    }
+    if (lseek(copy.get(), 0, SEEK_SET) != 0) {
+        return unwritten();
+    }
+    source.reset(copy.release());
+    return true;
+}
+
+// Whether the helper says something within `seconds`, or at all if that is 0; false if it stays
+// silent that long.
+bool heardWithin(int fd, double seconds) {
+    const int milliseconds = seconds > 0.0 ? int(std::min(seconds * 1000.0, double(INT_MAX))) : -1;
+    pollfd ready{fd, POLLIN, 0};
+    for (;;) {
+        const int count = poll(&ready, 1, milliseconds);
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+        return count != 0; // an error is read, and ends the run, below
+    }
+}
+
 ImportOutcome runHelper(const std::string& sourcePath, const std::string& blobPath,
                         const ImportPaths& paths, const std::vector<std::string>& options,
                         ImportListener& listener, ImportCancel* cancel) {
     ImportOutcome outcome;
     outcome.blobPath = blobPath;
-    ScopedFd source(open(sourcePath.c_str(), O_RDONLY));
+    const std::optional<Volume> volume = volumeOf(sourcePath);
+    const bool network = volume && volume->network;
+    ScopedFd source(open(sourcePath.c_str(), O_RDONLY | O_CLOEXEC));
     if (source.get() < 0) {
+        outcome.transient = network && isTransient(errno);
         outcome.message = "This file could not be opened.";
+        return outcome;
+    }
+    struct stat info{};
+    const bool copied =
+        network && fstat(source.get(), &info) == 0 && u64(info.st_size) <= paths.networkCopyBytes;
+    if (network &&
+        !copyLocally(source, paths.cacheDirectory, paths.networkCopyBytes, cancel, outcome)) {
         return outcome;
     }
     std::string temporary = blobPath + ".XXXXXX";
@@ -221,9 +332,15 @@ ImportOutcome runHelper(const std::string& sourcePath, const std::string& blobPa
     if (cancel != nullptr) {
         cancel->setHelper(pid);
     }
-    bool done = false, failed = false;
+    bool done = false, failed = false, silent = false;
     std::string failure;
     while (!done && !failed) {
+        // Only a network file's helper has a time limit: a local file can't stall it, and a large
+        // one can take minutes to parse before its first word.
+        if (!heardWithin(readEnd.get(), network ? paths.helperSilenceSeconds : 0.0)) {
+            silent = true;
+            break;
+        }
         format::MessageHeader header{};
         if (!readExactly(readEnd.get(), &header, sizeof(header)) ||
             header.size > format::kMaxMessagePayload) {
@@ -275,7 +392,7 @@ ImportOutcome runHelper(const std::string& sourcePath, const std::string& blobPa
     if (failed && failure.empty()) {
         failure = "The import helper sent something unexpected.";
     }
-    if (failed) {
+    if (failed || silent) {
         kill(pid, SIGKILL);
     }
 
@@ -291,9 +408,22 @@ ImportOutcome runHelper(const std::string& sourcePath, const std::string& blobPa
         return outcome;
     }
     if (!done) {
-        outcome.message = !failure.empty()
-                              ? failure
-                              : "The import helper stopped unexpectedly. This file may be damaged.";
+        // A page of a network file mapped where it is that could not be read ends the helper
+        // with SIGBUS: the volume, not the file.
+        const bool unread = network && !copied && WIFSIGNALED(status) && WTERMSIG(status) == SIGBUS;
+        if (silent) {
+            outcome.message = std::format("The import helper said nothing for {:.0f} seconds, so "
+                                          "it was stopped.",
+                                          paths.helperSilenceSeconds);
+        } else if (unread) {
+            outcome.message = "This file could not be read from its network volume.";
+        } else {
+            outcome.message =
+                !failure.empty()
+                    ? failure
+                    : "The import helper stopped unexpectedly. This file may be damaged.";
+        }
+        outcome.transient = network && (silent || unread);
         unlink(temporary.c_str());
         return outcome;
     }
@@ -303,6 +433,56 @@ ImportOutcome runHelper(const std::string& sourcePath, const std::string& blobPa
         return outcome;
     }
     outcome.ok = true;
+    return outcome;
+}
+
+// Counts the segments an import has shown, passing everything on.
+class CountingListener final : public ImportListener {
+public:
+    explicit CountingListener(ImportListener& listener) : listener_(listener) {}
+    void segmentReady(std::shared_ptr<scene::Segment> segment) override {
+        ++segments;
+        listener_.segmentReady(std::move(segment));
+    }
+    void progress(u32 done, u32 total) override { listener_.progress(done, total); }
+    void warning(const std::string& text) override { listener_.warning(text); }
+    usize segments = 0;
+
+private:
+    ImportListener& listener_;
+};
+
+// Waits `seconds`, unless cancelled first. Returns false if cancelled.
+bool pause(double seconds, ImportCancel* cancel) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+    while (std::chrono::steady_clock::now() < end) {
+        if (cancel != nullptr && cancel->cancelled()) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return cancel == nullptr || !cancel->cancelled();
+}
+
+// Runs the helper, and again after a wait each time it fails for a moment, as reading a network
+// volume can, until it works or the waits run out. One that showed a segment is not run again:
+// its segments would be shown twice.
+ImportOutcome runPatiently(const std::string& sourcePath, const std::string& blobPath,
+                           const ImportPaths& paths, const std::vector<std::string>& options,
+                           ImportListener& listener, ImportCancel* cancel) {
+    CountingListener counting(listener);
+    ImportOutcome outcome = runHelper(sourcePath, blobPath, paths, options, counting, cancel);
+    for (const double seconds : paths.retrySeconds) {
+        if (outcome.ok || !outcome.transient || counting.segments != 0) {
+            break;
+        }
+        if (!pause(seconds, cancel)) {
+            outcome.transient = false;
+            outcome.message = "The import was cancelled.";
+            break;
+        }
+        outcome = runHelper(sourcePath, blobPath, paths, options, counting, cancel);
+    }
     return outcome;
 }
 
@@ -339,7 +519,7 @@ ImportOutcome importFile(const std::string& sourcePath, const ImportPaths& paths
     if (options.workers != 0) {
         flags = {"--workers", std::to_string(options.workers)};
     }
-    return runHelper(sourcePath, blobPath, paths, flags, listener, cancel);
+    return runPatiently(sourcePath, blobPath, paths, flags, listener, cancel);
 }
 
 ImportOutcome packMeshes(std::span<const u8> request, const ImportPaths& paths,
@@ -404,8 +584,8 @@ ImportOutcome readStructure(const std::string& sourcePath, const ImportPaths& pa
     const std::string stem =
         blobPath.substr(0, blobPath.size() - std::string_view(".geoblob").size());
     const std::string structurePath = stem + ".structure.geoblob";
-    outcome = runHelper(sourcePath, structurePath, paths, {"--structure", "--workers", "1"},
-                        listener, cancel);
+    outcome = runPatiently(sourcePath, structurePath, paths, {"--structure", "--workers", "1"},
+                           listener, cancel);
     unlink(structurePath.c_str());
     outcome.blobPath.clear();
     return outcome;
@@ -433,8 +613,9 @@ ImportOutcome refineFile(const std::string& sourcePath, const ImportPaths& paths
         outcome.blobPath = blobPath;
         return outcome;
     }
-    return runHelper(sourcePath, blobPath, paths,
-                     {"--level", std::to_string(level), "--definitions", list}, listener, cancel);
+    return runPatiently(sourcePath, blobPath, paths,
+                        {"--level", std::to_string(level), "--definitions", list}, listener,
+                        cancel);
 }
 
 struct ImportCancel::State {
