@@ -162,27 +162,58 @@ final class ChromeCheck {
     private func checkLeave() {
         let scale = window.backingScaleFactor
         let size = (window.contentView?.bounds.size ?? .zero)
-        func probe(_ step: Int) {
+        // The hover is told with each frame drawn, which a large window of a large mesh takes a
+        // while to draw: each look waits for it, up to `tries` times 50 ms, rather than a moment.
+        func until(
+            _ tries: Int,
+            _ hovered: Bool,
+            then: @escaping @MainActor (Bool) -> Void
+        ) {
+            if (engine.stats().hovered_id != 0) == hovered {
+                then(true)
+            } else if tries == 0 {
+                then(false)
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    until(tries - 1, hovered, then: then)
+                }
+            }
+        }
+        // Down a column of the view, then down others: in a wide window a model fitted to its
+        // height can lie clear of any one column.
+        let columns: [CGFloat] = [0.6, 0.5, 0.4, 0.7]
+        func probe(_ step: Int, _ column: Int = 0) {
             guard step < 40 else {
+                if column + 1 < columns.count {
+                    probe(0, column + 1)
+                    return
+                }
                 leaks.append("the pointer never found the model, so leaving was not checked")
                 finish()
                 return
             }
-            let x = size.width * 0.6 * scale
+            let x = size.width * columns[column] * scale
             let y = CGFloat(step) * size.height * scale / 40
             post(GeoPointerMove, x: x, y: y)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [self] in
-                guard engine.stats().hovered_id != 0 else {
-                    probe(step + 1)
+            until(6, true) { [self] found in
+                guard found else {
+                    probe(step + 1, column)
                     return
                 }
-                // Left where it was, so only the leaving can clear the hover.
-                post(GeoPointerLeave, x: x, y: y)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [self] in
-                    if engine.stats().hovered_id != 0 {
-                        leaks.append("the hover stayed after the pointer left the view")
+                // Still lit a moment later, so the hover is this point's and not the last one's.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [self] in
+                    guard engine.stats().hovered_id != 0 else {
+                        probe(step + 1, column)
+                        return
                     }
-                    checkTrianglePicks(x: x, y: y) { [self] in checkAnnotations() }
+                    // Left where it was, so only the leaving can clear the hover.
+                    post(GeoPointerLeave, x: x, y: y)
+                    until(20, false) { [self] cleared in
+                        if !cleared {
+                            leaks.append("the hover stayed after the pointer left the view")
+                        }
+                        checkTrianglePicks(x: x, y: y) { [self] in checkAnnotations() }
+                    }
                 }
             }
         }
@@ -743,7 +774,9 @@ final class ChromeCheck {
 
     // The plain labels of the visible cards, outside tables.
     private static func cardLabels(in view: NSView, onCard: Bool = false) -> [NSTextField] {
-        if view.isHidden || view is NSTableView || view is SegmentedPill {
+        // Not a button's own words: the toolbar is a card too, and a wide window shows buttons
+        // that a narrow one keeps in its overflow, such as Shortcuts, whose "?" opens its sheet.
+        if view.isHidden || view is NSTableView || view is SegmentedPill || view is PillButton {
             return []
         }
         if onCard, let label = view as? NSTextField, !label.isEditable, !label.isSelectable,

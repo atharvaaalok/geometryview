@@ -129,7 +129,10 @@ final class MainWindow: NSWindow {
         backgroundColor = Palette.paper
         isReleasedWhenClosed = false
         minSize = NSSize(width: 960, height: 600)
-        // --window WxH sizes the window, for the layout checks at narrower widths.
+        // --window WxH sizes the window, for the layout checks at narrower widths; --window widest
+        // opens it as wide as the widest display allows, up to 3000 by 1200, where the toolbar
+        // shows every button.
+        var widest: NSScreen?
         if let at = CommandLine.arguments.firstIndex(of: "--window"),
             at + 1 < CommandLine.arguments.count
         {
@@ -138,9 +141,15 @@ final class MainWindow: NSWindow {
             }
             if parts.count == 2 {
                 setContentSize(NSSize(width: max(parts[0], 960), height: max(parts[1], 600)))
+            } else if CommandLine.arguments[at + 1] == "widest" {
+                widest = NSScreen.screens.max { $0.frame.width < $1.frame.width }
             }
         }
         center()
+        if let area = widest?.visibleFrame {
+            let size = NSSize(width: min(3000, area.width - 80), height: min(1200, area.height - 80))
+            setFrame(NSRect(origin: NSPoint(x: area.midX - size.width / 2, y: area.midY - size.height / 2), size: size), display: false)
+        }
 
         contentView = makeLayout()
         connect()
