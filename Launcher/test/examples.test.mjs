@@ -127,12 +127,13 @@ test("review pins: a pin where the person clicks, in the tone chosen, kept besid
       emphasis: [{ target: { occurrence: ["#12", "#40"] }, tone: "critical" }],
       shapes: [{ kind: "point", at: [1.235, 2, 3] }],
     }]);
-    assert.equal(page.layer().items.length, 1, "shown as kept");
+    // The file is kept, then the layer sent: the page has it a moment after.
+    assert.ok(await until(() => page.layer()?.items.length === 1), "shown as kept");
 
     // A note typed in the terminal goes to the newest pin; a click on the pin focuses it.
     child.stdin.write("Check the fillet radius\n");
     assert.ok(await until(() => JSON.parse(readFileSync(layerPath(model), "utf8")).items[0].body === "Check the fillet radius"));
-    assert.equal(page.layer().items[0].label, "1 Check the fillet radius");
+    assert.ok(await until(() => page.layer().items[0].label === "1 Check the fillet radius"), page.layer().items[0].label);
     page.emit("pick", { layer: page.layer().id, item: "pin-1" });
     assert.ok(await until(() => page.asked.some((a) => a.method === "focus" && a.params.item === "pin-1")));
 
