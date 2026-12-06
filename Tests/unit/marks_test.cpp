@@ -346,6 +346,51 @@ TEST_CASE("an item naming one part placed several times has a pin at each placem
     CHECK(c[0].anchor.x == doctest::Approx(22.0));
 }
 
+TEST_CASE("an item's disclosure marks its strokes, and one shown as a pin always has one") {
+    Row row;
+    row.set(layerText("d", R"(
+        {"id": "plain", "title": "Plain", "shapes": [{"kind": "point", "at": [0, 0, 0]}]},
+        {"id": "quiet", "title": "Quiet", "show": {"overview": "pin", "aside": "nothing"},
+         "shapes": [{"kind": "point", "at": [5, 0, 0]}]},
+        {"id": "named", "title": "Named", "show": {"overview": "label"},
+         "emphasis": [{"target": {"names": ["row", "plate"]}, "tone": "note"}]})"));
+    const Marks marks = buildMarks(row.layers, row.scene);
+    REQUIRE(marks.items.size() == 3);
+    CHECK(marks.items[0].show == Show{});
+    CHECK(marks.items[1].show == Show{Overview::Pin, Aside::Nothing});
+    const auto hides = [&](u32 mark, u32 flag) {
+        return std::all_of(marks.segments.begin(), marks.segments.end(), [&](const MarkSegment& s) {
+            return s.mark != mark || (s.flags & flag) != 0;
+        });
+    };
+    const auto any = [&](u32 mark) {
+        return std::any_of(marks.segments.begin(), marks.segments.end(),
+                           [&](const MarkSegment& s) { return s.mark == mark; });
+    };
+    REQUIRE(any(0));
+    REQUIRE(any(1));
+    CHECK(std::none_of(marks.segments.begin(), marks.segments.end(), [](const MarkSegment& s) {
+        return s.mark == 0 && (s.flags & (kMarkHideIdle | kMarkHideAside)) != 0;
+    }));
+    CHECK(hides(1, kMarkHideIdle));
+    CHECK(hides(1, kMarkHideAside));
+    // No label nor anchor, yet a pin: amid its shapes, or amid what it names.
+    const auto pins = [&](u32 mark) {
+        return std::count_if(marks.pins.begin(), marks.pins.end(),
+                             [&](const MarkPin& p) { return p.mark == mark; });
+    };
+    CHECK(pins(0) == 0);
+    CHECK(pins(1) == 1);
+    CHECK(pins(2) == 1);
+    // How much each shows, by whether nothing, it, or another is focused.
+    CHECK(shownNow(marks.items[1], 1, 0) == Shown::Pin);
+    CHECK(shownNow(marks.items[1], 1, 2) == Shown::All);
+    CHECK(shownNow(marks.items[1], 1, 1) == Shown::Nothing);
+    CHECK(shownNow(marks.items[1], 1, kMarkFocusElsewhere) == Shown::Nothing);
+    CHECK(shownNow(marks.items[2], 2, 0) == Shown::Label);
+    CHECK(shownNow(marks.items[2], 2, 1) == Shown::Label); // faded, never more than before
+}
+
 TEST_CASE("an assembly whose parts lie apart is no frame: the report says so, and nothing draws") {
     Row row;
     const json::Value report = row.set(layerText("s", R"(

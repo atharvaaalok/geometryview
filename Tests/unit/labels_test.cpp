@@ -236,7 +236,7 @@ namespace {
 // A pinned item at `anchor`, with a label, in a tone.
 void pin(Marks& marks, Vec3 anchor, const char* label, Tone tone) {
     const u32 mark = u32(marks.items.size());
-    marks.items.push_back({0, mark, std::nullopt});
+    marks.items.push_back({0, mark, std::nullopt, {}});
     marks.pins.push_back({anchor, render::codePoints(label), mark, tone});
 }
 
@@ -400,7 +400,7 @@ TEST_CASE("pins that crowd become a count of them, in the strongest tone among t
 TEST_CASE("an item's pins at its placements are labelled once, and crowd as one, never a count") {
     // One item pinned at three placements, and another item.
     Marks marks;
-    marks.items.push_back({0, 0, std::nullopt});
+    marks.items.push_back({0, 0, std::nullopt, {}});
     for (const double x : {-0.6, 0.0, 0.6}) {
         marks.pins.push_back({at(x, -0.3, 0), render::codePoints("Bolts"), 0, Tone::Caution});
     }
@@ -482,6 +482,68 @@ TEST_CASE(
     const LabelLayout layout = layoutLabels(marks, view);
     CHECK(std::any_of(layout.glyphs.begin(), layout.glyphs.end(),
                       [](const LabelGlyph& g) { return g.cell == kLabelLine; }));
+}
+
+TEST_CASE("an item shows as its disclosure says: before a focus, beside one, and when hovered") {
+    // Three items, each pinned and labelled above a dimension of its own; the middle one's
+    // disclosure changes, the last is the one focused.
+    LabelView view = flatView();
+    view.viewport = {400, 200}; // a unit is 100 pixels
+    const auto marksWith = [](Show show) {
+        Marks marks;
+        for (u32 k = 0; k < 3; ++k) {
+            const double x = -1.2 + 1.2 * k;
+            marks.items.push_back({0, k, std::nullopt, k == 1 ? show : Show{}});
+            marks.pins.push_back({at(x, 0.4, 0), render::codePoints("Item"), k, Tone::Note});
+            marks.texts.push_back({at(x - 0.4, -0.5, 0), at(x + 0.4, -0.5, 0),
+                                   render::codePoints("8"), k, Tone::Note});
+        }
+        return marks;
+    };
+    struct Seen {
+        long pins, labels;
+        u32 values;
+        bool operator==(const Seen&) const = default;
+    };
+    const auto seen = [](const LabelLayout& layout, u32 mark) {
+        Seen out{0, 0, 0};
+        for (const LabelHit& h : layout.hits) {
+            if (h.mark == mark) {
+                ++(h.label ? out.labels : out.pins);
+            }
+        }
+        out.values = layout.values;
+        return out;
+    };
+    const auto check = [&](Show show, u32 markFocus, u32 markHover, Seen middle) {
+        const Marks marks = marksWith(show);
+        view.markFocus = markFocus;
+        view.markHover = markHover;
+        const LabelLayout layout = layoutLabels(marks, view);
+        CAPTURE(int(show.overview));
+        CAPTURE(int(show.aside));
+        CAPTURE(markFocus);
+        CHECK(seen(layout, 1) == middle);
+        CHECK(seen(layout, 0).pins == 1);
+        CHECK(seen(layout, 0).labels == 1);
+        checkClean(marks, view, layout);
+    };
+    // Nothing focused: its overview. Values: the other two's, and its own with everything.
+    check({Overview::Everything, Aside::Faded}, 0, 0, {1, 1, 3});
+    check({Overview::Label, Aside::Faded}, 0, 0, {1, 1, 2});
+    check({Overview::Pin, Aside::Faded}, 0, 0, {1, 0, 2});
+    check({Overview::Pin, Aside::Faded}, 0, 2, {1, 1, 2}); // the pointer on its pin: labelled
+    // Another focused: its aside, never more than its overview.
+    check({Overview::Everything, Aside::Faded}, 3, 0, {1, 1, 3});
+    check({Overview::Label, Aside::Faded}, 3, 0, {1, 1, 2});
+    check({Overview::Pin, Aside::Faded}, 3, 0, {1, 0, 2});
+    check({Overview::Label, Aside::Pin}, 3, 0, {1, 0, 2});
+    check({Overview::Everything, Aside::Pin}, 3, 0, {1, 0, 2});
+    check({Overview::Everything, Aside::Nothing}, 3, 0, {0, 0, 2});
+    // An item focused that has no marks: every other is aside.
+    check({Overview::Everything, Aside::Nothing}, kMarkFocusElsewhere, 0, {0, 0, 2});
+    // Focused itself: all of it, whatever it says.
+    check({Overview::Pin, Aside::Nothing}, 2, 0, {1, 1, 3});
 }
 
 TEST_CASE("turning the view round, each label moves seldom, and never back and forth") {

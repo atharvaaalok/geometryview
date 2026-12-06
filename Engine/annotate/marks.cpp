@@ -357,7 +357,8 @@ Marks buildMarks(const LayerSet& layers, const scene::Scene& scene) {
         usize nextOutcome = 0;
         for (u32 i = 0; i < s.layer.items.size(); ++i) {
             const Item& item = s.layer.items[i];
-            const bool pinned = !item.label.empty() || item.anchor;
+            const bool pinned =
+                !item.label.empty() || item.anchor || item.show.overview != Overview::Everything;
             if (item.shapes.empty() && !pinned) {
                 continue;
             }
@@ -397,7 +398,12 @@ Marks buildMarks(const LayerSet& layers, const scene::Scene& scene) {
             for (u32 k = 0; k < item.shapes.size(); ++k) {
                 const Shape& shape = item.shapes[k];
                 const Tone tone = shape.tone.value_or(item.markTone());
-                const u32 flags = u32(tone) | (u32(shape.role) << kMarkRoleShift);
+                const u32 flags =
+                    u32(tone) | (u32(shape.role) << kMarkRoleShift) |
+                    (item.show.overview != Overview::Everything ? u32(kMarkHideIdle) : 0u) |
+                    (item.show.overview != Overview::Everything || item.show.aside != Aside::Faded
+                         ? u32(kMarkHideAside)
+                         : 0u);
                 // Its outcome, if the report lists it: every shape with an `in` is, in order, and
                 // a mesh that can't be drawn is.
                 while (nextFrame < frames.size() &&
@@ -517,7 +523,8 @@ Marks buildMarks(const LayerSet& layers, const scene::Scene& scene) {
             if (!any && anchors.empty()) {
                 continue;
             }
-            out.items.push_back({l, i, any ? std::optional<Aabb>(bounds) : std::nullopt});
+            out.items.push_back(
+                {l, i, any ? std::optional<Aabb>(bounds) : std::nullopt, item.show});
             if (any) {
                 out.extent_ = out.extent_ ? Aabb{simd_min(out.extent_->min, bounds.min),
                                                  simd_max(out.extent_->max, bounds.max)}

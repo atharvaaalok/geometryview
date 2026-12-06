@@ -403,6 +403,36 @@ TEST_CASE("an item's places read in order, their emphasis after its own, tagged 
     CHECK(skipped.size() == 6);
 }
 
+TEST_CASE("a layer's show is each item's but where it gives its own, wherever it comes") {
+    const Layer layer = read(R"({"schema": "geometryview.annotations/1", "id": "x", "title": "X",
+        "items": [
+          {"id": "a", "title": "A"},
+          {"id": "b", "title": "B", "show": {"overview": "everything"}},
+          {"id": "c", "title": "C", "show": {"aside": "nothing", "later": 1}},
+          {"id": "d", "title": "D", "show": {"overview": "summary", "aside": 2}},
+          {"id": "e", "title": "E", "show": "pin"}],
+        "show": {"overview": "pin", "aside": "pin"}})");
+    REQUIRE(layer.items.size() == 5);
+    CHECK(layer.show == Show{Overview::Pin, Aside::Pin});
+    CHECK(layer.items[0].show == Show{Overview::Pin, Aside::Pin});
+    CHECK(layer.items[1].show == Show{Overview::Everything, Aside::Pin});
+    CHECK(layer.items[2].show == Show{Overview::Pin, Aside::Nothing});
+    CHECK(layer.items[3].show == Show{Overview::Pin, Aside::Pin}); // as its layer, said so
+    CHECK(layer.items[4].show == Show{Overview::Pin, Aside::Pin});
+    const std::vector<std::string>& skipped = layer.skipped;
+    CHECK(mentions(skipped, "Item d, show: its overview is not everything, label or pin."));
+    CHECK(mentions(skipped, "Item d, show: its aside is not faded, pin or nothing."));
+    CHECK(mentions(skipped, "Item e, show: it is not {overview, aside}."));
+    CHECK(skipped.size() == 3);
+
+    // None given: today's look.
+    const Layer plain = read(layerWith(R"({"id": "a", "title": "A"})"));
+    CHECK(plain.items[0].show == Show{});
+    const Layer odd = read(layerWith(R"({"id": "a", "title": "A"})", R"("show": {"aside": "x"},)"));
+    CHECK(odd.items[0].show == Show{});
+    CHECK(mentions(odd.skipped, "The layer's show: its aside is not faded, pin or nothing."));
+}
+
 TEST_CASE("a layer whose shapes have more than the most points is refused whole") {
     LayerLimits limits;
     limits.shapeVertices = 5;

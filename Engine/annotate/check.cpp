@@ -124,8 +124,9 @@ LayoutProblems checkLayout(const Marks& marks, const LabelView& view, const Labe
     const float join = 2.0f * reach + kCrowdPoints * view.pixelsPerPoint;
     for (const MarkPin& p : marks.pins) {
         const std::optional<simd_float2> at = onScreen(p.anchor);
-        if (!at) {
-            continue;
+        if (!at || (p.mark < marks.items.size() &&
+                    shownNow(marks.items[p.mark], p.mark, view.markFocus) == Shown::Nothing)) {
+            continue; // or its item shows nothing beside the focus, as its aside says
         }
         const float px = at->x, py = at->y;
         bool underFocus = false;

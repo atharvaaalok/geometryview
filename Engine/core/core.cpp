@@ -1064,7 +1064,8 @@ std::vector<u8> Core::meshTones() const {
 }
 
 // Sizes the renderer's copy of the state for the meshes too, which no one can hide or select;
-// while another item is focused, they take the context: ghosted in glass, gone in hidden.
+// while another item is focused, they take the context: ghosted in glass, gone in hidden. A mesh
+// whose item doesn't show it now, by its disclosure, is gone.
 void Core::presentMeshes(model::FaceState& state) const {
     std::vector<u32> faces = scene_.faceCounts();
     const usize first = faces.size();
@@ -1073,27 +1074,32 @@ void Core::presentMeshes(model::FaceState& state) const {
         faces.push_back(model.definitionInfos[occurrence.definition].faceCount);
     }
     state.resize(faces);
-    if (!focused_ || focusContext_ == GeoFocusQuiet) {
-        return;
-    }
-    const u8 context = focusContext_ == GeoFocusGlass ? kStateGhost : kStateHidden;
+    const u8 context = !focused_ || focusContext_ == GeoFocusQuiet ? 0
+                       : focusContext_ == GeoFocusGlass            ? kStateGhost
+                                                                   : kStateHidden;
     for (usize o = 0; o < meshes_->meshOfOccurrence.size(); ++o) {
-        if (markFocus_ != marks_.meshes[meshes_->meshOfOccurrence[o]].mark + 1) {
-            state.set({u32(first + o), model::Target::kWholeOccurrence}, context, true);
+        const u32 mark = marks_.meshes[meshes_->meshOfOccurrence[o]].mark;
+        const u8 flag =
+            annotate::shownNow(marks_.items[mark], mark, markFocus_) != annotate::Shown::All
+                ? kStateHidden
+            : markFocus_ != mark + 1 ? context
+                                     : 0;
+        if (flag != 0) {
+            state.set({u32(first + o), model::Target::kWholeOccurrence}, flag, true);
         }
     }
 }
 
-// While an item is focused, the marks of the others step back.
+// While an item is focused, the marks of the others step back, or show as their aside says.
 void Core::updateMarkFocus() {
     u32 next = 0;
     if (const std::optional<annotate::Focus> focus = findFocus()) {
-        if (const std::optional<u32> mark = marks_.find(u32(focus->layer), focus->item)) {
-            next = *mark + 1;
-        }
+        const std::optional<u32> mark = marks_.find(u32(focus->layer), focus->item);
+        next = mark ? *mark + 1 : u32(kMarkFocusElsewhere);
     }
     if (next != markFocus_) {
         markFocus_ = next;
+        ++presentation_; // the meshes show by it
         requestFrame();
     }
 }

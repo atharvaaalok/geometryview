@@ -90,13 +90,19 @@ bool packMeshes(const GeoRenderOptions& options, const annotate::Marks& marks, u
         faces.push_back(model.definitionInfos[occurrence.definition].faceCount);
     }
     state.resize(faces);
-    if (focusing && options.focus_context != GeoFocusQuiet) {
-        const u8 context = options.focus_context == GeoFocusGlass ? kStateGhost : kStateHidden;
-        for (const annotate::MarkMesh& mesh : marks.meshes) {
-            for (u32 p = 0; p < mesh.placements; ++p, ++o) {
-                if (markFocus != mesh.mark + 1) {
-                    state.set({o, model::Target::kWholeOccurrence}, context, true);
-                }
+    // As the view shows them: by their items' disclosure, and in the context beside a focus.
+    const u8 context = !focusing || options.focus_context == GeoFocusQuiet ? 0
+                       : options.focus_context == GeoFocusGlass            ? kStateGhost
+                                                                           : kStateHidden;
+    for (const annotate::MarkMesh& mesh : marks.meshes) {
+        const u8 flag =
+            annotate::shownNow(marks.items[mesh.mark], mesh.mark, markFocus) != annotate::Shown::All
+                ? kStateHidden
+            : markFocus != mesh.mark + 1 ? context
+                                         : 0;
+        for (u32 p = 0; p < mesh.placements; ++p, ++o) {
+            if (flag != 0) {
+                state.set({o, model::Target::kWholeOccurrence}, flag, true);
             }
         }
     }
@@ -201,6 +207,8 @@ bool prepareOffscreen(render::Backend& backend,
                 focus ? marks.find(u32(focus->layer), focus->item) : std::nullopt) {
             marked = marks.items[*mark].bounds;
             markFocus = *mark + 1;
+        } else if (focus) {
+            markFocus = kMarkFocusElsewhere; // focused, with no marks: the rest are all aside
         }
         if (placementBox) {
             focusBox = placementBox;
@@ -328,8 +336,9 @@ bool prepareOffscreen(render::Backend& backend,
         }
         std::optional<annotate::FocusSeen> seen;
         if (focused != nullptr) {
-            seen = annotate::checkFocus(marks, labelView, labels,
-                                        markFocus != 0 ? markFocus - 1 : ~0u, focusBox);
+            seen = annotate::checkFocus(
+                marks, labelView, labels,
+                markFocus != 0 && markFocus != kMarkFocusElsewhere ? markFocus - 1 : ~0u, focusBox);
         }
         out.layoutReport = annotate::layoutProblemsJson(
             problems, steadiness ? &*steadiness : nullptr, seen ? &*seen : nullptr);

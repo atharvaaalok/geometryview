@@ -47,6 +47,11 @@ it over the model. AI apps can pass one to `render_view` and `open_in_viewer`.
 The layer's items are listed in the Structure card, under Annotations. Click one to focus it; `]`
 and `[` step through them, and Esc leaves the focus.
 
+A layer of many items reads better when each shows little until it is focused: give the layer
+`"show": {"overview": "pin"}` and each item shows its pin alone until it is chosen. An item's
+`places` list where `}` and `{` take the view, one at a time, each lighting what it gives. Both are
+read from 0.10; `annotations-1.md` has them under Disclosure and Views.
+
 Targets name parts as the file names them. A click tells you its occurrence's path, `pick`'s `path`
 (below), and `gcli tree` and the protocol's `structure` list every part's. More layers to start
 from, one for each kind of tool: [api/examples](api/examples).

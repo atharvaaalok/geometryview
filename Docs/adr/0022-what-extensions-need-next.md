@@ -1,6 +1,6 @@
-# ADR 0022: What extensions need next: places, and pins at every placement
+# ADR 0022: What extensions need next: places, pins at every placement, disclosure
 
-Status: accepted (2026-12-06), for places and pins. Disclosure, hover previews, card facts and
+Status: accepted (2026-12-06), for places, pins and disclosure. Hover previews, card facts and
 groups, and detail views follow in this record as they land.
 
 ## Context
@@ -20,6 +20,10 @@ Two of the gaps are about one item that is in many places:
 
 A program also could not step or set the context over the protocol, and waiting for a focus event
 on an item with nothing to step through hung for its timeout.
+
+A layer of many findings showed every one at once: tones over the person's colours, shapes and
+values everywhere, so the model was hard to see before anything was focused. A program could only
+leave things out of the layer, and then a focus had nothing to show either.
 
 ## Decisions
 
@@ -54,6 +58,24 @@ the context for the person to see, not kept. A focus event says `place`, `places
 nothing to step still answers, so no program waits for nothing. Pictures take `place`:
 `GeoRenderOptions.focus_place`, `gcli render --place`, MCP's `render_view` and `open_in_viewer`.
 
+**4. Disclosure: `show {overview, aside}`,** for a layer and, in place of its, an item.
+- `overview`, while nothing is focused: `everything` (the default), `label`, or `pin`. Less than
+  everything tones nothing and draws no shapes, meshes or values.
+- `aside`, while another item is: `faded` (the default), `pin`, or `nothing`; never more than the
+  overview.
+- **Resolved once:** each item's is its own, else its layer's, settled after the whole document is
+  read, as the layer's `show` may come after its items.
+- **Built once:** marks are built with everything, whatever shows. Each stroke carries two bits,
+  `kMarkHideIdle` and `kMarkHideAside`; both shaders leave such strokes off the view, so they can't
+  be chosen either. A focus changes one uniform, never the marks, and meshes are hidden in the
+  copy of the state the renderer is given. Compose skips the items' tones while nothing is focused,
+  so nothing goes quiet for them.
+- **A pin for each:** an item shown as a pin or a label has one even with no `label` or `anchor`,
+  so it can be found and chosen. A label held back shows while the pointer is on its pin.
+- **A focus with no marks** sets the mark focus to `kMarkFocusElsewhere`, so the others take their
+  aside, and step back, though the focused item draws nothing of its own. Before, they stayed at
+  full ink.
+
 ## Consequences
 
 - Layers made for 0.10 read in 0.9 without their places. An item whose tones are all in its places
@@ -61,3 +83,5 @@ nothing to step still answers, so no program waits for nothing. Pictures take `p
 - Nothing is spent while no item has places: compose checks one flag per emphasis it already reads.
 - The core's part placements moved to `annotate/focus` (`placementNodes`, `nodeBox`), so pictures
   and the live view frame a placement alike.
+- Disclosure costs a flag test per stroke in the vertex shader and a comparison per pin and value
+  in the layout; with the defaults nothing else changes, and the goldens are as they were.

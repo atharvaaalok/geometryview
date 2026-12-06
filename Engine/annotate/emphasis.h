@@ -50,7 +50,8 @@ bool tonesNow(const Item& item, const Emphasis& emphasis, i32 place);
 
 /// Composes what the shown, resolved layers tone in `scene`; with a focus, only what its item
 /// names, so all it names, and nothing else, is toned. A focused item that names nothing but has
-/// shapes tones nothing, and all the rest takes the context.
+/// shapes tones nothing, and all the rest takes the context. With none, items whose overview is
+/// less than everything tone nothing.
 Composed compose(const LayerSet& layers, const scene::Scene& scene, const Focus* focus = nullptr);
 
 /// Gives `state`'s faces their tones: a copy for the renderer, never the person's own.

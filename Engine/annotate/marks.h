@@ -13,6 +13,7 @@
 #include "scene/scene.h"
 #include "shaders/shared/gpu_types.h"
 
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <vector>
@@ -28,7 +29,29 @@ struct MarkItem {
     u32 layer = 0;
     u32 item = 0;
     std::optional<Aabb> bounds;
+    Show show; // how much it shows while it isn't focused
 };
+
+/// How much of an item shows now, most first: all of it, its pin and label, its pin, or nothing.
+/// All of it while it is focused, `markFocus` being the focused item's place among the marks' items
+/// plus one, or 0 for none; with none, as its overview says; beside another's focus, as its aside
+/// says, never more than its overview, at a third of its ink.
+enum class Shown : u8 { All, Label, Pin, Nothing };
+inline Shown shownNow(const MarkItem& item, u32 mark, u32 markFocus) {
+    if (markFocus == mark + 1) {
+        return Shown::All;
+    }
+    const Shown overview = item.show.overview == Overview::Everything ? Shown::All
+                           : item.show.overview == Overview::Label    ? Shown::Label
+                                                                      : Shown::Pin;
+    if (markFocus == 0) {
+        return overview;
+    }
+    const Shown aside = item.show.aside == Aside::Faded ? Shown::All
+                        : item.show.aside == Aside::Pin ? Shown::Pin
+                                                        : Shown::Nothing;
+    return std::max(overview, aside);
+}
 
 /// Labels longer than this many characters are cut short, ending in an ellipsis.
 inline constexpr u32 kPinLabelLength = 40;
@@ -36,7 +59,8 @@ inline constexpr u32 kPinLabelLength = 40;
 /// The code points of an item's label as its pin shows it: cut short where it is too long.
 std::vector<u32> shownLabel(std::string_view label);
 
-/// Where an item with a label or an anchor stands on the model, for the labels to draw its pin.
+/// Where an item with a label or an anchor stands on the model, for the labels to draw its pin; or
+/// any item whose overview is less than everything, so it can be found and chosen.
 struct MarkPin {
     Vec3 anchor;            // its anchor, else the centre of its marks, else of what it tones
     std::vector<u32> label; // its label's code points, cut short; none for a pin alone

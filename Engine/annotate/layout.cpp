@@ -389,6 +389,11 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
     const auto alphaOf = [&](u32 mark) {
         return view.markFocus != 0 && view.markFocus != mark + 1 ? kSteppedBack : 1.0f;
     };
+    // How much of an item shows now, by its disclosure.
+    const auto shown = [&](u32 mark) {
+        return mark < marks.items.size() ? shownNow(marks.items[mark], mark, view.markFocus)
+                                         : Shown::All;
+    };
     Taken taken(clear, std::max(4.0f * s.em, 32.0f));
     std::vector<Rect> kept; // the areas kept out of, with their pins
     for (const simd_float4& r : view.keepOut) {
@@ -404,7 +409,7 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
     const Rect pinArea{clear.x0 + s.pin, clear.y0 + s.pin, clear.x1 - s.pin, clear.y1 - s.pin};
     for (u32 p = 0; p < marks.pins.size(); ++p) {
         const MarkPin& pin = marks.pins[p];
-        if (cut(pin.anchor, view.sectionPlanes)) {
+        if (cut(pin.anchor, view.sectionPlanes) || shown(pin.mark) == Shown::Nothing) {
             continue;
         }
         const Projection::Point at = project(pin.anchor);
@@ -614,7 +619,7 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
     std::vector<Text> texts;
     for (const MarkText& text : marks.texts) {
         const Vec3 middle = (text.from + text.to) * 0.5;
-        if (cut(middle, view.sectionPlanes)) {
+        if (cut(middle, view.sectionPlanes) || shown(text.mark) != Shown::All) {
             continue;
         }
         const Projection::Point a = project(text.from), b = project(text.to), m = project(middle);
@@ -762,7 +767,9 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
     for (usize i = 0; i < drawn.size(); ++i) {
         const Spot& spot = spots[drawn[i].spot];
         const MarkPin& pin = marks.pins[spot.pin];
-        tried[i] = spot.members > 1 || pin.label.empty() ? 1 : 0;
+        // A label its item's disclosure keeps back shows while the pointer is on its pin.
+        const bool heldBack = shown(pin.mark) == Shown::Pin && view.markHover != pin.mark + 1;
+        tried[i] = spot.members > 1 || pin.label.empty() || heldBack ? 1 : 0;
         if (siblings && tried[i] == 0 && pin.mark < labelled.size()) {
             // Beside the first of its item's pins on the view, in rank: the first in tree order.
             tried[i] = labelled[pin.mark];
