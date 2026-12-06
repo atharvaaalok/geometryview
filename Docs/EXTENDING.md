@@ -83,7 +83,7 @@ from:
 
 | Example | What it shows |
 |---|---|
-| `review-pins.mjs` | **Review pins, saved beside the model.** "Pin the next click" (P) drops a pin where the person clicks, in the tone chosen in its panel; a line typed in the terminal becomes the newest pin's note; clicking a pin focuses it. The pins are the model's own layer, `<model>.annotations.json`, written whole each time, which the Mac app follows and the program reads again next time. |
+| `review-pins.mjs` | **Review pins, saved beside the model.** "Pin the next click" (N) drops a pin where the person clicks, in the tone chosen in its panel; a line typed in the terminal becomes the newest pin's note; clicking a pin focuses it. The pins are the model's own layer, `<model>.annotations.json`, written whole each time, which the Mac app follows and the program reads again next time. |
 | `measure.mjs` | **A measuring tool built on picks.** "Measure" (M), then two clicks: the distance is drawn on the model as a dimension, and its parts along x, y and z are shown in its panel. |
 | `mark-picks.mjs`, `mark_picks.py` | Each part clicked becomes an item of the program's layer, in Node and in Python. |
 
@@ -99,9 +99,19 @@ users might see it in. `geometryview annotate-check` runs the same.
 geometryview annotate-check review.annotations.json bracket.step --golden approved/
 ```
 
-**It needs GeometryView's native engine:** a Mac with Apple silicon and macOS 26, and GeometryView
-built from source (`cmake --build --preset release`; see [BUILDING.md](BUILDING.md)), or
-`GEOMETRYVIEW_NATIVE_DIR` set to the folder of a built `gcli`. The npm package doesn't carry it.
+**It needs GeometryView's native engine,** on a Mac with Apple silicon and macOS 26. Each release
+carries it, signed and notarized, as `geometryview-native-mac.zip`. The launcher looks for it in
+`~/.geometryview/native`, and uses it only if it is the launcher's own version:
+
+```sh
+curl -fL https://github.com/atharvaaalok/geometryview/releases/download/v0.8.0/geometryview-native-mac.zip -o /tmp/geometryview-native.zip
+ditto -x -k /tmp/geometryview-native.zip ~/.geometryview
+```
+
+Without it, `geometryview annotate-check` prints that command for its own version. A build from
+source (`cmake --build --preset release`; see [BUILDING.md](BUILDING.md)) works too, as does
+`GEOMETRYVIEW_NATIVE_DIR` set to the folder of a built `gcli`. With the engine there, the AI tools'
+pictures on that Mac come from it as well, and `view_folder` works through `npx`.
 
 The model is a STEP or STL file, imported for the run, or a cache file. It draws the layer in a
 matrix of views, then checks each picture:

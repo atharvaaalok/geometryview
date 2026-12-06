@@ -1543,6 +1543,7 @@ else if (params.get("test") === "refine") runRefineTest().catch((error) => post(
 else if (params.get("test") === "thumbs") runThumbsTest().catch((error) => post({ error: error.message }));
 else if (params.get("test") === "worker") runWorkerTest().catch((error) => post({ error: error.message }));
 else if (params.get("test") === "gallery") runGalleryTest().catch((error) => post({ error: error.message, stack: error.stack }));
+else if (params.get("test") === "labels") runLabelsTest().catch((error) => post({ error: error.message, stack: error.stack }));
 else if (params.has("test")) runTest().catch((error) => post({ error: error.message }));
 
 // ---- The launcher's bridge ---------------------------------------------------------------------
@@ -2742,6 +2743,57 @@ async function runRefineTest() {
   }
   await post({ before, after: triangles, refinedMs: triangles === before ? null : Math.round(changed - zoomed),
                workers: importWorkers, refinements });
+}
+
+// What labels cost on this device, for the iOS shell's `loopback:viewer:model=ple120&test=labels`:
+// the same turn of the view, a step a frame, with no layer and with `pins` labelled pins (500
+// unless asked) scattered through the model's box, as E4.2 timed them natively. Each turn's frame
+// intervals and the frames drawn are reported; the layer stays shown afterwards, to look at.
+async function runLabelsTest() {
+  const ready = await waitFor(Events.SceneReady);
+  if (ready.kind === Events.Failed) throw new Error(ready.message);
+  await sleep(1500);
+  const { Pointer, Buttons } = await import("./engine.js");
+  const { kTones } = await import("./structure.js");
+  const count = Number(params.get("pins") ?? 500);
+  const steps = Number(params.get("steps") ?? 360);
+  const { min, max } = engine.sceneInfo();
+  let seed = 7;
+  const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const items = Array.from({ length: count }, (_, i) => ({
+    id: `p${i}`, title: `Check ${i}`, label: `Check ${i}${"abcdefg".slice(0, i % 8)}`, tone: kTones[i % 6],
+    shapes: [{ kind: "point", at: min.map((low, axis) => low + (max[axis] - low) * random()) }],
+  }));
+  const percentile = (sorted, q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+  const round = (ms) => Math.round(ms * 100) / 100;
+  // A drag across the view, a few points a frame: the turn a person makes.
+  const turn = async () => {
+    const x = canvas.width / 2, y = canvas.height / 2, step = canvas.width / steps;
+    const drawn = engine.stats().frames;
+    engine.pointer(Pointer.Down, Buttons.Left, x - canvas.width / 4, y);
+    const times = [];
+    for (let i = 0; i < steps; ++i) {
+      engine.pointer(Pointer.Move, Buttons.Left, x - canvas.width / 4 + (i + 1) * step / 2, y);
+      times.push(await new Promise(requestAnimationFrame));
+    }
+    engine.pointer(Pointer.Up, Buttons.Left, x + canvas.width / 4, y);
+    const intervals = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
+    await sleep(500);
+    return { frames: engine.stats().frames - drawn, intervalMs: [0.5, 0.9, 0.99].map((q) => round(percentile(intervals, q))),
+             longest: round(intervals.at(-1)), late: intervals.filter((ms) => ms > 20).length,
+             gpuMs: round(engine.stats().gpuMs) };
+  };
+  await turn(); // warm
+  const none = await turn();
+  const reported = waitForReport("labels-test");
+  engine.setAnnotations(JSON.stringify({ schema: "geometryview.annotations/1", id: "labels-test", title: "Labels",
+                                         items }));
+  const report = JSON.parse((await reported).message ?? "{}");
+  await sleep(1000);
+  await turn(); // warm
+  const labelled = await turn();
+  await post({ pins: count, steps, canvas: [canvas.width, canvas.height], targets: report.targets ?? null,
+               none, labelled, ...(params.has("again") ? { again: await turn() } : {}) });
 }
 
 // The page's calls into the engine while a test watches, each named with its time in ms since

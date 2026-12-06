@@ -202,5 +202,7 @@ the npm page and each draft's weight. Its header says what the folder holds.
      the citation file's version is the engine's.
 4. With a Developer ID: `Tools/release/mac_release.sh` signs, notarizes and zips the Mac app and a
    native `.mcpb`, for the same release, as `GeometryView-mac.zip` and `geometryview-mac.mcpb`
-   (the README links to the latest release's by name). Its header says how to set it up; `--check`
+   (the README links to the latest release's by name), and the native engine alone as
+   `geometryview-native-mac.zip`, which `geometryview annotate-check` asks for by the release's
+   tag (Docs/EXTENDING.md). Its header says how to set it up; `--check`
    tries everything but notarizing. The first signing asks for the login keychain's password.

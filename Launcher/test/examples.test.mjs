@@ -33,7 +33,22 @@ const until = async (check, ms = 4000) => {
   return check();
 };
 
-// A page that answers as the viewer does: a model described, layers reported, keys granted.
+// GeometryView's own keys, as programs name them, read from the page's key map (Web/viewer/input.js,
+// the Mac's defaults too): a program's command never gets one.
+const ownKeys = (() => {
+  const source = readFileSync(new URL("../../Web/viewer/input.js", import.meta.url), "utf8");
+  const table = source.slice(source.indexOf("const kKeys = {"), source.indexOf("};", source.indexOf("const kKeys = {")));
+  return new Set([...table.matchAll(/(?:^|[\s{,])"?([A-Za-z0-9]+)"?:\s*\{/g)].map(([, key]) => key)
+    .filter((key) => /^[a-z0-9]$/i.test(key)).map((key) => (/[A-Z]/.test(key) ? `shift+${key.toLowerCase()}` : key)));
+})();
+
+test("the page's own keys are read as the viewer reads them", () => {
+  for (const key of ["f", "p", "s", "t", "w", "i", "1", "shift+h"]) assert.ok(ownKeys.has(key), key);
+  assert.ok(!ownKeys.has("n") && !ownKeys.has("m"));
+});
+
+// A page that answers as the viewer does: a model described, layers reported, keys granted unless
+// GeometryView has them.
 function fakePage() {
   const asked = [];
   const files = [{ name: "bracket.stl", bytes: 19, hash: "65369636f14400dafba2d821369ac78e" }];
@@ -46,7 +61,8 @@ function fakePage() {
     },
     programs: ({ programs }) => ({
       programs: programs.map((p) => ({ client: p.client, problems: [],
-                                       commands: p.commands.map((c) => ({ id: c.id, key: c.key })) })),
+                                       commands: p.commands.map((c) => (ownKeys.has(c.key)
+                                         ? { id: c.id, refused: "GeometryView uses this key" } : { id: c.id, key: c.key })) })),
     }),
   };
   const connection = {
@@ -90,9 +106,10 @@ test("review pins: a pin where the person clicks, in the tone chosen, kept besid
   try {
     assert.ok(await until(() => page.program("review-pins")?.panels.length === 1), child.output);
     const me = page.program("review-pins");
-    assert.deepEqual(me.commands.map((c) => [c.id, c.key]), [["pin", "p"], ["undo", "shift+p"]]);
+    assert.deepEqual(me.commands.map((c) => [c.id, c.key]), [["pin", "n"], ["undo", "shift+n"]]);
     assert.deepEqual(me.panels[0].rows.map((r) => r.kind), ["value", "value", "choice", "toggle", "button"]);
-    assert.ok(await until(() => child.output.includes("Press P")), child.output);
+    assert.ok(await until(() => child.output.includes("Press N")), child.output);
+    assert.doesNotMatch(child.output, /has no key/);
 
     // A click before P drops nothing; after it, one pin, in the tone chosen.
     const pick = { document: 0, node: 3, name: "Bracket", path: ["#12", "#40"], face: 2, point: [1.23456, 2, 3] };

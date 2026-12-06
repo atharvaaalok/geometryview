@@ -631,7 +631,10 @@ It also shows what goes wrong when the work lives in one front end:
 - **`gcli annotate-check`** draws a layer in a matrix of directions, styles, projections, sizes and
   pixel ratios, with each of its items focused, and holds every picture to the check, the layer's
   report to every target resolved, and, given approved pictures, each picture to its approved one.
-  `geometryview annotate-check` runs it with the launcher's engine.
+  `geometryview annotate-check` runs it with the launcher's engine: a source build's, or the
+  release's, signed and notarized, downloaded into `~/.geometryview/native`
+  (`geometryview-native-mac.zip`; used only if it is the launcher's own version, since another
+  version's may read and write another cache format). The npm package stays without it.
 - **Approving keeps the labels' layout exactly, the picture within a tolerance.** The picture's
   tolerance allows for one GPU against another, and so lets a label changed by a few letters
   through; the layout's hash does not. `--layouts-only` keeps the layouts alone, as GeometryView's
