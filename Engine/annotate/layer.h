@@ -124,8 +124,8 @@ struct Item {
     bool reveal = true;
     std::vector<Shape> shapes;
     std::vector<Place> places;
-    Show show;        // its own where it gives them, else its layer's
-    u8 showGiven = 0; // which of `show` it gives: 1 its overview, 2 its aside
+    Show show;         // its own where it gives them, else its layer's
+    u8 showGiven = 0;  // which of `show` it gives: 1 its overview, 2 its aside
     std::string group; // the heading the list shows it under (0.10); empty for none
     std::vector<Fact> facts;
 
