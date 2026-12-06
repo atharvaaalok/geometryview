@@ -34,7 +34,8 @@ struct Plane {
 struct Emphasis {
     Target target;
     Tone tone = Tone::Note;
-    u32 index = 0; // its place in the item's list in the document, from 0
+    u32 index = 0; // its place in its list in the document, from 0
+    u32 place = 0; // 0 for the item's own; k for the item's place k - 1's, toned only there
 };
 
 /// The line pattern a drawing would use for a shape (Docs/api/annotations-1.md, "Shapes").
@@ -67,14 +68,29 @@ struct ItemView {
     std::vector<Plane> section;
 };
 
+/// A place an item gives, for `}` and `{` to step through in the order given, instead of the
+/// parts it names.
+struct Place {
+    std::string title;
+    u32 index = 0;            // its place in the item's list in the document, from 0
+    ItemView view;            // its frame; its own direction and section, else the item's
+    bool ownSection = false;  // it gives a section, perhaps none, in place of the item's
+    bool ownEmphasis = false; // it gives tones of its own, in the item's emphasis with its number
+};
+
+/// The most places an item may give.
+inline constexpr u32 kMaxPlaces = 256;
+
 struct Item {
     std::string id, title, label, body;
     std::optional<Tone> tone;
     std::optional<Point> anchor;
+    /// Its own emphasis first, as the document lists it, then each place's, in the places' order.
     std::vector<Emphasis> emphasis;
     ItemView view;
     bool reveal = true;
     std::vector<Shape> shapes;
+    std::vector<Place> places;
 
     /// The tone of its pin and its mark: its own, else its emphasis's strongest, else note.
     Tone markTone() const;

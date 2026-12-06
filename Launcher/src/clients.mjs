@@ -26,10 +26,11 @@ const kCoalesced = new Set(["camera", "hover"]);
 export const kEvents = ["model", "selection", "hover", "pick", "camera", "style", "focus"];
 // Sent to the program whose command or control the person used, asked for or not.
 const kOwnEvents = ["command"];
+const kContexts = ["quiet", "glass", "hidden"]; // what a focus shows the rest as
 const kMethods = ["open", "describe", "structure", "layers.set", "layers.patch", "layers.clear",
-                  "layers.list", "focus", "camera.get", "camera.set", "camera.frame", "section",
-                  "picture", "pick", "subscribe", "commands.set", "commands.list", "commands.run",
-                  "panels.set", "panels.clear"];
+                  "layers.list", "focus", "focus.step", "focus.context", "camera.get", "camera.set",
+                  "camera.frame", "section", "picture", "pick", "subscribe", "commands.set",
+                  "commands.list", "commands.run", "panels.set", "panels.clear"];
 // A program's commands and panels, all together: sixteen programs' fit the core's limit
 // (annotate/programs.h), which it shows the first of.
 const kDeclaredBytes = 32 << 10;
@@ -60,7 +61,8 @@ export function welcome(version, surface = "browser") {
       targets: ["occurrence", "names", "part", "faces"],
       tones: ["critical", "caution", "accent", "note", "partner", "reference"],
       roles: ["feature", "limit", "measure", "result"],
-      contexts: ["quiet", "glass", "hidden"],
+      contexts: kContexts,
+      features: ["places"], // what this viewer reads past 0.9's schema, each optional
     },
     methods: kMethods,
     events: [...kEvents, ...kOwnEvents],
@@ -307,6 +309,12 @@ export class Clients {
       view.annotations = JSON.stringify({ ...document, id: this.#layerId(session, params.layer) });
       if (params.focus !== undefined) view.focus = String(params.focus);
       if (params.context !== undefined) view.context = String(params.context);
+      if (params.place !== undefined) {
+        if (!(Number.isInteger(params.place) && params.place >= 0) || params.focus === undefined) {
+          throw new ProtocolError(Codes.InvalidParams, "A place is a whole number, from 1, of the item focused.");
+        }
+        view.place = params.place;
+      }
     } else if (params.focus !== undefined) {
       throw new ProtocolError(Codes.InvalidParams, "focus names an item of a layer: name the layer too.");
     }
@@ -452,8 +460,29 @@ export class Clients {
         if (!session.layers.has(params.layer)) {
           throw new ProtocolError(Codes.NotYours, `This session has no layer ${params.layer}.`);
         }
+        if (params.place !== undefined && !(Number.isInteger(params.place) && params.place >= 0)) {
+          throw new ProtocolError(Codes.InvalidParams, "A place is a whole number: 1 for the first, 0 for the whole item.");
+        }
         return this.#ownIds(session, await this.#page("focus", { layer: this.#layerId(session, params.layer),
-                                                                 item: String(params.item) }));
+                                                                 item: String(params.item),
+                                                                 ...(params.place === undefined ? {} : { place: params.place }) }));
+      }
+
+      // The next item or place, or the one before: items through this session's own layers.
+      case "focus.step": {
+        const by = params.by ?? "item", direction = params.direction ?? 1;
+        if (!["item", "place"].includes(by)) throw new ProtocolError(Codes.InvalidParams, "by is item or place.");
+        if (direction !== 1 && direction !== -1) throw new ProtocolError(Codes.InvalidParams, "direction is 1 or -1.");
+        const within = [...session.layers.keys()].map((id) => this.#layerId(session, id));
+        if (by === "item" && within.length === 0) return {};
+        return this.#ownIds(session, await this.#page("focus.step", { by, direction, within }));
+      }
+
+      case "focus.context": {
+        if (!kContexts.includes(params.context)) {
+          throw new ProtocolError(Codes.InvalidParams, `The context is ${kContexts.join(", ")}.`);
+        }
+        return this.#page("focus.context", { context: params.context });
       }
 
       case "camera.get":

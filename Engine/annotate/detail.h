@@ -31,7 +31,9 @@ struct Detail {
     std::string_view layer;   // its layer's title
     u32 index = 0, count = 0; // its place among the shown layers' items, from 1
     std::string_view title, body;
-    u32 placement = 0, placements = 0; // the placement framed, from 1, once stepped through
+    u32 placement = 0, placements = 0; // the place framed, from 1, once stepped through
+    bool given = false;                // the places are the item's own, not its parts' placements
+    std::string_view placeTitle;       // the place's title, if it gives one
     std::vector<DetailName> names;     // kDetailNames at most
     u32 moreNames = 0;
 };

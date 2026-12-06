@@ -22,8 +22,12 @@ float layoutDetail(const Detail& detail, render::StyleName style, float width,
     panel.text(detail.title, kPanelTitle, chrome::kInk, 3);
     if (detail.placements > 0) {
         panel.space();
-        panel.text(fmt("Placement {} of {}", detail.placement, detail.placements), kPanelSmall,
-                   chrome::kMuted, 1);
+        const std::string at =
+            !detail.given ? fmt("Placement {} of {}", detail.placement, detail.placements)
+            : detail.placeTitle.empty() ? fmt("Place {} of {}", detail.placement, detail.placements)
+                                        : fmt("Place {} of {} · {}", detail.placement,
+                                              detail.placements, detail.placeTitle);
+        panel.text(at, kPanelSmall, chrome::kMuted, 2);
     }
 
     // What it says: line breaks kept, nothing else read into it.

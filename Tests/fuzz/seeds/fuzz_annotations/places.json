@@ -1,0 +1,10 @@
+{"schema": "geometryview.annotations/1", "id": "pairs", "title": "Pairs", "items": [
+  {"id": "p", "title": "Pairs", "label": "2 pairs", "anchor": [0, 0, 0],
+   "emphasis": [{"target": {"part": "#5"}, "tone": "note"}],
+   "places": [
+     {"title": "Left pair", "frame": {"min": [0, 0, 0], "max": [10, 10, 10]}, "from": [0, -1, 0],
+      "section": [{"point": [5, 5, 5], "normal": [0, 0, 1]}],
+      "emphasis": [{"target": {"occurrence": ["#1", "#10"]}, "tone": "critical"}]},
+     {"frame": {"min": [10, 0, 0], "max": [20, 10, 10]}},
+     {"title": "Right pair", "emphasis": [{"target": {"names": ["rig", "arm"]}, "tone": "caution"}]}],
+   "shapes": [{"kind": "dimension", "from": [0, 0, 0], "to": [20, 0, 0], "text": "20 mm"}]}]}

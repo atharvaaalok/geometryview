@@ -30,14 +30,15 @@ std::optional<Aabb> namedBounds(const scene::Scene& scene, const Composed& compo
 }
 
 std::optional<Aabb> focusBox(const Item& item, const scene::Scene& scene, const Composed& composed,
-                             const std::optional<Aabb>& marks) {
-    if (item.view.frame) {
-        return Aabb{vec(item.view.frame->min), vec(item.view.frame->max)};
+                             const std::optional<Aabb>& marks, const Place* place) {
+    const ItemView& view = place != nullptr ? place->view : item.view;
+    if (view.frame) {
+        return Aabb{vec(view.frame->min), vec(view.frame->max)};
     }
     std::optional<Aabb> box = namedBounds(scene, composed);
-    if (marks && box) {
+    if (marks && box && place == nullptr) {
         box = Aabb{simd_min(box->min, marks->min), simd_max(box->max, marks->max)};
-    } else if (marks) {
+    } else if (marks && place == nullptr) {
         box = marks;
     }
     // A point, or a mark much smaller than the file, is framed with what is round it: at least a
@@ -54,23 +55,61 @@ std::optional<Aabb> focusBox(const Item& item, const scene::Scene& scene, const 
     return box;
 }
 
-void lookFrom(const Item& item, const Aabb& box, nav::Camera& camera) {
-    if (!item.view.from) {
+void lookFrom(const Item& item, const Aabb& box, nav::Camera& camera, const Place* place) {
+    const std::optional<Point>& given =
+        place != nullptr && place->view.from ? place->view.from : item.view.from;
+    if (!given) {
         return;
     }
-    const Vec3 from = simd_normalize(vec(*item.view.from));
+    const Vec3 from = simd_normalize(vec(*given));
     // Looking straight down or up, the file's y is up in the picture.
     const Vec3 up = std::abs(from.z) > 0.999 ? simd_make_double3(0.0, 1.0, 0.0)
                                              : simd_make_double3(0.0, 0.0, 1.0);
     camera.lookAt(box.center() + from, box.center(), up);
 }
 
-render::Section focusSection(const Item& item) {
+render::Section focusSection(const Item& item, const Place* place) {
     render::Section section;
-    for (const Plane& plane : item.view.section) {
+    const std::vector<Plane>& planes =
+        place != nullptr && place->ownSection ? place->view.section : item.view.section;
+    for (const Plane& plane : planes) {
         section.addPlane(vec(plane.point), vec(plane.normal));
     }
     return section;
+}
+
+const Place* placeOf(const Item& item, i32 index) {
+    return index >= 0 && usize(index) < item.places.size() ? &item.places[usize(index)] : nullptr;
+}
+
+std::vector<u32> placementNodes(const LayerSet::Shown& shown, u32 item, const scene::Scene& scene) {
+    std::vector<u32> named;
+    if (!shown.report || item >= shown.layer.items.size()) {
+        return named;
+    }
+    const Item& it = shown.layer.items[item];
+    for (const Outcome& outcome : shown.report->outcomes) {
+        if (outcome.item == item && outcome.resolution.status == Status::Ok &&
+            it.emphasis[outcome.emphasis].place == 0) {
+            const std::vector<u32>& n = outcome.resolution.nodes;
+            named.insert(named.end(), n.begin(), n.end());
+        }
+    }
+    std::sort(named.begin(), named.end());
+    named.erase(std::unique(named.begin(), named.end()), named.end());
+    if (named.size() < 2 || shown.document >= scene.documentCount() ||
+        !scene.document(shown.document).hasModel() || !scene.hasGeometry()) {
+        named.clear(); // one place, or none: nothing to step through
+    }
+    return named;
+}
+
+std::optional<Aabb> nodeBox(const scene::Scene& scene, u32 document, u32 node) {
+    const format::NodeRecord& record = scene.document(document).model().nodes[node];
+    const u32 base = scene.occurrenceBase(document);
+    return model::boundsWhere(scene, [&](u32 o) {
+        return o >= base + record.firstOccurrence && o < base + record.occurrenceEnd;
+    });
 }
 
 } // namespace geo::annotate

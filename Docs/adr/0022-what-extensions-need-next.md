@@ -1,0 +1,63 @@
+# ADR 0022: What extensions need next: places, and pins at every placement
+
+Status: accepted (2026-12-06), for places and pins. Disclosure, hover previews, card facts and
+groups, and detail views follow in this record as they land.
+
+## Context
+
+After 0.9.0 the linter's session wrote a brief of what it still lacked
+(`geometry-linter/research/05_geometryview_general_needs_brief.md`). Each gap in it is also needed
+by other kinds of extension: review, simulation, manufacturing, measurement, and agents. The rule
+of ADR 0020 holds: GeometryView gains only what many kinds of extension need, and a program's own
+ideas stay in it.
+
+Two of the gaps are about one item that is in many places:
+- **Stepping went through what an item names,** a part's placements in the order of the tree. A
+  program could not say where to look, in what order, nor what to light at each place: each pair
+  of parts that touch, each step of a procedure, each instance of a repeated fault.
+- **An item drawn at many placements had one pin,** at the middle of them all. The reference said
+  otherwise, and a row of four screws showed one pin between the middle two.
+
+A program also could not step or set the context over the protocol, and waiting for a focus event
+on an item with nothing to step through hung for its timeout.
+
+## Decisions
+
+**1. An item's `places`.** Each place gives a `frame`, or `emphasis`, or both, with an optional
+`title`, `from` and `section`. 256 at most; the item's emphasis and its places' together are at
+most 4,096.
+- **Stepping** (`}`, `{`, the protocol's `focus.step {by: "place"}`) goes through them in the
+  item's order. An item without places steps through its placements as before.
+- **What is toned.** Before focus, and focused as a whole, an item tones everything, its places'
+  included, so it reads whole first. At a place with `emphasis`, only that place's. Kept in one
+  function, `tonesNow`, used by compose, the card and the core's stepping.
+- **Framing.** A place without `from` keeps the view's direction, so its places are seen alike. A
+  place without a frame fits what it tones.
+- **Places are tagged emphasis.** A place's emphasis is stored after the item's own, each with
+  its place's number. Resolution, the report and the card need no new path. Overlaps between items
+  count only the items' own, since a place's are shown one at a time.
+- **0.9 viewers ignore `places`.** Every field is optional and unknown fields are skipped, so a
+  layer stays valid for them. The capability report lists `features: ["places"]`.
+
+**2. A pin at every placement.** An item's pin comes from its shapes when all of them are in one
+part's frame and that part is placed more than once; or from what it names, when that is one part
+placed several times; or from its places. Then it has a pin at each placement.
+- One label, beside the first pin on the view in the order of the tree, as labels stay put.
+- The layout merges an item's own pins that crowd into one. A count counts items, not pins.
+- The layout check counts pins of an item as many as were laid out, and checks only the first for
+  the focused item's.
+
+**3. The protocol.** `focus` takes `place`; `focus.step {by, direction}` steps items through the
+asking program's own layers, or places through the focused item's; `focus.context {context}` sets
+the context for the person to see, not kept. A focus event says `place`, `places` and the place's
+`title`; `placement` and `placements` repeat them, as 0.9 named them. Stepping where there is
+nothing to step still answers, so no program waits for nothing. Pictures take `place`:
+`GeoRenderOptions.focus_place`, `gcli render --place`, MCP's `render_view` and `open_in_viewer`.
+
+## Consequences
+
+- Layers made for 0.10 read in 0.9 without their places. An item whose tones are all in its places
+  tones nothing there, so the reference asks for some of the item's own.
+- Nothing is spent while no item has places: compose checks one flag per emphasis it already reads.
+- The core's part placements moved to `annotate/focus` (`placementNodes`, `nodeBox`), so pictures
+  and the live view frame a placement alike.

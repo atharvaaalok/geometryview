@@ -349,6 +349,60 @@ TEST_CASE("text given as something else is said to be not a string, not to be to
               .find("title is not a string") != std::string::npos);
 }
 
+TEST_CASE("an item's places read in order, their emphasis after its own, tagged with the place") {
+    const Layer layer = read(layerWith(R"(
+        {"id": "pairs", "title": "Pairs", "places": [
+          {"title": "First pair", "frame": {"min": [0, 0, 0], "max": [1, 1, 1]}, "from": [0, -1, 0],
+           "section": [], "emphasis": [{"target": {"part": "#5"}, "tone": "critical"}]},
+          {"frame": {"min": [1, 0, 0], "max": [0, 1, 1]}},
+          {"title": "No frame nor emphasis"},
+          {"emphasis": [{"target": {"part": "#6"}, "tone": "caution"},
+                        {"target": {"part": "#7"}}]},
+          "a place"],
+         "emphasis": [{"target": {"part": "#4"}, "tone": "note"}]},
+        {"id": "many", "title": "Many", "places": [)" +
+                                       [] {
+                                           std::string places;
+                                           for (int k = 0; k < 257; ++k) {
+                                               places += std::string(k ? ", " : "") +
+                                                         R"({"emphasis": [{"target": {"part": "#4"},
+                                                             "tone": "note"}]})";
+                                           }
+                                           return places;
+                                       }() +
+                                       R"(]},
+        {"id": "list", "title": "List", "places": {"frame": 1}})"));
+    REQUIRE(layer.items.size() == 1);
+    const Item& item = layer.items[0];
+    REQUIRE(item.places.size() == 2);
+    CHECK(item.places[0].title == "First pair");
+    CHECK(item.places[0].index == 0);
+    REQUIRE(item.places[0].view.frame);
+    CHECK(item.places[0].view.from);
+    CHECK(item.places[0].ownSection); // [] cuts nothing, in place of the item's own
+    CHECK(item.places[0].ownEmphasis);
+    CHECK(item.places[1].title.empty());
+    CHECK(item.places[1].index == 3); // where it was in the document
+    CHECK_FALSE(item.places[1].ownSection);
+    // Its own emphasis first, though written after; then each place's, by the place kept.
+    REQUIRE(item.emphasis.size() == 3);
+    CHECK(item.emphasis[0].target.part == 4);
+    CHECK(item.emphasis[0].place == 0);
+    CHECK(item.emphasis[1].target.part == 5);
+    CHECK(item.emphasis[1].place == 1);
+    CHECK(item.emphasis[2].target.part == 6);
+    CHECK(item.emphasis[2].place == 2);
+    CHECK(item.markTone() == Tone::Critical); // the strongest it tones, its places' included
+    const std::vector<std::string>& skipped = layer.skipped;
+    CHECK(mentions(skipped, "Item pairs, places[1]: its frame"));
+    CHECK(mentions(skipped, "Item pairs, places[2]: it has neither a frame nor emphasis"));
+    CHECK(mentions(skipped, "Item pairs, places[3].emphasis[1]: it has no tone"));
+    CHECK(mentions(skipped, "Item pairs, places[4]: it is not an object"));
+    CHECK(mentions(skipped, "Item many: it has more than 256 places"));
+    CHECK(mentions(skipped, "Item list: its places are not a list"));
+    CHECK(skipped.size() == 6);
+}
+
 TEST_CASE("a layer whose shapes have more than the most points is refused whole") {
     LayerLimits limits;
     limits.shapeVertices = 5;

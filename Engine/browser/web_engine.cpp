@@ -729,6 +729,11 @@ EMSCRIPTEN_KEEPALIVE void geo_web_focus_step(int step) {
     web.core->focusStep(step);
 }
 
+/// Frames the focused item's place `place`, from 1; 0 the whole item (geo_engine_focus_place).
+EMSCRIPTEN_KEEPALIVE void geo_web_focus_place(unsigned place) {
+    web.core->focusPlace(place);
+}
+
 /// Shows or hides the annotation layer `id`, as geo_engine_show_annotations does.
 EMSCRIPTEN_KEEPALIVE void geo_web_show_annotations(const char* id, int shown) {
     web.core->showAnnotations(id, shown != 0);

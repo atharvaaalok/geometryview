@@ -43,7 +43,7 @@ final class MainWindow: NSWindow {
     /// The layers whose targets have resolved, by id, so a focus asked for waits for its layer.
     private var resolvedLayers = Set<String>()
     /// An item an AI app's tool asked to focus, once its layer has resolved.
-    private var requestedFocus: (layer: String, item: String)?
+    private var requestedFocus: (layer: String, item: String, place: UInt32)?
     private var openURLs: [URL] = []
     private let sectionCard = SectionCard()
     private lazy var galleryController = GalleryController(views: GalleryCheck.views)
@@ -741,6 +741,8 @@ final class MainWindow: NSWindow {
         /// sent as a file just before, has resolved; and how it shows the rest (`context=glass`).
         var focus: (layer: String, item: String)?
         var context: GeoFocusContext?
+        /// The focused item's place to frame, from 1 (`place=2`).
+        var place: UInt32 = 0
 
         init?(url: URL) {
             guard url.scheme == "geometryview", url.host == "show",
@@ -768,6 +770,7 @@ final class MainWindow: NSWindow {
             context = value("context").flatMap { name in
                 ["quiet": GeoFocusQuiet, "glass": GeoFocusGlass, "hidden": GeoFocusHidden][name]
             }
+            place = value("place").flatMap { UInt32($0) } ?? 0
         }
     }
 
@@ -794,7 +797,7 @@ final class MainWindow: NSWindow {
         requestedShow = request.isolate.isEmpty ? nil : request
         showAsRequested()
         if let focus = request.focus {
-            requestedFocus = focus
+            requestedFocus = (focus.layer, focus.item, request.place)
             focusAsRequested()
         }
     }
@@ -943,6 +946,9 @@ final class MainWindow: NSWindow {
         }
         requestedFocus = nil
         engine.focus(layer: request.layer, item: request.item)
+        if request.place > 0 {
+            engine.focusPlace(request.place)  // after the focus: the engine takes them in order
+        }
     }
 
     @objc func connectFolder(_ sender: Any?) {
@@ -2031,6 +2037,11 @@ extension MainWindow: ProgramsHost {
     }
 
     var hasFocus: Bool { focused != nil }
+
+    func showFocusContext(_ context: GeoFocusContext) {
+        engine.setFocusContext(context)
+        structure.contextFooter.show(context)  // shown, not remembered
+    }
 
     func showPrograms(_ list: [ConnectedProgram], disconnect: @escaping (Int) -> Void) {
         masthead.setPrograms(list, onDisconnect: disconnect)

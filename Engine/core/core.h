@@ -104,9 +104,13 @@ public:
     void focus(std::string_view layer, std::string_view item);
     /// Focuses the next item, or the one before, through the shown layers in order.
     void focusStep(i32 step);
-    /// Frames the next node the focused item names, or the one before: each placement of a part it
-    /// names, in tree order. Announced by GeoEventFocusChanged with the placement and their count.
+    /// Frames the focused item's next place, or the one before: each place it gives, in order, else
+    /// each placement of a part it names, in tree order. Announced by GeoEventFocusChanged with the
+    /// place and their count, even where there is nothing to step through.
     void focusPlacement(i32 step);
+    /// Frames the focused item's place `number`, from 1, as stepping would reach it; 0 frames the
+    /// item as a whole again. Announced as stepping is.
+    void focusPlace(u32 number);
     /// Shows or hides the annotation layer `id`; hidden, it tones nothing, and a focus on one of
     /// its items ends.
     void showAnnotations(std::string_view id, bool shown);
@@ -223,6 +227,11 @@ private:
     void emitReports(const std::vector<annotate::LayerSet::Reported>& reports);
     void emitLayers();
     void emitFocus();
+    /// How many places the focused item at `at` has: those it gives, else the nodes it names; and
+    /// those nodes, in tree order.
+    u32 placesOf(const annotate::Focus& at, std::vector<u32>* nodes = nullptr) const;
+    /// Frames place `index` of the focused item at `at`, among `placesOf`'s.
+    void showPlace(const annotate::Focus& at, i32 index);
     std::string cameraJson() const;
     /// What is at a pixel, as GeoAskPick answers; nothing while the renderer can't tell yet.
     std::optional<std::string> pickJson(double x, double y, u64 since);
@@ -460,7 +469,7 @@ private:
         std::string layer, item;
     };
     std::optional<Focused> focused_;
-    i32 placement_ = -1; // of the nodes the focused item names, the one framed; -1 for all
+    i32 placement_ = -1; // of the focused item's places, the one framed; -1 for the whole item
     u32 placements_ = 0; // how many there are, once stepped through
     GeoFocusContext focusContext_ = GeoFocusQuiet;
     bool focusReveals_ = true; // the focused item's `reveal`

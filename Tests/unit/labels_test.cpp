@@ -397,6 +397,56 @@ TEST_CASE("pins that crowd become a count of them, in the strongest tone among t
     CHECK((lastShape->ink >> 24) == 255u);
 }
 
+TEST_CASE("an item's pins at its placements are labelled once, and crowd as one, never a count") {
+    // One item pinned at three placements, and another item.
+    Marks marks;
+    marks.items.push_back({0, 0, std::nullopt});
+    for (const double x : {-0.6, 0.0, 0.6}) {
+        marks.pins.push_back({at(x, -0.3, 0), render::codePoints("Bolts"), 0, Tone::Caution});
+    }
+    pin(marks, at(0.0, 0.4, 0), "Plate", Tone::Note);
+    LabelView view = flatView();
+    view.viewport = {400, 200}; // a unit is 100 pixels
+    const LabelLayout apart = layoutLabels(marks, view);
+    const auto pinsOf = [](const LabelLayout& layout, u32 mark) {
+        return std::count_if(layout.hits.begin(), layout.hits.end(),
+                             [&](const LabelHit& h) { return !h.label && h.mark == mark; });
+    };
+    const auto labelsOf = [](const LabelLayout& layout, u32 mark) {
+        return std::count_if(layout.hits.begin(), layout.hits.end(),
+                             [&](const LabelHit& h) { return h.label && h.mark == mark; });
+    };
+    CHECK(pinsOf(apart, 0) == 3);
+    CHECK(labelsOf(apart, 0) == 1); // beside the first, in order
+    CHECK(labelsOf(apart, 1) == 1);
+    checkClean(marks, view, apart);
+
+    // Seen from far off, the three come within a crowd of each other: one pin, standing for three,
+    // still labelled, and no count.
+    LabelView far = view;
+    far.camera.orthoHalfHeight = 40.0;
+    const LabelLayout crowded = layoutLabels(marks, far);
+    CHECK(std::count_if(crowded.hits.begin(), crowded.hits.end(),
+                        [](const LabelHit& h) { return !h.label && h.mark == 0; }) <= 1);
+    const auto bolts = std::find_if(crowded.hits.begin(), crowded.hits.end(),
+                                    [](const LabelHit& h) { return !h.label; });
+    REQUIRE(bolts != crowded.hits.end());
+    // Everything crowds into one: the count counts the two items, and stands for all four pins.
+    CHECK(bolts->count == 2);
+    CHECK(bolts->pins == 4);
+    checkClean(marks, far, crowded);
+
+    // The three alone, crowded: one pin, labelled, standing for three.
+    marks.pins.pop_back();
+    marks.items.pop_back();
+    const LabelLayout alone = layoutLabels(marks, far);
+    REQUIRE(alone.hits.size() == 2);
+    CHECK(alone.hits[0].count == 1);
+    CHECK(alone.hits[0].pins == 3);
+    CHECK(alone.hits[1].label);
+    checkClean(marks, far, alone);
+}
+
 TEST_CASE(
     "500 pinned items at four sizes and three styles: none over another, all placed or counted") {
     const Marks marks = scatter(500, 100.0);

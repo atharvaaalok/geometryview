@@ -144,6 +144,8 @@ GeoRenderOptions parseOptions(int argc, const char** argv, int first, u32& frame
             options.annotations_length = layer.size();
         } else if (arg == "--focus" && i + 1 < argc) {
             options.focus = argv[++i]; // an item of the layer, over the rest in its context
+        } else if (arg == "--place" && i + 1 < argc) {
+            options.focus_place = u32(std::strtoul(argv[++i], nullptr, 10)); // from 1
         } else if (arg == "--context" && i + 1 < argc) {
             const std::string_view context = argv[++i];
             options.focus_context = context == "glass"    ? GeoFocusGlass

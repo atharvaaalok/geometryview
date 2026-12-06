@@ -166,6 +166,7 @@ let names = [];
 const progress = new Map();
 let hovered = null; // { document, node, face }
 let focused = false; // whether an annotation item is focused
+let focusedItem = null; // the focus as the engine last said it: { layer, item, place?, places? }
 let shownLayers = { layers: [] }; // the annotation layers, as the engine last listed them
 // Programs that drive the viewer through the launcher hear of what the page changes itself here.
 let protocolHooks = null; // { closed(), styled() }
@@ -446,7 +447,8 @@ function handle(kind, document, node, done, total, message) {
       break;
     case Events.FocusChanged:
       focused = message !== "";
-      structure.focusChanged(focused ? JSON.parse(message) : null);
+      focusedItem = focused ? JSON.parse(message) : null;
+      structure.focusChanged(focusedItem);
       break;
     case Events.AnnotationLayers:
       shownLayers = JSON.parse(message);
@@ -1668,7 +1670,7 @@ function bridgeHandlers() {
 
   // Shows a layer if one is given, then focuses an item of it in a context, once the item is
   // known to be there. Answers with the layer's report.
-  const showFocused = async ({ annotations, focus, context = "quiet" }) => {
+  const showFocused = async ({ annotations, focus, context = "quiet", place = 0 }) => {
     if (focus && annotations === undefined) throw new Error("A focus needs an annotation layer.");
     if (!["quiet", "glass", "hidden"].includes(context)) {
       throw new Error("The context is quiet, glass or hidden.");
@@ -1686,6 +1688,17 @@ function bridgeHandlers() {
       const event = await Promise.race([focused, sleep(2000).then(() => null)]);
       if (event?.kind === Events.Failed) throw new Error(event.message);
       if (!event?.message) throw new Error(`The annotation layer has no item ${focus}.`);
+      if (place) {
+        if (!Number.isInteger(place) || place < 0) throw new Error("A place is a whole number, from 1.");
+        const placed = waitFor(Events.FocusChanged);
+        engine.focusPlace(place);
+        const at = await Promise.race([placed, sleep(2000).then(() => null)]);
+        if (!at?.message || JSON.parse(at.message).place !== place) {
+          throw new Error(`The item ${focus} has no place ${place}.`);
+        }
+      }
+    } else if (place) {
+      throw new Error("A place is one of the focused item's: name the item too.");
     }
     return report;
   };
@@ -1735,12 +1748,12 @@ function bridgeHandlers() {
     // Some parts shown alone, and a style and colours, and the triangles if asked, as the AI app
     // asked: the view stays the person's to turn.
     // With a layer, an item of it focused, as the person would focus it.
-    async show({ style, colour, isolate = [], triangles, annotations, focus, context }) {
+    async show({ style, colour, isolate = [], triangles, annotations, focus, context, place }) {
       if (names.length === 0) throw new Error("Nothing is open in the viewer.");
       restyle(style, colour);
       if (triangles !== undefined) setTriangles(Boolean(triangles));
       const isolated = showAlone(isolate);
-      const report = await showFocused({ annotations, focus, context });
+      const report = await showFocused({ annotations, focus, context, place });
       return { ...describe(), isolated, ...(report ? { annotations: report } : {}) };
     },
 
@@ -1749,7 +1762,7 @@ function bridgeHandlers() {
     // angle, in millimetres, replace the axis cuts.
     async render({ azimuth = 35, elevation = 25, perspective: persp = false, style, colour,
                    isolate = [], section = [], triangles = false, width = 1200, height = 800,
-                   annotations, focus, context = "quiet", planes = [] }) {
+                   annotations, focus, context = "quiet", place = 0, planes = [] }) {
       if (names.length === 0) throw new Error("Nothing is open in the viewer.");
       // A focus from before, an earlier picture's or the person's, would frame and cut this one.
       // Leaving it brings back their camera and section, which this picture then sets.
@@ -1771,7 +1784,7 @@ function bridgeHandlers() {
       perspective = persp;
       toolbar.projection.selected = persp ? 1 : 0;
       engine.setView(azimuth, elevation, persp);
-      const report = await showFocused({ annotations, focus, context });
+      const report = await showFocused({ annotations, focus, context, place });
       if (focus) {
         // A cut of the picture's own replaces the item's, as one the person sets does.
         if (planes.length > 0) engine.setSectionPlanes(planes);
@@ -1971,7 +1984,7 @@ function bridgeHandlers() {
 
       async "annotations.list"() { return shownLayers; },
 
-      async focus({ layer, item }) {
+      async focus({ layer, item, place }) {
         if (!item) {
           if (!focused) return {};
           const left = waitFor(Events.FocusChanged);
@@ -1979,11 +1992,54 @@ function bridgeHandlers() {
           await Promise.race([left, sleep(2000)]);
           return {};
         }
+        if (place !== undefined && !(Number.isInteger(place) && place >= 0)) {
+          throw invalid("A place is a whole number: 1 for the first, 0 for the whole item.");
+        }
         const focusedNow = waitFor(Events.FocusChanged);
         engine.focus(layer, item);
-        const event = await Promise.race([focusedNow, sleep(2000).then(() => null)]);
+        let event = await Promise.race([focusedNow, sleep(2000).then(() => null)]);
         if (!event?.message) throw invalid(`The layer has no item ${item} that can be focused.`);
+        if (place) {
+          const placed = waitFor(Events.FocusChanged);
+          engine.focusPlace(place);
+          event = (await Promise.race([placed, sleep(2000).then(() => null)])) ?? event;
+          const answer = JSON.parse(event.message);
+          if (answer.place !== place) throw invalid(`The item ${item} has no place ${place}.`);
+          return answer;
+        }
         return JSON.parse(event.message);
+      },
+
+      // Steps to the next item or place, or the one before, as ] [ and } { do: items through the
+      // layers `within` (the asking program's), places through the focused item's.
+      async "focus.step"({ by = "item", direction = 1, within }) {
+        if (!["item", "place"].includes(by)) throw invalid("by is item or place.");
+        if (direction !== 1 && direction !== -1) throw invalid("direction is 1 or -1.");
+        if (by === "place") {
+          if (!focused) return {};
+          const stepped = waitFor(Events.FocusChanged);
+          engine.perform(direction > 0 ? Actions.NextPlacement : Actions.PreviousPlacement);
+          const event = await Promise.race([stepped, sleep(2000).then(() => null)]);
+          return event?.message ? JSON.parse(event.message) : {};
+        }
+        const layers = shownLayers.layers.filter((l) => l.shown && (!within || within.includes(l.id)));
+        const items = layers.flatMap((l) => (l.items ?? []).map((i) => ({ layer: l.id, item: i.id })));
+        if (items.length === 0) return {};
+        const at = focusedItem ? items.findIndex((i) => i.layer === focusedItem.layer && i.item === focusedItem.item) : -1;
+        const next = items[at < 0 ? (direction > 0 ? 0 : items.length - 1)
+                                   : (at + direction + items.length) % items.length];
+        const stepped = waitFor(Events.FocusChanged);
+        engine.focus(next.layer, next.item);
+        const event = await Promise.race([stepped, sleep(2000).then(() => null)]);
+        return event?.message ? JSON.parse(event.message) : {};
+      },
+
+      // How a focus shows the rest: shown, not remembered, as a picture's context is.
+      async "focus.context"({ context }) {
+        if (!kFocusContexts.includes(context)) throw invalid("The context is quiet, glass or hidden.");
+        engine.setFocusContext(context);
+        structure.context = kFocusContexts.indexOf(context);
+        return {};
       },
 
       async "camera.get"() { return engine.ask(Questions.Camera); },
@@ -2019,7 +2075,7 @@ function bridgeHandlers() {
       async picture(view) {
         if (names.filter(Boolean).length === 0) throw notOpen();
         const asked = ["azimuth", "elevation", "perspective", "style", "colour", "isolate", "section",
-                       "planes", "annotations", "focus", "triangles"].some((k) => view[k] !== undefined);
+                       "planes", "annotations", "focus", "place", "triangles"].some((k) => view[k] !== undefined);
         if (asked) return own.render(view);
         const blob = await pictureBlob();
         if (!blob) throw Object.assign(new Error("The viewer could not draw a picture."), { code: -32603 });

@@ -40,7 +40,13 @@ struct Composed {
 struct Focus {
     usize layer;
     u32 item;
+    i32 place = -1; // the item's place shown, among its places; -1 for none
 };
+
+/// Whether `emphasis` of `item` tones now, `place` being the item's place shown, from 0, or -1:
+/// at a place that gives tones of its own, only that place's; elsewhere all the item tones, its
+/// places' included, so it shows as a whole before it is stepped through.
+bool tonesNow(const Item& item, const Emphasis& emphasis, i32 place);
 
 /// Composes what the shown, resolved layers tone in `scene`; with a focus, only what its item
 /// names, so all it names, and nothing else, is toned. A focused item that names nothing but has

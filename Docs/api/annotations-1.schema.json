@@ -200,6 +200,17 @@
         "section": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/plane" } }
       }
     },
+    "place": {
+      "description": "Read from 0.10; a 0.9 viewer ignores it. A frame, or emphasis, or both.",
+      "type": "object",
+      "properties": {
+        "title": { "$ref": "#/$defs/title" },
+        "frame": { "$ref": "#/$defs/box" },
+        "from": { "$ref": "#/$defs/point" },
+        "section": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/plane" } },
+        "emphasis": { "type": "array", "maxItems": 4096, "items": { "$ref": "#/$defs/emphasis" } }
+      }
+    },
     "item": {
       "type": "object",
       "required": ["id", "title"],
@@ -213,7 +224,8 @@
         "emphasis": { "type": "array", "maxItems": 4096, "items": { "$ref": "#/$defs/emphasis" } },
         "shapes": { "type": "array", "maxItems": 4096, "items": { "$ref": "#/$defs/shape" } },
         "view": { "$ref": "#/$defs/view" },
-        "reveal": { "type": "boolean" }
+        "reveal": { "type": "boolean" },
+        "places": { "type": "array", "maxItems": 256, "items": { "$ref": "#/$defs/place" } }
       }
     }
   }

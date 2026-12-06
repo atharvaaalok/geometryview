@@ -229,10 +229,52 @@ void emit(const Shape& shape, Emitter& e) {
     }
 }
 
+// The middle of each placement of the one part item `item` names, its outcomes from `first` in
+// `outcomes`, where its own targets name just one part (a definition), placed more than once; none
+// otherwise. Each gets a pin.
+std::vector<Vec3> partAnchors(const scene::Document& document, const std::vector<Outcome>& outcomes,
+                              usize first, u32 item, const Item& named) {
+    const Outcome* only = nullptr;
+    for (usize k = first; k < outcomes.size() && outcomes[k].item == item; ++k) {
+        const Emphasis& emphasis = named.emphasis[outcomes[k].emphasis];
+        if (emphasis.place != 0 || outcomes[k].resolution.status != Status::Ok) {
+            continue;
+        }
+        if (only != nullptr || emphasis.target.form != Target::Form::Part) {
+            return {};
+        }
+        only = &outcomes[k];
+    }
+    if (only == nullptr || only->resolution.nodes.size() < 2) {
+        return {};
+    }
+    const format::SegmentView& model = document.model();
+    std::vector<Vec3> anchors;
+    for (const u32 node : only->resolution.nodes) {
+        if (node >= model.nodes.size()) {
+            continue;
+        }
+        std::optional<Aabb> box;
+        for (u32 o = model.nodes[node].firstOccurrence;
+             o < model.nodes[node].occurrenceEnd && o < model.occurrences.size(); ++o) {
+            if (const std::optional<Aabb> part =
+                    model::occurrenceBox(document, model.occurrences[o])) {
+                box = box ? Aabb{simd_min(box->min, part->min), simd_max(box->max, part->max)}
+                          : *part;
+            }
+        }
+        if (box) {
+            anchors.push_back(box->center());
+        }
+    }
+    return anchors;
+}
+
 // The box of what the item `item` names, its outcomes from `first` in `outcomes`: every occurrence
-// under a node it names, and every one with a face it names. None if those have no known bounds.
+// under a node it names, and every one with a face it names; with `place`, what that place of it
+// names. None if those have no known bounds.
 std::optional<Aabb> namedBox(const scene::Document& document, const std::vector<Outcome>& outcomes,
-                             usize first, u32 item) {
+                             usize first, u32 item, const Item& named, u32 place = 0) {
     const format::SegmentView& model = document.model();
     std::optional<Aabb> box;
     const auto take = [&](u32 o) {
@@ -245,8 +287,9 @@ std::optional<Aabb> namedBox(const scene::Document& document, const std::vector<
     };
     for (usize k = first; k < outcomes.size() && outcomes[k].item == item; ++k) {
         const Resolution& resolution = outcomes[k].resolution;
-        if (resolution.status != Status::Ok) {
-            continue;
+        if (resolution.status != Status::Ok ||
+            named.emphasis[outcomes[k].emphasis].place != place) {
+            continue; // the item's own targets, or one place's
         }
         for (const u32 node : resolution.nodes) {
             if (node < model.nodes.size()) {
@@ -321,6 +364,36 @@ Marks buildMarks(const LayerSet& layers, const scene::Scene& scene) {
             const u32 mark = u32(out.items.size());
             Aabb bounds{};
             bool any = false;
+            // The placements every shape drawn is placed at, while they all share them, and the
+            // box of the shapes at each: a pin stands at every one (fault: one pin between four
+            // screws). `shared` ends up empty once two shapes are placed differently.
+            std::vector<Frame> shared;
+            std::vector<Aabb> boxes;
+            bool sharing = true;
+            const auto share = [&](const std::vector<Frame>& placements) {
+                if (!sharing) {
+                    return;
+                }
+                if (shared.empty() && boxes.empty()) {
+                    shared = placements;
+                    boxes.assign(placements.size(), Aabb{});
+                } else if (placements.size() != shared.size() ||
+                           std::memcmp(placements.data(), shared.data(),
+                                       shared.size() * sizeof(Frame)) != 0) {
+                    sharing = false;
+                    shared.clear();
+                }
+            };
+            std::vector<bool> opened; // whether boxes[k] holds anything yet
+            // Widens the box of placement `f` by `box`, while the shapes share their placements.
+            const auto widen = [&](usize f, const Aabb& box) {
+                if (sharing && f < boxes.size()) {
+                    boxes[f] = opened[f] ? Aabb{simd_min(boxes[f].min, box.min),
+                                                simd_max(boxes[f].max, box.max)}
+                                         : box;
+                    opened[f] = true;
+                }
+            };
             for (u32 k = 0; k < item.shapes.size(); ++k) {
                 const Shape& shape = item.shapes[k];
                 const Tone tone = shape.tone.value_or(item.markTone());
@@ -351,6 +424,8 @@ Marks buildMarks(const LayerSet& layers, const scene::Scene& scene) {
                     if (placements.empty() || !request.add(shape, placements)) {
                         continue;
                     }
+                    share(placements);
+                    opened.resize(boxes.size(), false);
                     out.meshes.push_back({mark, tone, u32(placements.size())});
                     // Its box in its own frame, placed by each placement's corners.
                     Aabb own{simd_make_double3(INFINITY, INFINITY, INFINITY),
@@ -359,42 +434,87 @@ Marks buildMarks(const LayerSet& layers, const scene::Scene& scene) {
                         const Vec3 q = simd_make_double3(p[0], p[1], p[2]);
                         own = {simd_min(own.min, q), simd_max(own.max, q)};
                     }
-                    for (const Frame& frame : placements) {
+                    for (usize f = 0; f < placements.size(); ++f) {
+                        Aabb at{};
                         for (u32 c = 0; c < 8; ++c) {
                             const Vec3 corner =
                                 simd_make_double3((c & 1) != 0 ? own.max.x : own.min.x,
                                                   (c & 2) != 0 ? own.max.y : own.min.y,
                                                   (c & 4) != 0 ? own.max.z : own.min.z);
-                            const Vec3 q = placed(frame, corner);
-                            bounds = any ? Aabb{simd_min(bounds.min, q), simd_max(bounds.max, q)}
-                                         : Aabb{q, q};
-                            any = true;
+                            const Vec3 q = placed(placements[f], corner);
+                            at = c == 0 ? Aabb{q, q}
+                                        : Aabb{simd_min(at.min, q), simd_max(at.max, q)};
                         }
+                        bounds =
+                            any ? Aabb{simd_min(bounds.min, at.min), simd_max(bounds.max, at.max)}
+                                : at;
+                        any = true;
+                        widen(f, at);
                     }
                     continue;
                 }
-                for (const Frame& frame : placements) {
-                    Emitter e(out, mark, flags, shape.in ? &frame : nullptr, bounds, any);
+                share(placements);
+                opened.resize(boxes.size(), false);
+                for (usize f = 0; f < placements.size(); ++f) {
+                    Aabb at{};
+                    bool drew = false;
+                    Emitter e(out, mark, flags, shape.in ? &placements[f] : nullptr, at, drew);
                     emit(shape, e);
+                    if (!drew) {
+                        continue;
+                    }
+                    bounds =
+                        any ? Aabb{simd_min(bounds.min, at.min), simd_max(bounds.max, at.max)} : at;
+                    any = true;
+                    widen(f, at);
                 }
             }
-            // Its pin: at its anchor, else amid its marks, else amid what it names.
-            std::optional<Vec3> anchor;
+            // Its pins: at its anchor; else amid its marks, at each placement they share; else
+            // amid what it names, at each placement of the one part it names; else at each of the
+            // places it gives.
+            std::vector<Vec3> anchors;
             if (pinned) {
                 while (nextOutcome < outcomes.size() && outcomes[nextOutcome].item < i) {
                     ++nextOutcome;
                 }
                 if (item.anchor) {
-                    anchor =
-                        simd_make_double3((*item.anchor)[0], (*item.anchor)[1], (*item.anchor)[2]);
+                    anchors.push_back(
+                        simd_make_double3((*item.anchor)[0], (*item.anchor)[1], (*item.anchor)[2]));
+                } else if (any && sharing && shared.size() > 1 &&
+                           std::all_of(opened.begin(), opened.end(), [](bool o) { return o; })) {
+                    for (const Aabb& box : boxes) {
+                        anchors.push_back(box.center());
+                    }
                 } else if (any) {
-                    anchor = bounds.center();
-                } else if (const std::optional<Aabb> named =
-                               namedBox(scene.document(s.document), outcomes, nextOutcome, i)) {
-                    anchor = named->center();
+                    anchors.push_back(bounds.center());
+                } else {
+                    const scene::Document& document = scene.document(s.document);
+                    anchors = partAnchors(document, outcomes, nextOutcome, i, item);
+                    if (anchors.empty()) {
+                        if (const std::optional<Aabb> named =
+                                namedBox(document, outcomes, nextOutcome, i, item)) {
+                            anchors.push_back(named->center());
+                        }
+                    }
+                    // Naming nothing of its own: at each of its places.
+                    if (anchors.empty()) {
+                        for (u32 q = 0; q < item.places.size(); ++q) {
+                            const Place& p = item.places[q];
+                            if (p.view.frame) {
+                                const Box& f = *p.view.frame;
+                                anchors.push_back(simd_make_double3(f.min[0] + f.max[0],
+                                                                    f.min[1] + f.max[1],
+                                                                    f.min[2] + f.max[2]) *
+                                                  0.5);
+                            } else if (const std::optional<Aabb> named = namedBox(
+                                           document, outcomes, nextOutcome, i, item, q + 1)) {
+                                anchors.push_back(named->center());
+                            }
+                        }
+                    }
                 }
             }
-            if (!any && !anchor) {
+            if (!any && anchors.empty()) {
                 continue;
             }
             out.items.push_back({l, i, any ? std::optional<Aabb>(bounds) : std::nullopt});
@@ -403,8 +523,11 @@ Marks buildMarks(const LayerSet& layers, const scene::Scene& scene) {
                                                  simd_max(out.extent_->max, bounds.max)}
                                           : bounds;
             }
-            if (anchor) {
-                out.pins.push_back({*anchor, shownLabel(item.label), mark, item.markTone()});
+            if (!anchors.empty()) {
+                const std::vector<u32> label = shownLabel(item.label);
+                for (const Vec3& anchor : anchors) {
+                    out.pins.push_back({anchor, label, mark, item.markTone()});
+                }
             }
         }
     }

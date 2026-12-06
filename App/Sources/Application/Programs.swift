@@ -11,6 +11,8 @@ protocol ProgramsHost: AnyObject {
     var lookForPrograms: (style: String, colour: String, dark: Bool) { get }
     /// Whether an annotation item is focused.
     var hasFocus: Bool { get }
+    /// Shows a focus's context, as a program asks: shown, not remembered.
+    func showFocusContext(_ context: GeoFocusContext)
     /// Lists the programs connected in the masthead, each with Disconnect.
     func showPrograms(_ programs: [ConnectedProgram], disconnect: @escaping (Int) -> Void)
     /// The keys programs' commands were given, under each program's name, for the shortcuts sheet
@@ -56,6 +58,7 @@ final class Programs {
     private var layersList: [String: Any] = ["layers": []]
     private var reportWaiters: [(layer: String?, done: (String) -> Void)] = []
     private var focusWaiters: [(AnnotationFocus?) -> Void] = []
+    private var currentFocus: AnnotationFocus?  // as the engine last said it
     private var programsWaiters: [(String) -> Void] = []
     /// The programs' commands and panels, as the launcher last sent them.
     private var declared: [[String: Any]] = []
@@ -257,8 +260,26 @@ final class Programs {
         case "focus":
             return try await focus(
                 layer: params["layer"] as? String,
-                item: params["item"] as? String
+                item: params["item"] as? String,
+                place: params["place"]
             )
+
+        case "focus.step":
+            return try await focusStep(
+                by: params["by"] as? String ?? "item",
+                direction: params["direction"] as? Int ?? 1,
+                within: params["within"] as? [String]
+            )
+
+        case "focus.context":
+            let contexts: [String: GeoFocusContext] = [
+                "quiet": GeoFocusQuiet, "glass": GeoFocusGlass, "hidden": GeoFocusHidden,
+            ]
+            guard let name = params["context"] as? String, let context = contexts[name] else {
+                throw Self.invalid("The context is quiet, glass or hidden.")
+            }
+            host?.showFocusContext(context)
+            return [String: Any]()
 
         case "camera.get":
             return await ask(GeoAskCamera)
@@ -528,7 +549,7 @@ final class Programs {
         return (try? JSONSerialization.jsonObject(with: Data(report.utf8))) ?? [String: Any]()
     }
 
-    private func focus(layer: String?, item: String?) async throws -> [String: Any] {
+    private func focus(layer: String?, item: String?, place: Any?) async throws -> [String: Any] {
         guard let layer, let item, !item.isEmpty else {
             if host?.hasFocus == true {
                 engine.perform(GeoActionLeaveFocus)
@@ -536,11 +557,73 @@ final class Programs {
             }
             return [:]
         }
+        var at = 0
+        if let place {
+            // A number, not true or false, which JSON gives as numbers too.
+            guard let number = place as? Int, number >= 0,
+                CFGetTypeID(place as CFTypeRef) != CFBooleanGetTypeID()
+            else {
+                throw Self.invalid(
+                    "A place is a whole number: 1 for the first, 0 for the whole item."
+                )
+            }
+            at = number
+        }
         engine.focus(layer: layer, item: item)
-        guard let focus = await focusChange() else {
+        guard var focus = await focusChange() else {
             throw Self.invalid("The layer has no item \(item) that can be focused.")
         }
+        if at > 0 {
+            engine.focusPlace(UInt32(at))
+            focus = await focusChange() ?? focus
+            guard focus.placement == at else {
+                throw Self.invalid("The item \(item) has no place \(at).")
+            }
+        }
         return Self.json(focus)
+    }
+
+    /// The next item or place, or the one before, as ] [ and } { step: items through the layers
+    /// `within` (the asking program's), places through the focused item's.
+    private func focusStep(by: String, direction: Int, within: [String]?) async throws
+        -> [String: Any]
+    {
+        guard by == "item" || by == "place" else {
+            throw Self.invalid("by is item or place.")
+        }
+        guard direction == 1 || direction == -1 else {
+            throw Self.invalid("direction is 1 or -1.")
+        }
+        if by == "place" {
+            guard host?.hasFocus == true else {
+                return [:]
+            }
+            engine.perform(direction > 0 ? GeoActionNextPlacement : GeoActionPreviousPlacement)
+            return (await focusChange()).map(Self.json) ?? [:]
+        }
+        let layers = (layersList["layers"] as? [[String: Any]] ?? []).filter {
+            ($0["shown"] as? Bool ?? false)
+                && (within?.contains($0["id"] as? String ?? "") ?? true)
+        }
+        let items: [(layer: String, item: String)] = layers.flatMap { layer in
+            (layer["items"] as? [[String: Any]] ?? []).compactMap { item in
+                guard let id = layer["id"] as? String, let name = item["id"] as? String else {
+                    return nil
+                }
+                return (id, name)
+            }
+        }
+        guard !items.isEmpty else {
+            return [:]
+        }
+        let at = items.firstIndex {
+            $0.layer == currentFocus?.layer && $0.item == currentFocus?.item
+        }
+        let next =
+            at.map { items[($0 + direction + items.count) % items.count] }
+            ?? items[direction > 0 ? 0 : items.count - 1]
+        engine.focus(layer: next.layer, item: next.item)
+        return (await focusChange()).map(Self.json) ?? [:]
     }
 
     /// The next focus the engine reports, or nil if it leaves or none comes within two seconds.
@@ -564,8 +647,13 @@ final class Programs {
     private static func json(_ focus: AnnotationFocus) -> [String: Any] {
         var fields: [String: Any] = ["layer": focus.layer, "item": focus.item]
         if let placement = focus.placement, let placements = focus.placements {
-            fields["placement"] = placement
+            fields["place"] = placement
+            fields["places"] = placements
+            fields["placement"] = placement  // as 0.9 named them
             fields["placements"] = placements
+        }
+        if let title = focus.title {
+            fields["title"] = title
         }
         return fields
     }
@@ -730,6 +818,7 @@ final class Programs {
                 (try? JSONSerialization.jsonObject(with: Data(json.utf8))) ?? [String: Any]()
             )
         case .focusChanged(let focus):
+            currentFocus = focus
             for waiter in focusWaiters {
                 waiter(focus)
             }

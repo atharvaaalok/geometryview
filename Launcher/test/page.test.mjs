@@ -367,6 +367,28 @@ test("a program drives the page over the protocol, and hears what the person doe
     assert.ok(await waitFor(() => heard.focus.at(-1)?.params.layer === undefined));
     assert.deepEqual((await client.request("layers.list")).layers.map((l) => [l.id, l.shown]), [["e2e", true]]);
 
+    // Places the item gives: one at once, stepped through, and one it hasn't refused. Items stepped
+    // through the program's own layer; the context set.
+    const { min, max } = described;
+    const middle = min.map((v, k) => (v + max[k]) / 2);
+    await client.request("layers.patch", { id: "e2e", items: { set: [
+      { id: "housing", title: "Housing", emphasis: [{ target: { occurrence: housing.path }, tone: "caution" }],
+        places: [{ title: "Low corner", frame: { min, max: middle } }, { frame: { min: middle, max } }] },
+      { id: "again", title: "Again", emphasis: [{ target: { occurrence: housing.path }, tone: "note" }] }] } });
+    const atPlace = (place, title) => ({ layer: "e2e", item: "housing", place, places: 2, placement: place,
+                                         placements: 2, ...(title ? { title } : {}) });
+    assert.deepEqual(await client.request("focus", { layer: "e2e", item: "housing", place: 1 }), atPlace(1, "Low corner"));
+    assert.deepEqual(await client.request("focus.step", { by: "place" }), atPlace(2));
+    assert.deepEqual(await client.request("focus.step", { by: "place", direction: -1 }), atPlace(1, "Low corner"));
+    await assert.rejects(client.request("focus", { layer: "e2e", item: "housing", place: 3 }),
+                         (error) => error.code === -32602 && /no place 3/.test(error.message));
+    assert.deepEqual(await client.request("focus.step", {}), { layer: "e2e", item: "again" });
+    assert.deepEqual(await client.request("focus.step", {}), { layer: "e2e", item: "housing" });
+    assert.deepEqual(await client.request("focus.context", { context: "glass" }), {});
+    await client.request("focus.context", { context: "quiet" });
+    await client.request("focus", {});
+    await client.request("layers.patch", { id: "e2e", items: { remove: ["again"] } });
+
     // The camera: read, set, and heard once a frame draws it.
     const camera = await client.request("camera.get");
     assert.equal(camera.projection, "orthographic");

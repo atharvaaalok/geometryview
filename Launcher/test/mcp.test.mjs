@@ -190,6 +190,29 @@ test("it opens a model, lists its parts and pictures one alone", { skip: !exists
   });
   assert.equal(unknown.result.isError, true);
   assert.match(unknown.result.content[0].text, /no item nothing/);
+
+  // At one of the places the item gives: framed there, not as a whole; one it hasn't, refused.
+  const placed = { ...layer, items: [{ ...layer.items[0],
+    places: [{ title: "Near the middle", frame: { min: [-5, -5, -5], max: [5, 5, 5] } }] }] };
+  const atPlace = await call("tools/call", {
+    name: "render_view",
+    arguments: { path: model, width: 400, height: 300, annotations: placed, focus: "magnets",
+                 context: "glass", place: 1 },
+  });
+  assert.notEqual(atPlace.result.isError, true, atPlace.result.content[0].text);
+  assert.match(atPlace.result.content.find((item) => item.type === "text").text,
+               /focused on magnets, place 1 \(the rest glass\)/);
+  assert.notEqual(pictureOf(atPlace), pictureOf(focused));
+  const noPlace = await call("tools/call", {
+    name: "render_view", arguments: { path: model, annotations: placed, focus: "magnets", place: 2 },
+  });
+  assert.equal(noPlace.result.isError, true);
+  assert.match(noPlace.result.content[0].text, /has no place 2/);
+  const placeAlone = await call("tools/call", {
+    name: "render_view", arguments: { path: model, annotations: placed, place: 1 },
+  });
+  assert.equal(placeAlone.result.isError, true);
+  assert.match(placeAlone.result.content[0].text, /pass focus too/);
 });
 
 test("it pictures a folder on one sheet, with a numbered index", { skip: !existsSync(model) }, async () => {

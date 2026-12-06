@@ -81,8 +81,12 @@ struct PickedTriangle: Equatable, Sendable {
 struct AnnotationFocus: Equatable, Sendable {
     var layer: String
     var item: String
+    /// The place framed, from 1, and how many the item has, once at one: places it gives, else
+    /// placements of a part it names.
     var placement: Int?
     var placements: Int?
+    /// The place's title, if it gives one.
+    var title: String? = nil
 }
 
 /// Owns the engine's lifetime on the Swift side. All calls are non-blocking.
@@ -231,6 +235,11 @@ final class EngineHandle {
 
     func setFocusContext(_ context: GeoFocusContext) {
         geo_engine_set_focus_context(engine, context)
+    }
+
+    /// Frames the focused item's place `place`, from 1; 0 the whole item.
+    func focusPlace(_ place: UInt32) {
+        geo_engine_focus_place(engine, place)
     }
 
     /// Shows or hides the annotation layer `id`; the list of layers follows as an event.
@@ -525,8 +534,9 @@ private func receiveEngineEvent(context: UnsafeMutableRawPointer?, event: Unsafe
                 AnnotationFocus(
                     layer: layer,
                     item: item,
-                    placement: fields?["placement"] as? Int,
-                    placements: fields?["placements"] as? Int
+                    placement: fields?["place"] as? Int,
+                    placements: fields?["places"] as? Int,
+                    title: fields?["title"] as? String
                 )
             )
         } else {

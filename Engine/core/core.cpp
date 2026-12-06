@@ -1159,7 +1159,7 @@ std::optional<annotate::Focus> Core::findFocus() const {
         const std::vector<annotate::Item>& items = shown[l].layer.items;
         for (u32 i = 0; i < items.size(); ++i) {
             if (items[i].id == focused_->item) {
-                return annotate::Focus{l, i};
+                return annotate::Focus{l, i, items[i].places.empty() ? -1 : placement_};
             }
         }
     }
@@ -1351,6 +1351,8 @@ const gallery::Display* Core::detail(float width, float& height) {
         .body = item.body,
         .placement = 0,
         .placements = 0,
+        .given = false,
+        .placeTitle = {},
         .names = {},
         .moreNames = 0,
     };
@@ -1366,11 +1368,16 @@ const gallery::Display* Core::detail(float width, float& height) {
     if (placement_ >= 0) {
         d.placement = u32(placement_) + 1;
         d.placements = placements_;
+        d.given = !item.places.empty();
+        if (const annotate::Place* place = annotate::placeOf(item, placement_)) {
+            d.placeTitle = place->title;
+        }
     }
     const scene::Document& document = scene_.document(layer.document);
     for (const annotate::Outcome& outcome : layer.report->outcomes) {
-        if (outcome.item != at->item) {
-            continue;
+        if (outcome.item != at->item ||
+            !annotate::tonesNow(item, item.emphasis[outcome.emphasis], at->place)) {
+            continue; // what it names here: the place's, at a place that gives its own
         }
         if (d.names.size() == annotate::kDetailNames) {
             ++d.moreNames;
@@ -1391,10 +1398,16 @@ void Core::focus(std::string_view layer, std::string_view item) {
         return;
     }
     const std::optional<Focused> before = focused_;
+    const i32 placementBefore = placement_;
+    const u32 placementsBefore = placements_;
     focused_ = Focused{std::string(layer), std::string(item)};
+    placement_ = -1; // the whole item, until a place is stepped to
+    placements_ = 0;
     const std::optional<annotate::Focus> found = findFocus();
     if (!found) {
         focused_ = before; // no such item shown: nothing changes
+        placement_ = placementBefore;
+        placements_ = placementsBefore;
         return;
     }
     const annotate::Item& it = layers_.layers()[found->layer].layer.items[found->item];
@@ -1411,6 +1424,10 @@ void Core::focus(std::string_view layer, std::string_view item) {
         marked = marks_.items[*mark].bounds;
     }
     const std::optional<Aabb> box = annotate::focusBox(it, scene_, composed_, marked);
+    if (!box && !it.places.empty()) {
+        showPlace(*found, 0); // nothing of its own to frame: its first place
+        return;
+    }
     if (box && scene_.hasGeometry()) {
         nav::Camera target = flight_.active() ? flight_.destination() : camera_;
         annotate::lookFrom(it, *box, target);
@@ -1419,8 +1436,6 @@ void Core::focus(std::string_view layer, std::string_view item) {
         orbit_.setVisibleBounds(*box);
     }
     requestFrame();
-    placement_ = -1;
-    placements_ = 0;
     emitFocus();
 }
 
@@ -1435,49 +1450,98 @@ void Core::emitFocus() {
     message += ", \"item\": ";
     json::writeString(message, focused_->item);
     if (placement_ >= 0) {
-        message += fmt(", \"placement\": {}, \"placements\": {}", placement_ + 1, placements_);
+        // `placement`, `placements` as 0.9 said them, for the places of either kind.
+        message += fmt(", \"place\": {}, \"places\": {}, \"placement\": {}, \"placements\": {}",
+                       placement_ + 1, placements_, placement_ + 1, placements_);
+        if (const std::optional<annotate::Focus> at = findFocus()) {
+            const annotate::Item& item = layers_.layers()[at->layer].layer.items[at->item];
+            if (const annotate::Place* place = annotate::placeOf(item, placement_);
+                place != nullptr && !place->title.empty()) {
+                message += ", \"title\": ";
+                json::writeString(message, place->title);
+            }
+        }
     }
     message += "}";
     emit(GeoEventFocusChanged, message.c_str());
     publishDetail();
 }
 
-void Core::focusPlacement(i32 step) {
-    const std::optional<annotate::Focus> at = findFocus();
-    if (!at || step == 0) {
-        return;
+u32 Core::placesOf(const annotate::Focus& at, std::vector<u32>* nodes) const {
+    const annotate::LayerSet::Shown& shown = layers_.layers()[at.layer];
+    const annotate::Item& item = shown.layer.items[at.item];
+    if (!item.places.empty()) {
+        return u32(item.places.size());
     }
-    // The nodes the item names, in tree order: a part's placements, or the one node a path names.
-    const annotate::LayerSet::Shown& shown = layers_.layers()[at->layer];
+    std::vector<u32> named = annotate::placementNodes(shown, at.item, scene_);
+    const u32 count = u32(named.size());
+    if (nodes != nullptr) {
+        *nodes = std::move(named);
+    }
+    return count;
+}
+
+void Core::showPlace(const annotate::Focus& at, i32 index) {
+    const annotate::LayerSet::Shown& shown = layers_.layers()[at.layer];
+    const annotate::Item& item = shown.layer.items[at.item];
     std::vector<u32> nodes;
-    for (const annotate::Outcome& outcome : shown.report->outcomes) {
-        if (outcome.item == at->item && outcome.resolution.status == annotate::Status::Ok) {
-            const std::vector<u32>& named = outcome.resolution.nodes;
-            nodes.insert(nodes.end(), named.begin(), named.end());
-        }
-    }
-    std::sort(nodes.begin(), nodes.end());
-    nodes.erase(std::unique(nodes.begin(), nodes.end()), nodes.end());
-    const scene::Document& document = scene_.document(shown.document);
-    if (nodes.size() < 2 || !document.hasModel() || !scene_.hasGeometry()) {
+    const u32 count = placesOf(at, &nodes);
+    if (index < 0 || u32(index) >= count) {
+        emitFocus();
         return;
     }
-    const i64 count = i64(nodes.size());
-    placement_ = placement_ < 0 ? (step > 0 ? 0 : i32(count - 1))
-                                : i32(((i64(placement_) + step) % count + count) % count);
-    placements_ = u32(count);
-    const format::NodeRecord& node = document.model().nodes[nodes[usize(placement_)]];
-    const u32 base = scene_.occurrenceBase(shown.document);
-    const std::optional<Aabb> box = model::boundsWhere(scene_, [&](u32 o) {
-        return o >= base + node.firstOccurrence && o < base + node.occurrenceEnd;
-    });
-    if (box) {
-        // From where the view looks now, so the placements are seen alike.
+    placement_ = index;
+    placements_ = count;
+    std::optional<Aabb> box;
+    const annotate::Place* place = annotate::placeOf(item, index);
+    if (place != nullptr) {
+        // A place given: its tones, its section, its frame, from its direction or the item's.
+        recompose();
+        focusSection_ = annotate::focusSection(item, place);
+        box = annotate::focusBox(item, scene_, composed_, std::nullopt, place);
+    } else {
+        box = annotate::nodeBox(scene_, shown.document, nodes[usize(index)]);
+    }
+    if (box && scene_.hasGeometry()) {
+        // From where the view looks now, unless the place says, so the places are seen alike.
         nav::Camera target = flight_.active() ? flight_.destination() : camera_;
+        if (place != nullptr) {
+            annotate::lookFrom(item, *box, target, place);
+        }
         nav::fit(target, *box, viewport_, kFitMargin, insets_);
         flyTo(target);
+        if (place != nullptr) {
+            orbit_.setVisibleBounds(*box);
+        }
     }
+    requestFrame();
     emitFocus();
+}
+
+void Core::focusPlacement(i32 step) {
+    const std::optional<annotate::Focus> at = findFocus();
+    if (!at) {
+        return;
+    }
+    const i64 count = placesOf(*at);
+    if (step == 0 || count == 0) {
+        emitFocus(); // nothing to step through: said so, so a program waiting hears
+        return;
+    }
+    showPlace(*at, placement_ < 0 ? (step > 0 ? 0 : i32(count - 1))
+                                  : i32(((i64(placement_) + step) % count + count) % count));
+}
+
+void Core::focusPlace(u32 number) {
+    const std::optional<annotate::Focus> at = findFocus();
+    if (!at) {
+        return;
+    }
+    if (number == 0) {
+        focus(focused_->layer, focused_->item); // the whole item, as first focused
+        return;
+    }
+    showPlace(*at, i32(number) - 1);
 }
 
 GEO_FOR_SIZE void Core::showAnnotations(std::string_view id, bool shown) {

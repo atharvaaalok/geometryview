@@ -48,7 +48,19 @@ const layerProperties = {
   focus: { type: "string", description: "The id of an item of the layer to focus." },
   context: { type: "string", enum: ["quiet", "glass", "hidden"], default: "quiet",
              description: "How a focus shows what its item doesn't name." },
+  place: { type: "integer", minimum: 0, maximum: 1048576,
+           description: "Which of the focused item's places to frame, from 1: those its places " +
+                        "list gives, else each placement of a part it names. 0 or none frames " +
+                        "it whole." },
 };
+
+// The focus's place, checked, as `${focus}, place ${n}` says it; 0 for none.
+function placeOf(args) {
+  const place = args.place ?? 0;
+  if (!Number.isInteger(place) || place < 0) throw new Error("place is a whole number, from 1.");
+  if (place > 0 && !args.focus) throw new Error("place is one of the focused item's: pass focus too.");
+  return place;
+}
 
 // The largest annotation layer a viewer reads (Docs/api/annotations-1.md).
 const kLayerBytes = 16 << 20;
@@ -304,6 +316,7 @@ export const tools = [
         annotations: await layerText(args),
         focus: args.focus,
         context: args.context ?? "quiet",
+        place: placeOf(args),
       };
       if (view.focus && view.annotations === undefined) {
         throw new Error("focus names an item of an annotation layer: pass the layer too.");
@@ -312,7 +325,8 @@ export const tools = [
         ? await render((await importModel(args.path)).blob, view)
         : await pageRender(args.path, { ...view, section: args.section ?? [] });
       const shown = (view.isolate.length ? ` showing only ${view.isolate.join(", ")}` : "") +
-                    (view.focus ? `, focused on ${view.focus} (the rest ${view.context})` : "") +
+                    (view.focus ? `, focused on ${view.focus}${view.place ? `, place ${view.place}` : ""} ` +
+                                  `(the rest ${view.context})` : "") +
                     (view.triangles ? ", with its triangles" : "");
       return [
         { type: "image", data: png.toString("base64"), mimeType: "image/png" },
@@ -451,6 +465,7 @@ export const tools = [
     },
     async call(args) {
       const { path: file, isolate = [], style, colour, triangles, focus, context = "quiet" } = args;
+      const place = placeOf(args);
       const application = process.platform === "darwin" ? viewerApplication() : null;
       const where = args.where ?? (application ? "app" : "browser");
       const name = basename(file);
@@ -462,18 +477,18 @@ export const tools = [
                     (style ? `, in ${style} style` : "") + (colour ? `, coloured by ${colour}` : "") +
                     (triangles === true ? ", with its triangles" : "") +
                     (annotations !== undefined ? ", with the annotation layer" : "") +
-                    (focus ? `, focused on ${focus} (the rest ${context})` : "");
+                    (focus ? `, focused on ${focus}${place ? `, place ${place}` : ""} (the rest ${context})` : "");
       if (where === "app") {
         if (!application) throw new Error("The GeometryView app is not installed here: use where browser or link.");
         await openInViewer(file, { isolate, style, colour, triangles, annotations,
-                                   layerFile: args.annotations_file, focus, context });
+                                   layerFile: args.annotations_file, focus, context, place });
         return [{ type: "text", text: `Opened ${name} in GeometryView${shown}.` }];
       }
       const show = { isolate };
       if (style) show.style = STYLES.indexOf(style);
       if (colour) show.colour = COLOURS.indexOf(colour);
       if (triangles !== undefined) show.triangles = triangles;
-      if (annotations !== undefined) Object.assign(show, { annotations, focus, context });
+      if (annotations !== undefined) Object.assign(show, { annotations, focus, context, place });
       if (where === "link") {
         const { url, shown: now } = await linkToPage(file, show);
         return [{ type: "text", text: now

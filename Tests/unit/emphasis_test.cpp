@@ -169,6 +169,39 @@ TEST_CASE("each part takes its tone, a face its own, and nothing else is toned")
     CHECK(faceTones == std::multiset<u8>{toneCode(Tone::Critical), toneCode(Tone::Reference)});
 }
 
+TEST_CASE("at a place that gives tones only those show; elsewhere all an item's, places' too") {
+    Drive drive;
+    LayerSet layers;
+    const std::string items = std::format(R"(
+        {{"id": "pairs", "title": "Pairs", "emphasis": [{{"target": {}, "tone": "note"}}],
+          "places": [
+            {{"title": "Winding", "emphasis": [{{"target": {}, "tone": "critical"}}]}},
+            {{"frame": {{"min": [0, 0, 0], "max": [1, 1, 1]}}}}]}},
+        {{"id": "other", "title": "Other", "emphasis": [{{"target": {}, "tone": "accent"}}]}})",
+                                          part("Stator_Core"), part("winding"), part("gizmo"));
+    const json::Value report = parsed(layers.set(layerText("p", items), drive.files, drive.scene));
+    CHECK(report["targets"]["ok"].asNumber() == 3);
+    CHECK(report["overlaps"].size() == 0);
+    const u32 stator = drive.occurrence("Stator_Core"), winding = drive.occurrence("winding"),
+              gizmo = drive.occurrence("gizmo");
+    const u8 note = toneCode(Tone::Note), critical = toneCode(Tone::Critical);
+    const auto tones = [&](const Focus* focus) {
+        const Composed composed = compose(layers, drive.scene, focus);
+        REQUIRE(composed.tones.size() == drive.scene.occurrenceCount());
+        return std::array{composed.tones[stator], composed.tones[winding], composed.tones[gizmo]};
+    };
+    // Before it is focused, and focused whole: all it tones, beside the rest.
+    CHECK(tones(nullptr) == std::array<u8, 3>{note, critical, toneCode(Tone::Accent)});
+    const Focus whole{0, 0, -1};
+    CHECK(tones(&whole) == std::array<u8, 3>{note, critical, 0});
+    // At the place that gives its own: those alone.
+    const Focus first{0, 0, 0};
+    CHECK(tones(&first) == std::array<u8, 3>{0, critical, 0});
+    // At a place that only frames: all it tones, as whole.
+    const Focus second{0, 0, 1};
+    CHECK(tones(&second) == std::array<u8, 3>{note, critical, 0});
+}
+
 TEST_CASE("the stronger tone wins wherever two meet, whatever the order") {
     Drive drive;
     const std::string a = item("a", part("winding"), "caution");
