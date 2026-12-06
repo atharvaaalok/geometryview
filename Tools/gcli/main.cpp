@@ -288,9 +288,11 @@ int statsCommand(const char* path) {
     }
     std::println("{{\"faces\": {}, \"triangles\": {}, \"area\": {}, \"signedVolume\": {}, "
                  "\"min\": [{}, {}, {}], \"max\": [{}, {}, {}], "
-                 "\"edges\": {{\"crease\": {}, \"smooth\": {}, \"boundary\": {}}}}}",
+                 "\"edges\": {{\"crease\": {}, \"smooth\": {}, \"boundary\": {}}}, "
+                 "\"surfaceFaces\": {}}}",
                  faces, triangles, area, volume, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2],
-                 edges[kEdgeCrease], edges[kEdgeSmooth], edges[kEdgeBoundary]);
+                 edges[kEdgeCrease], edges[kEdgeSmooth], edges[kEdgeBoundary],
+                 model->facesAreSurfaces());
     return 0;
 }
 

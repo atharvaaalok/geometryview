@@ -165,6 +165,15 @@ bool validateDefinition(const SegmentView& view, const DefinitionRecord& d, std:
 
 } // namespace
 
+bool SegmentView::facesAreSurfaces() const {
+    if ((modelFlags() & (kModelSurfaceFaces | kModelSourceIds)) != 0) {
+        return true;
+    }
+    return hasModel() && std::any_of(nodes.begin(), nodes.end(), [](const NodeRecord& node) {
+               return node.kind == u32(NodeKind::Body);
+           });
+}
+
 bool parseHeaderPrefix(std::span<const u8> prefix, std::span<const SegmentEntry>& segments,
                        u64& fileSize, std::string& error) {
     if (prefix.size() < kAlignment) {

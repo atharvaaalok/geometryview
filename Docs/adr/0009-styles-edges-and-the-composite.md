@@ -21,7 +21,8 @@ their packed grid positions, exactly what the GPU draws. An edge is classified b
 its two sides:
 - **Crease**: the normals differ by more than 15 degrees.
 - **Smooth**: they agree. Inked only around a highlighted face, and as the rim of a hidden or
-  ghosted face (addendum of 2026-11-16).
+  ghosted face (addendum of 2026-11-16). On a STEP part, drawn lightly everywhere as a tangent
+  edge (addendum of 2026-12-05).
 - **Seam**: they agree and both sides are one face. Dropped.
 - **Boundary**: there is only one side.
 
@@ -278,3 +279,42 @@ kept pictures are drawn again. GPU time, WebGPU on Dawn, alternating runs: the 1
 
 Left: where a wall is seen within a degree of edge on, the composite's fold check reads its
 one-pixel sliver as a step and marks a dot beside the crease every few pixels.
+
+## Addendum (2026-12-05): tangent edges on STEP parts, drawn lightly
+
+On a bearing's rings, every border of a fillet was missing: it is a smooth edge, inked only when
+its face was highlighted, so a ring's outline came only from the composite's tags and depth folds,
+on one side of it and not the other. Selecting the face showed the whole loop.
+
+- **A smooth edge between two of a part's surfaces is drawn as a tangent edge**, as CAD drawings
+  draw them: thinner than a crease, at `kTangentWidthShare` (0.6) of its width but never under a
+  pixel where creases are wider, and lighter, at `kTangentInk` (0.55) of its ink. Studio has no
+  creases, so it draws none. The rim of a hidden or ghosted face is still a crease, a highlight is
+  still a highlight, and a ghost of dashed lines leaves its tangent edges out, as hidden-line
+  drawings do.
+- **Only a STEP part's faces qualify.** A mesh's smooth edges are only where its triangles were
+  grouped into faces for picking, and stay undrawn. The model says which it is:
+  `kModelSurfaceFaces`, set by both STEP imports. Caches written before it are told by
+  `kModelSourceIds` (every sliced STEP import) or a Body node (the whole-file import); no mesh
+  import writes either (`SegmentView::facesAreSurfaces`). No cache file needs writing again.
+- **The renderer marks each definition**: `kDefinitionTangentEdges`, the top bit of its flags on
+  the GPU, its own and cleared from what the untrusted file says (`scene::Document::surfaceFaces`).
+  The edge stage gives such a smooth segment the kind `kTangent`; its coverage, times the tangent
+  ink, goes into the creases' channel, so where it meets a crease the blend's maximum keeps the
+  crease, and the resolve is unchanged. `StyleUniforms` gains `tangent` and `tangentInk` in what
+  was padding; it stays 432 bytes.
+- **A body meshed in slices pairs its own edges as one meshed whole does**: on
+  `Tests/data/tangent_block.step` (a filleted block and a ring, from
+  `Tools/make_tangent_fixture.py`), a face per slice gives the same 912 smooth and 52 crease
+  segments, and no boundary (`step_import_test.cpp`). The 7020A bearing, 25 bodies in 34 slices,
+  has none either.
+- Measured in `tangent_test.mm` and its WebGPU twin, in Technical: along the block's two front
+  tangent edges, every sample is marked and none is as dark as a crease; with the fillet hidden or
+  ghosted, every sample is. Before, none was marked. Six new goldens, `tangents-*.png`, and the
+  gallery's pictures of the same fixture; the other goldens did not change. `kPictureDrawing` is 3,
+  so kept pictures are drawn again with their tangent edges.
+- Cost, on the PLE120 gearbox (4,126 tangent segments beside 32,446 creases), 2880 × 1800, lines
+  on against off in the same build, three alternating rounds: Dawn's median GPU frame 0.98 →
+  0.99 ms; Metal's fastest frames 1.17–1.18 → 1.18–1.19 ms, its medians within their noise
+  (`Docs/measurements/tangents/tangents.md`).
+

@@ -135,7 +135,9 @@ void SceneTables::sync(GpuContext& context, Retirement& retirement, const scene:
             out.boundsScale = simd_make_float3(record->boundsScale[0], record->boundsScale[1],
                                                record->boundsScale[2]);
             out.boundsStep = simd_reduce_max(out.boundsScale);
-            out.flags = record->flags;
+            // The renderer's own bit, cleared from what the untrusted cache file says.
+            out.flags = (record->flags & ~u32(kDefinitionTangentEdges)) |
+                        (document.surfaceFaces() ? u32(kDefinitionTangentEdges) : 0);
             out.edgeLift = document.edgeLift(*record);
         }
 

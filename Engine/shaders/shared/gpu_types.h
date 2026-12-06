@@ -130,6 +130,13 @@ struct GpuOccurrence {
     uint32_t flags;      // kOccurrenceAnnotation
 };
 
+// Set by the renderer in each definition's flags, above those a cache file gives (gpu_records.h),
+// and cleared from what the file says: the definition's faces are a file's own surfaces, so its
+// smooth edges are tangent edges, drawn lightly (scene::Document::surfaceFaces).
+enum RendererDefinitionFlags : uint32_t {
+    kDefinitionTangentEdges = 1u << 31,
+};
+
 enum OccurrenceFlags : uint32_t {
     // An annotation layer's mesh, drawn as a part is, but never classified for see-through.
     kOccurrenceAnnotation = 1u << 0,
@@ -373,6 +380,10 @@ struct StyleUniforms {
     float sheetAlpha;   // 1 for an opaque sheet; 0 leaves the background clear, premultiplied
     float triangleLine; // the width of each triangle's sides, while they are shown, pixels
     uint32_t toneLooks; // where annotation tones' looks start in the palette, then the quiet look
+    // A tangent edge, where two of a part's surfaces meet smoothly: its width in pixels, 0 for
+    // none, and its ink as a share of a crease's.
+    float tangent;
+    float tangentInk;
     // Each annotation tone's colour for marks, RGBA8 with red in the low byte (ToneTable.swatches).
     simd_uint4 toneSwatches[2];
 };

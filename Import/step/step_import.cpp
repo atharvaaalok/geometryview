@@ -330,6 +330,7 @@ bool importWholeFile(int outputFd, SegmentListener* listener, const StepOptions&
 
     BlobStream stream(outputFd, listener);
     ModelData model;
+    model.info.flags = format::kModelSurfaceFaces;
     format::NodeRecord root{};
     root.parent = format::kNoParent;
     root.subtreeEnd = u32(groups.size()) + 1;

@@ -90,6 +90,10 @@ enum : u32 {
     kModelSourceIds = 1u << 0,
     /// FaceRecord::sourceId is the file's id for each face, and merged bodies have theirs.
     kModelFaceIds = 1u << 1,
+    /// Each face is one of the file's own surfaces, as a STEP file's are, rather than a group of a
+    /// mesh's triangles. A smooth edge between two of them is a tangent edge of the part. Caches
+    /// written before this flag say so by kModelSourceIds or a Body node: see facesAreSurfaces.
+    kModelSurfaceFaces = 1u << 2,
 };
 
 /// Facts about the whole model. Zero tolerances mean the geometry cannot be refined, as for a mesh.
@@ -252,6 +256,10 @@ struct SegmentView {
 
     bool hasModel() const { return !modelInfo.empty(); }
     u32 modelFlags() const { return hasModel() ? modelInfo[0].flags : 0; }
+    /// Whether a model's faces are a file's own surfaces (kModelSurfaceFaces). True as well for
+    /// caches written before that flag by a STEP import: every sliced one has kModelSourceIds,
+    /// and a whole-file one has Body nodes, which no mesh import writes. False for meshes.
+    bool facesAreSurfaces() const;
     u64 count(SectionKind kind) const { return places[usize(kind)].count; }
     u64 offset(SectionKind kind) const { return places[usize(kind)].offset; }
 };

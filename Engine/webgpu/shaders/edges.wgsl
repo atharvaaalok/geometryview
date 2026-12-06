@@ -14,6 +14,7 @@ override kSection: bool = false;
 
 const kInked = 1u;       // a crease, or a ghost's line
 const kHighlighted = 2u; // around a hovered or selected face
+const kTangent = 4u;     // where two of a part's surfaces meet smoothly, drawn lightly
 const kCorners = array<u32, 6>(0u, 1u, 2u, 2u, 1u, 3u);
 
 struct EdgeVertex {
@@ -86,6 +87,11 @@ fn edgeVertex(@builtin(vertex_index) vertexId: u32) -> EdgeVertex {
     // The rim of a hidden or ghosted face, the border of what it opened, is drawn even where the
     // faces meet smoothly; elsewhere a smooth edge is drawn only as a highlight.
     let rim = solidA != solidB;
+    // A smooth edge between two of a part's own surfaces, as a STEP file's faces are, is a tangent
+    // edge, drawn thinner and lighter than a crease, as CAD drawings draw it. A mesh's smooth
+    // edges are only where its triangles were grouped, and stay undrawn.
+    let tangent = edgeClass == kEdgeSmooth && !rim &&
+                  (d.flags & kDefinitionTangentEdges) != 0u && style.tangent > 0.0;
     let idA = o.idBase + faceA + 1u;
     let idB = o.idBase + faceB + 1u;
     let hovered = (shownA && idA >= frame.hoverFirst && idA < frame.hoverEnd) ||
@@ -99,6 +105,7 @@ fn edgeVertex(@builtin(vertex_index) vertexId: u32) -> EdgeVertex {
                                   (edgeClass != kEdgeSmooth || shownA != shownB));
     } else {
         kind = select(0u, kInked, solid && (edgeClass != kEdgeSmooth || rim) && style.crease > 0.0) |
+               select(0u, kTangent, solid && tangent) |
                select(0u, kHighlighted, hovered || selected);
     }
 
@@ -140,8 +147,9 @@ fn edgeVertex(@builtin(vertex_index) vertexId: u32) -> EdgeVertex {
     let direction = select(vec2f(1.0, 0.0), span / spanLength, spanLength > 1e-4);
     let normal = vec2f(-direction.y, direction.x);
     let inked = select(style.crease, style.ghostLine, kGhostLinePass);
-    let width = max(select(0.0, inked, (kind & kInked) != 0u),
-                    select(0.0, style.highlight, (kind & kHighlighted) != 0u));
+    let lined = select(select(0.0, style.tangent, (kind & kTangent) != 0u), inked,
+                       (kind & kInked) != 0u);
+    let width = max(lined, select(0.0, style.highlight, (kind & kHighlighted) != 0u));
     let halfWidth = 0.5 * width + 1.0; // a pixel more, for the soft edge
 
     let t = f32(k >> 1u);
@@ -193,7 +201,13 @@ fn edgeFragment(in: EdgeVertex) -> @location(3) vec4f {
             ink.g = dashed * (1.0 - smoothstep(4.0 / 7.0 - soft, 4.0 / 7.0 + soft, phase));
         }
     } else {
-        ink.r = select(0.0, crease, (in.kind & kInked) != 0u);
+        // A tangent's lighter ink goes where a crease's would, so where the two meet, the larger
+        // value kept by the blend is the crease's.
+        let tangent = style.tangentInk *
+                      (1.0 - smoothstep(0.5 * style.tangent - 0.5, 0.5 * style.tangent + 0.5,
+                                        distance));
+        ink.r = select(select(0.0, tangent, (in.kind & kTangent) != 0u), crease,
+                       (in.kind & kInked) != 0u);
         ink.b = select(0.0, highlight, (in.kind & kHighlighted) != 0u);
     }
     return ink;
