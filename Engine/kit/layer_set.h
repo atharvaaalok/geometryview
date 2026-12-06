@@ -4,8 +4,9 @@
 // closes.
 #pragma once
 
-#include "annotate/layer.h"
 #include "base/types.h"
+#include "kit/layer.h"
+#include "kit/names.h"
 #include "scene/scene.h"
 
 #include <memory>
@@ -15,23 +16,7 @@
 #include <string_view>
 #include <vector>
 
-namespace geo::annotate {
-
-/// What is known of an open file.
-struct OpenFile {
-    FileFacts facts;
-    bool ready = false; // it has finished opening, its model and geometry all here
-};
-
-/// Face records read again from a file, where its geometry keeps none in memory: those of the
-/// definitions asked for.
-struct ReadFaces {
-    std::vector<u32> definitions;                       // sorted
-    std::vector<std::vector<format::FaceRecord>> faces; // parallel: empty where not found
-
-    /// `definition`'s records, or none if they were not read.
-    std::span<const format::FaceRecord> of(u32 definition) const;
-};
+namespace geo::kit {
 
 /// Face records some layers need from a file, which its geometry doesn't keep in memory.
 struct FaceRequest {
@@ -107,4 +92,4 @@ std::string refusalJson(std::string_view id, std::string_view why);
 /// A resolved layer's report.
 std::string reportJson(const Layer& layer, u32 document, const Report& report);
 
-} // namespace geo::annotate
+} // namespace geo::kit

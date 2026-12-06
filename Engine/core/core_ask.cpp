@@ -60,24 +60,6 @@ std::string Core::cameraJson() const {
     return out;
 }
 
-// An annotation item, by its place among the marks' items.
-std::string Core::itemJson(u32 mark) const {
-    if (mark >= marks_.items.size()) {
-        return "{}";
-    }
-    const annotate::MarkItem& m = marks_.items[mark];
-    const std::vector<annotate::LayerSet::Shown>& shown = layers_.layers();
-    if (m.layer >= shown.size() || m.item >= shown[m.layer].layer.items.size()) {
-        return "{}";
-    }
-    std::string out = "{\"layer\": ";
-    json::writeString(out, shown[m.layer].layer.id);
-    out += ", \"item\": ";
-    json::writeString(out, shown[m.layer].layer.items[m.item].id);
-    out += "}";
-    return out;
-}
-
 // Nothing until the renderer can read the frame `since` at the point (Backend::canRead).
 std::optional<std::string> Core::pickJson(double x, double y, u64 since) {
     if (x < 0.0 || y < 0.0 || x >= viewport_.width || y >= viewport_.height) {
@@ -92,13 +74,13 @@ std::optional<std::string> Core::pickJson(double x, double y, u64 since) {
         return std::string("{}");
     }
     if (const annotate::LabelHit* hit = labels_.hitAt(float(x), float(y))) {
-        return itemJson(hit->mark);
+        return hooks_->describe(hit->mark);
     }
     if (!pixel) {
         return std::string("{}"); // nothing drawn there
     }
     if (const u32 mark = markAt(x, y); mark != 0) {
-        return itemJson(mark - 1);
+        return hooks_->describe(mark - 1);
     }
     const std::optional<nav::SurfaceHit> hit = pickAt(x, y);
     const std::optional<scene::PickTarget> target =

@@ -5,7 +5,10 @@
 #pragma once
 
 #include "annotate/address.h"
+#include "annotate/drawing.h"
+#include "annotate/files.h"
 #include "base/types.h"
+#include "kit/names.h"
 
 #include <algorithm>
 #include <array>
@@ -14,14 +17,7 @@
 #include <string_view>
 #include <vector>
 
-namespace geo::annotate {
-
-/// Emphasis levels, strongest first: where two tone one target, the smaller value wins.
-enum class Tone : u8 { Critical, Caution, Accent, Note, Partner, Reference };
-inline constexpr u32 kToneCount = 6;
-const char* toneName(Tone tone);
-
-using Point = std::array<double, 3>;
+namespace geo::kit {
 
 struct Box {
     Point min{}, max{};
@@ -39,11 +35,6 @@ struct Emphasis {
     u32 place = 0; // 0 for the item's own; k for the item's place k - 1's, toned only there
 };
 
-/// The line pattern a drawing would use for a shape (Docs/api/annotations-1.md, "Shapes").
-enum class Role : u8 { Feature, Limit, Measure, Result };
-inline constexpr u32 kRoleCount = 4;
-const char* roleName(Role role);
-
 /// A shape to draw. Its points are millimetres in the file's frame, or in the frame of what `in`
 /// names, which places it at every placement of that.
 struct Shape {
@@ -60,15 +51,6 @@ struct Shape {
     std::string text;           // dimension
     std::vector<u32> triangles; // mesh: three indices into `points` a triangle
     u32 index = 0;              // its place in the item's list in the document, from 0
-};
-
-/// (0.10) A close view beside the main one while an item, or one of its places, is focused: the
-/// square `size` across centred at `at`, in the model's units, seen as the view looks, larger.
-struct DetailView {
-    Point at{};
-    double size = 0.0;        // above 0
-    std::string letter = "A"; // 1 to 3 letters or digits, marking the spot and the view
-    bool operator==(const DetailView&) const = default;
 };
 
 /// How to see an item when it is focused.
@@ -101,19 +83,6 @@ struct Fact {
 /// The most facts an item may state.
 inline constexpr u32 kMaxFacts = 32;
 
-/// How much an item shows while nothing is focused: everything, today's look; its pin and label;
-/// or its pin alone. Tones, marks, meshes and values show only with everything.
-enum class Overview : u8 { Everything, Label, Pin };
-/// How much an item shows while another is focused: all of it at a third of its ink; its pin
-/// alone, faded; or nothing.
-enum class Aside : u8 { Faded, Pin, Nothing };
-/// An item's disclosure (Docs/api/annotations-1.md, "Disclosure"): its own, else its layer's.
-struct Show {
-    Overview overview = Overview::Everything;
-    Aside aside = Aside::Faded;
-    bool operator==(const Show&) const = default;
-};
-
 struct Item {
     std::string id, title, label, body;
     std::optional<Tone> tone;
@@ -138,13 +107,6 @@ struct ModelRef {
     std::string name;
     std::optional<u64> bytes;
     std::optional<std::array<u8, 16>> hash; // XXH3-128, as the cache keeps it
-};
-
-/// The file shown, to compare with a layer's ModelRef: what is known of it.
-struct FileFacts {
-    std::string name; // no folders; empty if not known
-    std::optional<u64> bytes;
-    std::optional<std::array<u8, 16>> hash;
 };
 
 struct Layer {
@@ -220,4 +182,4 @@ struct Report {
 Report resolveLayer(const Layer& layer, const Addresses& addresses, bool stale,
                     const FaceRecords& faceRecords = {}, bool meshes = true);
 
-} // namespace geo::annotate
+} // namespace geo::kit

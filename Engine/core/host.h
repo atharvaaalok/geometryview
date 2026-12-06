@@ -118,7 +118,7 @@ public:
         (void)hovered;
     }
     /// The focused item's detail card as laid out, its height in points, and its facts as its Copy
-    /// gives them (annotate::factsText); null once nothing is focused. Copy what you keep: it
+    /// gives them (kit::factsText); null once nothing is focused. Copy what you keep: it
     /// changes with the next layout. Optional.
     virtual void publishDetail(const gallery::Display* detail, float height,
                                std::string_view facts) {

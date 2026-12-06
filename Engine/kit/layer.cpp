@@ -1,4 +1,4 @@
-#include "annotate/layer.h"
+#include "kit/layer.h"
 
 #include "base/fmt.h"
 #include "base/json.h"
@@ -10,7 +10,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace geo::annotate {
+namespace geo::kit {
 namespace {
 
 using Kind = json::Reader::Kind;
@@ -1077,17 +1077,6 @@ bool model(json::Reader& r, ModelRef& out) {
 
 } // namespace
 
-const char* toneName(Tone tone) {
-    static constexpr const char* kNames[kToneCount] = {"critical", "caution", "accent",
-                                                       "note",     "partner", "reference"};
-    return kNames[std::min<u32>(u32(tone), kToneCount - 1)];
-}
-
-const char* roleName(Role role) {
-    static constexpr const char* kNames[kRoleCount] = {"feature", "limit", "measure", "result"};
-    return kNames[std::min<u32>(u32(role), kRoleCount - 1)];
-}
-
 Tone Item::markTone() const {
     if (tone) {
         return *tone;
@@ -1285,4 +1274,4 @@ Report resolveLayer(const Layer& layer, const Addresses& addresses, bool stale,
     return report;
 }
 
-} // namespace geo::annotate
+} // namespace geo::kit

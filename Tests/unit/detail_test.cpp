@@ -1,8 +1,8 @@
-// The detail card's content (annotate/detail.h) and the panel it is laid out with
+// The detail card's content (kit/detail.h) and the panel it is laid out with
 // (gallery/panel.h): text wrapped by the single advance, cut where it must be, every line inside
 // the card, and the same bytes natively and in WebAssembly.
-#include "annotate/detail.h"
 #include "gallery/panel.h"
+#include "kit/detail.h"
 
 #include <doctest/doctest.h>
 
@@ -30,7 +30,7 @@ std::vector<std::string> texts(const Display& out) {
     return all;
 }
 
-annotate::Detail sample() {
+kit::Detail sample() {
     return {
         .tone = annotate::Tone::Caution,
         .layer = "Review",
@@ -80,19 +80,19 @@ TEST_CASE("text wraps between words, keeps its line breaks, and breaks a word lo
 }
 
 TEST_CASE("an item's facts are rows of a key and its value, with Copy, and copy tab-separated") {
-    const std::vector<annotate::Fact> facts = {
+    const std::vector<kit::Fact> facts = {
         {"Max stress", "212 MPa"},
         {"Safety factor", "1.25"},
         {"A key long enough to be cut short in half the card", "a value long enough to be cut too"},
         {"Tab\there", "line\nbreak"}};
-    annotate::Detail detail = sample();
+    kit::Detail detail = sample();
     detail.facts = facts;
     Display out;
-    const float with = annotate::layoutDetail(detail, render::StyleName::Illustration,
-                                              annotate::kDetailWidth, out);
+    const float with =
+        kit::layoutDetail(detail, render::StyleName::Illustration, kit::kDetailWidth, out);
     Display plain;
-    const float without = annotate::layoutDetail(sample(), render::StyleName::Illustration,
-                                                 annotate::kDetailWidth, plain);
+    const float without =
+        kit::layoutDetail(sample(), render::StyleName::Illustration, kit::kDetailWidth, plain);
     CHECK(with > without);
     const std::vector<std::string> all = texts(out);
     const auto at = [&](std::string_view text) {
@@ -115,7 +115,7 @@ TEST_CASE("an item's facts are rows of a key and its value, with Copy, and copy 
     CHECK(item("Max stress").fill == chrome::kMuted);
     CHECK(item("212 MPa").fill == chrome::kInk);
     CHECK(item("212 MPa").baseline == item("Max stress").baseline);
-    CHECK(item("212 MPa").x + item("212 MPa").width == doctest::Approx(annotate::kDetailWidth));
+    CHECK(item("212 MPa").x + item("212 MPa").width == doctest::Approx(kit::kDetailWidth));
     // Long ones are cut short, inside the card.
     const auto cut = std::find_if(all.begin(), all.end(), [](const std::string& text) {
         return text.starts_with("A key long") && text.ends_with("\xE2\x80\xA6");
@@ -128,7 +128,7 @@ TEST_CASE("an item's facts are rows of a key and its value, with Copy, and copy 
             ++targets;
             CHECK(i.target_kind == GeoTargetDetail);
             CHECK(i.target == 0);
-            CHECK(i.x + i.width <= annotate::kDetailWidth + 0.01f);
+            CHECK(i.x + i.width <= kit::kDetailWidth + 0.01f);
         }
     }
     CHECK(targets == 2);
@@ -137,17 +137,17 @@ TEST_CASE("an item's facts are rows of a key and its value, with Copy, and copy 
     CHECK(std::none_of(plain.items().begin(), plain.items().end(),
                        [](const GeoGalleryItem& i) { return i.target_kind != GeoTargetNone; }));
 
-    CHECK(annotate::factsText(facts) ==
+    CHECK(kit::factsText(facts) ==
           "Max stress\t212 MPa\nSafety factor\t1.25\n"
           "A key long enough to be cut short in half the card\ta value long enough to be cut too\n"
           "Tab here\tline break\n");
-    CHECK(annotate::factsText({}).empty());
+    CHECK(kit::factsText({}).empty());
 }
 
 TEST_CASE("a detail card sets its tone, place, title, body and what it tones, inside its width") {
     Display out;
-    const float height = annotate::layoutDetail(sample(), render::StyleName::Illustration,
-                                                annotate::kDetailWidth, out);
+    const float height =
+        kit::layoutDetail(sample(), render::StyleName::Illustration, kit::kDetailWidth, out);
     const std::vector<std::string> all = texts(out);
     REQUIRE(all.size() >= 7);
     CHECK(all[0] == "2 OF 13");
@@ -164,11 +164,11 @@ TEST_CASE("a detail card sets its tone, place, title, body and what it tones, in
     usize dots = 0, rules = 0;
     for (const GeoGalleryItem& item : out.items()) {
         CHECK(item.x >= 0.0f);
-        CHECK(item.x + item.width <= annotate::kDetailWidth + 0.01f);
+        CHECK(item.x + item.width <= kit::kDetailWidth + 0.01f);
         if (item.kind == GeoItemText) {
             CHECK(item.x + textWidth(textOf(out, item),
                                      {item.font_size, 400, item.tracking / item.font_size}) <=
-                  annotate::kDetailWidth + 0.01f);
+                  kit::kDetailWidth + 0.01f);
         }
         if (item.kind == GeoItemRect && item.radius > 0.0f) {
             ++dots; // the item's tone, then each name's
@@ -182,7 +182,7 @@ TEST_CASE("a detail card sets its tone, place, title, body and what it tones, in
     CHECK(height == doctest::Approx(bottom));
     // The aside stands at the right edge, the kind after the tone's dot.
     CHECK(out.items()[1].align == 2);
-    CHECK(out.items()[1].x + out.items()[1].width == doctest::Approx(annotate::kDetailWidth));
+    CHECK(out.items()[1].x + out.items()[1].width == doctest::Approx(kit::kDetailWidth));
     CHECK(out.items()[2].x == doctest::Approx(kPanelDotRoom));
     // A problem is set in the muted ink, a name in ink.
     const auto colourOf = [&](std::string_view text) {
@@ -198,7 +198,7 @@ TEST_CASE("a detail card sets its tone, place, title, body and what it tones, in
 }
 
 TEST_CASE("a detail card cuts a long title at three lines, and counts names past eight") {
-    annotate::Detail d = sample();
+    kit::Detail d = sample();
     const std::string title(400, 'w');
     d.title = title;
     d.body = {};
@@ -206,7 +206,7 @@ TEST_CASE("a detail card cuts a long title at three lines, and counts names past
     d.placement = 2;
     d.placements = 4;
     Display out;
-    annotate::layoutDetail(d, render::StyleName::Blueprint, annotate::kDetailWidth, out);
+    kit::layoutDetail(d, render::StyleName::Blueprint, kit::kDetailWidth, out);
     std::vector<std::string> all = texts(out);
     REQUIRE(all.size() == 6);
     CHECK(all[2] == std::string(31, 'w'));
@@ -224,13 +224,13 @@ TEST_CASE("a detail card cuts a long title at three lines, and counts names past
              {"", "Place 2 of 4"}, {"Left pair", "Place 2 of 4 \xC2\xB7 Left pair"}}) {
         d.placeTitle = placeTitle;
         Display placed;
-        annotate::layoutDetail(d, render::StyleName::Blueprint, annotate::kDetailWidth, placed);
+        kit::layoutDetail(d, render::StyleName::Blueprint, kit::kDetailWidth, placed);
         CHECK(texts(placed).back() == said);
     }
     const std::string longTitle(200, 'p');
     d.placeTitle = longTitle;
     Display wrapped;
-    annotate::layoutDetail(d, render::StyleName::Blueprint, annotate::kDetailWidth, wrapped);
+    kit::layoutDetail(d, render::StyleName::Blueprint, kit::kDetailWidth, wrapped);
     all = texts(wrapped);
     REQUIRE(all.size() >= 2);
     CHECK(all[all.size() - 2].starts_with("Place 2 of 4 \xC2\xB7"));
@@ -239,15 +239,14 @@ TEST_CASE("a detail card cuts a long title at three lines, and counts names past
 }
 
 TEST_CASE("a detail card comes out the same, byte for byte, natively and in WebAssembly") {
-    annotate::Detail d = sample();
+    kit::Detail d = sample();
     d.moreNames = 3;
     d.placement = 1;
     d.placements = 2;
     Display out;
-    const float height =
-        annotate::layoutDetail(d, render::StyleName::Technical, annotate::kDetailWidth, out);
+    const float height = kit::layoutDetail(d, render::StyleName::Technical, kit::kDetailWidth, out);
     Display again;
-    annotate::layoutDetail(d, render::StyleName::Technical, annotate::kDetailWidth, again);
+    kit::layoutDetail(d, render::StyleName::Technical, kit::kDetailWidth, again);
     REQUIRE(out.items().size() == again.items().size());
     CHECK(std::equal(reinterpret_cast<const u8*>(out.items().data()),
                      reinterpret_cast<const u8*>(out.items().data() + out.items().size()),

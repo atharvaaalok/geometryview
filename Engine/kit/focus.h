@@ -1,16 +1,17 @@
 // What focusing an item shows, the same wherever it is shown: in the live view and in pictures.
 #pragma once
 
-#include "annotate/emphasis.h"
-#include "annotate/layer.h"
-#include "annotate/layer_set.h"
+#include "kit/emphasis.h"
+#include "kit/layer.h"
+#include "kit/layer_set.h"
+#include "kit/names.h"
 #include "math/geometry.h"
 #include "nav/camera.h"
 #include "render/view.h"
 
 #include <optional>
 
-namespace geo::annotate {
+namespace geo::kit {
 
 /// What `composed` names: its toned parts, and the parts of its toned faces.
 std::optional<Aabb> namedBounds(const scene::Scene& scene, const Composed& composed);
@@ -44,4 +45,4 @@ std::vector<u32> placementNodes(const LayerSet::Shown& shown, u32 item, const sc
 /// The box of node `node` of the scene's document `document`: what its occurrences cover.
 std::optional<Aabb> nodeBox(const scene::Scene& scene, u32 document, u32 node);
 
-} // namespace geo::annotate
+} // namespace geo::kit

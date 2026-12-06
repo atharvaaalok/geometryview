@@ -6,7 +6,7 @@
 // parts are. A layer with no shapes costs nothing here.
 #pragma once
 
-#include "annotate/layer_set.h"
+#include "annotate/drawing.h"
 #include "base/types.h"
 #include "format/blob.h"
 #include "math/geometry.h"
@@ -101,14 +101,11 @@ struct Marks {
     /// as far as a hundred times its radius from its middle; `bounds` as it is when there are none.
     Aabb reach(const Aabb& bounds) const;
 
+    /// Takes `bounds`, an item's marks' box, into the extent `reach` keeps the marks in.
+    void takeIn(const Aabb& bounds);
+
 private:
-    friend Marks buildMarks(const LayerSet& layers, const scene::Scene& scene);
     std::optional<Aabb> extent_; // of all the marks
 };
-
-/// The marks of the shown layers that have resolved. Shapes whose `in` did not resolve draw
-/// nothing, as the report says, nor do meshes it gives `unsupported`. Meshes past the limits of a
-/// request (format/mesh_request.h) are left out.
-Marks buildMarks(const LayerSet& layers, const scene::Scene& scene);
 
 } // namespace geo::annotate

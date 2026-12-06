@@ -21,9 +21,10 @@ build fuzz_part21 $root/Import/step/part21.cpp
 build fuzz_stl $root/Import/stl/stl_reader.cpp
 build fuzz_blob $root/Import/format/blob.cpp $root/Engine/annotate/address.cpp
 build fuzz_stream $root/Engine/scene/segment.cpp $root/Import/format/blob.cpp
-build fuzz_annotations $root/Engine/annotate/layer.cpp $root/Engine/annotate/address.cpp \
+build fuzz_annotations $root/Engine/kit/layer.cpp $root/Engine/annotate/address.cpp \
+    $root/Engine/annotate/drawing.cpp $root/Engine/annotate/marks.cpp \
     $root/Engine/render/labels.cpp $root/Engine/annotate/layout.cpp $root/Engine/render/style.cpp \
-    $root/Engine/render/looks.cpp $root/Engine/scene/scene.cpp $root/Engine/annotate/detail.cpp \
+    $root/Engine/render/looks.cpp $root/Engine/scene/scene.cpp $root/Engine/kit/detail.cpp \
     $root/Engine/gallery/panel.cpp $root/Engine/gallery/display.cpp $root/Engine/gallery/text.cpp \
     $root/Import/format/blob.cpp
 build fuzz_mesh_request $root/Import/format/mesh_request.cpp

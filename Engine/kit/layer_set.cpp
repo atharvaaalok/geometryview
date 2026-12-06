@@ -1,4 +1,4 @@
-#include "annotate/layer_set.h"
+#include "kit/layer_set.h"
 
 #include "annotate/marks.h"
 
@@ -10,7 +10,7 @@
 #include <string>
 #include <unordered_set>
 
-namespace geo::annotate {
+namespace geo::kit {
 namespace {
 
 // A report lists at most this many targets that did not resolve, overlaps and things skipped, then
@@ -344,14 +344,6 @@ LayerSet::set(std::string_view text, std::span<const OpenFile> files, const scen
     return resolve(placed, files, scene);
 }
 
-std::span<const format::FaceRecord> ReadFaces::of(u32 definition) const {
-    const auto found = std::lower_bound(definitions.begin(), definitions.end(), definition);
-    const usize at = usize(found - definitions.begin());
-    return found != definitions.end() && *found == definition && at < faces.size()
-               ? std::span<const format::FaceRecord>(faces[at])
-               : std::span<const format::FaceRecord>();
-}
-
 std::vector<FaceRequest> LayerSet::askForFaces() {
     std::vector<FaceRequest> requests;
     for (u32 l = 0; l < layers_.size(); ++l) {
@@ -526,4 +518,4 @@ LayerSet::Reported LayerSet::resolve(Shown& shown, std::span<const OpenFile> fil
     return {shown.layer.id, reportJson(shown.layer, d, *shown.report)};
 }
 
-} // namespace geo::annotate
+} // namespace geo::kit

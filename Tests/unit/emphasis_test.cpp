@@ -1,10 +1,10 @@
 // What the shown layers tone, composed for the renderer (ADR 0020, decisions 5 and 9): the stronger
 // tone wins wherever two meet, whatever the order of items or layers; a face is as strong as its
 // part; nothing unresolved is toned; and each report lists the targets that overlap earlier ones.
-#include "annotate/emphasis.h"
 #include "base/json.h"
 #include "base/time.h"
 #include "cache/blob_writer.h"
+#include "kit/emphasis.h"
 #include "scene/segment.h"
 
 #include <doctest/doctest.h>
@@ -23,6 +23,7 @@
 
 using namespace geo;
 using namespace geo::annotate;
+using namespace geo::kit;
 
 namespace {
 

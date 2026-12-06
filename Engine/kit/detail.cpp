@@ -1,9 +1,9 @@
-#include "annotate/detail.h"
+#include "kit/detail.h"
 
 #include "base/fmt.h"
 #include "gallery/panel.h"
 
-namespace geo::annotate {
+namespace geo::kit {
 
 float layoutDetail(const Detail& detail, render::StyleName style, float width,
                    gallery::Display& out) {
@@ -98,4 +98,4 @@ std::string factsText(std::span<const Fact> facts) {
     return out;
 }
 
-} // namespace geo::annotate
+} // namespace geo::kit

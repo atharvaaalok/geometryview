@@ -1,11 +1,11 @@
-#include "annotate/focus.h"
+#include "kit/focus.h"
 
 #include "model/visibility.h"
 
 #include <algorithm>
 #include <cmath>
 
-namespace geo::annotate {
+namespace geo::kit {
 namespace {
 
 Vec3 vec(const Point& p) {
@@ -112,4 +112,4 @@ std::optional<Aabb> nodeBox(const scene::Scene& scene, u32 document, u32 node) {
     });
 }
 
-} // namespace geo::annotate
+} // namespace geo::kit

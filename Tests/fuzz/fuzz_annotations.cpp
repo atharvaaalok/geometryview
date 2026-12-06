@@ -2,10 +2,10 @@
 // read as a layer or be refused, and whatever reads must resolve against a model safely, its
 // dimensions' text be set as glyphs, its pins, labels and values be laid out, for a view and as
 // that view turns, and each item's detail card be laid out inside its width.
-#include "annotate/detail.h"
-#include "annotate/layer.h"
 #include "annotate/layout.h"
 #include "annotate/marks.h"
+#include "kit/detail.h"
+#include "kit/layer.h"
 #include "render/labels.h"
 
 #include <algorithm>
@@ -56,24 +56,23 @@ struct Fixture {
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     static const Fixture fixture;
     const std::string_view text(reinterpret_cast<const char*>(data), size);
-    annotate::Layer layer;
+    kit::Layer layer;
     std::string error;
-    if (!annotate::readLayer(text, layer, error)) {
+    if (!kit::readLayer(text, layer, error)) {
         return 0;
     }
     const annotate::Addresses addresses(fixture.view);
     const annotate::FaceRecords records = [&](u32) {
         return std::span<const FaceRecord>(fixture.faces);
     };
-    const annotate::Report report = annotate::resolveLayer(
-        layer, addresses, annotate::madeForAnother(layer, {"rig.step", 100, std::nullopt}),
-        records);
+    const kit::Report report = kit::resolveLayer(
+        layer, addresses, kit::madeForAnother(layer, {"rig.step", 100, std::nullopt}), records);
     usize sum = report.count(annotate::Status::Ok);
     std::vector<LabelGlyph> glyphs;
-    for (const annotate::Item& item : layer.items) {
+    for (const kit::Item& item : layer.items) {
         sum += usize(item.markTone());
-        for (const annotate::Shape& shape : item.shapes) {
-            if (shape.kind == annotate::Shape::Kind::Dimension) {
+        for (const kit::Shape& shape : item.shapes) {
+            if (shape.kind == kit::Shape::Kind::Dimension) {
                 const std::vector<u32> text = render::codePoints(shape.text);
                 sum += render::setLabelText(text, {10, 20}, 22, 0xFF0000FFu, 0xFFFFFFFFu, glyphs);
             }
@@ -86,7 +85,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     const auto vec = [](const annotate::Point& p) { return simd_make_double3(p[0], p[1], p[2]); };
     annotate::Marks marks;
     for (u32 i = 0; i < layer.items.size(); ++i) {
-        const annotate::Item& item = layer.items[i];
+        const kit::Item& item = layer.items[i];
         marks.items.push_back({0, i, std::nullopt, item.show});
         std::vector<u32> label = render::codePoints(item.label);
         label.resize(std::min<usize>(label.size(), annotate::kPinLabelLength));
@@ -94,15 +93,15 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             marks.pins.push_back({vec(*item.anchor), label, i, item.markTone()});
         }
         // A pin at each place's frame, one item's many pins together, as at its placements.
-        for (const annotate::Place& place : item.places) {
+        for (const kit::Place& place : item.places) {
             if (place.view.frame) {
                 marks.pins.push_back(
                     {(vec(place.view.frame->min) + vec(place.view.frame->max)) * 0.5, label, i,
                      item.markTone()});
             }
         }
-        for (const annotate::Shape& shape : item.shapes) {
-            if (shape.kind == annotate::Shape::Kind::Dimension && shape.points.size() == 2) {
+        for (const kit::Shape& shape : item.shapes) {
+            if (shape.kind == kit::Shape::Kind::Dimension && shape.points.size() == 2) {
                 marks.texts.push_back({vec(shape.points[0]), vec(shape.points[1]),
                                        render::codePoints(shape.text), i, item.markTone()});
             }
@@ -137,27 +136,27 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     // line inside the card, whatever bytes its text holds.
     gallery::Display card;
     for (u32 i = 0; i < std::min<usize>(layer.items.size(), 64); ++i) {
-        const annotate::Item& item = layer.items[i];
-        annotate::Detail detail{.tone = item.markTone(),
-                                .layer = layer.title,
-                                .index = i + 1,
-                                .count = u32(layer.items.size()),
-                                .title = item.title,
-                                .body = item.body,
-                                .facts = item.facts,
-                                .placement = i % 3,
-                                .placements = 2,
-                                .given = !item.places.empty(),
-                                .placeTitle =
-                                    item.places.empty() ? std::string_view() : item.places[0].title,
-                                .names = {{item.markTone(), item.label, i % 2 == 1}},
-                                .moreNames = i % 4};
+        const kit::Item& item = layer.items[i];
+        kit::Detail detail{.tone = item.markTone(),
+                           .layer = layer.title,
+                           .index = i + 1,
+                           .count = u32(layer.items.size()),
+                           .title = item.title,
+                           .body = item.body,
+                           .facts = item.facts,
+                           .placement = i % 3,
+                           .placements = 2,
+                           .given = !item.places.empty(),
+                           .placeTitle =
+                               item.places.empty() ? std::string_view() : item.places[0].title,
+                           .names = {{item.markTone(), item.label, i % 2 == 1}},
+                           .moreNames = i % 4};
         card.clear();
-        sum += usize(annotate::layoutDetail(detail, render::StyleName::Blueprint,
-                                            annotate::kDetailWidth, card));
-        sum += annotate::factsText(item.facts).size();
+        sum +=
+            usize(kit::layoutDetail(detail, render::StyleName::Blueprint, kit::kDetailWidth, card));
+        sum += kit::factsText(item.facts).size();
         for (const GeoGalleryItem& line : card.items()) {
-            if (!(line.x >= 0.0f && line.x + line.width <= annotate::kDetailWidth + 0.01f)) {
+            if (!(line.x >= 0.0f && line.x + line.width <= kit::kDetailWidth + 0.01f)) {
                 __builtin_trap();
             }
         }

@@ -3,8 +3,8 @@
 // single advance, and dimensions' values laid out beside their lines, the same natively and in
 // WebAssembly.
 #include "annotate/check.h"
-#include "annotate/layer_set.h"
 #include "annotate/layout.h"
+#include "kit/layer_set.h"
 #include "render/labels.h"
 
 #include <doctest/doctest.h>
@@ -17,6 +17,7 @@
 
 using namespace geo;
 using namespace geo::annotate;
+using namespace geo::kit;
 
 TEST_CASE("UTF-8 is read a character at a time, and what is malformed as one U+FFFD each") {
     CHECK(render::codePoints("A") == std::vector<u32>{0x41});
