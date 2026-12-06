@@ -257,28 +257,37 @@ final class Programs {
             engine.clearAnnotations(params["id"] as? String)
             return [String: Any]()
 
-        case "drawing.set":
-            // An extension's drawing (api/2's draw.set), as the page takes it: the engine reads and
-            // checks it, and its report is the answer.
+        case "drawing.set", "appearance.set":
+            // An extension's drawing or appearance (api/2's draw.set and appearance.set), as the
+            // page takes them: the engine reads and checks it, and its report is the answer.
             guard let owner = params["owner"] as? String,
                 let given = params["params"] as? [String: Any],
                 let text = try? JSONSerialization.data(withJSONObject: given)
             else {
-                throw Self.invalid("A drawing is sent with its owner and params.")
+                throw Self.invalid("It is sent with its owner and params.")
             }
-            let request = nextDrawing
+            let drawing = request.method == "drawing.set"
+            let number = nextDrawing
             nextDrawing = nextDrawing &+ 1 == 0 ? 1 : nextDrawing &+ 1
             let report: String = await withCheckedContinuation { continuation in
-                drawingWaiters[request] = { continuation.resume(returning: $0) }
-                engine.setDrawing(owner: owner, request: request, params: text)
+                drawingWaiters[number] = { continuation.resume(returning: $0) }
+                if drawing {
+                    engine.setDrawing(owner: owner, request: number, params: text)
+                } else {
+                    engine.setAppearance(owner: owner, request: number, params: text)
+                }
             }
             return (try? JSONSerialization.jsonObject(with: Data(report.utf8))) ?? [String: Any]()
 
-        case "drawing.clear":
+        case "drawing.clear", "appearance.clear":
             guard let owner = params["owner"] as? String else {
-                throw Self.invalid("Drawings are cleared by their owner.")
+                throw Self.invalid("They are cleared by their owner.")
             }
-            engine.clearDrawings(owner: owner, id: params["id"] as? String)
+            if request.method == "drawing.clear" {
+                engine.clearDrawings(owner: owner, id: params["id"] as? String)
+            } else {
+                engine.clearAppearances(owner: owner, id: params["id"] as? String)
+            }
             return [String: Any]()
 
         case "annotations.list":

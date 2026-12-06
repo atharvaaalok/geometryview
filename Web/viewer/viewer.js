@@ -2010,6 +2010,17 @@ function bridgeHandlers() {
         return {};
       },
 
+      // An extension's appearance over the person's state, `owner`'s: its report, or {error}.
+      async "appearance.set"({ owner, params }) {
+        return engine.setAppearance(String(owner), JSON.stringify(params ?? {}));
+      },
+
+      // `owner`'s appearance `id`, or all of its own without one.
+      async "appearance.clear"({ owner, id = "" }) {
+        engine.clearAppearances(String(owner), String(id));
+        return {};
+      },
+
       async "annotations.list"() { return shownLayers; },
 
       async focus({ layer, item, place }) {

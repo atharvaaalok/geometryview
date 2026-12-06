@@ -1304,6 +1304,76 @@ TEST_CASE("the WebGPU renderer draws extensions' drawings as Metal does") {
     }
 }
 
+// Extensions' appearances over the drive (ADR 0023): parts in colours of their own, in every style,
+// fainter, lit, hidden and toned, and a face toned and lit, in five styles, cut and in perspective.
+TEST_CASE("the WebGPU renderer shows extensions' appearances as Metal does") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::vector<GeoPlane> oblique = test::driveObliqueCut();
+        const std::string top = test::housingFaces()[1];
+        const std::string appearances = std::format(R"([{{"id": "looks", "items": [
+            {{"target": {{"names": ["drive", "housing"]}}, "colour": "#d03030"}},
+            {{"target": {{"names": ["drive", "Stator_Core"]}}, "colour": "#2060c0", "opacity": 0.4}},
+            {{"target": {{"names": ["drive", "winding"]}}, "lit": true}},
+            {{"target": {{"names": ["drive", "Magnet 1"]}}, "hidden": true}},
+            {{"target": {{"names": ["drive", "widget"]}}, "tone": "critical"}},
+            {{"target": {{"names": ["drive", "gizmo"]}}, "opacity": 0.6}}]}},
+          {{"id": "face", "items": [
+            {{"target": {{"names": ["drive", "housing"], "faces": ["{}"]}}, "tone": "accent",
+              "lit": true}}]}}])",
+                                                    top);
+        Dawn dawn = makeDawn();
+        std::string error;
+        std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
+            dawn.instance, dawn.device, wgpu::TextureFormat::BGRA8Unorm, error);
+        REQUIRE_MESSAGE(web != nullptr, error);
+        giveLabelAtlas(*web);
+        std::unique_ptr<gpu::Renderer> metal =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(metal != nullptr);
+        const char* keep = std::getenv("GEOMETRYVIEW_WEBGPU_IMAGES");
+        for (u32 shot = 0; shot < 6; ++shot) {
+            GeoRenderOptions options = geo_default_render_options();
+            options.width = kWidth;
+            options.height = kHeight;
+            options.overlay = false;
+            options.look.color_mode = GeoColorParts;
+            options.look.style = shot == 1   ? GeoStyleTechnical
+                                 : shot == 2 ? GeoStyleBlueprint
+                                 : shot == 3 ? GeoStyleMetal
+                                             : GeoStyleIllustration;
+            options.look.cast_shadow = geo_style_casts_shadow(options.look.style);
+            options.appearances = appearances.data();
+            options.appearances_length = appearances.size();
+            if (shot == 4) {
+                options.section_planes = oblique.data();
+                options.section_plane_count = u32(oblique.size());
+            } else if (shot == 5) {
+                options.perspective = true;
+                options.azimuth_degrees = 62.0;
+                options.elevation_degrees = 30.0;
+            }
+            const std::string name = std::format("appearances-{}", shot);
+            CAPTURE(name);
+            const std::vector<u8> expected = renderWith(*metal, blob, options);
+            const std::vector<u8> image = renderWith(*web, blob, options);
+            REQUIRE(image.size() == expected.size());
+            if (keep != nullptr) {
+                engine::writePng(std::format("{}/{}-metal.png", keep, name).c_str(), expected,
+                                 kWidth, kHeight);
+                engine::writePng(std::format("{}/{}-webgpu.png", keep, name).c_str(), image, kWidth,
+                                 kHeight);
+            }
+            const Difference d = compare(image, expected);
+            CAPTURE(d.mean);
+            CAPTURE(d.changed);
+            CHECK(d.mean < 1.0);
+            CHECK(d.changed < 0.005);
+        }
+        unlink(blob.c_str());
+    }
+}
+
 // Dimensions' values, and pins with their labels, leaders and a count, over the drive, at two
 // pixels a point, in a light style and a dark one: where Metal's labels change the picture, Dawn's
 // draw the same.

@@ -89,6 +89,12 @@ static inline uint faceFlags(OccurrenceState state, const device uchar* faceStat
            (kStateHidden | kStateGhost | kStateSelected);
 }
 
+// Whether an extension lights the face, or its whole occurrence (ADR 0023).
+static inline bool faceLit(OccurrenceState state, const device uchar* faceStates, uint face) {
+    return (state.flags & kStateLit) != 0 ||
+           (uint(faceStates[state.facePage + face]) & kFaceLit) != 0;
+}
+
 // The tone code an annotation gives a face, 0 for none.
 static inline uint faceTone(OccurrenceState state, const device uchar* faceStates, uint face) {
     return (uint(faceStates[state.facePage + face]) >> kFaceToneShift) & kFaceToneCodes;

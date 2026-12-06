@@ -246,6 +246,22 @@ test("a program drives the Mac app through the launcher, and hears what happens 
       }
       await drawer.request("draw.clear", {});
       assert.ok(await until(async () => Number.isInteger((await program.request("pick", { x, y })).part), 2000));
+
+      // Its appearance over the part there: hidden, it isn't picked; in pictures of other views,
+      // which gcli draws, coloured; cleared, it is back.
+      const there = await program.request("pick", { x, y });
+      assert.deepEqual(await drawer.request("appearance.set", { id: "look", items: [
+        { target: { occurrence: there.path }, hidden: true }] }), { appearance: "look", items: 1, applied: 1 });
+      assert.ok(await until(async () => (await program.request("pick", { x, y })).part !== there.part, 2000));
+      if (nativeAvailable()) {
+        const plain = await drawer.request("picture", { view: "top", width: 320, height: 200 });
+        await drawer.request("appearance.set", { id: "look", items: [
+          { target: { occurrence: there.path }, colour: "#ff0000" }] });
+        const coloured = await drawer.request("picture", { view: "top", width: 320, height: 200 });
+        assert.notEqual(coloured.png, plain.png, "gcli shows the session's appearance");
+      }
+      await drawer.request("appearance.clear", {});
+      assert.ok(await until(async () => (await program.request("pick", { x, y })).part === there.part, 2000));
     } finally {
       drawer.close();
     }

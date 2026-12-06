@@ -114,6 +114,25 @@ backdrop, the ink, the studio lights (the tables in `Engine/render/style.h`). It
   Pictures of what the person sees include every drawing. Other views, which gcli draws, include
   the asking session's.
 
+**As built (X2, appearance):**
+- **`appearance.set {id, items}` and `appearance.clear`,** each item naming targets as layers do
+  and giving any of a colour, a tone, an opacity, hidden and lit. An id the extension chooses,
+  rather than a handle returned, as drawings have: a time step replaces one appearance in one call.
+- **A later setting wins, field by field** (`annotate::Appearances`, `appearances.h`). Each field
+  is painted a node at a time, in the order last given, so nesting resolves either way and a node
+  named again costs nothing more.
+- **Over the kit's presentation, never into the person's state:** the core writes hidden, ghosted
+  and lit into the renderer's copy after the kit's tones and focus. The person's selection still
+  shows.
+- **What reaches the GPU:**
+  - **A colour is a palette look of its own,** after the tones', drawn as a file's colour is, in
+    Blueprint and Technical too.
+  - **An opacity is a copy of the part's look** with the opacity in its first texel's alpha. The
+    part is ghosted in the copy, and the see-through pass draws it in its own colour that faint.
+  - **Lit is a new state bit,** `kStateLit` for a part and `kFaceLit` in a face's byte. The surface
+    shaders tint it as hover does.
+- **Faces take a tone, hidden or lit;** a face's colour and opacity wait for a per-face look.
+
 ### 3. Hooks replace a default, within limits
 
 A hook point has a default, which the kit or the core gives. An extension that registers for it

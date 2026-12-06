@@ -51,6 +51,10 @@ public:
     /// Gives a face an annotation tone's code (kFaceToneShift), 0 for none. Only a composed copy
     /// for the renderer carries tones: they are neither undone nor summarised.
     void setFaceTone(u32 occurrence, u32 face, u8 code);
+    /// Lights an occurrence, or one of its faces (kWholeOccurrence for all of it), as hover lights
+    /// a part: for a composed copy, as an extension's appearance gives it. Neither undone nor
+    /// summarised.
+    void setLit(u32 occurrence, u32 face);
 
     /// Sets `mask` on every occurrence whose entry in `keep` is 0, or that has none, in one pass:
     /// for a composed copy, as a focus's context hides or ghosts all but what it names.

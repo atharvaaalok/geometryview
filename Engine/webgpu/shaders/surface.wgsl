@@ -46,6 +46,8 @@ const kFlagShell = 0x08u;
 const kFlagFaceGhost = 0x20u;
 // Set on an annotation's mesh, whose cut is counted apart from the parts'.
 const kFlagAnnotation = 0x10u;
+// Set on a part or face an extension lights, as hover lights one (ADR 0023).
+const kFlagLit = 0x40u;
 
 struct SurfaceVertex {
     @builtin(position) position: vec4f,
@@ -150,8 +152,9 @@ fn pullVertex(index: u32) -> SurfaceVertex {
     }
     let faceGhost = (flags & kStateGhost) != 0u && (state.flags & kStateGhost) == 0u;
     let annotation = select(0u, kFlagAnnotation, (o.flags & kOccurrenceAnnotation) != 0u);
+    let litUp = select(0u, kFlagLit, faceLit(state, face));
     out.flags = flags | open | select(0u, kFlagShell, shell) | select(0u, kFlagFaceGhost, faceGhost) |
-                annotation | (tag << 8u) | (look << 16u);
+                annotation | litUp | (tag << 8u) | (look << 16u);
     if (kOccurrenceIds) {
         out.id = slot.x + 1u;
     }
@@ -597,6 +600,7 @@ fn shade(in: SurfaceVertex, frontFacing: bool, depth: f32, lines: f32) -> Surfac
     }
 
     let hovered = in.id >= frame.hoverFirst && in.id < frame.hoverEnd;
+    let litUp = (in.flags & kFlagLit) != 0u; // an extension's, as hover lights a part
     if (kShellLayer == 1u) {
         // The shell's far walls lie under everything, over the sheet they are mixed into.
         let wall = mix(color, style.sheetTop, 0.55);
@@ -604,7 +608,7 @@ fn shade(in: SurfaceVertex, frontFacing: bool, depth: f32, lines: f32) -> Surfac
                                    1.0), in.id, depth, vec2u(0u));
     }
     if (kShellLayer == 3u) {
-        if (hovered) {
+        if (hovered || litUp) {
             color = mix(color, style.hover, style.hoverAmount * select(1.0, 0.5, selected));
         }
         return SurfaceOutput(vec4f(color, 1.0 - 0.8 * frame.seeThrough), in.id, depth,
@@ -614,11 +618,20 @@ fn shade(in: SurfaceVertex, frontFacing: bool, depth: f32, lines: f32) -> Surfac
         // A faint skin over what lies behind, or none at all for a part ghosted as lines only. A
         // face ghosted on its own always has one. Hovered with the ghost tool held, it shows
         // enough to be clicked back.
-        color = mix(color, style.sheetTop, 0.45);
-        let skin = (style.ghostStyle & kGhostShell) != 0u || (in.flags & kFlagFaceGhost) != 0u;
-        var alpha = select(0.0, style.ghostAlpha, skin);
-        if (hovered) {
+        //
+        // A part an extension gives an opacity has it in its look, and keeps its colour.
+        let own = f32(texels.x >> 24u) / 255.0;
+        let faded = own < 1.0;
+        if (!faded) {
+            color = mix(color, style.sheetTop, 0.45);
+        }
+        let skin = faded || (style.ghostStyle & kGhostShell) != 0u ||
+                   (in.flags & kFlagFaceGhost) != 0u;
+        var alpha = select(select(0.0, style.ghostAlpha, skin), own, faded);
+        if (hovered || litUp) {
             color = mix(color, style.hover, style.hoverAmount);
+        }
+        if (hovered) {
             alpha = max(alpha, style.ghostAlpha) * 1.6;
         }
         // The tag says whether the skin dims what is behind; the cap bit is kept.
@@ -626,13 +639,11 @@ fn shade(in: SurfaceVertex, frontFacing: bool, depth: f32, lines: f32) -> Surfac
         let ghostTag = (tag & kTagCap) | select(0u, kTagSkin, skin) | body;
         return SurfaceOutput(vec4f(color, alpha), in.id, depth, vec2u(ghostTag));
     }
-    if (hovered) {
+    if (hovered && frame.hoverHides != 0u) {
+        color = mix(color, style.hideTint, 0.6);
+    } else if (hovered || litUp) {
         // On a selection hover lifts only half as much, so the selection stays readable.
-        if (frame.hoverHides != 0u) {
-            color = mix(color, style.hideTint, 0.6);
-        } else {
-            color = mix(color, style.hover, style.hoverAmount * select(1.0, 0.5, selected));
-        }
+        color = mix(color, style.hover, style.hoverAmount * select(1.0, 0.5, selected));
     }
     return SurfaceOutput(vec4f(color, 1.0), in.id, depth, vec2u(tag));
 }

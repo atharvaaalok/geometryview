@@ -831,8 +831,12 @@ void Core::closeAll() {
     // Drawings go with the files they were drawn over, as layers do: said, so whoever keeps a copy
     // for pictures lets it go.
     drawingsDirty_ = false;
-    if (!drawings_.empty()) {
+    appearancesDirty_ = false;
+    applied_ = {};
+    look_.setApplied({}, {}, false);
+    if (!drawings_.empty() || !appearances_.empty()) {
         drawings_.clearAll();
+        appearances_.clearAll();
         emit(GeoEventDrawing, R"({"cleared": true})", 0, GEO_NO_NODE, 0);
     }
     dropMeshes();
@@ -972,6 +976,31 @@ void Core::setDrawing(std::string owner, u32 request, std::string_view text) {
 void Core::clearDrawings(std::string_view owner, std::string_view id) {
     if (drawings_.clear(owner, id)) {
         drawingsDirty_ = true;
+        requestFrame();
+    }
+}
+
+void Core::setAppearance(std::string owner, u32 request, std::string_view text) {
+    annotate::Appearance appearance;
+    std::string error, report;
+    if (annotate::readAppearance(text, appearance, error)) {
+        report = appearances_.set(owner, std::move(appearance), scene_);
+        appearancesDirty_ = true;
+        requestFrame();
+    } else {
+        report = "{\"error\": ";
+        json::writeString(report, error);
+        report += "}";
+    }
+    std::string said = "{\"owner\": ";
+    json::writeString(said, owner);
+    said += ", " + report.substr(1);
+    emit(GeoEventDrawing, said.c_str(), 0, GEO_NO_NODE, request);
+}
+
+void Core::clearAppearances(std::string_view owner, std::string_view id) {
+    if (appearances_.clear(owner, id)) {
+        appearancesDirty_ = true;
         requestFrame();
     }
 }
@@ -1188,13 +1217,16 @@ void Core::meshesPacked(const ImportResult& result) {
 // Brings the renderer's scene up to date, before the state that goes with it: the marks first,
 // since a change to the layers can take meshes away or ask for others.
 void Core::syncScene() {
-    drawings_.sceneChanged(); // their frames resolve again
-    drawingsDirty_ = drawingsDirty_ || !drawings_.empty();
     hooks_->syncDrawing();
     if (!sceneChanged_) {
         return;
     }
     sceneChanged_ = false;
+    // Extensions' drawings' frames and appearances' targets resolve again, against the new scene.
+    drawings_.sceneChanged();
+    drawingsDirty_ = drawingsDirty_ || !drawings_.empty();
+    appearances_.sceneChanged();
+    appearancesDirty_ = appearancesDirty_ || !appearances_.empty();
     if (meshes_) {
         renderer_.syncScene(drawnScene());
     } else {
@@ -1293,6 +1325,18 @@ void Core::syncStateAndLooks() {
     if (drawingsDirty_) {
         mergeMarks();
     }
+    if (appearancesDirty_) {
+        appearancesDirty_ = false;
+        annotate::Applied applied = appearances_.compose(scene_);
+        if (applied != applied_) {
+            applied_ = std::move(applied);
+            const bool faceTones =
+                std::any_of(applied_.faces.begin(), applied_.faces.end(),
+                            [](const annotate::Applied::Face& face) { return face.tone != 0; });
+            look_.setApplied(applied_.paint, applied_.alpha, faceTones);
+            ++presentation_;
+        }
+    }
     const model::FaceState& own = interaction_.state();
     if (presentedAt_ != presentation_ || composedFrom_ != own.version()) {
         presentedAt_ = presentation_;
@@ -1300,10 +1344,12 @@ void Core::syncStateAndLooks() {
         const annotate::Presentation& shown = shown_;
         const bool wasPresenting = presenting_;
         // The meshes are drawn after the scene, so the state the renderer has must reach them.
-        presenting_ = meshes_ || annotate::needsCopy(own, composed_, shown);
+        presenting_ =
+            meshes_ || annotate::needsCopy(own, composed_, shown) || applied_.changesState();
         if (presenting_) {
             presentedState_ = own;
             annotate::present(presentedState_, composed_, shown);
+            annotate::apply(presentedState_, applied_); // extensions' over the kit's
             if (meshes_) {
                 presentMeshes(presentedState_);
             }

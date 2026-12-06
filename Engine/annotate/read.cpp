@@ -33,6 +33,27 @@ bool validId(std::string_view id) {
            });
 }
 
+std::optional<u32> colorNamed(std::string_view text) {
+    if ((text.size() != 7 && text.size() != 9) || text[0] != '#') {
+        return std::nullopt;
+    }
+    const auto digit = [](char c) -> int {
+        return c >= '0' && c <= '9'   ? c - '0'
+               : c >= 'a' && c <= 'f' ? c - 'a' + 10
+               : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                      : -1;
+    };
+    u32 bytes[4] = {0, 0, 0, 255};
+    for (usize k = 0; k + 1 < text.size(); k += 2) {
+        const int hi = digit(text[k + 1]), lo = digit(text[k + 2]);
+        if (hi < 0 || lo < 0) {
+            return std::nullopt;
+        }
+        bytes[k / 2] = u32(hi * 16 + lo);
+    }
+    return bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | (bytes[3] << 24);
+}
+
 // "#123" as 123: a # and at most ten digits, not starting with 0, that fit in 32 bits.
 std::optional<u32> sourceId(std::string_view text) {
     if (text.size() < 2 || text.size() > 11 || text[0] != '#' || text[1] == '0') {

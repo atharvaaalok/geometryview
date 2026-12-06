@@ -53,6 +53,16 @@
         "sectionPlanes": { "type": "integer", "minimum": 0 }
       }
     },
+    "appearance": {
+      "description": "Protocol 2: what appearances may give (protocol-2.md, \"Appearance\").",
+      "type": "object",
+      "required": ["most", "parts", "faces"],
+      "properties": {
+        "most": { "type": "integer", "minimum": 1 },
+        "parts": { "$ref": "#/$defs/names" },
+        "faces": { "$ref": "#/$defs/names" }
+      }
+    },
     "drawing": {
       "description": "Protocol 2: what drawings may be (protocol-2.md, \"Drawing\").",
       "type": "object",

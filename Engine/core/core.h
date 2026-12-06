@@ -3,6 +3,7 @@
 // all its state, and reaches the platform only through its Host and render Backend.
 #pragma once
 
+#include "annotate/appearances.h"
 #include "annotate/drawings.h"
 #include "annotate/hooks.h"
 #include "annotate/layout.h"
@@ -108,6 +109,11 @@ public:
     void setDrawing(std::string owner, u32 request, std::string_view text);
     /// Takes away `owner`'s drawing `id`, or all of the owner's for an empty id.
     void clearDrawings(std::string_view owner, std::string_view id);
+    /// Shows `owner`'s appearance, `text` being appearance.set's params, over the person's state
+    /// (ADR 0023). Its report is a GeoEventDrawing, as a drawing's is, with `request` as its done.
+    void setAppearance(std::string owner, u32 request, std::string_view text);
+    /// Takes away `owner`'s appearance `id`, or all of its own for an empty id.
+    void clearAppearances(std::string_view owner, std::string_view id);
     const kit::LayerSet& annotations() const { return kit_.layers(); }
     /// Focuses an item of a shown layer (geo_engine_focus); an empty `item` leaves the focus.
     void focus(std::string_view layer, std::string_view item) { kit_.focus(layer, item); }
@@ -491,6 +497,10 @@ private:
     bool kitApart_ = false;
     bool marksSent_ = false; // the renderer holds some
     annotate::Drawings drawings_;
+    // Extensions' appearances, and what they give together, applied over the kit's presentation.
+    annotate::Appearances appearances_;
+    annotate::Applied applied_;
+    bool appearancesDirty_ = false;
     std::vector<annotate::DrawnItem> drawnItems_;
     u32 kitItems_ = 0;
     bool drawingsDirty_ = false; // merged again before the next frame

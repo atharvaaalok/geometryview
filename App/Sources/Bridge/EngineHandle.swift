@@ -248,6 +248,20 @@ final class EngineHandle {
         geo_engine_clear_drawings(engine, owner, id)
     }
 
+    /// Shows `owner`'s appearance (ADR 0023): appearance.set's params as JSON. Its report comes as
+    /// a `.drawing` event with `request`, as a drawing's does.
+    func setAppearance(owner: String, request: UInt32, params: Data) {
+        params.withUnsafeBytes { bytes in
+            let text = bytes.baseAddress?.assumingMemoryBound(to: CChar.self)
+            geo_engine_set_appearance(engine, owner, request, text, bytes.count)
+        }
+    }
+
+    /// Takes away `owner`'s appearance `id`, or all of its own.
+    func clearAppearances(owner: String, id: String? = nil) {
+        geo_engine_clear_appearances(engine, owner, id)
+    }
+
     /// Focuses item `item` of layer `layer`; an empty item leaves the focus.
     func focus(layer: String, item: String) {
         geo_engine_focus(engine, layer, item)

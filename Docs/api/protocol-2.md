@@ -7,11 +7,13 @@ Its groups land milestone by milestone. This page says what a viewer offers now,
 
 **What is in it so far:**
 - everything version 1 has: the same methods, events, limits and errors;
+- **Appearance:** `appearance.set` and `appearance.clear`. The model's own parts and faces in a
+  colour or a tone, fainter, hidden or lit, over the person's state (below).
 - **Drawing:** `draw.set` and `draw.clear`. Lines, points and text on the model or on the view,
   each in its own colour, width, pattern, opacity and hidden look, or the style's (below).
 
-**Still to come,** in ADR 0023's milestones: appearance (colours, opacity and colour maps over the
-parts), meshes and images in drawings, hooks, HTML panels, and storage.
+**Still to come,** in ADR 0023's milestones: colour maps and their legends, meshes and images in
+drawings, hooks, HTML panels, and storage.
 
 ## The handshake
 
@@ -26,11 +28,64 @@ A client that speaks both says so, newest first:
 adds:
 - `groups`: the groups it offers, of `scene`, `appearance`, `drawing`, `text`, `views`, `events`,
   `hooks`, `ui`, `pictures` and `storage`;
+- `appearance`: what appearances may give: `most` appearances a session, and what a part and a face
+  may each be given;
 - `drawing`: what drawings may be: `most` drawings a session, the item kinds, point shapes, hidden
   looks, named patterns, anchors and text layouts;
-- `methods`: version 1's and `draw.set` and `draw.clear`.
+- `methods`: version 1's, `appearance.set`, `appearance.clear`, `draw.set` and `draw.clear`.
 
 A client that offers only `[1]` speaks version 1, and can't call version 2's methods (`-32601`).
+
+## Appearance
+
+`appearance.set {id, items}` shows the model's own parts and faces as its items say, in place of
+this session's appearance `id`. `appearance.clear {id}` takes it away, and `appearance.clear {}`
+all of this session's.
+
+```json
+{ "id": "heat", "items": [
+    { "target": { "part": "#41" }, "colour": "#d03030" },
+    { "targets": [{ "names": ["drive", "housing"] }, { "part": "#7" }], "opacity": 0.3 },
+    { "target": { "occurrence": ["#1", "#12"], "faces": ["#203"] }, "tone": "accent", "lit": true },
+    { "target": { "names": ["drive", "cover"] }, "hidden": true } ] }
+```
+
+**An item** names what it shows with `target` or `targets`, as layers name them
+([annotations-1.md](annotations-1.md)), with `document` for a file other than the first. It gives
+any of:
+
+| Field | What it gives | A part | A face |
+|---|---|---|---|
+| `colour` (or `color`) | `#rrggbb`, drawn as a file's colour is, in every style; `#rrggbbaa`'s alpha is its opacity if none is given | ✓ | |
+| `tone` | The style's colour for a tone; a colour in the same item wins | ✓ | ✓ |
+| `opacity` | 0 to 1: fainter, in its own colour, as a ghost is drawn; 0 hides it | ✓ | |
+| `hidden` | `true` hides it; `false` undoes an earlier item's hiding, never the person's | ✓ | ✓ |
+| `lit` | `true` lights it as hover lights a part | ✓ | ✓ |
+
+An item that gives a face a colour or an opacity is skipped, and said.
+
+**What wins:**
+- **Fields apart:** a later item, or a later appearance, wins over an earlier one for each field
+  it gives, and leaves the others as they were. An appearance set again goes after every other.
+- **Over the person's state and the layers:** a colour or tone wins over a layer's tone. Hiding
+  and fading add to what the person hid and ghosted; the person's own state is never written, and
+  the person's selection still shows.
+- **Nothing given is nothing changed:** with no appearance, GeometryView looks as it does.
+
+**The report** says how many items there are, how many were applied to something, the targets
+that didn't resolve, and the items skipped:
+
+```json
+{ "appearance": "heat", "items": 4, "applied": 3,
+  "problems": [{ "item": 2, "target": 0, "status": "missing", "step": 1 }],
+  "skipped": ["Item 3: its colour is not \"#rrggbb\" or \"#rrggbbaa\"."] }
+```
+
+A problem may add `missingFaces` (face ids the part doesn't have) and `unreadFaces` (faces whose
+geometry hasn't arrived). Targets resolve again whenever the files open change.
+
+**When appearances go:** as drawings do, below: with the session, and with the files they were
+over. Pictures include them as they include drawings.
 
 ## Drawing
 
@@ -130,6 +185,8 @@ quality.
 
 | What | Limit | Past it |
 |---|---|---|
+| Appearances a session | 64 | `-32002` |
+| An appearance | 16 MB, 100,000 items, 200,000 targets | `-32602` |
 | Drawings a session | 64 | `-32002` |
 | A drawing | 16 MB, 100,000 items, 1,000,000 points, 10,000 texts | `-32602` |
 | A text | 1,000 characters | The item is skipped |

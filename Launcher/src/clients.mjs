@@ -34,12 +34,14 @@ const kMethods = ["open", "describe", "structure", "layers.set", "layers.patch",
                   "layers.list", "focus", "focus.step", "focus.context", "camera.get", "camera.set",
                   "camera.frame", "section", "picture", "pick", "subscribe", "commands.set",
                   "commands.list", "commands.run", "panels.set", "panels.clear"];
-// Version 2's own (ADR 0023): drawing on the model and the view, each drawing its session's.
-const kMethods2 = ["draw.set", "draw.clear"];
-// The groups version 2 offers so far (Docs/api/protocol-2.md): version 1's, and drawing.
-const kGroups = ["scene", "drawing", "views", "events", "ui", "pictures"];
+// Version 2's own (ADR 0023): drawing on the model and the view, and showing its parts, each
+// drawing and appearance its session's.
+const kMethods2 = ["draw.set", "draw.clear", "appearance.set", "appearance.clear"];
+// The groups version 2 offers so far (Docs/api/protocol-2.md): version 1's, appearance and drawing.
+const kGroups = ["scene", "appearance", "drawing", "views", "events", "ui", "pictures"];
 const kDrawingIdLength = 64;
 const kDrawingsPerSession = 64;
+const kAppearancesPerSession = 64;
 // A program's commands and panels, all together: sixteen programs' fit the core's limit
 // (annotate/programs.h), which it shows the first of.
 const kDeclaredBytes = 32 << 10;
@@ -81,6 +83,11 @@ export function welcome(version, surface = "browser", protocol = 1) {
     methods: two ? [...kMethods, ...kMethods2] : kMethods,
     events: [...kEvents, ...kOwnEvents],
     ...(two ? {
+      appearance: {
+        most: kAppearancesPerSession,
+        parts: ["colour", "tone", "opacity", "hidden", "lit"],
+        faces: ["tone", "hidden", "lit"],
+      },
       drawing: {
         most: kDrawingsPerSession,
         items: ["line", "point", "text"],
@@ -173,6 +180,7 @@ export class Clients {
   attach(connection) {
     const session = { id: this.#next++, connection, client: null, protocol: 1, events: new Set(), layers: new Map(),
                       drawings: new Map(), // id to its params, for pictures gcli draws
+                      appearances: new Map(), // the same
                       commands: [], panels: new Map(), declared: 0,
                       window: [], outstanding: 0, waiting: [], pending: new Map() };
     this.#sessions.add(session);
@@ -182,12 +190,14 @@ export class Clients {
       this.#sessions.delete(session);
       this.#subscribe();
       if (session.client) this.#listSessions();
-      // Its commands and panels go with it: nothing would answer them. So do its drawings, a
-      // presentation nobody is left to clear.
+      // Its commands and panels go with it: nothing would answer them. So do its drawings and
+      // appearances, a presentation nobody is left to clear.
       if (session.declared > 0) this.#declare().catch(() => {});
-      if (session.drawings.size > 0 && this.#bridge.connected) {
-        this.#bridge.request("drawing.clear", { owner: this.#owner(session) }, { waitMs: 0, timeoutMs: 10_000 })
-          .catch(() => {});
+      for (const [kept, method] of [[session.drawings, "drawing.clear"], [session.appearances, "appearance.clear"]]) {
+        if (kept.size > 0 && this.#bridge.connected) {
+          this.#bridge.request(method, { owner: this.#owner(session) }, { waitMs: 0, timeoutMs: 10_000 })
+            .catch(() => {});
+        }
       }
     };
   }
@@ -364,8 +374,9 @@ export class Clients {
         ? "The Mac app pictures other views of one file open at a time: leave the view out for what the person sees."
         : "Other views from the Mac app need gcli, the native engine: leave the view out for what the person sees.");
     }
-    // The session's own drawings, as the person's view shows them.
+    // The session's own drawings and appearances, as the person's view shows them.
     if (session.drawings.size > 0) view.drawings = JSON.stringify([...session.drawings.values()]);
+    if (session.appearances.size > 0) view.appearances = JSON.stringify([...session.appearances.values()]);
     const { png, annotations } = await this.#renderNative(files[0].path, { ...viewOf(params), context: "quiet", ...view });
     const size = viewOf(params);
     return { png: png.toString("base64"), width: size.width, height: size.height, ...(annotations ? { annotations } : {}) };
@@ -630,6 +641,38 @@ export class Clients {
         return {};
       }
 
+      case "appearance.set": {
+        if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, "appearance.set is protocol 2's: say hello with protocols [2, 1].");
+        if (typeof params.id !== "string" || params.id.length > kDrawingIdLength ||
+            !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(params.id)) {
+          throw new ProtocolError(Codes.InvalidParams, "An appearance needs an id: 1 to 64 letters, digits and . _ : -");
+        }
+        if (!Array.isArray(params.items)) throw new ProtocolError(Codes.InvalidParams, "An appearance's items are a list.");
+        if (!session.appearances.has(params.id) && session.appearances.size >= kAppearancesPerSession) {
+          throw new ProtocolError(Codes.OverLimit, `A session shows ${kAppearancesPerSession} appearances at most: clear one first.`);
+        }
+        const report = await this.#page("appearance.set", { owner: this.#owner(session), params });
+        if (report?.error) throw new ProtocolError(Codes.InvalidParams, report.error);
+        // Set again, it goes last, as the viewer has it: it wins where another gives the same.
+        session.appearances.delete(params.id);
+        session.appearances.set(params.id, params);
+        const { owner, ...rest } = report ?? {};
+        return rest;
+      }
+
+      case "appearance.clear": {
+        if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, "appearance.clear is protocol 2's: say hello with protocols [2, 1].");
+        if (params.id !== undefined && !session.appearances.has(params.id)) {
+          throw new ProtocolError(Codes.NotYours, `This session has no appearance ${params.id}.`);
+        }
+        if (session.appearances.size > 0 && this.#bridge.connected) {
+          await this.#page("appearance.clear", { owner: this.#owner(session), ...(params.id !== undefined ? { id: params.id } : {}) });
+        }
+        if (params.id === undefined) session.appearances.clear();
+        else session.appearances.delete(params.id);
+        return {};
+      }
+
       default:
         throw new ProtocolError(kMethods.includes(method) ? Codes.NotOffered : Codes.NoMethod,
                                 `This viewer offers no ${method}.`);
@@ -718,9 +761,13 @@ export class Clients {
       for (const session of this.#sessions) if (session.id === params?.id) session.connection.close(1000);
       return;
     }
-    // Every drawing went, as everything closed: pictures gcli draws leave them out too.
+    // Every drawing and appearance went, as everything closed: pictures gcli draws leave them out
+    // too.
     if (event === "drawings.cleared") {
-      for (const session of this.#sessions) session.drawings.clear();
+      for (const session of this.#sessions) {
+        session.drawings.clear();
+        session.appearances.clear();
+      }
       return;
     }
     // The person used a program's command or control: that program alone is told.

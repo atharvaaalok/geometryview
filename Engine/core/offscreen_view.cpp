@@ -1,5 +1,6 @@
 #include "core/offscreen_view.h"
 
+#include "annotate/appearances.h"
 #include "annotate/check.h"
 #include "annotate/drawings.h"
 #include "annotate/layout.h"
@@ -178,6 +179,21 @@ bool prepareOffscreen(render::Backend& backend,
         std::vector<annotate::DrawnItem> items;
         drawings.build(out.scene, picture.marks, items);
     }
+    // Appearances over the layer's tones and the person's state, as the live view shows them.
+    annotate::Applied applied;
+    if (options.appearances != nullptr) {
+        std::vector<annotate::Appearance> given;
+        if (!annotate::readAppearances({options.appearances, options.appearances_length}, given,
+                                       error)) {
+            return false;
+        }
+        annotate::Appearances appearances;
+        for (annotate::Appearance& appearance : given) {
+            appearances.set("picture", std::move(appearance), out.scene);
+        }
+        applied = appearances.compose(out.scene);
+        annotate::apply(state, applied);
+    }
     const annotate::Marks& marks = picture.marks;
     const u32 markFocus = picture.drawing.markFocus;
     const std::optional<Aabb>& focusBox = picture.focusBox;
@@ -202,6 +218,10 @@ bool prepareOffscreen(render::Backend& backend,
         looks.setFirstColors({u32(options.first_color)});
     }
     looks.setTones(std::move(picture.composed.tones));
+    looks.setApplied(
+        applied.paint, applied.alpha,
+        std::any_of(applied.faces.begin(), applied.faces.end(),
+                    [](const annotate::Applied::Face& face) { return face.tone != 0; }));
     if (meshes) {
         std::vector<u8> tones;
         for (const annotate::MarkMesh& mesh : marks.meshes) {
@@ -343,5 +363,7 @@ GeoRenderOptions geo_default_render_options(void) {
             .pack_meshes_context = nullptr,
             .check_layout = GeoLayoutCheckNone,
             .drawings = nullptr,
-            .drawings_length = 0};
+            .drawings_length = 0,
+            .appearances = nullptr,
+            .appearances_length = 0};
 }

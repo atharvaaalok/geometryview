@@ -63,6 +63,18 @@ public:
             paletteDirty_ = true;
         }
     }
+    /// What extensions give the parts (annotate::Applied): a paint per occurrence, a colour or a
+    /// tone, and an alpha per occurrence, 255 for opaque; each empty for none. `faceTones` says
+    /// some face is given a tone, whose look the palette must hold. Each colour, and each look
+    /// made fainter, is a look of its own, after the tones'.
+    void setApplied(std::vector<u32> paint, std::vector<u8> alpha, bool faceTones) {
+        if (paint != appliedPaint_ || alpha != appliedAlpha_ || faceTones != appliedFaceTones_) {
+            appliedPaint_ = std::move(paint);
+            appliedAlpha_ = std::move(alpha);
+            appliedFaceTones_ = faceTones;
+            paletteDirty_ = true;
+        }
+    }
     /// Which occurrences are the shell, one flag each in global order; empty until classified.
     const std::vector<u8>& shells() const { return shells_; }
 
@@ -82,6 +94,9 @@ private:
     std::vector<u8> shells_;
     std::vector<u8> tones_;
     std::vector<u8> meshTones_;
+    std::vector<u32> appliedPaint_;
+    std::vector<u8> appliedAlpha_;
+    bool appliedFaceTones_ = false;
     u32 toneLooks_ = 0; // where the tones' looks start in the palette
     std::vector<std::optional<u32>> firstColors_;
     render::Raster raster_;

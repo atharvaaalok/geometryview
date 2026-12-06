@@ -275,6 +275,33 @@ export interface DrawingReport {
   skipped?: string[];
 }
 
+/** Protocol 2: what an appearance's item gives what it names. A face takes a tone, hidden or lit. */
+export interface AppearanceItem {
+  target?: Target & { document?: number };
+  targets?: Array<Target & { document?: number }>;
+  /** "#rrggbb", or "#rrggbbaa" whose alpha is the opacity if none is given. */
+  colour?: string;
+  color?: string;
+  tone?: Tone;
+  opacity?: number;
+  hidden?: boolean;
+  lit?: boolean;
+}
+
+export interface Appearance {
+  id: string;
+  items: AppearanceItem[];
+}
+
+export interface AppearanceReport {
+  appearance: string;
+  items: number;
+  applied: number;
+  problems?: Array<{ item: number; target: number; status: string; step?: number; count?: number;
+                     missingFaces?: number; unreadFaces?: number }>;
+  skipped?: string[];
+}
+
 export interface Camera {
   eye: Point;
   target: Point;
@@ -335,6 +362,8 @@ export interface Methods {
   /** (api/2) This session's drawing, in place of the one with its id. */
   "draw.set": [Drawing, DrawingReport];
   "draw.clear": [{ id?: string }, Record<string, never>];
+  "appearance.set": [Appearance, AppearanceReport];
+  "appearance.clear": [{ id?: string }, Record<string, never>];
 }
 
 /** Each event's params. */

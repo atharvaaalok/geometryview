@@ -52,6 +52,8 @@ enum LookBits : uint32_t {
 enum FaceToneBits : uint32_t {
     kFaceToneShift = 3,
     kFaceToneCodes = 0x7,
+    // Above the tone, a face an extension lights, as hover lights a part (ADR 0023).
+    kFaceLit = 1u << 6,
 };
 
 // The see-through layers, drawn in turn by the surface functions.
@@ -148,6 +150,9 @@ enum StateFlags : uint32_t {
     kStateHidden = 1u << 0,
     kStateGhost = 1u << 1,
     kStateSelected = 1u << 2,
+    // Occurrence only, and only in a composed copy: lit as hover lights a part, as an extension's
+    // appearance gives it (ADR 0023). A face's is kFaceLit.
+    kStateLit = 1u << 3,
     // Occurrence only: some face has its own flag, so the per-face page must be read.
     kStateFaceHidden = 1u << 4,
     kStateFaceGhost = 1u << 5,

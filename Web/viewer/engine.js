@@ -363,12 +363,11 @@ export class Engine {
     this.#withString(id, (pointer) => this.#module._geo_web_clear_annotations(pointer));
   }
 
-  #drawings = new Map(); // request number to its report's resolve
+  #drawings = new Map(); // request number to its report's resolve: drawings' and appearances'
   #nextDrawing = 1;
 
-  // Shows an extension's drawing (Docs/api/protocol-2.md, "Drawing"): draw.set's params, as text,
-  // `owner`'s, in place of its drawing with the same id. Resolves with its report.
-  setDrawing(owner, text) {
+  // Sends an owner's document, as text, through `call`, and resolves with its report.
+  #owned(call, owner, text) {
     const request = this.#nextDrawing;
     this.#nextDrawing = (this.#nextDrawing + 1) >>> 0 || 1;
     const report = new Promise((resolve) => this.#drawings.set(request, resolve));
@@ -376,9 +375,26 @@ export class Engine {
     const bytes = new TextEncoder().encode(text);
     const pointer = m._malloc(Math.max(bytes.length, 1));
     m.HEAPU8.set(bytes, pointer);
-    this.#withString(owner, (o) => m._geo_web_set_drawing(o, request, pointer, bytes.length));
+    this.#withString(owner, (o) => call(o, request, pointer, bytes.length));
     m._free(pointer);
     return report.then((message) => JSON.parse(message));
+  }
+
+  // Shows an extension's drawing (Docs/api/protocol-2.md, "Drawing"): draw.set's params, as text,
+  // `owner`'s, in place of its drawing with the same id. Resolves with its report.
+  setDrawing(owner, text) {
+    return this.#owned((...args) => this.#module._geo_web_set_drawing(...args), owner, text);
+  }
+
+  // Shows an extension's appearance (Docs/api/protocol-2.md, "Appearance"): appearance.set's
+  // params, as text, `owner`'s, in place of its own with the same id. Resolves with its report.
+  setAppearance(owner, text) {
+    return this.#owned((...args) => this.#module._geo_web_set_appearance(...args), owner, text);
+  }
+
+  // Takes away `owner`'s appearance `id`, or all of its own if none is given.
+  clearAppearances(owner, id = "") {
+    this.#withString(owner, (o) => this.#withString(id, (i) => this.#module._geo_web_clear_appearances(o, i)));
   }
 
   // Takes away `owner`'s drawing `id`, or all of its drawings if none is given.

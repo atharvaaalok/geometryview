@@ -411,6 +411,69 @@ test("protocol 2: drawings are their session's own, heard of by it alone, and go
   }
 });
 
+test("protocol 2: appearances are their session's own, the last set wins, and they go with it", async () => {
+  const page = fakePage({
+    "appearance.set": ({ owner, params }) => (params.items.some((item) => item.bad)
+      ? { owner, error: "The appearance has no items." }
+      : { owner, appearance: params.id, items: params.items.length, applied: params.items.length }),
+  });
+  viewer.bridge.attach(page.connection);
+  const old = await connect({ home });
+  const one = await connect({ home, protocols: [2, 1] });
+  const two = await connect({ home, protocols: [2] });
+  try {
+    assert.ok(!old.welcome.methods.includes("appearance.set"));
+    assert.ok(one.welcome.groups.includes("appearance"));
+    assert.deepEqual(one.welcome.appearance, { most: 64, parts: ["colour", "tone", "opacity", "hidden", "lit"],
+                                               faces: ["tone", "hidden", "lit"] });
+    await assert.rejects(old.request("appearance.set", { id: "a", items: [] }), (error) => error.code === -32601);
+
+    // Each session's is its own; the report as the viewer gave it, less whose it is.
+    const red = { target: { part: "#5" }, colour: "#ff0000", lit: true };
+    assert.deepEqual(await one.request("appearance.set", { id: "a", items: [red] }),
+                     { appearance: "a", items: 1, applied: 1 });
+    await two.request("appearance.set", { id: "a", items: [red, red] });
+    const sets = page.asked.filter((a) => a.method === "appearance.set");
+    assert.equal(sets.length, 2);
+    const [ownerOne, ownerTwo] = sets.map((a) => a.params.owner);
+    assert.notEqual(ownerOne, ownerTwo);
+    assert.deepEqual(sets[0].params.params, { id: "a", items: [red] });
+
+    // Refused: by the launcher, or whole by the viewer, with why.
+    await assert.rejects(one.request("appearance.set", { id: "a b", items: [] }), (error) => error.code === -32602);
+    await assert.rejects(one.request("appearance.set", { id: "e" }), (error) => error.code === -32602);
+    await assert.rejects(one.request("appearance.set", { id: "e", items: [{ bad: true }] }),
+                         (error) => error.code === -32602 && /no items/.test(error.message));
+    await assert.rejects(one.request("appearance.clear", { id: "e" }), (error) => error.code === -32003);
+
+    // At most 64 a session.
+    for (let k = 1; k < 64; ++k) await one.request("appearance.set", { id: `a${k}`, items: [] });
+    await assert.rejects(one.request("appearance.set", { id: "a64", items: [] }), (error) => error.code === -32002);
+    await one.request("appearance.clear", { id: "a1" });
+    await one.request("appearance.set", { id: "a64", items: [] });
+    await one.request("appearance.clear", {});
+    assert.ok(page.asked.some((a) => a.method === "appearance.clear" && a.params.owner === ownerOne &&
+                                     a.params.id === undefined));
+
+    // As everything closes, every appearance goes: none is left to clear.
+    page.emit("drawings.cleared", {});
+    await until(() => false, 50);
+    await assert.rejects(two.request("appearance.clear", { id: "a" }), (error) => error.code === -32003);
+
+    // A session that closes takes its appearances with it.
+    await one.request("appearance.set", { id: "kept", items: [red] });
+    const before = page.asked.length;
+    one.close();
+    assert.ok(await until(() => page.asked.slice(before).some((a) => a.method === "appearance.clear" &&
+                                                                     a.params.owner === ownerOne)));
+  } finally {
+    old.close();
+    one.close();
+    two.close();
+    page.detach();
+  }
+});
+
 test("limits: too many requests at once are refused, not queued", async () => {
   let release;
   const held = new Promise((done) => { release = done; });

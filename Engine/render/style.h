@@ -115,6 +115,9 @@ const Style& styleNamed(StyleName name);
 /// A body's three palette texels, RGBA8: light, mid and dark bands for flat lighting, or base
 /// colour, finish (metalness and roughness) and section cap colour for studio lighting.
 std::array<u32, 3> bodyTexels(const Style& style, const Look& look);
+/// The palette texels of a colour an extension gives a part, RGB in the low 24 bits: as a file's
+/// colour is drawn, in every style, even those that draw every body alike (ADR 0023).
+std::array<u32, 3> ownTexels(const Style& style, u32 rgb);
 
 /// One colour that stands for a body under a style, for swatches in the interface: RGBA8, red in
 /// the low byte.

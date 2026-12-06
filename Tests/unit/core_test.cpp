@@ -50,6 +50,7 @@ public:
     void syncLooks(std::span<const u16> lookOf, std::span<const u32> palette) override {
         looks.assign(lookOf.begin(), lookOf.end());
         paletteTexels = palette.size();
+        paletteWords.assign(palette.begin(), palette.end());
     }
     void setShellGroups(std::span<const u32>) override {}
     void syncMarks(std::span<const MarkSegment> segments) override {
@@ -118,6 +119,7 @@ public:
     std::vector<u8> faceBytes;
     std::vector<u16> looks;
     usize paletteTexels = 0;
+    std::vector<u32> paletteWords;
     u32 toneLooks = 0;
     std::vector<MarkSegment> marks;
     u32 markSyncs = 0;
@@ -2173,6 +2175,120 @@ TEST_CASE("drawings: after the kit's marks, their owners' to hear of, theirs to 
     CHECK(drawingReport() == std::pair(0u, std::string(R"({"cleared": true})")));
     rig.core.frame();
     CHECK(rig.renderer.marks.empty());
+    unlink(blob.c_str());
+}
+
+TEST_CASE("appearances: over the person's state and the kit's tones, their owners' to clear") {
+    Rig rig;
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    rig.core.resize(800, 600, 2.0f);
+    REQUIRE(rig.core.frame().has_value());
+    const std::vector<u16> plain = rig.renderer.looks;
+    REQUIRE(plain.size() == 4); // three bolts, then the plate
+    const auto report = [&] {
+        for (usize e = rig.host.events.size(); e-- > 0;) {
+            if (rig.host.events[e] == GeoEventDrawing) {
+                return std::pair(rig.host.dones[e], rig.host.messages[e]);
+            }
+        }
+        return std::pair(0u, std::string());
+    };
+    // The plate's first face, by the file's id for it, read from the file as the viewer opened it.
+    scene::Scene opened;
+    {
+        const int in = open(blob.c_str(), O_RDONLY);
+        REQUIRE(in >= 0);
+        std::vector<std::shared_ptr<scene::Segment>> segments;
+        std::string error;
+        REQUIRE_MESSAGE(scene::openCacheFile(in, segments, error), error);
+        close(in);
+        scene::Document& added = opened.document(opened.addDocument());
+        for (std::shared_ptr<scene::Segment>& segment : segments) {
+            REQUIRE_MESSAGE(added.add(std::move(segment), error), error);
+        }
+    }
+    const scene::Document& document = opened.document(0);
+    const u32 plate = document.model().occurrences[3].definition;
+    REQUIRE(plate != document.model().occurrences[0].definition);
+    const format::DefinitionRecord* geometry = document.geometry(plate);
+    REQUIRE(geometry != nullptr);
+    const u32 faceId = document.geometrySegment(plate)->view().faces[geometry->firstFace].sourceId;
+    REQUIRE(faceId != 0);
+
+    // Refused whole: why, for the request it was.
+    rig.core.setAppearance("c1", 2, R"({"id": "a"})");
+    CHECK(
+        report() ==
+        std::pair(2u, std::string(R"({"owner": "c1", "error": "The appearance has no items."})")));
+
+    // The bolts red at half opacity and lit; the plate's face toned and hidden.
+    rig.core.setAppearance("c1", 3,
+                           std::format(R"({{"id": "a", "items": [
+        {{"target": {{"part": "#{}"}}, "colour": "#ff0000", "opacity": 0.5, "lit": true}},
+        {{"target": {{"names": ["row", "plate"], "faces": ["#{}"]}}, "tone": "critical",
+          "hidden": true}}]}})",
+                                       bolt, faceId));
+    CHECK(report() ==
+          std::pair(
+              3u, std::string(R"({"owner": "c1", "appearance": "a", "items": 2, "applied": 2})")));
+    REQUIRE(rig.core.frame().has_value());
+    const std::array<u32, 3> red =
+        render::ownTexels(render::styleNamed(render::StyleName::Illustration), 0x0000FFu);
+    const auto boltsShown = [&] {
+        for (u32 o = 0; o < 3; ++o) {
+            // A look of its own, past the tones': red, its opacity in its first texel's alpha.
+            const u32 look = rig.renderer.looks[o] & kLookIndex;
+            CHECK(look >= rig.renderer.toneLooks + 7);
+            REQUIRE(look * 3 + 2 < rig.renderer.paletteWords.size());
+            CHECK(rig.renderer.paletteWords[look * 3] == ((red[0] & 0x00FFFFFFu) | 128u << 24));
+            CHECK(rig.renderer.paletteWords[look * 3 + 1] == red[1]);
+            // Ghosted, so the see-through pass draws it, and lit: in the renderer's copy alone.
+            CHECK((rig.renderer.words[o].flags & (kStateGhost | kStateLit)) ==
+                  (kStateGhost | kStateLit));
+        }
+    };
+    boltsShown();
+    CHECK(rig.renderer.looks[3] == plain[3]);
+    const auto plateFace = [&] {
+        return rig.renderer.faceBytes[rig.renderer.words[3].facePage + 0];
+    };
+    CHECK((plateFace() & kStateHidden) != 0);
+    CHECK(((plateFace() >> kFaceToneShift) & kFaceToneCodes) ==
+          annotate::toneCode(annotate::Tone::Critical));
+    CHECK((rig.renderer.words[3].flags & (kStateHidden | kStateGhost | kStateLit)) == 0);
+
+    // A layer toning the bolts: the extension's colour is over it.
+    rig.core.setAnnotations(std::format(R"({{"schema": "geometryview.annotations/1", "id": "row",
+        "title": "Row", "items": [{{"id": "b", "title": "Bolts",
+          "emphasis": [{{"target": {{"part": "#{}"}}, "tone": "caution"}}]}}]}})",
+                                        bolt));
+    REQUIRE(rig.core.frame().has_value());
+    boltsShown();
+
+    // Another owner's clear takes nothing; the owner's own takes it, and the layer's tone shows.
+    rig.core.clearAppearances("c2", "");
+    rig.core.frame(); // nothing changed, so no frame is due
+    boltsShown();
+    rig.core.clearAppearances("c1", "a");
+    REQUIRE(rig.core.frame().has_value());
+    for (u32 o = 0; o < 3; ++o) {
+        CHECK(rig.renderer.looks[o] ==
+              rig.renderer.toneLooks + annotate::toneCode(annotate::Tone::Caution) - 1);
+        CHECK((rig.renderer.words[o].flags & (kStateGhost | kStateLit)) == 0);
+    }
+    CHECK((plateFace() & kStateHidden) == 0);
+
+    // Appearances go with the files they were over, and that is said, as drawings' going is.
+    rig.core.setAppearance("c1", 4,
+                           std::format(R"({{"id": "a", "items": [
+        {{"target": {{"part": "#{}"}}, "hidden": true}}]}})",
+                                       bolt));
+    REQUIRE(rig.core.frame().has_value());
+    CHECK((rig.renderer.words[0].flags & kStateHidden) != 0);
+    rig.core.close();
+    CHECK(report() == std::pair(0u, std::string(R"({"cleared": true})")));
     unlink(blob.c_str());
 }
 

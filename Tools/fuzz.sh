@@ -34,13 +34,17 @@ build fuzz_drawings $root/Engine/annotate/drawings.cpp $root/Engine/annotate/str
     $root/Engine/render/labels.cpp $root/Engine/annotate/layout.cpp $root/Engine/render/style.cpp \
     $root/Engine/render/looks.cpp $root/Engine/scene/scene.cpp $root/Import/format/blob.cpp \
     $root/Import/format/mesh_request.cpp $root/Engine/nav/camera.cpp
+build fuzz_appearances $root/Engine/annotate/appearances.cpp $root/Engine/annotate/read.cpp \
+    $root/Engine/annotate/address.cpp $root/Engine/annotate/drawing.cpp \
+    $root/Engine/model/face_state.cpp $root/Engine/scene/scene.cpp $root/Import/format/blob.cpp \
+    $root/Import/format/mesh_request.cpp
 build fuzz_mesh_request $root/Import/format/mesh_request.cpp
 build fuzz_programs $root/Engine/annotate/programs.cpp $root/Engine/gallery/panel.cpp \
     $root/Engine/render/style.cpp $root/Engine/render/looks.cpp $root/Engine/scene/scene.cpp \
     $root/Engine/gallery/display.cpp $root/Engine/gallery/text.cpp $root/Import/format/blob.cpp \
     $root/Engine/annotate/address.cpp
-for name in fuzz_part21 fuzz_stl fuzz_blob fuzz_stream fuzz_annotations fuzz_drawings fuzz_mesh_request \
-            fuzz_programs; do
+for name in fuzz_part21 fuzz_stl fuzz_blob fuzz_stream fuzz_annotations fuzz_drawings \
+            fuzz_appearances fuzz_mesh_request fuzz_programs; do
     mkdir -p $out/corpus/$name
     # Valid inputs to start from, where a target has them: a fuzzer seldom finds its way past a
     # format's header from nothing.

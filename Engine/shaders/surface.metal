@@ -76,6 +76,8 @@ constant uint kFlagShell = 0x08;
 constant uint kFlagFaceGhost = 0x20;
 // Set on an annotation's mesh, whose cut is counted apart from the parts'.
 constant uint kFlagAnnotation = 0x10;
+// Set on a part or face an extension lights, as hover lights one (ADR 0023).
+constant uint kFlagLit = 0x40;
 
 // Where a point's shadow lands on the ground.
 static inline float3 shadowOf(float3 p, constant FrameUniforms& frame) {
@@ -300,8 +302,10 @@ static inline SurfaceVertex decodeVertex(const device Meshlet& m,
     }
     const bool faceGhost = (flags & kStateGhost) != 0 && (state.flags & kStateGhost) == 0;
     const bool annotation = (occurrence.flags & kOccurrenceAnnotation) != 0;
+    const bool litUp = faceLit(state, faceStates, face);
     out.flags = flags | open | (shell ? kFlagShell : 0) | (faceGhost ? kFlagFaceGhost : 0) |
-                (annotation ? kFlagAnnotation : 0) | tag << 8 | (look & kLookIndex) << 16;
+                (annotation ? kFlagAnnotation : 0) | (litUp ? kFlagLit : 0) | tag << 8 |
+                (look & kLookIndex) << 16;
     if (kOccurrenceIds) {
         out.id = occurrenceIndex + 1;
     }
@@ -720,6 +724,7 @@ static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant Fram
     }
 
     const bool hovered = in.id >= frame.hoverFirst && in.id < frame.hoverEnd;
+    const bool litUp = (in.flags & kFlagLit) != 0; // an extension's, as hover lights a part
     if (kShellLayer == kShellBack) {
         // The shell's far walls lie under everything, over the sheet they are mixed into.
         const float3 wall = mix(color, style.sheetTop, 0.55);
@@ -728,7 +733,7 @@ static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant Fram
                 in.id, in.position.z, uint2(0)};
     }
     if (kShellLayer == kShellFront) {
-        if (hovered) {
+        if (hovered || litUp) {
             color = mix(color, style.hover, style.hoverAmount * (selected ? 0.5 : 1.0));
         }
         return {float4(color, 1.0 - 0.8 * frame.seeThrough), in.id, in.position.z,
@@ -738,11 +743,20 @@ static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant Fram
         // A faint skin over what lies behind, or none at all for a part ghosted as lines only. A
         // face ghosted on its own always has one. Hovered with the ghost tool held, it shows
         // enough to be clicked back.
-        color = mix(color, style.sheetTop, 0.45);
-        const bool skin = (style.ghostStyle & kGhostShell) != 0 || (in.flags & kFlagFaceGhost) != 0;
-        float alpha = skin ? style.ghostAlpha : 0.0;
-        if (hovered) {
+        //
+        // A part an extension gives an opacity has it in its look, and keeps its colour.
+        const float own = float(texels.x >> 24) / 255.0;
+        const bool faded = own < 1.0;
+        if (!faded) {
+            color = mix(color, style.sheetTop, 0.45);
+        }
+        const bool skin =
+            faded || (style.ghostStyle & kGhostShell) != 0 || (in.flags & kFlagFaceGhost) != 0;
+        float alpha = faded ? own : skin ? style.ghostAlpha : 0.0;
+        if (hovered || litUp) {
             color = mix(color, style.hover, style.hoverAmount);
+        }
+        if (hovered) {
             alpha = max(alpha, style.ghostAlpha) * 1.6;
         }
         // The tag says whether the skin dims what is behind; the cap bit is kept.
@@ -750,11 +764,11 @@ static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant Fram
         const uint ghostTag = (tag & kTagCap) | (skin ? kTagSkin : 0) | body;
         return {float4(color, alpha), in.id, in.position.z, uint2(ghostTag)};
     }
-    if (hovered) {
+    if (hovered && frame.hoverHides != 0) {
+        color = mix(color, style.hideTint, 0.6);
+    } else if (hovered || litUp) {
         // On a selection hover lifts only half as much, so the selection stays readable.
-        color = frame.hoverHides != 0
-                    ? mix(color, style.hideTint, 0.6)
-                    : mix(color, style.hover, style.hoverAmount * (selected ? 0.5 : 1.0));
+        color = mix(color, style.hover, style.hoverAmount * (selected ? 0.5 : 1.0));
     }
     return {float4(color, 1.0), in.id, in.depth, uint2(tag)};
 }

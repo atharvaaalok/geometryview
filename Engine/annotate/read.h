@@ -29,6 +29,8 @@ usize characters(std::string_view text);
 bool validId(std::string_view id);
 /// "#123" as 123: a # and at most ten digits, not starting with 0, that fit in 32 bits.
 std::optional<u32> sourceId(std::string_view text);
+/// "#rrggbb" or "#rrggbbaa" as RGBA8, red in the low byte; opaque without alpha.
+std::optional<u32> colorNamed(std::string_view text);
 std::optional<Tone> toneNamed(std::string_view name);
 
 bool text(json::Reader& r, std::string& out);

@@ -55,28 +55,6 @@ struct LookPatch {
     }
 };
 
-// "#rrggbb" or "#rrggbbaa" as RGBA8, red in the low byte.
-std::optional<u32> colorNamed(std::string_view text) {
-    if ((text.size() != 7 && text.size() != 9) || text[0] != '#') {
-        return std::nullopt;
-    }
-    const auto digit = [](char c) -> int {
-        return c >= '0' && c <= '9'   ? c - '0'
-               : c >= 'a' && c <= 'f' ? c - 'a' + 10
-               : c >= 'A' && c <= 'F' ? c - 'A' + 10
-                                      : -1;
-    };
-    u32 bytes[4] = {0, 0, 0, 255};
-    for (usize k = 0; k + 1 < text.size(); k += 2) {
-        const int hi = digit(text[k + 1]), lo = digit(text[k + 2]);
-        if (hi < 0 || lo < 0) {
-            return std::nullopt;
-        }
-        bytes[k / 2] = u32(hi * 16 + lo);
-    }
-    return bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | (bytes[3] << 24);
-}
-
 // A number from `least` to `most`.
 bool numberIn(json::Reader& r, float& out, double least, double most) {
     double value = 0.0;

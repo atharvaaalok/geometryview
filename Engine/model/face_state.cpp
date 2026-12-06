@@ -74,7 +74,21 @@ void FaceState::setFaceTone(u32 occurrence, u32 face, u8 code) {
         return;
     }
     u8& byte = faceBytes_[pageFor(occurrence) + face];
-    byte = u8((byte & kFaceFlags) | ((code & kFaceToneCodes) << kFaceToneShift));
+    byte = u8((byte & (kFaceFlags | kFaceLit)) | ((code & kFaceToneCodes) << kFaceToneShift));
+    version_ = nextVersion();
+}
+
+void FaceState::setLit(u32 occurrence, u32 face) {
+    if (occurrence >= words_.size()) {
+        return;
+    }
+    if (face == Target::kWholeOccurrence) {
+        words_[occurrence].flags |= kStateLit;
+    } else if (face < faceCounts_[occurrence]) {
+        faceBytes_[pageFor(occurrence) + face] |= u8(kFaceLit);
+    } else {
+        return;
+    }
     version_ = nextVersion();
 }
 

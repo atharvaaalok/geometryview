@@ -566,6 +566,26 @@ test("protocol 2: a program draws on the model and the view, and hears of its it
     const yMiddle = Math.round(view.clear.top + (view.viewport.height - view.clear.top - view.clear.bottom) / 2);
     const part = await other.request("pick", { x, y: yMiddle });
     assert.ok(Number.isInteger(part.part), JSON.stringify(part));
+
+    // Its appearance over that part: coloured and lit, the picture changes; hidden, the part is no
+    // longer what lies there; cleared, it is back as it was.
+    const pickedThere = async (check) => {
+      for (const end = Date.now() + 5000; Date.now() < end;) {
+        if (check(await other.request("pick", { x, y: yMiddle }))) return true;
+        await new Promise((done) => setTimeout(done, 50));
+      }
+      return false;
+    };
+    const plain = (await other.request("picture")).png;
+    assert.deepEqual(await client.request("appearance.set", { id: "look", items: [
+      { target: { occurrence: part.path }, colour: "#ff0000", lit: true }] }), { appearance: "look", items: 1, applied: 1 });
+    assert.notEqual((await other.request("picture")).png, plain, "the part is drawn red");
+    await client.request("appearance.set", { id: "look", items: [{ target: { occurrence: part.path }, hidden: true }] });
+    assert.ok(await pickedThere((picked) => picked.part !== part.part), "hidden, the part isn't picked");
+    await client.request("appearance.clear", { id: "look" });
+    assert.ok(await pickedThere((picked) => picked.part === part.part), "cleared, it is back");
+    assert.equal((await other.request("picture")).png, plain);
+
     await client.request("draw.set", { id: "again", items: [
       { kind: "line", anchor: "view", points: [[x - 80, yMiddle], [x + 80, yMiddle]], colour: "#ff0000", width: 8 }] });
     assert.deepEqual(await other.request("pick", { x, y: yMiddle }), {});

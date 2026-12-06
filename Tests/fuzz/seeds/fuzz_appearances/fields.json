@@ -1,0 +1,7 @@
+{"id": "heat", "items": [
+  {"target": {"part": "#41"}, "colour": "#d03030"},
+  {"targets": [{"names": ["drive", "housing"]}, {"part": "#7", "document": 1}], "opacity": 0.3},
+  {"target": {"occurrence": ["#1", "#12"], "faces": ["#203"]}, "tone": "accent", "lit": true},
+  {"target": {"names": ["drive", ["cover", 1]]}, "hidden": true, "colour": "#0000ff80"},
+  {"target": {"part": "#7", "faces": ["#9"]}, "colour": "#ff0000"},
+  {"colour": "#00ff00"}]}
