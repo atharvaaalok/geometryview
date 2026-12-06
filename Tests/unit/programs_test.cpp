@@ -98,6 +98,35 @@ TEST_CASE("programs' declarations are read within limits, what can't be read lis
     CHECK(error == "The programs' declarations are an array.");
 }
 
+TEST_CASE("text given as something else is said to be not a string, not to be the wrong length") {
+    std::vector<Program> programs;
+    std::string error;
+    REQUIRE(readPrograms(R"([{"client": 1, "name": "p",
+      "commands": [{"id": "a", "title": 4}, {"id": "b"}, {"id": "c", "title": ""}],
+      "panels": [{"id": "q", "title": "Q", "rows": [
+        {"kind": "heading", "text": 1},
+        {"kind": "text", "text": false},
+        {"kind": "value", "key": 3, "value": 1},
+        {"kind": "list", "items": ["a", 2]},
+        {"kind": "toggle", "id": "t", "label": ["x"]},
+        {"kind": "choice", "id": "h", "label": "H", "options": ["a", 1]}]}]}])",
+                         programs, error));
+    const std::vector<std::string>& problems = programs.at(0).problems;
+    const auto has = [&](std::string_view text) {
+        return std::find(problems.begin(), problems.end(), text) != problems.end();
+    };
+    CHECK(has("a's title is not a string"));
+    CHECK(has("b's title is missing"));
+    CHECK(has("c's title is not 1 to 120 characters"));
+    CHECK(has("q, row 1: a heading's text is not a string"));
+    CHECK(has("q, row 2: a text row's text is not a string"));
+    CHECK(has("q, row 3: a value's key is not a string"));
+    CHECK(has("q, row 4: a list's item is not a string"));
+    CHECK(has("q, row 5: t's label is not a string"));
+    CHECK(has("q, row 6: an option of h is not a string"));
+    CHECK(problems.size() == 9);
+}
+
 TEST_CASE("keys go to the first command that asks, never one of GeometryView's own") {
     CHECK(normalKey("M") == "m");
     CHECK(normalKey("Shift+M") == "shift+m");

@@ -249,8 +249,10 @@ no pattern for them. They are the layer's, not the model's:
 
 **A dimension's value** is set level, whatever the line's angle, as drawings set them:
 - **Beside its line's middle,** on the side facing up the screen (a line standing upright has it
-  on its left), 3 points clear of the line. Where it wouldn't be whole on the view there, it takes
-  the other side; where neither is, it slides along the edge until it is.
+  on its left), 3 points clear of the line. Where it wouldn't be whole on the view there, or a pin
+  stands there (as its own item's does when that has no anchor and this is its only shape), it
+  takes the other side, then either side past the pin; where none is, it slides along the edge
+  until it is. Where there is no room at all, it is left out, and `annotate-check` says so.
 - **In its shape's tone,** in the labels' type (below), with a halo in the sheet's colour so it
   reads over the model and its lines. It is drawn over everything: the model never covers it.
 - **Left out** while its line's middle is cut away by a section, off the view, or, in perspective,

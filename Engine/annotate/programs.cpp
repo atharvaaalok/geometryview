@@ -43,6 +43,14 @@ bool label(const json::Value& value, std::string& out, bool empty = false) {
     return true;
 }
 
+// Why a text field was refused: missing, not a string at all, or not `length` long.
+std::string refusal(const json::Value& value, std::string_view what, std::string_view length) {
+    if (value.isNull()) {
+        return fmt("{} is missing", what);
+    }
+    return value.isString() ? fmt("{} is not {}", what, length) : fmt("{} is not a string", what);
+}
+
 // A target names a program, a command or a panel's row, and a choice's option.
 constexpr u32 kCommandBit = 1u << 23;
 
@@ -76,12 +84,13 @@ std::optional<std::string> readRow(const json::Value& value, Row& row) {
     row.kind = *kind;
     switch (row.kind) {
     case RowKind::Heading:
-        return label(value["text"], row.label)
-                   ? std::nullopt
-                   : std::optional<std::string>("a heading's text is not 1 to 120 characters");
+        if (!label(value["text"], row.label)) {
+            return refusal(value["text"], "a heading's text", "1 to 120 characters");
+        }
+        return std::nullopt;
     case RowKind::Text:
         if (!value["text"].isString() || value["text"].asString().size() > kMostText) {
-            return "a text row's text is not up to 1,024 bytes";
+            return refusal(value["text"], "a text row's text", "up to 1,024 bytes");
         }
         row.label = value["text"].asString();
         return std::nullopt;
@@ -94,7 +103,7 @@ std::optional<std::string> readRow(const json::Value& value, Row& row) {
             return "a value is a number, or text of up to 120 characters";
         }
         if (!label(value["key"], row.label)) {
-            return "a value's key is not 1 to 120 characters";
+            return refusal(value["key"], "a value's key", "1 to 120 characters");
         }
         row.value = std::move(text);
         return std::nullopt;
@@ -106,7 +115,7 @@ std::optional<std::string> readRow(const json::Value& value, Row& row) {
         for (const json::Value& item : value["items"].items()) {
             std::string line;
             if (!label(item, line)) {
-                return "a list's item is not 1 to 120 characters";
+                return refusal(item, "a list's item", "1 to 120 characters");
             }
             row.lines.push_back(std::move(line));
         }
@@ -121,7 +130,7 @@ std::optional<std::string> readRow(const json::Value& value, Row& row) {
     }
     row.id = value["id"].asString();
     if (!label(value["label"], row.label, row.kind == RowKind::Choice)) {
-        return fmt("{}'s label is not 1 to 120 characters", row.id);
+        return refusal(value["label"], fmt("{}'s label", row.id), "1 to 120 characters");
     }
     if (row.kind == RowKind::Toggle) {
         row.on = value["on"].asBool(false);
@@ -133,7 +142,7 @@ std::optional<std::string> readRow(const json::Value& value, Row& row) {
         for (const json::Value& option : options.items()) {
             std::string text;
             if (!label(option, text)) {
-                return fmt("an option of {} is not 1 to 120 characters", row.id);
+                return refusal(option, fmt("an option of {}", row.id), "1 to 120 characters");
             }
             row.lines.push_back(std::move(text));
         }
@@ -169,7 +178,8 @@ void readProgram(const json::Value& value, Program& program) {
         }
         command.id = c["id"].asString();
         if (!label(c["title"], command.title)) {
-            program.problems.push_back(fmt("{}'s title is not 1 to 120 characters", command.id));
+            program.problems.push_back(
+                refusal(c["title"], fmt("{}'s title", command.id), "1 to 120 characters"));
             continue;
         }
         if (std::any_of(program.commands.begin(), program.commands.end(),
@@ -194,7 +204,8 @@ void readProgram(const json::Value& value, Program& program) {
         }
         panel.id = p["id"].asString();
         if (!label(p["title"], panel.title, true)) {
-            program.problems.push_back(fmt("{}'s title is not up to 120 characters", panel.id));
+            program.problems.push_back(
+                refusal(p["title"], fmt("{}'s title", panel.id), "up to 120 characters"));
             continue;
         }
         if (std::any_of(program.panels.begin(), program.panels.end(),

@@ -104,7 +104,7 @@ carries it, signed and notarized, as `geometryview-native-mac.zip`. The launcher
 `~/.geometryview/native`, and uses it only if it is the launcher's own version:
 
 ```sh
-curl -fL https://github.com/atharvaaalok/geometryview/releases/download/v0.8.0/geometryview-native-mac.zip -o /tmp/geometryview-native.zip
+curl -fL https://github.com/atharvaaalok/geometryview/releases/download/v0.9.0/geometryview-native-mac.zip -o /tmp/geometryview-native.zip
 ditto -x -k /tmp/geometryview-native.zip ~/.geometryview
 ```
 
@@ -119,9 +119,9 @@ matrix of views, then checks each picture:
 | Check | Fails when |
 |---|---|
 | **Targets** | A target is missing, ambiguous, stale or unsupported; something in the layer was skipped as it was read; a label has characters drawn as `?`; the layer was made for another version of the model. Checked once, for the layer. |
-| **Layout** | A pin, label or count lies over another, or over the view cube or scale bar; one is off the view; a leader crosses another, or crosses anything but its own pin and label; a pin on the view is neither drawn nor counted. |
+| **Layout** | A pin, label or count lies over another, or over the view cube or scale bar; one is off the view; a leader crosses another, or crosses anything but its own pin and label; a pin on the view is neither drawn nor counted; a dimension's value whose line's middle is on the view finds no room. |
 | **Steadiness** | Turning the view round once, a degree a frame, as a person turns it: a label goes back where it was within 10 frames, or moves more than 4 times; or a frame of the turn fails the layout check. The focused label never hides, so it moves where it must; it may never go back and forth. |
-| **Focus** | A focused item's pin isn't drawn alone, with its label; or under three quarters of what it names is on the view. |
+| **Focus** | A focused item's pin isn't drawn alone, with its label; one of its own dimensions' values is left out; or under three quarters of what it names is on the view. |
 | **Approved** | With `--golden`, the picture looks different from the approved one, or its labels are laid out differently. |
 
 **The matrix**, each flag a comma-separated list:
@@ -165,13 +165,15 @@ something failed, and 2 for a usage error.
 `GeoThumbnail.layout_report`:
 
 ```json
-{"labels": 5, "pins": 5, "counts": 0, "hash": "4dbb737deaf487dd", "overlaps": 0, "outside": 0,
- "crossings": 0, "missing": 0, "stray": 0,
+{"labels": 5, "pins": 5, "counts": 0, "values": 2, "hash": "4dbb737deaf487dd", "overlaps": 0,
+ "outside": 0, "crossings": 0, "missing": 0, "stray": 0, "crowded": 0,
  "steadiness": {"frames": 360, "mostMoves": 3, "focusMoves": 0, "backAndForth": 0, "unclean": 0},
- "focus": {"pinned": true, "shown": true, "onView": 1.000, "seen": true}}
+ "focus": {"pinned": true, "shown": true, "onView": 1.000, "valuesLeftOut": 0, "seen": true}}
 ```
 
-`gcli render --check-layout` prints it with the picture's report.
+`missing` counts pins left out; `values` the dimensions' values drawn, and `crowded` those whose
+line's middle is on the view that found no room. `gcli render --check-layout` prints it with the
+picture's report.
 
 ## Making a layer read well
 
