@@ -89,6 +89,7 @@ the picture's own direction. A section the picture asks for, axis cuts or planes
 | `title` | required | Shown in the Annotations list, 120 characters at most |
 | `producer` | | `{name, version}`: the program that wrote it |
 | `model` | | The file the layer was made for: `name`, and optionally `bytes` and `hash` (below) |
+| `show` | | (0.10) How much its items show until they are focused: see Disclosure. Each item may say otherwise. |
 | `items` | required | The things the layer shows, in order |
 
 **The model.**
@@ -117,6 +118,32 @@ An item is one thing to a person: listed, hovered, focused and stepped through.
 | `view` | | How to see it when it is focused |
 | `reveal` | | Whether parts the person hid but the item names show while it is focused. `true` if absent. |
 | `places` | | (0.10) The places to step through while it is focused, in its order: see Views. 256 at most. |
+| `show` | | (0.10) How much it shows until it is focused, in place of its layer's: see Disclosure. |
+
+## Disclosure
+
+**A layer of many items can show less of each until one is focused** (0.10), so the model stays
+in view and the person's own colours stay theirs. `show` says how much, for the layer, and for an
+item in place of its layer's; either member may be left out.
+
+| `show` | Value | What its items show |
+|---|---|---|
+| `overview`: while nothing is focused | `everything` | All of them: tones, shapes, meshes, values, pins and labels. The default. |
+| | `label` | Their pins and labels |
+| | `pin` | Their pins alone |
+| `aside`: while another item is focused | `faded` | As their overview, at a third of their ink. The default. |
+| | `pin` | Their pins alone, faded |
+| | `nothing` | Nothing |
+
+Beside a focus an item never shows more than its overview: `{"overview": "label"}` shows the others'
+pins and labels, faded.
+
+- **A focused item shows all of it,** whatever it says.
+- **An item shown as a pin has one,** with no `label` or `anchor`: amid its shapes, else amid what
+  it names. So it can be found, and chosen.
+- **A label held back** shows while the pointer is on its pin.
+- **The list** lists every item, as it always does; choosing one there focuses it.
+- **A viewer before 0.10** ignores `show`, and shows everything.
 
 ## Tones
 

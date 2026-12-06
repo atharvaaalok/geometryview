@@ -62,7 +62,7 @@ export function welcome(version, surface = "browser") {
       tones: ["critical", "caution", "accent", "note", "partner", "reference"],
       roles: ["feature", "limit", "measure", "result"],
       contexts: kContexts,
-      features: ["places"], // what this viewer reads past 0.9's schema, each optional
+      features: ["places", "show"], // what this viewer reads past 0.9's schema, each optional
     },
     methods: kMethods,
     events: [...kEvents, ...kOwnEvents],

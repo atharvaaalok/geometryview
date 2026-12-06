@@ -202,6 +202,25 @@ TEST_CASE("at a place that gives tones only those show; elsewhere all an item's,
     CHECK(tones(&second) == std::array<u8, 3>{note, critical, 0});
 }
 
+TEST_CASE("an item whose overview is less than everything tones only once it is focused") {
+    Drive drive;
+    LayerSet layers;
+    const std::string items = std::format(
+        R"({{"id": "kept", "title": "Kept", "show": {{"overview": "label"}},
+             "emphasis": [{{"target": {}, "tone": "critical"}}]}},
+           {{"id": "open", "title": "Open", "emphasis": [{{"target": {}, "tone": "note"}}]}})",
+        part("Stator_Core"), part("winding"));
+    parsed(layers.set(layerText("d", items), drive.files, drive.scene));
+    const u32 stator = drive.occurrence("Stator_Core"), winding = drive.occurrence("winding");
+    const Composed idle = compose(layers, drive.scene);
+    CHECK(idle.tones[stator] == 0);
+    CHECK(idle.tones[winding] == toneCode(Tone::Note));
+    const Focus kept{0, 0};
+    const Composed focused = compose(layers, drive.scene, &kept);
+    CHECK(focused.tones[stator] == toneCode(Tone::Critical));
+    CHECK(focused.tones[winding] == 0);
+}
+
 TEST_CASE("the stronger tone wins wherever two meet, whatever the order") {
     Drive drive;
     const std::string a = item("a", part("winding"), "caution");

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <unordered_set>
 
 namespace geo::annotate {
@@ -461,6 +462,46 @@ struct Counts {
     u64 shapeVertices = 0;
 };
 
+// The names a `show` gives its members, as Overview and Aside count.
+constexpr std::array<std::string_view, 3> kOverviews = {"everything", "label", "pin"};
+constexpr std::array<std::string_view, 3> kAsides = {"faded", "pin", "nothing"};
+
+// Reads a `show`: {overview, aside}, either or both, into `out`, and which it gave into `given`
+// (bit 0 overview, bit 1 aside). A member not of the names above is left as it was, and said in
+// `dropped`, so a later version's look shows as the default does here.
+void show(json::Reader& r, Show& out, u8& given, std::vector<std::string>& dropped) {
+    if (r.peek() != Kind::Object) {
+        r.skip();
+        dropped.push_back("show: it is not {overview, aside}");
+        return;
+    }
+    r.beginObject();
+    std::string name, value;
+    while (r.nextMember(name)) {
+        const bool overview = name == "overview";
+        if (!overview && name != "aside") {
+            r.skip();
+            continue;
+        }
+        const std::span<const std::string_view> names =
+            overview ? std::span<const std::string_view>(kOverviews) : kAsides;
+        const auto at = text(r, value) ? std::find(names.begin(), names.end(), value) : names.end();
+        if (at == names.end()) {
+            dropped.push_back(
+                fmt("show: its {} is not {}, {} or {}", name, names[0], names[1], names[2]));
+            continue;
+        }
+        const u8 index = u8(at - names.begin());
+        if (overview) {
+            out.overview = Overview(index);
+            given |= 1;
+        } else {
+            out.aside = Aside(index);
+            given |= 2;
+        }
+    }
+}
+
 std::optional<Role> roleNamed(std::string_view name) {
     for (u32 k = 0; k < kRoleCount; ++k) {
         if (name == roleName(Role(k))) {
@@ -832,6 +873,8 @@ void item(json::Reader& r, u32 index, Layer& layer, Counts& counts) {
         } else if (name == "view") {
             std::string why;
             check(view(r, out.view, why), why);
+        } else if (name == "show") {
+            show(r, out.show, out.showGiven, dropped);
         } else if (name == "reveal") {
             const bool ok = r.peek() == Kind::Bool;
             if (ok) {
@@ -981,6 +1024,13 @@ bool readLayer(std::string_view document, Layer& layer, std::string& error,
                     "The model: it is not {name, bytes, hash} as the reference gives it, so the "
                     "layer is taken to be for the file shown.");
             }
+        } else if (name == "show") {
+            u8 given = 0;
+            std::vector<std::string> dropped;
+            show(r, layer.show, given, dropped);
+            for (const std::string& why : dropped) {
+                layer.skipped.push_back(fmt("The layer's {}.", why));
+            }
         } else if (name == "items") {
             if (r.peek() != Kind::Array) {
                 error = "The layer's items are not a list.";
@@ -1020,11 +1070,18 @@ bool readLayer(std::string_view document, Layer& layer, std::string& error,
                                                         : "items");
         return false;
     }
-    // An id names one item: later ones with the same id are skipped.
+    // An id names one item: later ones with the same id are skipped. Each shows as it says, else
+    // as its layer does, whichever came first in the document.
     std::unordered_set<std::string> seen;
     std::vector<Item> unique;
     unique.reserve(layer.items.size());
     for (Item& candidate : layer.items) {
+        if ((candidate.showGiven & 1) == 0) {
+            candidate.show.overview = layer.show.overview;
+        }
+        if ((candidate.showGiven & 2) == 0) {
+            candidate.show.aside = layer.show.aside;
+        }
         if (seen.insert(candidate.id).second) {
             unique.push_back(std::move(candidate));
         } else {

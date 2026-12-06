@@ -1,0 +1,6 @@
+{"schema": "geometryview.annotations/1", "id": "quiet", "title": "Quiet", "show": {"overview": "pin", "aside": "nothing"},
+ "items": [
+  {"id": "a", "title": "A", "label": "First", "anchor": [0, 0, 0], "show": {"overview": "label"},
+   "shapes": [{"kind": "dimension", "from": [0, 0, 0], "to": [20, 0, 0], "text": "20"}]},
+  {"id": "b", "title": "B", "label": "Second", "anchor": [10, 0, 0], "show": {"aside": "pin"}},
+  {"id": "c", "title": "C", "label": "Third", "anchor": [20, 0, 0], "show": {"overview": "everything", "aside": "faded"}}]}

@@ -480,6 +480,43 @@ TEST_CASE("pins and their labels match their golden images") {
     }
 }
 
+// The pins' layer with a ring drawn round the magnet, showing less before a focus: pins and
+// labels, then pins alone; and beside one, the others' pins alone, then nothing of them.
+TEST_CASE("an item's disclosure matches its golden images") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        std::string pins = test::drivePins();
+        const usize end = pins.rfind("]}");
+        REQUIRE(end != std::string::npos);
+        pins.insert(end, R"(, {"id": "ring", "title": "Ring", "tone": "caution", "shapes": [
+            {"kind": "circle", "center": [30, 22, 10], "normal": [0, 0, 1], "radius": 7,
+             "role": "result"}]})");
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = kWidth;
+        options.height = kHeight;
+        options.overlay = false;
+        options.pixels_per_point = 2.0f;
+        options.look.color_mode = GeoColorParts;
+        options.look.style = GeoStyleIllustration;
+        options.look.cast_shadow = true;
+        for (const auto& [show, focus, name] :
+             {std::tuple{R"({"overview": "label"})", "", "disclosure-label.png"},
+              std::tuple{R"({"overview": "pin"})", "", "disclosure-pin.png"},
+              std::tuple{R"({"aside": "pin"})", "core", "aside-pin.png"},
+              std::tuple{R"({"aside": "nothing"})", "core", "aside-nothing.png"}}) {
+            std::string layer = pins;
+            const usize title = layer.find(R"("title": "Pins",)");
+            REQUIRE(title != std::string::npos);
+            layer.insert(title, std::format(R"("show": {}, )", show));
+            options.annotations = layer.data();
+            options.annotations_length = layer.size();
+            options.focus = focus[0] != '\0' ? focus : nullptr;
+            checkGolden(blob, name, options);
+        }
+        unlink(blob.c_str());
+    }
+}
+
 // Meshes drawn as parts are, in three styles; focused, in glass; and cut through the ball, which,
 // closed, is capped.
 TEST_CASE("annotation meshes match their golden images") {

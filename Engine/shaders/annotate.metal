@@ -87,6 +87,11 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
             v.clip[p] = 1.0;
         }
     }
+    // Its item's disclosure: left out, and so never chosen, while it doesn't show.
+    const uint hide = frame.markFocus == 0 ? kMarkHideIdle : kMarkHideAside;
+    if ((s.flags & hide) != 0 && frame.markFocus != s.mark + 1) {
+        return v;
+    }
 
     float3 a = s.a.xyz, b = s.b.xyz;
     float alongA = s.a.w;

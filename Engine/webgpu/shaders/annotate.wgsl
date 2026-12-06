@@ -26,6 +26,8 @@ const kMarkStrokeMask = 0xE0u;
 const kMarkSecond = 0x100u;
 const kMarkSmoothA = 0x200u;
 const kMarkSmoothB = 0x400u;
+const kMarkHideIdle = 0x800u;
+const kMarkHideAside = 0x1000u;
 const kStrokeLine = 0u;
 const kStrokeCross = 1u;
 const kStrokeAxis = 2u;
@@ -93,6 +95,11 @@ fn markVertex(@builtin(vertex_index) vertexId: u32,
     v.pattern = kSolid;
     v.mark = s.mark;
     v.world = vec3f(0.0);
+    // Its item's disclosure: left out, and so never chosen, while it doesn't show.
+    let hide = select(kMarkHideAside, kMarkHideIdle, frame.markFocus == 0u);
+    if ((s.flags & hide) != 0u && frame.markFocus != s.mark + 1u) {
+        return v;
+    }
 
     var a = s.a.xyz;
     var b = s.b.xyz;

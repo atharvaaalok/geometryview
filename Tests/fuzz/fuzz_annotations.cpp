@@ -87,7 +87,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     annotate::Marks marks;
     for (u32 i = 0; i < layer.items.size(); ++i) {
         const annotate::Item& item = layer.items[i];
-        marks.items.push_back({0, i, std::nullopt});
+        marks.items.push_back({0, i, std::nullopt, item.show});
         std::vector<u32> label = render::codePoints(item.label);
         label.resize(std::min<usize>(label.size(), annotate::kPinLabelLength));
         if (item.anchor) {
@@ -125,6 +125,12 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         }
     }
     sum += annotate::layoutLabels(marks, view).glyphs.size();
+    // With nothing focused, and with a focus that has no marks: each item as its disclosure says.
+    for (const u32 focus : {0u, u32(kMarkFocusElsewhere)}) {
+        view.markFocus = focus;
+        view.markHover = layer.items.size() > 1 ? 2 : 0;
+        sum += annotate::layoutLabels(marks, view).glyphs.size();
+    }
 
     // Each item's detail card, as its focus shows it, its label standing for what it names: every
     // line inside the card, whatever bytes its text holds.

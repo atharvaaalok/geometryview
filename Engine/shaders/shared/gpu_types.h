@@ -211,6 +211,11 @@ enum MarkIds : uint32_t {
     kMarkIdBase = 0xFF000000u,
 };
 
+// FrameUniforms.markFocus while the item focused has no marks: every item's are another's.
+enum MarkFocus : uint32_t {
+    kMarkFocusElsewhere = 0xFFFFFFFFu,
+};
+
 // MarkSegment.flags: the tone, the role, and which stroke of its shape this is.
 enum MarkFlags : uint32_t {
     kMarkToneMask = 0x7u, // annotate::Tone
@@ -223,6 +228,10 @@ enum MarkFlags : uint32_t {
     // past that end to cover the joint, which would draw the joint twice and stretch its pattern.
     kMarkSmoothA = 1u << 9,
     kMarkSmoothB = 1u << 10,
+    // Its item's disclosure: its strokes are left out while nothing is focused (its overview is
+    // less than everything), or while another item is (its overview or its aside is less).
+    kMarkHideIdle = 1u << 11,
+    kMarkHideAside = 1u << 12,
 };
 
 enum MarkStroke : uint32_t {
@@ -480,7 +489,7 @@ struct FrameUniforms {
     // the WebGPU renderer's jittered samples, whose shaders move what Metal evaluates once per
     // pixel back to the centre.
     simd_float2 sampleOffset;
-    // The annotation item focused, as MarkSegment.mark plus one, or 0: other items' marks step
-    // back.
+    // The annotation item focused, as MarkSegment.mark plus one, kMarkFocusElsewhere for one with
+    // no marks, or 0: other items' marks step back, or show as their aside says.
     uint32_t markFocus;
 };

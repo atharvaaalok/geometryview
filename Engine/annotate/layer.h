@@ -81,6 +81,19 @@ struct Place {
 /// The most places an item may give.
 inline constexpr u32 kMaxPlaces = 256;
 
+/// How much an item shows while nothing is focused: everything, today's look; its pin and label;
+/// or its pin alone. Tones, marks, meshes and values show only with everything.
+enum class Overview : u8 { Everything, Label, Pin };
+/// How much an item shows while another is focused: all of it at a third of its ink; its pin
+/// alone, faded; or nothing.
+enum class Aside : u8 { Faded, Pin, Nothing };
+/// An item's disclosure (Docs/api/annotations-1.md, "Disclosure"): its own, else its layer's.
+struct Show {
+    Overview overview = Overview::Everything;
+    Aside aside = Aside::Faded;
+    bool operator==(const Show&) const = default;
+};
+
 struct Item {
     std::string id, title, label, body;
     std::optional<Tone> tone;
@@ -91,6 +104,8 @@ struct Item {
     bool reveal = true;
     std::vector<Shape> shapes;
     std::vector<Place> places;
+    Show show;        // its own where it gives them, else its layer's
+    u8 showGiven = 0; // which of `show` it gives: 1 its overview, 2 its aside
 
     /// The tone of its pin and its mark: its own, else its emphasis's strongest, else note.
     Tone markTone() const;
@@ -113,6 +128,7 @@ struct FileFacts {
 struct Layer {
     std::string id, title;
     std::optional<ModelRef> model;
+    Show show; // for its items that don't give their own
     std::vector<Item> items;
     /// What was skipped, and why, one line each: items and targets that break the rules, and forms
     /// this viewer does not know.

@@ -58,6 +58,9 @@ bool tonesNow(const Item& item, const Emphasis& emphasis, i32 place) {
                 }
                 const Item& item = shown.layer.items[outcome.item];
                 const Emphasis& emphasis = item.emphasis[outcome.emphasis];
+                if (focus == nullptr && item.show.overview != Overview::Everything) {
+                    continue; // its tones wait for its focus
+                }
                 if (!tonesNow(item, emphasis, focus != nullptr ? focus->place : -1)) {
                     continue;
                 }

@@ -81,6 +81,14 @@ export interface Item {
   reveal?: boolean;
   /** (0.10) The places `}` and `{` step through, in this order, in place of the parts it names. */
   places?: Place[];
+  /** (0.10) How much it shows until it is focused, in place of its layer's. */
+  show?: Show;
+}
+
+/** (0.10) How much items show until one is focused: while none is, and beside another's focus. */
+export interface Show {
+  overview?: "everything" | "label" | "pin";
+  aside?: "faded" | "pin" | "nothing";
 }
 
 /** (0.10) A place an item gives: a frame, or tones of its own, or both. */
@@ -102,6 +110,8 @@ export interface AnnotationLayer {
   producer?: { name: string; version?: string };
   /** The model it was made for: a different name, size or hash shows it with a warning. */
   model?: { name: string; bytes?: number; hash?: string };
+  /** (0.10) How much its items show until one is focused; each may say otherwise. */
+  show?: Show;
   items: Item[];
 }
 
