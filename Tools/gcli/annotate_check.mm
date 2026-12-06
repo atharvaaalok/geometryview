@@ -546,7 +546,8 @@ void layoutProblems(Cell& cell) {
         {"outside", "outside the view or over its cube"},
         {"crossings", "crossing leaders"},
         {"missing", "pins left out"},
-        {"stray", "pins off the view drawn"}};
+        {"stray", "pins off the view drawn"},
+        {"crowded", "dimensions' values left out for want of room"}};
     for (const auto& [key, words] : counts) {
         if (const double n = l[key].asNumber(); n > 0) {
             cell.problems.push_back(std::format("{} {}", n, words));
@@ -568,10 +569,14 @@ void layoutProblems(Cell& cell) {
     }
     const json::Value& f = l["focus"];
     if (!cell.focus.empty() && f.isObject() && !f["seen"].asBool()) {
-        cell.problems.push_back(f["pinned"].asBool() && !f["shown"].asBool()
-                                    ? std::string("the focused item's pin or label isn't shown")
-                                    : std::format("only {:.0f}% of the focused item is on the view",
-                                                  f["onView"].asNumber() * 100.0));
+        if (f["pinned"].asBool() && !f["shown"].asBool()) {
+            cell.problems.push_back("the focused item's pin or label isn't shown");
+        } else if (const double n = f["valuesLeftOut"].asNumber(); n > 0) {
+            cell.problems.push_back(std::format("{} of the focused item's values left out", n));
+        } else {
+            cell.problems.push_back(std::format("only {:.0f}% of the focused item is on the view",
+                                                f["onView"].asNumber() * 100.0));
+        }
     }
 }
 

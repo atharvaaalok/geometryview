@@ -73,6 +73,10 @@ inline constexpr float kCountZoom = 8.0f;
 struct LabelLayout {
     std::vector<LabelGlyph> glyphs;
     u32 missing = 0;            // characters the atlas lacks, drawn as question marks
+    u32 values = 0;             // dimensions' values drawn
+    /// Dimensions' values whose line's middle is on the view, left out for want of room; and of
+    /// those, the focused item's.
+    u32 crowded = 0, crowdedFocus = 0;
     std::vector<LabelHit> hits; // from the bottom: a later one is drawn over an earlier one
 
     /// The same glyphs: what the renderer would draw.

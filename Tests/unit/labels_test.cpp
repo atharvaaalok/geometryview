@@ -563,7 +563,10 @@ TEST_CASE("a layout comes out the same, byte for byte, natively and in WebAssemb
         hash = (hash ^ bytes[i]) * 0x100000001B3ull;
     }
     CAPTURE(layout.glyphs.size());
-    CHECK(hash == 0x693DF764A4AC5918ull);
+    // Values crowded by pins step past one; those with nowhere at all are counted, not drawn.
+    CHECK(layout.values + layout.crowded == 24);
+    CHECK(layout.values > 0);
+    CHECK(hash == 0x329D4288BF709240ull);
 }
 
 TEST_CASE("the layout check finds what is wrong, and the turn measures steadiness") {

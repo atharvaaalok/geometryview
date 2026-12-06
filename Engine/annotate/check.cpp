@@ -51,6 +51,8 @@ LayoutProblems checkLayout(const Marks& marks, const LabelView& view, const Labe
         }
     }
     problems.hash = hash;
+    problems.values = layout.values;
+    problems.crowded = layout.crowded;
     const float x0 = float(view.insets.left), y0 = float(view.insets.top),
                 x1 = float(view.viewport.width - view.insets.right),
                 y1 = float(view.viewport.height - view.insets.bottom);
@@ -211,6 +213,7 @@ Steadiness checkSteadiness(const Marks& marks, LabelView view) {
 FocusSeen checkFocus(const Marks& marks, const LabelView& view, const LabelLayout& layout, u32 mark,
                      std::optional<Aabb> framed) {
     FocusSeen seen;
+    seen.valuesLeftOut = view.markFocus == mark + 1 ? layout.crowdedFocus : 0;
     bool labelled = false;
     for (const MarkPin& pin : marks.pins) {
         if (pin.mark == mark) {
@@ -264,11 +267,12 @@ std::string layoutProblemsJson(const LayoutProblems& p, const Steadiness* s, con
         hash[d] = "0123456789abcdef"[(p.hash >> (60 - 4 * d)) & 0xF];
     }
     hash[16] = '\0';
-    std::string json = fmt("{{\"labels\": {}, \"pins\": {}, \"counts\": {}, \"hash\": \"{}\", "
-                           "\"overlaps\": {}, \"outside\": {}, \"crossings\": {}, \"missing\": {}, "
-                           "\"stray\": {}",
-                           p.labels, p.pins, p.counts, hash, p.overlaps, p.outside, p.crossings,
-                           p.missing, p.stray);
+    std::string json =
+        fmt("{{\"labels\": {}, \"pins\": {}, \"counts\": {}, \"values\": {}, \"hash\": \"{}\", "
+            "\"overlaps\": {}, \"outside\": {}, \"crossings\": {}, \"missing\": {}, "
+            "\"stray\": {}, \"crowded\": {}",
+            p.labels, p.pins, p.counts, p.values, hash, p.overlaps, p.outside, p.crossings,
+            p.missing, p.stray, p.crowded);
     if (s != nullptr) {
         json += fmt(", \"steadiness\": {{\"frames\": {}, \"mostMoves\": {}, \"focusMoves\": {}, "
                     "\"backAndForth\": {}, \"unclean\": {}}}",
@@ -276,8 +280,8 @@ std::string layoutProblemsJson(const LayoutProblems& p, const Steadiness* s, con
     }
     if (f != nullptr) {
         json += fmt(", \"focus\": {{\"pinned\": {}, \"shown\": {}, \"onView\": {:.3f}, "
-                    "\"seen\": {}}}",
-                    f->pinned, f->shown, f->onView, f->seen());
+                    "\"valuesLeftOut\": {}, \"seen\": {}}}",
+                    f->pinned, f->shown, f->onView, f->valuesLeftOut, f->seen());
     }
     return json + "}";
 }

@@ -40,6 +40,14 @@ test("its version is the release's", () => {
   assert.match(read("Launcher/src/mcp.mjs"), new RegExp(`version: "${launcher.replaceAll(".", "\\.")}"`));
 });
 
+test("the guides download the release's own files, which the launcher matches to its version", () => {
+  for (const path of ["README.md", "Launcher/README.md", "Docs/EXTENDING.md", "Docs/BUILDING.md"]) {
+    for (const [, tag] of read(path).matchAll(/github\.com\/atharvaaalok\/geometryview\/releases\/download\/([^/\s)]+)\//g)) {
+      assert.equal(tag, `v${JSON.parse(read("Launcher/package.json")).version}`, `${path} downloads from ${tag}`);
+    }
+  }
+});
+
 test("the README gives the same citation, in text and BibTeX", () => {
   const readme = read("README.md");
   const section = readme.slice(readme.indexOf("## Citing GeometryView"));

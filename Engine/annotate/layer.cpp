@@ -74,6 +74,23 @@ bool text(json::Reader& r, std::string& out) {
     return false;
 }
 
+// What is wrong with a text field, so a number given for text is told so, not called too long.
+enum class TextFault { None, NotString, Length };
+
+TextFault sizedText(json::Reader& r, std::string& out, usize least, usize most) {
+    if (!text(r, out)) {
+        return TextFault::NotString;
+    }
+    const usize count = characters(out);
+    return count >= least && count <= most ? TextFault::None : TextFault::Length;
+}
+
+// The reason for `fault` in a text field called `field`; `length` says what its length should be.
+std::string textProblem(TextFault fault, std::string_view field, std::string_view length) {
+    return fault == TextFault::NotString ? fmt("its {} is not a string", field)
+                                         : fmt("its {} is {}", field, length);
+}
+
 bool finite(json::Reader& r, double& out) {
     if (r.peek() == Kind::Number) {
         return r.number(out) && std::isfinite(out);
@@ -504,8 +521,9 @@ bool shape(json::Reader& r, Shape& out, std::string& why) {
                 fail("its closed is not true or false");
             }
         } else if (name == "text") {
-            if (!text(r, out.text) || characters(out.text) > kMaxDimensionText) {
-                fail("its text is not up to 64 characters");
+            if (const TextFault fault = sizedText(r, out.text, 0, kMaxDimensionText);
+                fault != TextFault::None) {
+                fail(textProblem(fault, "text", "longer than 64 characters"));
             }
         } else if (name == "points") {
             if (r.peek() != Kind::Array) {
@@ -654,14 +672,16 @@ void item(json::Reader& r, u32 index, Layer& layer, Counts& counts) {
                   "its id is not 1 to 64 letters, digits and . _ : -");
         } else if (name == "title") {
             hasTitle = true;
-            check(text(r, out.title) && characters(out.title) >= 1 && characters(out.title) <= 120,
-                  "its title is not 1 to 120 characters");
+            const TextFault fault = sizedText(r, out.title, 1, 120);
+            check(fault == TextFault::None, textProblem(fault, "title", "not 1 to 120 characters"));
         } else if (name == "label") {
-            check(text(r, out.label) && characters(out.label) <= 256,
-                  "its label is longer than 256 characters");
+            const TextFault fault = sizedText(r, out.label, 0, 256);
+            check(fault == TextFault::None,
+                  textProblem(fault, "label", "longer than 256 characters"));
         } else if (name == "body") {
-            check(text(r, out.body) && characters(out.body) <= 4096,
-                  "its body is longer than 4,096 characters");
+            const TextFault fault = sizedText(r, out.body, 0, 4096);
+            check(fault == TextFault::None,
+                  textProblem(fault, "body", "longer than 4,096 characters"));
         } else if (name == "tone") {
             Tone value = Tone::Note;
             const bool ok = tone(r, value);
@@ -840,9 +860,11 @@ bool readLayer(std::string_view document, Layer& layer, std::string& error,
             }
             hasId = true;
         } else if (name == "title") {
-            if (!text(r, layer.title) || characters(layer.title) < 1 ||
-                characters(layer.title) > 120) {
-                error = "The layer's title is not 1 to 120 characters.";
+            if (const TextFault fault = sizedText(r, layer.title, 1, 120);
+                fault != TextFault::None) {
+                error = fault == TextFault::NotString
+                            ? "The layer's title is not a string."
+                            : "The layer's title is not 1 to 120 characters.";
                 return false;
             }
             hasTitle = true;

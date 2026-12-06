@@ -324,6 +324,31 @@ TEST_CASE("a shape that breaks the rules is skipped and listed, and the item kep
     CHECK(mentions(layer.skipped, "shapes[11]: it has no at"));
 }
 
+TEST_CASE("text given as something else is said to be not a string, not to be too long") {
+    const Layer layer = read(layerWith(R"(
+        {"id": "d", "title": "D", "shapes": [
+          {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0], "text": 5.0},
+          {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0], "text": ")" +
+                                       std::string(65, 'x') + R"("},
+          {"kind": "point", "at": [0, 0, 0]}]},
+        {"id": "l", "title": "L", "label": 2},
+        {"id": "b", "title": "B", "body": ["a"]},
+        {"id": "t", "title": 7},
+        {"id": "u", "title": ""})"));
+    REQUIRE(layer.items.size() == 1);
+    CHECK(layer.items[0].shapes.size() == 1);
+    const std::vector<std::string>& skipped = layer.skipped;
+    CHECK(mentions(skipped, "Item d, shapes[0]: its text is not a string"));
+    CHECK(mentions(skipped, "Item d, shapes[1]: its text is longer than 64 characters"));
+    CHECK(mentions(skipped, "Item l: its label is not a string"));
+    CHECK(mentions(skipped, "Item b: its body is not a string"));
+    CHECK(mentions(skipped, "Item t: its title is not a string"));
+    CHECK(mentions(skipped, "Item u: its title is not 1 to 120 characters"));
+    CHECK(skipped.size() == 6);
+    CHECK(refusal(R"({"schema": "geometryview.annotations/1", "id": "x", "title": 1, "items": []})")
+              .find("title is not a string") != std::string::npos);
+}
+
 TEST_CASE("a layer whose shapes have more than the most points is refused whole") {
     LayerLimits limits;
     limits.shapeVertices = 5;

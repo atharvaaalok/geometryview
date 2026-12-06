@@ -351,7 +351,8 @@ struct Inks {
 } // namespace
 
 bool LabelLayout::operator==(const LabelLayout& other) const {
-    return missing == other.missing && glyphs.size() == other.glyphs.size() &&
+    return missing == other.missing && values == other.values && crowded == other.crowded &&
+           crowdedFocus == other.crowdedFocus && glyphs.size() == other.glyphs.size() &&
            (glyphs.empty() || std::memcmp(glyphs.data(), other.glyphs.data(),
                                           glyphs.size() * sizeof(LabelGlyph)) == 0);
 }
@@ -597,8 +598,14 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
             }
             return c;
         };
-        const simd_float2 tries[4] = {m.pixel + across, m.pixel - across, slid(m.pixel + across),
-                                      slid(m.pixel - across)};
+        // Past a pin standing on its line's middle, as its own item's does when it has no anchor
+        // and this is its only shape: one pin's width and a gap farther out.
+        const simd_float2 past =
+            simd_make_float2(float(nx), float(ny)) * (reach + 2.0f * (s.pin + s.gap));
+        const simd_float2 tries[6] = {m.pixel + across,       m.pixel - across,
+                                      m.pixel + past,         m.pixel - past,
+                                      slid(m.pixel + across), slid(m.pixel - across)};
+        bool placed = false;
         for (const simd_float2 c : tries) {
             const Rect box = s.text(c, text.text.size());
             if (box.inside(clear) && !taken.blocks(box)) {
@@ -606,8 +613,15 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
                 const float alpha = alphaOf(text.mark);
                 texts.push_back(
                     {text.text, c, s.em, inks.tone(text.tone, alpha), inks.sheet(c.y, alpha)});
+                placed = true;
                 break;
             }
+        }
+        if (placed) {
+            ++out.values;
+        } else {
+            ++out.crowded;
+            out.crowdedFocus += view.markFocus == text.mark + 1 ? 1 : 0;
         }
     }
 
