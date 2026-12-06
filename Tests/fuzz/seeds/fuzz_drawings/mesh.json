@@ -1,0 +1,5 @@
+{"id": "sim", "look": {"opacity": 0.5}, "items": [
+  {"kind": "mesh", "positions": [0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2], "triangles": [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3], "colour": "#20a040"},
+  {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2], "tone": "critical", "frame": {"names": ["a"]}},
+  {"kind": "mesh", "anchor": "view", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2]},
+  {"kind": "line", "points": [[0, 0, 0], [1, 1, 1]], "triangles": [0, 1, 2]}]}

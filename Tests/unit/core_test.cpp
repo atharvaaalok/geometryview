@@ -4,6 +4,7 @@
 #include "cache/blob_writer.h"
 #include "core/core.h"
 #include "core/offscreen_view.h"
+#include "format/mesh_request.h"
 #include "import.h"
 #include "kit/detail.h"
 #include "scene/segment.h"
@@ -36,9 +37,18 @@ public:
         ++sceneSyncs;
         sceneOccurrences = scene.occurrenceCount();
         annotationIds = 1;
+        annotationBases.clear();
         for (u32 d = 0; d < scene.documentCount(); ++d) {
             if (!scene.document(d).annotation()) {
                 annotationIds += scene.document(d).idCount();
+            }
+        }
+        for (u32 d = 0; d < scene.documentCount(); ++d) {
+            const scene::Document& document = scene.document(d);
+            if (document.annotation() && document.hasModel()) {
+                for (u32 o = 0; o < document.model().occurrences.size(); ++o) {
+                    annotationBases.push_back(annotationIds + document.idBase(o));
+                }
             }
         }
     }
@@ -131,6 +141,7 @@ public:
     u32 sceneSyncs = 0, offscreenRenders = 0, width = 0, height = 0;
     u32 sceneOccurrences = 0; // in the scene last synced, annotation meshes and all
     u32 annotationIds = 0;    // where the annotation meshes' pick ids start in it
+    std::vector<u32> annotationBases; // each annotation mesh occurrence's first pick id
     bool reducedDetail = false;
     bool triangleLines = false;
     std::vector<TriangleQuery> triangleQueries;
@@ -3100,4 +3111,94 @@ TEST_CASE("a triangle selected while another's corners are read has its own read
     rig.core.bytesRead(rig.host.byteReads[0].read, std::nullopt);
     REQUIRE(rig.host.byteReads.size() == 2);
     CHECK(rig.host.byteReads[1].offset != rig.host.byteReads[0].offset);
+}
+
+TEST_CASE("a drawing's meshes are packed with a layer's, in their own looks, none of its focus") {
+    Rig rig;
+    rig.core.resize(64, 48, 1.0f);
+    rig.openMesh();
+    REQUIRE(rig.core.frame().has_value());
+    rig.core.setAnnotations(meshLayer("m", 5.0));
+    rig.core.setDrawing("c1", 1, R"({"id": "sim", "items": [
+        {"kind": "mesh", "positions": [0, 0, 0, 2, 0, 0, 0, 2, 0], "triangles": [0, 1, 2],
+         "colour": "#00ff00", "opacity": 0.5},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0], "triangles": [0, 1, 2]},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 3]},
+        {"kind": "mesh", "anchor": "view", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0],
+         "triangles": [0, 1, 2]},
+        {"kind": "mesh", "positions": [0, 0, 5, 1, 0, 5, 0, 1, 5], "triangles": [0, 1, 2],
+         "tone": "accent"}]})");
+    const auto report = [&] {
+        for (usize e = rig.host.events.size(); e-- > 0;) {
+            if (rig.host.events[e] == GeoEventDrawing) {
+                return rig.host.messages[e];
+            }
+        }
+        return std::string();
+    };
+    CHECK(report() ==
+          R"({"owner": "c1", "drawing": "sim", "items": 5, "drawn": 2, "skipped": [)"
+          R"("Item 1: a mesh has three positions or more, and three indices a triangle.", )"
+          R"("Item 2: a triangle's index is past its positions.", )"
+          R"("Item 3: a mesh is drawn in the model, not on the view."]})");
+    REQUIRE(rig.core.frame().has_value());
+    // One request, the layer's mesh, then the drawing's two.
+    REQUIRE_FALSE(rig.host.meshes.empty());
+    const auto [token, request] = rig.host.meshes.back();
+    format::MeshRequest asked;
+    std::string error;
+    REQUIRE_MESSAGE(format::readMeshRequest(request, asked, error), error);
+    CHECK(asked.meshes.size() == 3);
+    packFor(rig, token, request);
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(rig.renderer.looks.size() == 4);
+    const auto drawnShown = [&] {
+        // Its colour, half as opaque, ghosted for the see-through pass; the other in its tone.
+        const u32 green = rig.renderer.looks[2] & kLookIndex;
+        REQUIRE(green * 3 < rig.renderer.paletteWords.size());
+        const std::array<u32, 3> own =
+            render::ownTexels(render::styleNamed(render::StyleName::Illustration), 0x00FF00u);
+        CHECK(rig.renderer.paletteWords[green * 3] == ((own[0] & 0x00FFFFFFu) | 128u << 24));
+        CHECK((rig.renderer.words[2].flags & kStateGhost) != 0);
+        CHECK(rig.renderer.looks[3] ==
+              rig.renderer.toneLooks + annotate::toneCode(annotate::Tone::Accent) - 1);
+        CHECK(rig.renderer.words[3].flags == 0);
+    };
+    CHECK(rig.renderer.looks[1] == rig.renderer.toneLooks + u32(annotate::Tone::Critical));
+    drawnShown();
+
+    // Hovered or picked, a drawn mesh is its owner's: the second, the drawing's item 4.
+    REQUIRE(rig.renderer.annotationBases.size() == 3);
+    rig.renderer.pixel = render::PixelHit{rig.renderer.annotationBases[2], 10.0};
+    rig.core.pointer({GeoPointerMove, GeoButtonLeft, 20, 20, 0, 0, 1.0});
+    rig.core.requestFrame();
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(messagesOf(rig.host, GeoEventHoverChanged).back() ==
+          R"({"owner": "c1", "drawing": "sim", "item": 4})");
+    rig.core.ask(21, GeoAskPick, 20, 20);
+    CHECK(rig.host.answers.back().json == R"({"owner": "c1", "drawing": "sim", "item": 4})");
+    rig.core.pointer({GeoPointerDown, GeoButtonLeft, 20, 20, 0, 0, 2.0});
+    rig.core.pointer({GeoPointerUp, GeoButtonLeft, 20, 20, 0, 0, 2.05});
+    CHECK(messagesOf(rig.host, GeoEventFocusChanged).empty());
+    rig.renderer.pixel.reset();
+
+    // Another item of the layer focused, in glass, then quiet: the layer's mesh takes the context,
+    // the drawing's are as they were.
+    rig.core.focus("m", "spot");
+    rig.core.setFocusContext(GeoFocusGlass);
+    REQUIRE(rig.core.frame().has_value());
+    CHECK((rig.renderer.words[1].flags & kStateGhost) != 0);
+    drawnShown();
+    rig.core.setFocusContext(GeoFocusQuiet);
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.looks[1] == rig.renderer.toneLooks + annotate::kToneCount);
+    drawnShown();
+    rig.core.focus("m", "");
+
+    // Cleared, the layer's mesh alone is packed again.
+    rig.core.clearDrawings("c1", "");
+    REQUIRE(rig.core.frame().has_value());
+    const auto [again, alone] = rig.host.meshes.back();
+    REQUIRE_MESSAGE(format::readMeshRequest(alone, asked, error), error);
+    CHECK(asked.meshes.size() == 1);
 }

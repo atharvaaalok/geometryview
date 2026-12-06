@@ -19,6 +19,7 @@ import assert from "node:assert/strict";
 import { connect } from "../client/index.mjs";
 import { importModel, nativeAvailable, render } from "../src/native.mjs";
 import { startViewer } from "../src/web.mjs";
+import { boxMesh } from "./box-mesh.mjs";
 
 const run = promisify(execFile);
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -261,6 +262,21 @@ test("a program drives the Mac app through the launcher, and hears what happens 
         assert.notEqual(coloured.png, plain.png, "gcli shows the session's appearance");
       }
       await drawer.request("appearance.clear", {});
+      assert.ok(await until(async () => (await program.request("pick", { x, y })).part === there.part, 2000));
+
+      // A mesh around the whole model, packed by the importer: what lies there, its own to it; in
+      // gcli's pictures, too; cleared, the part again.
+      assert.deepEqual(await drawer.request("draw.set", { id: "box", items: [
+        { kind: "mesh", ...boxMesh(described.min, described.max), colour: "#2060ff" }] }),
+                       { drawing: "box", items: 1, drawn: 1 });
+      assert.ok(await until(async () => (await drawer.request("pick", { x, y })).drawing === "box", 5000));
+      assert.deepEqual(await program.request("pick", { x, y }), {});
+      if (nativeAvailable()) {
+        const plain = await program.request("picture", { view: "top", width: 320, height: 200 });
+        const boxed = await drawer.request("picture", { view: "top", width: 320, height: 200 });
+        assert.notEqual(boxed.png, plain.png, "gcli draws the session's mesh");
+      }
+      await drawer.request("draw.clear", {});
       assert.ok(await until(async () => (await program.request("pick", { x, y })).part === there.part, 2000));
     } finally {
       drawer.close();

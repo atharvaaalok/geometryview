@@ -1243,7 +1243,12 @@ TEST_CASE("the WebGPU renderer draws extensions' drawings as Metal does") {
             {"kind": "text", "at": [20, -5, 0], "text": "Fixed 40", "colour": "#d03030",
              "offset": [0, 12]},
             {"kind": "text", "at": [30, 22, 10], "text": "Service", "layout": "service",
-             "tone": "caution"}]},
+             "tone": "caution"},
+            {"kind": "mesh", "positions": [42, 2, 0, 52, 2, 0, 47, 12, 0, 47, 6, 14],
+             "triangles": [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3], "colour": "#20a040",
+             "opacity": 0.6},
+            {"kind": "mesh", "positions": [-6, -14, 0, 2, -14, 0, -2, -6, 0, -2, -10, 12],
+             "triangles": [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3], "tone": "critical"}]},
           {"id": "hud", "look": {"anchor": "view"}, "items": [
             {"kind": "line", "points": [[20, 20], [140, 20], [140, 60], [20, 60]], "closed": true,
              "colour": "#202020", "width": 1.5},
@@ -1272,6 +1277,7 @@ TEST_CASE("the WebGPU renderer draws extensions' drawings as Metal does") {
             options.look.cast_shadow = geo_style_casts_shadow(options.look.style);
             options.drawings = drawings.data();
             options.drawings_length = drawings.size();
+            options.pack_meshes = test::packMeshesHere;
             if (shot == 3) {
                 options.annotations = layer.data();
                 options.annotations_length = layer.size();

@@ -133,6 +133,19 @@ backdrop, the ink, the studio lights (the tables in `Engine/render/style.h`). It
     shaders tint it as hover does.
 - **Faces take a tone, hidden or lit;** a face's colour and opacity wait for a per-face look.
 
+**As built (X2, meshes):**
+- **`{kind: "mesh", positions, triangles}`** in a drawing, in the model or a frame's placements,
+  never on the view. `edges` (crease, all, none) waits: a mesh is outlined as parts are.
+- **Packed with the layers' meshes in one request.** `Drawings::build` reads the kit's request back
+  and writes it again with the drawings' meshes after it, so the importer packs both into the one
+  annotation document the renderer already draws. Drawn again with the same points, nothing is
+  packed again; only the looks change.
+- **Its own look, none of the kit's focus.** `MarkMesh` carries a drawing's colour and opacity;
+  `LookState::setMeshLooks` gives meshes the parts' paint and fainter looks, and the core skips the
+  kit's quiet look and context for a drawn mesh. Below an opacity of 1 the mesh is ghosted, so the
+  pointer passes through it, as through a fainter part.
+- **Hover and pick go to the owner** through the marks' items, as a drawing's strokes do.
+
 ### 3. Hooks replace a default, within limits
 
 A hook point has a default, which the kit or the core gives. An extension that registers for it

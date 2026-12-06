@@ -257,6 +257,13 @@ export type DrawItem = DrawLook &
         offset?: [number, number];
         align?: "start" | "middle" | "end";
       }
+    | {
+        /** A surface in the model: x, y, z a point, flat. */
+        kind: "mesh";
+        positions: number[];
+        /** Three indices into the points a triangle, counter-clockwise seen from outside. */
+        triangles: number[];
+      }
   );
 
 /** (api/2) draw.set's params. */

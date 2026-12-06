@@ -14,6 +14,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { connect } from "../client/index.mjs";
 import { startViewer } from "../src/web.mjs";
+import { boxMesh } from "./box-mesh.mjs";
 
 const chromePath = process.env.GEOMETRYVIEW_CHROME ?? {
   darwin: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -585,6 +586,25 @@ test("protocol 2: a program draws on the model and the view, and hears of its it
     await client.request("appearance.clear", { id: "look" });
     assert.ok(await pickedThere((picked) => picked.part === part.part), "cleared, it is back");
     assert.equal((await other.request("picture")).png, plain);
+
+    // A mesh drawn around the whole model, once packed, is what lies in the middle: its own, to
+    // the session; nothing, to the other. See-through, it is clicked through, as a fainter part
+    // is. Cleared, the part is there again.
+    const box = boxMesh(min, max);
+    assert.deepEqual(await client.request("draw.set", { id: "box", items: [
+      { kind: "mesh", ...box, tone: "accent" }] }), { drawing: "box", items: 1, drawn: 1 });
+    let boxed = {};
+    for (const end = Date.now() + 10000; Date.now() < end && boxed.drawing === undefined;) {
+      await new Promise((done) => setTimeout(done, 50));
+      boxed = await client.request("pick", { x, y: yMiddle });
+    }
+    assert.deepEqual(boxed, { drawing: "box", item: 0 });
+    assert.deepEqual(await other.request("pick", { x, y: yMiddle }), {});
+    assert.notEqual((await other.request("picture")).png, plain, "the mesh is drawn");
+    await client.request("draw.set", { id: "box", items: [{ kind: "mesh", ...box, tone: "accent", opacity: 0.5 }] });
+    assert.ok(await pickedThere((picked) => picked.part === part.part), "see-through, it is clicked through");
+    await client.request("draw.clear", { id: "box" });
+    assert.ok(await pickedThere((picked) => picked.part === part.part), "cleared, the part is there");
 
     await client.request("draw.set", { id: "again", items: [
       { kind: "line", anchor: "view", points: [[x - 80, yMiddle], [x + 80, yMiddle]], colour: "#ff0000", width: 8 }] });

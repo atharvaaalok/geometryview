@@ -118,9 +118,20 @@ session that set it: only that session can replace or clear it, or hear of its i
 | `line` | `points`: two or more; `closed`: back to the first | Strokes between the points |
 | `point` | `at`; `shape`: `disc` (the default), `square`, `diamond` or `cross`; `size` in points: 6, or 10 for a cross | A dot, or a cross. It stands off a face by half its size, so one on a face shows whole. |
 | `text` | `at`; `text`: 1 to 1,000 characters; `layout`, `size`, `offset`, `align` (below) | Text, on the engine's atlas |
+| `mesh` | `positions`: `x, y, z` a point, flat, three points or more; `triangles`: three indices into them a triangle, counter-clockwise seen from outside | A surface in the model, drawn as parts are (below) |
 
 **A point** is `[x, y, z]` in the model's units and the files' frame. On the view (`"anchor":
 "view"`), it is `[x, y]`, in points from the view's top left.
+
+**A mesh** is drawn as the model's parts are: shaded, outlined in the style, cut by a section, in
+its colour or tone. Below an opacity of 1 it is see-through, and the pointer passes through it to
+what lies behind, as through a fainter part. It is none of the files' parts: it has no place in the
+tree, isn't framed or counted, and a click on it selects nothing. `width`, `pattern`,
+`hidden` and `lift` don't apply to it, and it can't be on the view. Its triangles are packed into
+pieces the renderer draws, beside the layers' meshes. Together they have room for 2,000,000 points,
+4,000,000 triangles, 200,000 meshes and 2,000,000 placements; a mesh past that room is left out.
+Drawn again with other points or triangles, a mesh is packed again; with only another look, it
+isn't.
 
 **Text is laid out in one of two ways:**
 - **`fixed`** (the default): just where it is put. `offset` moves it, `[right, down]` in points, and
@@ -188,7 +199,7 @@ quality.
 | Appearances a session | 64 | `-32002` |
 | An appearance | 16 MB, 100,000 items, 200,000 targets | `-32602` |
 | Drawings a session | 64 | `-32002` |
-| A drawing | 16 MB, 100,000 items, 1,000,000 points, 10,000 texts | `-32602` |
+| A drawing | 16 MB, 100,000 items, 1,000,000 points, 10,000 texts, 2,000,000 triangles | `-32602` |
 | A text | 1,000 characters | The item is skipped |
 | A coordinate | 1,000 km, as 10⁹ model units | The item is skipped |
 

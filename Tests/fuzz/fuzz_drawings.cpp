@@ -1,10 +1,14 @@
 // Fuzzes extensions' drawings (ADR 0023, "Drawing"; annotate/drawings.h). draw.set's params come
 // from programs GeometryView does not run: any bytes must read within limits or be refused, and
 // whatever reads must build into marks whose strokes name items and patterns that exist, at finite
-// places, and lay out as text that is finite and on the view.
+// places, and lay out as text that is finite and on the view. Meshes go into one request with a
+// layer's, which reads back whole.
 #include "annotate/drawings.h"
 #include "annotate/layout.h"
+#include "annotate/strokes.h"
+#include "format/mesh_request.h"
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -27,6 +31,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     annotate::DrawingLimits limits;
     limits.items = 2000; // small enough to run quickly, large enough to pass
     limits.points = 20000;
+    limits.triangles = 20000;
     limits.texts = 200;
     std::vector<annotate::Drawing> given;
     std::string error;
@@ -46,11 +51,37 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     for (annotate::Drawing& drawing : given) {
         (void)drawings.set(drawing.id.size() % 2 == 0 ? "a" : "b", std::move(drawing), scene);
     }
+    // Half the time, a layer's mesh before the drawings'.
     annotate::Marks marks;
+    if (size % 2 == 1) {
+        annotate::MeshRequestWriter kit;
+        const std::array<annotate::Point, 3> points = {{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}};
+        const std::array<u32, 3> triangle = {0, 1, 2};
+        const std::array<annotate::Frame, 1> identity = {{{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}}};
+        kit.add(points, triangle, identity);
+        marks.meshRequest = kit.write();
+        marks.items.push_back({0, 0, std::nullopt, {}});
+        marks.meshes.push_back({0, annotate::Tone::Note, 1, std::nullopt, 1.0f});
+    }
+    const usize kitItems = marks.items.size();
     std::vector<annotate::DrawnItem> items;
     drawings.build(scene, marks, items);
-    if (items.size() != marks.items.size()) {
+    if (kitItems + items.size() != marks.items.size()) {
         __builtin_trap();
+    }
+    if (!marks.meshes.empty()) {
+        format::MeshRequest request;
+        if (!format::readMeshRequest(marks.meshRequest, request, error) ||
+            request.meshes.size() != marks.meshes.size()) {
+            std::fprintf(stderr, "meshes: %zu asked, %s\n", marks.meshes.size(), error.c_str());
+            __builtin_trap();
+        }
+    }
+    for (const annotate::MarkMesh& mesh : marks.meshes) {
+        if (mesh.mark >= marks.items.size() || mesh.placements == 0 ||
+            !(mesh.opacity >= 0.0f && mesh.opacity <= 1.0f)) {
+            __builtin_trap();
+        }
     }
     for (const MarkSegment& s : marks.segments) {
         const u32 pattern = s.look & kMarkPatternMask;

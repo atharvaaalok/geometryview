@@ -1,5 +1,5 @@
 file(GLOB_RECURSE import_sources CONFIGURE_DEPENDS
-    import.cpp format/mesh_request.cpp stl/*.cpp mesh/*.cpp cache/*.cpp step/*.cpp)
+    import.cpp stl/*.cpp mesh/*.cpp cache/*.cpp step/*.cpp)
 if(GEO_TARGET STREQUAL "wasm")
     # The STEP pipeline's driver runs OCCT in child processes; Web Workers take that role later.
     list(FILTER import_sources EXCLUDE REGEX "step/step_import\\.cpp$")

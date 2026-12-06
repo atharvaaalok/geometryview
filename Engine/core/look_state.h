@@ -54,12 +54,14 @@ public:
             paletteDirty_ = true;
         }
     }
-    /// The tones of annotation meshes, drawn after the scene's occurrences: a code each
-    /// (annotate::toneCode), 0 for the quiet look. Their looks follow the scene's own, and the
-    /// palette gains the tones' looks while there are any.
-    void setMeshTones(std::vector<u8> tones) {
-        if (tones != meshTones_) {
-            meshTones_ = std::move(tones);
+    /// The looks of annotation meshes, drawn after the scene's occurrences: a paint each, as
+    /// annotate::Applied has it, a tone or a drawing's colour, or 0 for the quiet look; and an
+    /// alpha each, 255 for opaque, or none for all opaque. Their looks follow the scene's own, and
+    /// the palette gains the tones' looks while there are any.
+    void setMeshLooks(std::vector<u32> paint, std::vector<u8> alpha) {
+        if (paint != meshPaint_ || alpha != meshAlpha_) {
+            meshPaint_ = std::move(paint);
+            meshAlpha_ = std::move(alpha);
             paletteDirty_ = true;
         }
     }
@@ -93,7 +95,8 @@ private:
     render::LookAssignment looks_;
     std::vector<u8> shells_;
     std::vector<u8> tones_;
-    std::vector<u8> meshTones_;
+    std::vector<u32> meshPaint_;
+    std::vector<u8> meshAlpha_;
     std::vector<u32> appliedPaint_;
     std::vector<u8> appliedAlpha_;
     bool appliedFaceTones_ = false;

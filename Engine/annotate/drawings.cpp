@@ -328,6 +328,52 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
                 ok = false;
                 why = "its offset is not two numbers, in points, within 1,000";
             }
+        } else if (name == "positions") {
+            // A mesh's points, as a flat list: x, y, z, x, y, z, ...
+            if (r.peek() != Kind::Array) {
+                r.skip();
+                ok = false;
+                why = "its positions are not a list of numbers";
+                continue;
+            }
+            r.beginArray();
+            Point p{};
+            u32 at = 0;
+            while (r.nextItem()) {
+                double value = 0.0;
+                if (!finite(r, value) || std::abs(value) > kMaxCoordinate) {
+                    ok = false;
+                    why = "its positions are not numbers within a thousand kilometres";
+                    continue;
+                }
+                p[at] = value;
+                if (++at == 3) {
+                    out.points.push_back(p);
+                    at = 0;
+                }
+            }
+            if (at != 0) {
+                ok = false;
+                why = "its positions are not three numbers a point";
+            }
+        } else if (name == "triangles") {
+            if (r.peek() != Kind::Array) {
+                r.skip();
+                ok = false;
+                why = "its triangles are not a list of indices";
+                continue;
+            }
+            r.beginArray();
+            while (r.nextItem()) {
+                double value = 0.0;
+                if (!finite(r, value) || value < 0.0 || value > 4294967295.0 ||
+                    value != std::floor(value)) {
+                    ok = false;
+                    why = "its triangles are not indices into its positions";
+                    continue;
+                }
+                out.triangles.push_back(u32(value));
+            }
         } else if (name == "layout") {
             text(r, layout);
             if (layout != "fixed" && layout != "service") {
@@ -344,14 +390,36 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
     }
     common.over(out.look);
     own.over(out.look);
-    if (!hasKind || (kind != "line" && kind != "point" && kind != "text")) {
-        why = hasKind ? fmt("its kind, {}, is not line, point or text", kind)
-                      : "it has no kind: line, point or text";
+    if (!hasKind || (kind != "line" && kind != "point" && kind != "text" && kind != "mesh")) {
+        why = hasKind ? fmt("its kind, {}, is not line, point, text or mesh", kind)
+                      : "it has no kind: line, point, text or mesh";
         return false;
     }
     out.kind = kind == "line"    ? DrawItem::Kind::Line
                : kind == "point" ? DrawItem::Kind::Point
-                                 : DrawItem::Kind::Text;
+               : kind == "text"  ? DrawItem::Kind::Text
+                                 : DrawItem::Kind::Mesh;
+    if (out.kind == DrawItem::Kind::Mesh) {
+        if (out.look.onView) {
+            why = "a mesh is drawn in the model, not on the view";
+            return false;
+        }
+        if (out.points.size() < 3 || out.triangles.empty() || out.triangles.size() % 3 != 0) {
+            why = "a mesh has three positions or more, and three indices a triangle";
+            return false;
+        }
+        const usize count = out.points.size();
+        if (std::any_of(out.triangles.begin(), out.triangles.end(),
+                        [count](u32 index) { return index >= count; })) {
+            why = "a triangle's index is past its positions";
+            return false;
+        }
+        return true;
+    }
+    if (!out.triangles.empty()) {
+        why = fmt("a {} has no triangles", kind);
+        return false;
+    }
     if (out.kind == DrawItem::Kind::Line && out.points.size() < 2) {
         why = "a line has two points or more";
         return false;
@@ -461,7 +529,7 @@ bool readDrawing(std::string_view text, Drawing& out, std::string& error,
     }
     r.beginObject();
     bool hasId = false, hasItems = false;
-    u32 points = 0, texts = 0;
+    u32 points = 0, texts = 0, triangles = 0;
     std::string name;
     while (r.nextMember(name)) {
         if (name == "id") {
@@ -488,6 +556,7 @@ bool readDrawing(std::string_view text, Drawing& out, std::string& error,
                 if (item(r, common, drawn, why)) {
                     points += u32(drawn.points.size());
                     texts += drawn.kind == DrawItem::Kind::Text ? 1 : 0;
+                    triangles += u32(drawn.triangles.size() / 3);
                     out.items.push_back(std::move(drawn));
                 } else {
                     out.items.emplace_back(); // keeps the items' places: drawn as nothing
@@ -501,6 +570,11 @@ bool readDrawing(std::string_view text, Drawing& out, std::string& error,
                 }
                 if (texts > limits.texts) {
                     error = fmt("The drawing has more than {} texts.", limits.texts);
+                    return false;
+                }
+                if (triangles > limits.triangles) {
+                    error =
+                        fmt("The drawing's meshes have more than {} triangles.", limits.triangles);
                     return false;
                 }
             }
@@ -547,14 +621,16 @@ bool readDrawings(std::string_view text, std::vector<Drawing>& out, std::string&
             error = fmt("Drawing {}: {}", out.size(), error);
             return false;
         }
-        u32 points = 0, texts = 0;
+        u32 points = 0, texts = 0, triangles = 0;
         for (const DrawItem& item : drawing.items) {
             points += u32(item.points.size());
             texts += item.kind == DrawItem::Kind::Text ? 1 : 0;
+            triangles += u32(item.triangles.size() / 3);
         }
         left.items -= std::min(left.items, u32(drawing.items.size()));
         left.points -= std::min(left.points, points);
         left.texts -= std::min(left.texts, texts);
+        left.triangles -= std::min(left.triangles, triangles);
         out.push_back(std::move(drawing));
     }
     if (r.failed() || !r.atEnd()) {
@@ -652,6 +728,29 @@ bool Drawings::clear(std::string_view owner, std::string_view id) {
 }
 
 void Drawings::build(const scene::Scene& scene, Marks& marks, std::vector<DrawnItem>& items) const {
+    // Meshes are packed with the layers' in one request: theirs read back, then the drawings'.
+    const bool meshes = std::any_of(shown_.begin(), shown_.end(), [](const Entry& entry) {
+        return std::any_of(entry.drawing.items.begin(), entry.drawing.items.end(),
+                           [](const DrawItem& item) { return item.kind == DrawItem::Kind::Mesh; });
+    });
+    MeshRequestWriter request;
+    if (meshes && !marks.meshRequest.empty()) {
+        format::MeshRequest kit;
+        std::string error;
+        if (format::readMeshRequest(marks.meshRequest, kit, error)) {
+            std::vector<Point> points;
+            for (const format::MeshRequestMesh& mesh : kit.meshes) {
+                points.resize(mesh.pointCount);
+                for (u32 k = 0; k < mesh.pointCount; ++k) {
+                    const float* p = &kit.points[usize(mesh.firstPoint + k) * 3];
+                    points[k] = {p[0], p[1], p[2]};
+                }
+                request.add(
+                    points, std::span(kit.indices).subspan(mesh.firstIndex, mesh.indexCount),
+                    std::span(kit.placements).subspan(mesh.firstPlacement, mesh.placementCount));
+            }
+        }
+    }
     for (u32 d = 0; d < shown_.size(); ++d) {
         const Drawing& drawing = shown_[d].drawing;
         for (u32 i = 0; i < drawing.items.size(); ++i) {
@@ -692,6 +791,35 @@ void Drawings::build(const scene::Scene& scene, Marks& marks, std::vector<DrawnI
                              : box;
             };
             switch (item.kind) {
+            case DrawItem::Kind::Mesh: {
+                // Packed with the layers' meshes, a part at each placement, in its own look; past
+                // the request's limits, drawn as nothing.
+                if (!request.add(item.points, item.triangles, frames)) {
+                    break;
+                }
+                marks.meshes.push_back(
+                    {mark, tone, u32(frames.size()),
+                     look.color ? std::optional<u32>(*look.color & 0x00FFFFFFu) : std::nullopt,
+                     look.opacity * float(look.color.value_or(0xFF000000u) >> 24) / 255.0f});
+                Vec3 low =
+                    simd_make_double3(item.points[0][0], item.points[0][1], item.points[0][2]);
+                Vec3 high = low;
+                for (const Point& p : item.points) {
+                    const Vec3 q = simd_make_double3(p[0], p[1], p[2]);
+                    low = simd_min(low, q);
+                    high = simd_max(high, q);
+                }
+                for (const std::array<float, 12>& frame : frames) {
+                    for (u32 corner = 0; corner < 8; ++corner) {
+                        const Vec3 at =
+                            placed(frame, simd_make_double3((corner & 1) ? high.x : low.x,
+                                                            (corner & 2) ? high.y : low.y,
+                                                            (corner & 4) ? high.z : low.z));
+                        widen(Aabb{at, at});
+                    }
+                }
+                break;
+            }
             case DrawItem::Kind::Line: {
                 StrokeWriter strokes(marks, mark, flags, {look.width, color, lookWord});
                 std::vector<Vec3> points(item.points.size());
@@ -752,6 +880,9 @@ void Drawings::build(const scene::Scene& scene, Marks& marks, std::vector<DrawnI
             }
             items.push_back({d, i});
         }
+    }
+    if (meshes) {
+        marks.meshRequest = request.write();
     }
 }
 

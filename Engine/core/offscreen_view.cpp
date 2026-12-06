@@ -96,11 +96,16 @@ bool packMeshes(const GeoRenderOptions& options, const annotate::Marks& marks,
     const u32 markFocus = drawing.markFocus;
     const u8 context = drawing.meshContext;
     for (const annotate::MarkMesh& mesh : marks.meshes) {
-        const u8 flag =
-            annotate::shownNow(marks.items[mesh.mark], mesh.mark, markFocus) != annotate::Shown::All
-                ? kStateHidden
-            : markFocus != mesh.mark + 1 ? context
-                                         : 0;
+        // A drawing's mesh at its own opacity, with none of the focus.
+        const bool drawn = marks.items[mesh.mark].layer == annotate::kDrawnLayer;
+        const u8 flag = drawn ? (mesh.opacity <= 0.0f  ? kStateHidden
+                                 : mesh.opacity < 1.0f ? kStateGhost
+                                                       : 0)
+                        : annotate::shownNow(marks.items[mesh.mark], mesh.mark, markFocus) !=
+                                annotate::Shown::All
+                            ? kStateHidden
+                        : markFocus != mesh.mark + 1 ? context
+                                                     : 0;
         for (u32 p = 0; p < mesh.placements; ++p, ++o) {
             if (flag != 0) {
                 state.set({o, model::Target::kWholeOccurrence}, flag, true);
@@ -160,11 +165,6 @@ bool prepareOffscreen(render::Backend& backend,
         }
         out.annotationReport = picture.report();
         annotate::present(state, picture.composed, picture.shown);
-        if (!picture.marks.meshRequest.empty() &&
-            !packMeshes(options, picture.marks, picture.drawing, out.scene.faceCounts(), meshes,
-                        state, error)) {
-            return false;
-        }
     }
     // Drawings after the layer's marks, as the live view draws them.
     if (options.drawings != nullptr) {
@@ -178,6 +178,13 @@ bool prepareOffscreen(render::Backend& backend,
         }
         std::vector<annotate::DrawnItem> items;
         drawings.build(out.scene, picture.marks, items);
+    }
+    // The layer's meshes and the drawings', packed together; without a packer, left out, as the
+    // layer leaves its own.
+    if (!picture.marks.meshRequest.empty() && options.pack_meshes != nullptr &&
+        !packMeshes(options, picture.marks, picture.drawing, out.scene.faceCounts(), meshes, state,
+                    error)) {
+        return false;
     }
     // Appearances over the layer's tones and the person's state, as the live view shows them.
     annotate::Applied applied;
@@ -223,12 +230,21 @@ bool prepareOffscreen(render::Backend& backend,
         std::any_of(applied.faces.begin(), applied.faces.end(),
                     [](const annotate::Applied::Face& face) { return face.tone != 0; }));
     if (meshes) {
-        std::vector<u8> tones;
+        std::vector<u32> paint;
+        std::vector<u8> alpha;
         for (const annotate::MarkMesh& mesh : marks.meshes) {
-            const bool other = picture.drawing.quietMeshes && markFocus != mesh.mark + 1;
-            tones.insert(tones.end(), mesh.placements, other ? 0 : annotate::toneCode(mesh.tone));
+            const bool own = marks.items[mesh.mark].layer == annotate::kDrawnLayer;
+            const bool other = !own && picture.drawing.quietMeshes && markFocus != mesh.mark + 1;
+            const u32 code = annotate::Applied::kPaintTone | annotate::toneCode(mesh.tone);
+            paint.insert(paint.end(), mesh.placements,
+                         own && mesh.color ? annotate::Applied::kPaintColor | *mesh.color
+                         : other           ? 0u
+                                           : code);
+            alpha.insert(alpha.end(), mesh.placements,
+                         own ? u8(std::lround(std::clamp(mesh.opacity, 0.0f, 1.0f) * 255.0f))
+                             : u8(255));
         }
-        looks.setMeshTones(std::move(tones));
+        looks.setMeshLooks(std::move(paint), std::move(alpha));
     }
     looks.apply(backend, out.scene);
     backend.setTriangleLines(options.triangles);

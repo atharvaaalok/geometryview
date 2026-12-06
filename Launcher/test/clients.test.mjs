@@ -356,6 +356,7 @@ test("protocol 2: drawings are their session's own, heard of by it alone, and go
     assert.ok(one.welcome.groups.includes("drawing"));
     assert.ok(one.welcome.methods.includes("draw.set") && one.welcome.methods.includes("layers.set"));
     assert.equal(one.welcome.drawing.most, 64);
+    assert.deepEqual(one.welcome.drawing.items, ["line", "point", "text", "mesh"]);
     await assert.rejects(old.request("draw.set", { id: "d", items: [] }), (error) => error.code === -32601);
 
     // Each session's drawing is its own: the same id, two owners; the report as the page gave it.

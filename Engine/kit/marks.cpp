@@ -287,7 +287,7 @@ Marks buildMarks(const LayerSet& layers, const scene::Scene& scene) {
                     }
                     share(placements);
                     opened.resize(boxes.size(), false);
-                    out.meshes.push_back({mark, tone, u32(placements.size())});
+                    out.meshes.push_back({mark, tone, u32(placements.size()), std::nullopt, 1.0f});
                     // Its box in its own frame, placed by each placement's corners.
                     Aabb own{simd_make_double3(INFINITY, INFINITY, INFINITY),
                              simd_make_double3(-INFINITY, -INFINITY, -INFINITY)};

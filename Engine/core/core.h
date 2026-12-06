@@ -261,7 +261,11 @@ private:
     void dropMeshes();
     void meshesPacked(const ImportResult& result);
     std::optional<u32> meshAt(u32 id) const;
-    std::vector<u8> meshTones() const;
+    struct MeshLooks {
+        std::vector<u32> paint; // as LookState::setMeshLooks takes them
+        std::vector<u8> alpha;  // none for all opaque
+    };
+    MeshLooks meshLooks() const;
     void presentMeshes(model::FaceState& state) const;
     void syncScene();
     /// Lays the labels out for the view, and gives the renderer them if they changed.

@@ -1169,7 +1169,7 @@ void Core::dropMeshes() {
     }
     if (meshes_) {
         meshes_.reset();
-        look_.setMeshTones({});
+        look_.setMeshLooks({}, {});
         sceneChanged_ = true;
         ++presentation_;
         requestFrame();
@@ -1248,18 +1248,36 @@ scene::Scene Core::drawnScene() const {
 
 // Each mesh occurrence's tone code: its item's tone, or, while another item is focused and the
 // context is quiet, or another is hovered, the quiet look.
-std::vector<u8> Core::meshTones() const {
-    std::vector<u8> tones;
+Core::MeshLooks Core::meshLooks() const {
+    MeshLooks out;
     if (!meshes_) {
-        return tones;
+        return out;
     }
-    tones.reserve(meshes_->meshOfOccurrence.size());
+    out.paint.reserve(meshes_->meshOfOccurrence.size());
     for (const u32 m : meshes_->meshOfOccurrence) {
         const annotate::MarkMesh& mesh = marks_.meshes[m];
+        if (drawnMark(mesh.mark)) {
+            // A drawing's: its own colour or tone, at its own opacity, whatever the kit focuses.
+            out.paint.push_back(mesh.color ? annotate::Applied::kPaintColor | *mesh.color
+                                           : annotate::Applied::kPaintTone |
+                                                 annotate::toneCode(mesh.tone));
+            const u8 alpha = u8(std::lround(std::clamp(mesh.opacity, 0.0f, 1.0f) * 255.0f));
+            if (alpha != 255 && out.alpha.empty()) {
+                out.alpha.assign(out.paint.size() - 1, 255);
+            }
+            if (!out.alpha.empty()) {
+                out.alpha.push_back(alpha);
+            }
+            continue;
+        }
         const bool quiet = drawingFocus_.quietMeshes && drawingFocus_.markFocus != mesh.mark + 1;
-        tones.push_back(quiet ? 0 : annotate::toneCode(mesh.tone));
+        out.paint.push_back(quiet ? 0
+                                  : annotate::Applied::kPaintTone | annotate::toneCode(mesh.tone));
+        if (!out.alpha.empty()) {
+            out.alpha.push_back(255);
+        }
     }
-    return tones;
+    return out;
 }
 
 // Sizes the renderer's copy of the state for the meshes too, which no one can hide or select;
@@ -1275,7 +1293,18 @@ void Core::presentMeshes(model::FaceState& state) const {
     state.resize(faces);
     const u8 context = drawingFocus_.meshContext;
     for (usize o = 0; o < meshes_->meshOfOccurrence.size(); ++o) {
-        const u32 mark = marks_.meshes[meshes_->meshOfOccurrence[o]].mark;
+        const annotate::MarkMesh& mesh = marks_.meshes[meshes_->meshOfOccurrence[o]];
+        const u32 mark = mesh.mark;
+        if (drawnMark(mark)) {
+            // A drawing's: fainter as its opacity says, none of the kit's focus.
+            const u8 flag = mesh.opacity <= 0.0f  ? kStateHidden
+                            : mesh.opacity < 1.0f ? kStateGhost
+                                                  : 0;
+            if (flag != 0) {
+                state.set({u32(first + o), model::Target::kWholeOccurrence}, flag, true);
+            }
+            continue;
+        }
         const u8 flag = annotate::shownNow(marks_.items[mark], mark, drawingFocus_.markFocus) !=
                                 annotate::Shown::All
                             ? kStateHidden
@@ -1356,7 +1385,8 @@ void Core::syncStateAndLooks() {
         } else if (wasPresenting) {
             presentedState_ = {}; // its memory back
         }
-        look_.setMeshTones(meshTones());
+        MeshLooks looks = meshLooks();
+        look_.setMeshLooks(std::move(looks.paint), std::move(looks.alpha));
     }
     renderer_.syncState(presenting_ ? presentedState_ : own);
     look_.apply(renderer_, scene_);

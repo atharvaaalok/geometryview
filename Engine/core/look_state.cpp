@@ -52,11 +52,12 @@ void LookState::apply(render::Backend& renderer, const scene::Scene& scene) {
         const usize count = looks_.ofOccurrence.size();
         const bool shelled = shells_.size() == count;
         const bool toned = tones_.size() == count && count != 0;
-        const bool painted = appliedPaint_.size() == count && count != 0;
+        const bool paintsParts = appliedPaint_.size() == count && count != 0;
         const bool faded = appliedAlpha_.size() == count && count != 0;
         const bool paintsTones =
-            painted && std::any_of(appliedPaint_.begin(), appliedPaint_.end(),
-                                   [](u32 p) { return (p & annotate::Applied::kPaintTone) != 0; });
+            paintsParts && std::any_of(appliedPaint_.begin(), appliedPaint_.end(), [](u32 p) {
+                return (p & annotate::Applied::kPaintTone) != 0;
+            });
         const u32 toneLooks = u32(looks_.looks.size());
         if (toneLooks != toneLooks_) {
             toneLooks_ = toneLooks;
@@ -65,9 +66,9 @@ void LookState::apply(render::Backend& renderer, const scene::Scene& scene) {
         const auto lookOf = [&](u8 code) {
             return u16(toneLooks + (code != 0 ? code - 1u : u32(render::kToneCount)));
         };
-        if (shelled || toned || !meshTones_.empty() || painted || faded || appliedFaceTones_) {
+        if (shelled || toned || !meshPaint_.empty() || paintsParts || faded || appliedFaceTones_) {
             std::vector<u16> marked = looks_.ofOccurrence;
-            if (toned || !meshTones_.empty() || paintsTones || appliedFaceTones_) {
+            if (toned || !meshPaint_.empty() || paintsTones || appliedFaceTones_) {
                 // The tones' looks and the quiet one, after the scene's own.
                 const render::ToneTable& table = render::toneTable(settings_.style);
                 for (const std::array<u32, 3>& texels : table.tones) {
@@ -81,50 +82,52 @@ void LookState::apply(render::Backend& renderer, const scene::Scene& scene) {
                 }
             }
             // An extension's paint, then its opacity, over the scene's looks and the kit's tones.
-            // Past the palette's room, a colour or a fainter look is left out.
+            // Each colour is a look of its own, and so is each look made fainter: its first texel
+            // carries the opacity in its alpha, which the ghost pass reads, the part ghosted in the
+            // state copy. Past the palette's room, a colour or a fainter look is left out.
             const auto room = [&]() { return palette.size() / 3 < render::kMaxLooks; };
-            if (painted) {
-                std::unordered_map<u32, u16> ofColor;
+            std::unordered_map<u32, u16> ofColor;
+            std::unordered_map<u32, u16> ofFaded;
+            const auto painted = [&](u32 paint, u16 otherwise) {
+                if ((paint & annotate::Applied::kPaintTone) != 0) {
+                    return lookOf(u8(paint & kFaceToneCodes));
+                }
+                if ((paint & annotate::Applied::kPaintColor) == 0) {
+                    return otherwise;
+                }
+                const u32 rgb = paint & 0x00FFFFFFu;
+                auto found = ofColor.find(rgb);
+                if (found == ofColor.end() && room()) {
+                    const std::array<u32, 3> texels = render::ownTexels(style, rgb);
+                    found = ofColor.emplace(rgb, u16(palette.size() / 3)).first;
+                    palette.insert(palette.end(), texels.begin(), texels.end());
+                }
+                return found != ofColor.end() ? found->second : otherwise;
+            };
+            const auto fainter = [&](u16 look, u8 alpha) {
+                if (alpha == 0 || alpha == 255) {
+                    return look;
+                }
+                const u32 key = u32(look) << 8 | alpha;
+                auto found = ofFaded.find(key);
+                if (found == ofFaded.end() && room()) {
+                    const usize from = usize(look) * 3;
+                    const std::array<u32, 3> texels = {(palette[from] & 0x00FFFFFFu) | u32(alpha)
+                                                                                           << 24,
+                                                       palette[from + 1], palette[from + 2]};
+                    found = ofFaded.emplace(key, u16(palette.size() / 3)).first;
+                    palette.insert(palette.end(), texels.begin(), texels.end());
+                }
+                return found != ofFaded.end() ? found->second : look;
+            };
+            if (paintsParts) {
                 for (usize o = 0; o < count; ++o) {
-                    const u32 paint = appliedPaint_[o];
-                    if ((paint & annotate::Applied::kPaintTone) != 0) {
-                        marked[o] = lookOf(u8(paint & kFaceToneCodes));
-                    } else if ((paint & annotate::Applied::kPaintColor) != 0) {
-                        const u32 rgb = paint & 0x00FFFFFFu;
-                        auto found = ofColor.find(rgb);
-                        if (found == ofColor.end() && room()) {
-                            const std::array<u32, 3> texels = render::ownTexels(style, rgb);
-                            found = ofColor.emplace(rgb, u16(palette.size() / 3)).first;
-                            palette.insert(palette.end(), texels.begin(), texels.end());
-                        }
-                        if (found != ofColor.end()) {
-                            marked[o] = found->second;
-                        }
-                    }
+                    marked[o] = painted(appliedPaint_[o], marked[o]);
                 }
             }
             if (faded) {
-                // The look's first texel carries the opacity in its alpha, which the ghost pass
-                // reads; the part is ghosted in the state copy.
-                std::unordered_map<u32, u16> ofFaded;
                 for (usize o = 0; o < count; ++o) {
-                    const u8 alpha = appliedAlpha_[o];
-                    if (alpha == 0 || alpha == 255) {
-                        continue;
-                    }
-                    const u32 key = u32(marked[o]) << 8 | alpha;
-                    auto found = ofFaded.find(key);
-                    if (found == ofFaded.end() && room()) {
-                        const usize from = usize(marked[o]) * 3;
-                        const std::array<u32, 3> texels = {(palette[from] & 0x00FFFFFFu) |
-                                                               u32(alpha) << 24,
-                                                           palette[from + 1], palette[from + 2]};
-                        found = ofFaded.emplace(key, u16(palette.size() / 3)).first;
-                        palette.insert(palette.end(), texels.begin(), texels.end());
-                    }
-                    if (found != ofFaded.end()) {
-                        marked[o] = found->second;
-                    }
+                    marked[o] = fainter(marked[o], appliedAlpha_[o]);
                 }
             }
             if (shelled) {
@@ -132,8 +135,11 @@ void LookState::apply(render::Backend& renderer, const scene::Scene& scene) {
                     marked[o] = u16(marked[o] | (shells_[o] != 0 ? kLookShell : 0));
                 }
             }
-            for (const u8 code : meshTones_) {
-                marked.push_back(lookOf(code));
+            // The meshes', after the scene's occurrences: a tone, the quiet look, or a drawing's
+            // own colour, perhaps fainter.
+            for (usize m = 0; m < meshPaint_.size(); ++m) {
+                const u16 look = painted(meshPaint_[m], lookOf(0));
+                marked.push_back(fainter(look, m < meshAlpha_.size() ? meshAlpha_[m] : 255));
             }
             renderer.syncLooks(marked, palette);
         } else {

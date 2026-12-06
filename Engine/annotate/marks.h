@@ -109,6 +109,8 @@ struct MarkMesh {
     u32 mark = 0; // its item's place among the items
     Tone tone = Tone::Note;
     u32 placements = 0;
+    std::optional<u32> color; // a drawing's own, RGB in the low 24 bits; its tone's without
+    float opacity = 1.0f;     // a drawing's own
 };
 
 struct Marks {

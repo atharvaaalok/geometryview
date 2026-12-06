@@ -85,22 +85,38 @@ TEST_CASE("an item that can't be drawn is skipped in its place, and said; the re
         {"kind": "point", "at": [0, 0, 0], "anchor": "view", "frame": {"names": ["a"]}},
         {"kind": "line", "points": [[0, 0, 0], [1e10, 0, 0]]},
         "nothing",
-        {"kind": "point", "at": [0, 0, 0]}]})");
-    REQUIRE(drawing.items.size() == 9);
+        {"kind": "point", "at": [0, 0, 0]},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1], "triangles": [0, 1, 2]},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2, 0]},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 1.5]},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 9]},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "triangles": [0, 1, 2]},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [2, 1, 0]}]})");
+    REQUIRE(drawing.items.size() == 15);
     CHECK(drawing.skipped ==
           std::vector<std::string>{
               "Item 0: a line has two points or more.",
               "Item 1: its colour is not \"#rrggbb\" or \"#rrggbbaa\".",
-              "Item 2: its kind, wave, is not line, point or text.",
+              "Item 2: its kind, wave, is not line, point, text or mesh.",
               "Item 3: a point in the model is three numbers; two are for the view.",
               "Item 4: the label service lays out text in the model, not on the view.",
               "Item 5: one on the view has no frame.",
               "Item 6: a point is not two or three numbers within a thousand kilometres.",
               "Item 7: it is not an object.",
+              "Item 9: its positions are not three numbers a point.",
+              "Item 10: a mesh has three positions or more, and three indices a triangle.",
+              "Item 11: its triangles are not indices into its positions.",
+              "Item 12: a triangle's index is past its positions.",
+              "Item 13: a line has no triangles.",
           });
     // Kept in their places as nothing, so the items' numbers stay the drawing's.
     CHECK(drawing.items[0].points.empty());
     CHECK(drawing.items[8].points.size() == 1);
+    const DrawItem& mesh = drawing.items[14];
+    CHECK(mesh.kind == DrawItem::Kind::Mesh);
+    CHECK(mesh.points.size() == 3);
+    CHECK(mesh.points[1] == Point{1, 0, 0});
+    CHECK(mesh.triangles == std::vector<u32>{2, 1, 0});
 }
 
 TEST_CASE("a drawing without an id or items, or past a limit, is refused whole") {
@@ -127,6 +143,10 @@ TEST_CASE("a drawing without an id or items, or past a limit, is refused whole")
     CHECK(refusal(R"({"id": "d", "items": [{"kind": "text", "at": [0,0,0], "text": "a"},
         {"kind": "text", "at": [0,0,0], "text": "b"}]})",
                   small) == "The drawing has more than 1 texts.");
+    small.triangles = 1;
+    CHECK(refusal(R"({"id": "d", "items": [{"kind": "mesh", "positions": [0,0,0, 1,0,0, 0,1,0],
+        "triangles": [0, 1, 2, 2, 1, 0]}]})",
+                  small) == "The drawing's meshes have more than 1 triangles.");
     small = {};
     small.bytes = 16;
     CHECK(refusal(R"({"id": "d", "items": []})", small) == "A drawing is at most 16 bytes.");

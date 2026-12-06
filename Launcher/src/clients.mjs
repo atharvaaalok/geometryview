@@ -90,7 +90,7 @@ export function welcome(version, surface = "browser", protocol = 1) {
       },
       drawing: {
         most: kDrawingsPerSession,
-        items: ["line", "point", "text"],
+        items: ["line", "point", "text", "mesh"],
         shapes: ["disc", "square", "diamond", "cross"],
         hidden: ["dashed", "hide", "faint", "over"],
         patterns: ["solid", "dashed", "phantom", "centre"],

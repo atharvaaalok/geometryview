@@ -37,11 +37,12 @@ struct DrawLook {
 };
 
 struct DrawItem {
-    enum class Kind : u8 { Line, Point, Text };
+    enum class Kind : u8 { Line, Point, Text, Mesh };
     enum class Shape : u8 { Disc, Square, Diamond, Cross }; // a point's
     enum class Align : u8 { Start, Middle, End };           // a text's, along its line
     Kind kind = Kind::Line;
-    std::vector<Point> points; // a line's, two or more; a point's or a text's, one
+    std::vector<Point> points;  // a line's, two or more; a point's or a text's, one; a mesh's
+    std::vector<u32> triangles; // a mesh's: three indices into its points a triangle
     bool closed = false;       // a line's: back to its first point
     float size = 0.0f;         // a point's across, a text's height, in points; 0 for the style's
     Shape shape = Shape::Disc;
@@ -64,6 +65,7 @@ struct DrawingLimits {
     u32 items = 100000;
     u32 points = 1000000; // of every item
     u32 texts = 10000;
+    u32 triangles = 2000000; // of every mesh
 };
 
 /// Reads draw.set's params: {id, look?, items}, `look` giving every item's look where its own
