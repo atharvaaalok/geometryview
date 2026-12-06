@@ -397,6 +397,45 @@ TEST_CASE("pins that crowd become a count of them, in the strongest tone among t
     CHECK((lastShape->ink >> 24) == 255u);
 }
 
+TEST_CASE("a count never lies over a pin or count it doesn't count, from any side") {
+    // Brief 08 of the geometry linter: 500 findings on a plate, a jittered 25 by 20 grid 48 apart,
+    // all critical, on a view 960 by 600 at one pixel a point. A count's disc is wider than a pin
+    // and grows with its digits, so joining one count to another can make it reach a third; that
+    // went on past the passes the layout gave it, and counts were drawn over pins they didn't
+    // count. Joined until no disc reaches another, each side is clean.
+    Marks marks;
+    u32 state = 11;
+    const auto jitter = [&](double size) {
+        state = state * 1664525u + 1013904223u;
+        return (double(state >> 8) / double(1u << 24) - 0.5) * size;
+    };
+    for (u32 column = 0; column < 25; ++column) {
+        for (u32 row = 0; row < 20; ++row) {
+            const std::string label = "Pin " + std::to_string(column * 20 + row);
+            pin(marks,
+                at(48.0 * column - 576.0 + jitter(0.3), 48.0 * row - 456.0 + jitter(1.2),
+                   jitter(8.0)),
+                label.c_str(), Tone::Critical);
+        }
+    }
+    // Framed so the grid is a mix of pins and counts, and mostly counts; at 8 passes, 4 and 8 of
+    // these 72 sides weren't clean.
+    for (const double size : {800.0, 1000.0}) {
+        for (int azimuth = 0; azimuth < 360; azimuth += 5) {
+            CAPTURE(size);
+            CAPTURE(azimuth);
+            LabelView view = looking(azimuth, 25, size, 960, 600);
+            view.pixelsPerPoint = 1.0f;
+            checkClean(marks, view, layoutLabels(marks, view));
+        }
+    }
+    LabelView view = looking(350, 25, 900.0, 960, 600);
+    view.pixelsPerPoint = 1.0f;
+    const Steadiness steadiness = checkSteadiness(marks, view);
+    CHECK(steadiness.unclean == 0);
+    CHECK(steadiness.backAndForth == 0);
+}
+
 TEST_CASE("an item's pins at its placements are labelled once, and crowd as one, never a count") {
     // One item pinned at three placements, and another item.
     Marks marks;
@@ -716,6 +755,58 @@ TEST_CASE("a detail view's square keeps pins out, and its frame, caption and rin
     }
     CHECK(before == 2);
     CHECK(out.glyphs.size() > 68);
+}
+
+TEST_CASE("labels, values and leaders keep clear of a detail view's ring and its letter") {
+    // Brief 08 of the geometry linter: an item's detail view rings its own pin, and the ring ran
+    // through the item's label. The ring is 40 pixels round (200, 200).
+    LabelView view;
+    view.viewport = {1200, 800};
+    view.pixelsPerPoint = 2.0f;
+    DetailView detail;
+    detail.at = {-1.0, 0.5, 0.0};
+    detail.size = 0.2;
+    const std::optional<DetailPlacement> placed = placeDetail(detail, view);
+    REQUIRE(placed);
+    REQUIRE(placed->ring == doctest::Approx(40.0f));
+    view.detail = &*placed;
+    // A dimension across the spot, a pin on it and one beside it within the ring, and one just
+    // outside it, at 48 pixels.
+    Marks marks = dimension(at(-1.1, 0.5, 0), at(-0.9, 0.5, 0), "5.00");
+    pin(marks, at(-1.0, 0.5, 0), "gap", Tone::Caution);
+    pin(marks, at(-0.94, 0.47, 0), "edge", Tone::Note);
+    pin(marks, at(-1.12, 0.5, 0), "outside it", Tone::Note);
+    const LabelLayout out = layoutLabels(marks, view);
+    const LayoutProblems problems = checkLayout(marks, view, out);
+    CHECK(problems.clean());
+    CHECK(problems.values == 1);
+    CHECK(problems.labels == 3);
+    // Every label and value clear of the ring's line, its ink and halo, by a margin.
+    const float inner = 40.0f - 3.2f, outer = 40.0f + 3.2f;
+    std::vector<simd_float4> boxes = out.valueBoxes;
+    for (const LabelHit& hit : out.hits) {
+        if (hit.label) {
+            boxes.push_back(hit.rect);
+        }
+    }
+    for (const simd_float4& r : boxes) {
+        const float nx = std::clamp(200.0f, r.x, r.z) - 200.0f,
+                    ny = std::clamp(200.0f, r.y, r.w) - 200.0f;
+        const float fx = std::max(std::abs(r.x - 200.0f), std::abs(r.z - 200.0f)),
+                    fy = std::max(std::abs(r.y - 200.0f), std::abs(r.w - 200.0f));
+        const bool clear =
+            std::sqrt(nx * nx + ny * ny) >= outer || std::sqrt(fx * fx + fy * fy) <= inner;
+        CHECK(clear);
+    }
+    // The check sees a label laid on the ring.
+    LabelLayout onRing = out;
+    for (LabelHit& hit : onRing.hits) {
+        if (hit.label) {
+            hit.rect = simd_make_float4(230, 190, 260, 210);
+            break;
+        }
+    }
+    CHECK(checkLayout(marks, view, onRing).outside > 0);
 }
 
 TEST_CASE("a picture's layout, with no history, is the same each time") {

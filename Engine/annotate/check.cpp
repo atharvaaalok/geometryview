@@ -38,6 +38,39 @@ bool crosses(simd_float2 a, simd_float2 b, simd_float2 c, simd_float2 d) {
     return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
 }
 
+float length(simd_float2 v) {
+    return std::sqrt(v.x * v.x + v.y * v.y);
+}
+
+// A detail view's ring: whether a box touches its line, or a segment from outside it meets it.
+struct RingLine {
+    simd_float2 centre{};
+    float radius = 0.0f, half = 0.0f;
+
+    bool touches(simd_float4 r) const {
+        const float nx = std::clamp(centre.x, r.x, r.z) - centre.x,
+                    ny = std::clamp(centre.y, r.y, r.w) - centre.y;
+        const float fx = std::max(std::abs(r.x - centre.x), std::abs(r.z - centre.x)),
+                    fy = std::max(std::abs(r.y - centre.y), std::abs(r.w - centre.y));
+        return std::sqrt(nx * nx + ny * ny) < radius + half &&
+               std::sqrt(fx * fx + fy * fy) > radius - half;
+    }
+    // By sampling, as for boxes. A leader from a pin within the ring must cross it, so one whose
+    // foot, at a, is within the line's outer edge is left to the layout.
+    bool crossed(simd_float2 a, simd_float2 b) const {
+        if (length(a - centre) < radius + half) {
+            return false;
+        }
+        for (int k = 0; k <= 64; ++k) {
+            const float d = length(a + (b - a) * (float(k) / 64.0f) - centre);
+            if (d > radius - half && d < radius + half) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
 } // namespace
 
 LayoutProblems checkLayout(const Marks& marks, const LabelView& view, const LabelLayout& layout) {
@@ -59,11 +92,23 @@ LayoutProblems checkLayout(const Marks& marks, const LabelView& view, const Labe
     const simd_float4 clear = simd_make_float4(x0, y0, x1, y1);
     const float reach = kPinPoints * view.pixelsPerPoint; // a pin's radius
     const std::vector<LabelHit>& hits = layout.hits;
-    // The overlay's cube and scale bar, where nothing goes.
+    // The overlay's cube and scale bar, and a detail view's square, where nothing goes; and the
+    // line of its ring, which labels, values and leaders keep clear of (ADR 0022 #7).
     std::vector<simd_float4> kept;
     for (const simd_float4& r : view.keepOut) {
         if (r.z > r.x && r.w > r.y) {
             kept.push_back(r);
+        }
+    }
+    std::optional<RingLine> ring;
+    if (view.detail != nullptr) {
+        const simd_float4 r = view.detail->rect;
+        if (r.z > r.x && r.w > r.y) {
+            kept.push_back(r);
+        }
+        if (view.detail->ring > 0.0f) {
+            // Its ink, 0.6 points either side, and its halo of a point.
+            ring = RingLine{view.detail->spot, view.detail->ring, 1.6f * view.pixelsPerPoint};
         }
     }
     u32 counted = 0;
@@ -82,10 +127,14 @@ LayoutProblems checkLayout(const Marks& marks, const LabelView& view, const Labe
                 ++problems.outside;
             }
         }
-        // Over the cube or the scale bar: a label anywhere; a pin's ink, its halo aside.
-        if (std::any_of(kept.begin(), kept.end(), [&](const simd_float4& r) {
-                return hit.label ? overlap(hit.rect, r) : contains(r, centre, reach - 1);
-            })) {
+        // Over the cube, the scale bar or a detail view: a label anywhere; a pin's ink, its halo
+        // aside. A label on a detail view's ring.
+        if (std::any_of(kept.begin(), kept.end(),
+                        [&](const simd_float4& r) {
+                            return hit.label ? overlap(hit.rect, r)
+                                             : contains(r, centre, reach - 1);
+                        }) ||
+            (hit.label && ring && ring->touches(hit.rect))) {
             ++problems.outside;
         }
         // The focused pin is drawn over the rest, as the layout means it to be.
@@ -155,15 +204,23 @@ LayoutProblems checkLayout(const Marks& marks, const LabelView& view, const Labe
     }
     problems.missing = inside > counted ? inside - counted : 0;
     problems.stray = counted > near ? counted - near : 0;
-    // Leaders: from their pin's edge to their label's, crossing nothing but their own two.
+    // A dimension's value on a detail view's ring.
+    for (const simd_float4& box : layout.valueBoxes) {
+        if (ring && ring->touches(box)) {
+            ++problems.outside;
+        }
+    }
+    // Leaders: from their pin's edge to their label's, crossing nothing but their own two, nor a
+    // detail view's ring unless they start within it. A detail view's own lines are not leaders.
     std::vector<std::pair<simd_float2, simd_float2>> leaders;
-    for (const LabelGlyph& g : layout.glyphs) {
-        if (g.cell == kLabelLine) {
-            leaders.push_back({g.origin, g.end});
+    for (usize g = layout.detailGlyphs; g < layout.glyphs.size(); ++g) {
+        if (layout.glyphs[g].cell == kLabelLine) {
+            leaders.push_back({layout.glyphs[g].origin, layout.glyphs[g].end});
         }
     }
     for (usize i = 0; i < leaders.size(); ++i) {
         const auto [a, b] = leaders[i];
+        problems.crossings += ring && ring->crossed(a, b) ? 1 : 0;
         for (usize j = 0; j < i; ++j) {
             problems.crossings += crosses(a, b, leaders[j].first, leaders[j].second) ? 1 : 0;
         }

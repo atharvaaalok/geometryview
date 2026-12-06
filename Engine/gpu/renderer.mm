@@ -453,7 +453,8 @@ struct Renderer::State {
     // Caps where the cut plane lies inside a closed part, found by counting the closed surfaces
     // behind it, each part's apart, rather than by which is nearest: a part touching another from
     // behind then cannot show through its cut, nor claim it. They are drawn on the plane. Where no
-    // part's count is odd, as where two parts overlap, the opaque pass's own caps stay.
+    // part's count is odd, as where two parts overlap, the opaque pass's own caps stay. Annotation
+    // meshes are counted apart from parts, so one drawn into a part has its cap, over the part's.
     void drawCaps(id<MTL4RenderCommandEncoder> encoder) {
         [encoder setRenderPipelineState:pipelines.parity];
         [encoder setDepthStencilState:pipelines.depthAlways];

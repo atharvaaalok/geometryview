@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <doctest/doctest.h>
 #include <fcntl.h>
+#include <format>
 #include <memory>
 #include <string>
 #include <unistd.h>
@@ -237,6 +238,81 @@ TEST_CASE("a mesh before a box is drawn in its tone, takes clicks, and is no par
         CHECK(std::count(ids.front.begin(), ids.front.end(), 2u) == 0);
         CHECK(std::count(ids.behind.begin(), ids.behind.end(), 2u) == 0);
         CHECK(std::count(ids.front.begin(), ids.front.end(), 1u) > 0);
+    }
+}
+
+TEST_CASE("a mesh drawn into a part has its cap where a section cuts both, over the part's") {
+    // Brief 08 of the geometry linter: a finding's region drawn into the part it is about, cut by
+    // a section, lost its cap, since the mesh and the part were counted as one. Here a block inside
+    // the box, columns 180 to 220 and rows 80 to 120, and the near half of both cut away at y = 10.
+    // Then the same with the block reaching out through the box's back, so that its far side lies
+    // behind the box's.
+    @autoreleasepool {
+        std::unique_ptr<gpu::Renderer> renderer =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(renderer != nullptr);
+        const std::string blob =
+            test::importBoxes({{{0, 0, 0}, {20, 20, 20}}}, GEO_TEST_WORKER_PATH);
+        const int fd = open(blob.c_str(), O_RDONLY);
+        REQUIRE(fd >= 0);
+        std::vector<std::shared_ptr<scene::Segment>> segments;
+        std::string error;
+        REQUIRE_MESSAGE(scene::openCacheFile(fd, segments, error), error);
+        close(fd);
+        unlink(blob.c_str());
+        for (const double back : {16.0, 30.0}) {
+            CAPTURE(back);
+            const std::string layer = std::format(
+                R"({{"schema": "geometryview.annotations/1", "id": "m", "title": "M",
+                "items": [{{"id": "block", "title": "Block", "tone": "critical",
+                  "shapes": [{{"kind": "mesh",
+                   "positions": [6, 4, 6, 14, 4, 6, 6, {0}, 6, 14, {0}, 6,
+                                 6, 4, 14, 14, 4, 14, 6, {0}, 14, 14, {0}, 14],
+                   "triangles": [0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4,
+                                 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5]}}]}}]}})",
+                back);
+            const std::vector<GeoPlane> cut = {{{0.0, 10.0, 0.0}, {0.0, -1.0, 0.0}}};
+            GeoRenderOptions options = geo_default_render_options();
+            options.width = kWidth;
+            options.height = kHeight;
+            options.overlay = false;
+            options.azimuth_degrees = 0;
+            options.elevation_degrees = 0;
+            options.world_per_pixel = 0.2;
+            options.look.style = GeoStyleTechnical;
+            options.look.cast_shadow = false;
+            options.annotations = layer.data();
+            options.annotations_length = layer.size();
+            options.pack_meshes = packHere;
+            options.section_planes = cut.data();
+            options.section_plane_count = u32(cut.size());
+            engine::OffscreenView frame;
+            REQUIRE_MESSAGE(engine::prepareOffscreen(*renderer, segments, options, frame, error),
+                            error);
+            const std::vector<u8> bgra = renderer->renderOffscreen(frame.view);
+            REQUIRE(bgra.size() == usize(kWidth) * kHeight * 4);
+            // The most red over a few pixels round a point, against the hatching's ink.
+            const auto redness = [&](int cx, int cy) {
+                int most = -255;
+                for (int y = cy - 3; y <= cy + 3; ++y) {
+                    for (int x = cx - 3; x <= cx + 3; ++x) {
+                        const usize i = (usize(y) * kWidth + usize(x)) * 4;
+                        most = std::max(most,
+                                        int(bgra[i + 2]) - (int(bgra[i]) + int(bgra[i + 1])) / 2);
+                    }
+                }
+                return most;
+            };
+            CHECK(redness(200, kHeight / 2) > 60); // the block's cap
+            CHECK(redness(190, 90) > 60);
+            CHECK(redness(165, kHeight / 2) < 10); // the box's, round it
+            CHECK(redness(235, 70) < 10);
+            // Picked there, the cap is the block's.
+            const auto hit = renderer->readPixel(200, kHeight / 2, frame.view.depth);
+            REQUIRE(hit);
+            CHECK(hit->id > 6);
+            CHECK(hit->id < kMarkIdBase);
+        }
     }
 }
 

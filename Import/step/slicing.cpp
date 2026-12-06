@@ -712,12 +712,9 @@ bool StepImport::finishStructure(std::string& error) {
 }
 
 bool looksLikeStep(std::span<const u8> file) {
-    usize first = 0;
-    while (
-        first < file.size() && first < 64 &&
-        (file[first] == ' ' || file[first] == '\n' || file[first] == '\r' || file[first] == '\t')) {
-        ++first;
-    }
+    // Whitespace and comments may come first; a few kilobytes of them at most, so that a file that
+    // is not STEP is turned away without reading it all.
+    const usize first = skipBlanks(file, 0, std::min<usize>(file.size(), 4096));
     static constexpr std::string_view kSignature = "ISO-10303-21";
     return file.size() - first >= kSignature.size() &&
            std::memcmp(file.data() + first, kSignature.data(), kSignature.size()) == 0;
