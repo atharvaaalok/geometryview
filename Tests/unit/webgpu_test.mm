@@ -1285,7 +1285,9 @@ TEST_CASE("the WebGPU renderer draws extensions' drawings as Metal does") {
              "colour": "#202020", "width": 1.5},
             {"kind": "point", "at": [30, 40], "colour": "#d03030", "size": 12},
             {"kind": "text", "at": [40, 40], "text": "On the view", "align": "start",
-             "colour": "#202020"}]}])";
+             "colour": "#202020"},
+            {"kind": "legend", "at": [180, 110], "map": "viridis", "range": [-2.5, 2.5],
+             "title": "Height", "ticks": 3, "bar": [5, 52], "direction": "right", "size": 7}]}])";
         Dawn dawn = makeDawn();
         std::string error;
         std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(

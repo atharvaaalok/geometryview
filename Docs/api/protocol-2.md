@@ -119,6 +119,7 @@ session that set it: only that session can replace or clear it, or hear of its i
 | `point` | `at`; `shape`: `disc` (the default), `square`, `diamond` or `cross`; `size` in points: 6, or 10 for a cross | A dot, or a cross. It stands off a face by half its size, so one on a face shows whole. |
 | `text` | `at`; `text`: 1 to 1,000 characters; `layout`, `size`, `offset`, `align` (below) | Text, on the engine's atlas |
 | `mesh` | `positions`: `x, y, z` a point, flat, three points or more; `triangles`: three indices into them a triangle, counter-clockwise seen from outside | A surface in the model, drawn as parts are (below) |
+| `legend` | `at`: `[x, y]` on the view; `range`; `map`, `title`, `ticks`, `bar`, `direction` (below) | A key to a colour map: a bar of its colours, ticked, with values and a title |
 
 **A point** is `[x, y, z]` in the model's units and the files' frame. On the view (`"anchor":
 "view"`), it is `[x, y]`, in points from the view's top left.
@@ -153,7 +154,25 @@ field, it isn't.
 - **A new time step is a new field:** drawn again with the same positions and triangles and other
   values, the mesh isn't packed again, and only its values reach the GPU.
 
-**Text is laid out in one of two ways:**
+**A legend** is always on the view, `at` its top left, in points from the view's top left:
+
+```json
+{ "kind": "legend", "at": [16, 40], "map": "viridis", "range": [0, 350], "title": "von Mises (MPa)",
+  "ticks": 5 }
+```
+
+| Field | What | Default |
+|---|---|---|
+| `range` | `[low, high]`, the values at the map's ends, as the field's | (needed) |
+| `map` | As a field's | `viridis` |
+| `title` | 1 to 1,000 characters, above the bar | None |
+| `ticks` | A count, 2 to 11, evenly from low to high; or up to 11 values within the range | 5 |
+| `bar` | `[width, length]` in points, each 1 to 1,000 | `[12, 160]` |
+| `direction` | `up`, low at the bottom, its values to the right; or `right`, low at the left, its values below | `up` |
+
+Its outline, ticks and text are in its colour or tone, and `size` is its text's height. A value is
+written in four figures, or three with a power of ten past 10⁵ or below 10⁻³. To key a field, give
+the legend the field's `map` and `range`: a field without a range has none to share.
 - **`fixed`** (the default): just where it is put. `offset` moves it, `[right, down]` in points, and
   `align` sets which of its ends is at the point: `start`, `middle` (the default) or `end`. `size` is
   its height in points. Pins, labels and values that the layout service places keep clear of it.
@@ -219,7 +238,7 @@ quality.
 | Appearances a session | 64 | `-32002` |
 | An appearance | 16 MB, 100,000 items, 200,000 targets | `-32602` |
 | Drawings a session | 64 | `-32002` |
-| A drawing | 16 MB, 100,000 items, 1,000,000 points, 10,000 texts, 2,000,000 triangles | `-32602` |
+| A drawing | 16 MB, 100,000 items, 1,000,000 points, 10,000 texts, 2,000,000 triangles, 16 legends | `-32602` |
 | A text | 1,000 characters | The item is skipped |
 | A coordinate | 1,000 km, as 10⁹ model units | The item is skipped |
 

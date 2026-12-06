@@ -163,6 +163,9 @@ backdrop, the ink, the studio lights (the tables in `Engine/render/style.h`). It
   palette becomes visible to the vertex stage.
 - **Maps:** viridis, inferno, coolwarm and grey, or 2 to 64 stops. turbo is left out: its table is
   Apache-licensed, and a program can give its stops.
+- **The legend is a drawing item,** `kind: "legend"`, built in `Drawings::build` from strokes and
+  text on the view: 128 abutting strokes of the map's colours, an outline, ticks and values. It
+  needs nothing new from the renderers, and it reads as drawn in the style, wobble included.
 
 ### 3. Hooks replace a default, within limits
 

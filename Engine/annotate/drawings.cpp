@@ -1,5 +1,6 @@
 #include "annotate/drawings.h"
 
+#include "annotate/layout.h"
 #include "annotate/read.h"
 #include "annotate/strokes.h"
 #include "base/fmt.h"
@@ -236,8 +237,35 @@ bool drawnPoint(json::Reader& r, Point& out, u32& dimensions) {
 // A field's values, and its range's ends, are within this.
 constexpr double kMaxFieldValue = 1e30;
 
-// A colour map: a name, or two to 64 colours evenly spaced.
-bool colourMap(json::Reader& r, render::ColourMap& out, std::string& why) {
+// Numbers within kMaxFieldValue, or none if any is not one.
+std::optional<std::vector<double>> numbers(json::Reader& r) {
+    if (r.peek() != Kind::Array) {
+        r.skip();
+        return std::nullopt;
+    }
+    std::vector<double> out;
+    bool ok = true;
+    r.beginArray();
+    while (r.nextItem()) {
+        double value = 0.0;
+        ok = finite(r, value) && std::abs(value) <= kMaxFieldValue && ok;
+        out.push_back(value);
+    }
+    return ok ? std::optional(std::move(out)) : std::nullopt;
+}
+
+// Two numbers, the first below the second.
+std::optional<std::array<double, 2>> rangeOf(json::Reader& r) {
+    const std::optional<std::vector<double>> ends = numbers(r);
+    if (!ends || ends->size() != 2 || !((*ends)[0] < (*ends)[1])) {
+        return std::nullopt;
+    }
+    return std::array<double, 2>{(*ends)[0], (*ends)[1]};
+}
+
+// A colour map: a name, or two to 64 colours evenly spaced. `whose` names it in a reason.
+bool colourMap(json::Reader& r, render::ColourMap& out, std::string& why,
+               std::string_view whose = "its field's map") {
     if (r.peek() == Kind::String) {
         std::string name;
         text(r, name);
@@ -245,12 +273,12 @@ bool colourMap(json::Reader& r, render::ColourMap& out, std::string& why) {
             out = *named;
             return true;
         }
-        why = fmt("its field's map, {}, is not viridis, inferno, coolwarm or grey", name);
+        why = fmt("{}, {}, is not viridis, inferno, coolwarm or grey", whose, name);
         return false;
     }
     if (r.peek() != Kind::Array) {
         r.skip();
-        why = "its field's map is not a name or a list of colours";
+        why = fmt("{} is not a name or a list of colours", whose);
         return false;
     }
     std::vector<u32> stops;
@@ -265,7 +293,7 @@ bool colourMap(json::Reader& r, render::ColourMap& out, std::string& why) {
         }
     }
     if (!ok || stops.size() < 2 || stops.size() > 64) {
-        why = "its field's map is not 2 to 64 colours like \"#rrggbb\"";
+        why = fmt("{} is not 2 to 64 colours like \"#rrggbb\"", whose);
         return false;
     }
     out = render::colourMapThrough(stops);
@@ -310,21 +338,8 @@ bool field(json::Reader& r, DrawField& out, std::string& why) {
                 why = reason;
             }
         } else if (name == "range") {
-            std::vector<double> ends;
-            if (r.peek() == Kind::Array) {
-                r.beginArray();
-                while (r.nextItem()) {
-                    double value = 0.0;
-                    ends.push_back(finite(r, value) && std::abs(value) <= kMaxFieldValue
-                                       ? value
-                                       : std::nan(""));
-                }
-            } else {
-                r.skip();
-            }
-            if (ends.size() == 2 && ends[0] < ends[1]) {
-                range = std::array<double, 2>{ends[0], ends[1]};
-            } else {
+            range = rangeOf(r);
+            if (!range) {
                 ok = false;
                 why = "its field's range is not two numbers, the first below the second";
             }
@@ -362,6 +377,10 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
     std::string name, kind, layout;
     bool ok = true, hasKind = false;
     u32 dimensions = 3;
+    // A legend's map and range, kept apart until its kind is known.
+    render::ColourMap legendMap = *render::namedColourMap("viridis");
+    std::optional<std::array<double, 2>> legendRange;
+    std::string legendKey; // one of a legend's own fields, if it has any
     while (r.nextMember(name)) {
         std::string reason;
         if (lookField(r, name, own, reason)) {
@@ -498,6 +517,64 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
                 ok = false;
                 why = problem;
             }
+        } else if (name == "map") {
+            legendKey = name;
+            std::string problem;
+            if (!colourMap(r, legendMap, problem, "its map")) {
+                ok = false;
+                why = problem;
+            }
+        } else if (name == "range") {
+            legendKey = name;
+            legendRange = rangeOf(r);
+            if (!legendRange) {
+                ok = false;
+                why = "its range is not two numbers, the first below the second";
+            }
+        } else if (name == "title") {
+            legendKey = name;
+            if (!sizedText(r, out.text)) {
+                ok = false;
+                why = "its title is not 1 to 1,000 characters";
+            }
+        } else if (name == "ticks") {
+            legendKey = name;
+            if (r.peek() == Kind::Number) {
+                float count = 0.0f;
+                if (numberIn(r, count, 2.0, 11.0) && count == std::floor(count)) {
+                    out.tickCount = u32(count);
+                } else {
+                    ok = false;
+                    why = "its ticks are not 2 to 11, or up to 11 values";
+                }
+            } else if (const std::optional<std::vector<double>> values = numbers(r);
+                       values && values->size() <= 11) {
+                out.ticks = *values;
+                out.tickCount = 0;
+            } else {
+                ok = false;
+                why = "its ticks are not 2 to 11, or up to 11 values";
+            }
+        } else if (name == "bar") {
+            legendKey = name;
+            const std::optional<std::vector<double>> sides = numbers(r);
+            if (sides && sides->size() == 2 && (*sides)[0] >= 1.0 && (*sides)[0] <= kMaxPoints &&
+                (*sides)[1] >= 1.0 && (*sides)[1] <= kMaxPoints) {
+                out.bar = {float((*sides)[0]), float((*sides)[1])};
+            } else {
+                ok = false;
+                why = "its bar is not a width and a length, each 1 to 1,000 points";
+            }
+        } else if (name == "direction") {
+            legendKey = name;
+            std::string direction;
+            text(r, direction);
+            if (direction == "up" || direction == "right") {
+                out.across = direction == "right";
+            } else {
+                ok = false;
+                why = "its direction is not up or right";
+            }
         } else if (name == "layout") {
             text(r, layout);
             if (layout != "fixed" && layout != "service") {
@@ -514,15 +591,50 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
     }
     common.over(out.look);
     own.over(out.look);
-    if (!hasKind || (kind != "line" && kind != "point" && kind != "text" && kind != "mesh")) {
-        why = hasKind ? fmt("its kind, {}, is not line, point, text or mesh", kind)
-                      : "it has no kind: line, point, text or mesh";
+    if (!hasKind || (kind != "line" && kind != "point" && kind != "text" && kind != "mesh" &&
+                     kind != "legend")) {
+        why = hasKind ? fmt("its kind, {}, is not line, point, text, mesh or legend", kind)
+                      : "it has no kind: line, point, text, mesh or legend";
         return false;
     }
     out.kind = kind == "line"    ? DrawItem::Kind::Line
                : kind == "point" ? DrawItem::Kind::Point
                : kind == "text"  ? DrawItem::Kind::Text
-                                 : DrawItem::Kind::Mesh;
+               : kind == "mesh"  ? DrawItem::Kind::Mesh
+                                 : DrawItem::Kind::Legend;
+    if (out.kind == DrawItem::Kind::Legend) {
+        // On the view, always: a key to colours, wherever the model turns.
+        if (out.points.size() != 1 || dimensions != 2) {
+            why = "a legend has one point, its at, two numbers on the view";
+            return false;
+        }
+        if (out.look.frame) {
+            why = "a legend is on the view, and has no frame";
+            return false;
+        }
+        if (!legendRange) {
+            why = "a legend has a range: the values at its map's ends";
+            return false;
+        }
+        if (out.field || !out.triangles.empty()) {
+            why = "a legend has a map and a range, not a field";
+            return false;
+        }
+        const auto outside = [&](double value) {
+            return value < (*legendRange)[0] || value > (*legendRange)[1];
+        };
+        if (std::any_of(out.ticks.begin(), out.ticks.end(), outside)) {
+            why = "a tick is outside its range";
+            return false;
+        }
+        out.look.onView = true;
+        out.field = DrawField{{}, legendMap, float((*legendRange)[0]), float((*legendRange)[1])};
+        return true;
+    }
+    if (!legendKey.empty()) {
+        why = fmt("a {} has no {}; a legend has", kind, legendKey);
+        return false;
+    }
     if (out.kind == DrawItem::Kind::Mesh) {
         if (out.look.onView) {
             why = "a mesh is drawn in the model, not on the view";
@@ -578,6 +690,35 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
         return false;
     }
     return true;
+}
+
+// A legend's tick value, short: four figures, and a power of ten only when far from 1.
+std::string tickText(double value) {
+    if (value == 0.0) {
+        return "0"; // never -0
+    }
+    // Rounded to its figures, then written as the shortest that reads back: 0.1235, not
+    // 0.12350000000000001, since the division is of whole numbers and rounds once.
+    const double size = std::abs(value);
+    const int figures = size >= 1e5 || size < 1e-3 ? 3 : 4;
+    const int shift = figures - 1 - int(std::floor(std::log10(size)));
+    const double scale = std::pow(10.0, std::abs(shift));
+    const double rounded =
+        shift >= 0 ? std::round(value * scale) / scale : std::round(value / scale) * scale;
+    std::string out = fmt("{}", rounded);
+    // 1e+06 as 1e6, 2.5e-05 as 2.5e-5.
+    if (const usize e = out.find('e'); e != std::string::npos) {
+        usize digits = e + 1;
+        const bool negative = out[digits] == '-';
+        if (out[digits] == '+' || out[digits] == '-') {
+            ++digits;
+        }
+        while (digits + 1 < out.size() && out[digits] == '0') {
+            ++digits;
+        }
+        out = out.substr(0, e + 1) + (negative ? "-" : "") + out.substr(digits);
+    }
+    return out;
 }
 
 // `color` at `opacity` more.
@@ -662,7 +803,7 @@ bool readDrawing(std::string_view text, Drawing& out, std::string& error,
     }
     r.beginObject();
     bool hasId = false, hasItems = false;
-    u32 points = 0, texts = 0, triangles = 0;
+    u32 points = 0, texts = 0, triangles = 0, legends = 0;
     std::string name;
     while (r.nextMember(name)) {
         if (name == "id") {
@@ -689,6 +830,7 @@ bool readDrawing(std::string_view text, Drawing& out, std::string& error,
                 if (item(r, common, drawn, why)) {
                     points += u32(drawn.points.size());
                     texts += drawn.kind == DrawItem::Kind::Text ? 1 : 0;
+                    legends += drawn.kind == DrawItem::Kind::Legend ? 1 : 0;
                     triangles += u32(drawn.triangles.size() / 3);
                     out.items.push_back(std::move(drawn));
                 } else {
@@ -703,6 +845,10 @@ bool readDrawing(std::string_view text, Drawing& out, std::string& error,
                 }
                 if (texts > limits.texts) {
                     error = fmt("The drawing has more than {} texts.", limits.texts);
+                    return false;
+                }
+                if (legends > limits.legends) {
+                    error = fmt("The drawing has more than {} legends.", limits.legends);
                     return false;
                 }
                 if (triangles > limits.triangles) {
@@ -754,16 +900,18 @@ bool readDrawings(std::string_view text, std::vector<Drawing>& out, std::string&
             error = fmt("Drawing {}: {}", out.size(), error);
             return false;
         }
-        u32 points = 0, texts = 0, triangles = 0;
+        u32 points = 0, texts = 0, triangles = 0, legends = 0;
         for (const DrawItem& item : drawing.items) {
             points += u32(item.points.size());
             texts += item.kind == DrawItem::Kind::Text ? 1 : 0;
             triangles += u32(item.triangles.size() / 3);
+            legends += item.kind == DrawItem::Kind::Legend ? 1 : 0;
         }
         left.items -= std::min(left.items, u32(drawing.items.size()));
         left.points -= std::min(left.points, points);
         left.texts -= std::min(left.texts, texts);
         left.triangles -= std::min(left.triangles, triangles);
+        left.legends -= std::min(left.legends, legends);
         out.push_back(std::move(drawing));
     }
     if (r.failed() || !r.atEnd()) {
@@ -957,6 +1105,66 @@ void Drawings::build(const scene::Scene& scene, Marks& marks, std::vector<DrawnI
                                                             (corner & 4) ? high.z : low.z));
                         widen(Aabb{at, at});
                     }
+                }
+                break;
+            }
+            case DrawItem::Kind::Legend: {
+                // A bar of the map's colours, low to high, outlined, its ticks and their values
+                // beside it, its title above: strokes and text on the view, in points from the
+                // view's top left. The ink is the item's colour, or its tone's.
+                const DrawField& key = *item.field;
+                const float em = item.size > 0.0f ? item.size : kLabelPoints;
+                const float width = item.bar[0], length = item.bar[1];
+                const float x0 = float(item.points[0][0]);
+                const float y0 = float(item.points[0][1]) + (item.text.empty() ? 0.0f : 1.6f * em);
+                // Where a value t of the way along the map falls on the bar's middle line.
+                const auto along = [&](float t) {
+                    return item.across
+                               ? simd_make_double3(x0 + t * length, y0 + 0.5f * width, 0)
+                               : simd_make_double3(x0 + 0.5f * width, y0 + (1.0f - t) * length, 0);
+                };
+                constexpr u32 kPieces = 128;
+                const u32 smooth = u32(kMarkSmoothA) | u32(kMarkSmoothB);
+                const u32 opaque = u32(kMarkOwn) | u32(kMarkView) | smooth;
+                for (u32 k = 0; k < kPieces; ++k) {
+                    const float t = (float(k) + 0.5f) / float(kPieces);
+                    StrokeWriter piece(
+                        marks, mark, opaque,
+                        {width, withOpacity(render::colourAt(key.map, t), look.opacity), 0});
+                    piece.stroke(along(float(k) / kPieces), along(float(k + 1) / kPieces), 0.0,
+                                 kStrokeLine);
+                }
+                StrokeWriter ink(marks, mark, flags, {1.0f, color, 0});
+                const Vec3 corners[4] = {
+                    simd_make_double3(x0, y0, 0),
+                    simd_make_double3(x0 + (item.across ? length : width), y0, 0),
+                    simd_make_double3(x0 + (item.across ? length : width),
+                                      y0 + (item.across ? width : length), 0),
+                    simd_make_double3(x0, y0 + (item.across ? width : length), 0)};
+                ink.line(corners, true);
+                std::vector<double> ticks = item.ticks;
+                for (u32 k = 0; k < item.tickCount; ++k) {
+                    const double t = double(k) / double(item.tickCount - 1);
+                    ticks.push_back(double(key.low) + t * double(key.high - key.low));
+                }
+                for (const double value : ticks) {
+                    const float t = std::clamp(
+                        float((value - double(key.low)) / double(key.high - key.low)), 0.0f, 1.0f);
+                    const Vec3 middle = along(t);
+                    // Out from the bar's side, four points, then the value past it.
+                    const Vec3 out =
+                        item.across ? simd_make_double3(0, 1, 0) : simd_make_double3(1, 0, 0);
+                    const Vec3 edge = middle + out * (0.5 * width);
+                    ink.stroke(edge, edge + out * 4.0, 0.0, kStrokeLine);
+                    const Vec3 at = item.across ? edge + out * (6.0 + 0.6 * em) : edge + out * 7.0;
+                    marks.labels.push_back({at, render::codePoints(tickText(value)), mark, tone,
+                                            look.color, look.opacity, em, simd_make_float2(0, 0),
+                                            u8(item.across ? 1 : 0), true});
+                }
+                if (!item.text.empty()) {
+                    marks.labels.push_back({simd_make_double3(x0, item.points[0][1] + 0.5 * em, 0),
+                                            render::codePoints(item.text), mark, tone, look.color,
+                                            look.opacity, em, simd_make_float2(0, 0), u8(0), true});
                 }
                 break;
             }

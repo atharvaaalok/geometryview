@@ -45,7 +45,7 @@ struct DrawField {
 };
 
 struct DrawItem {
-    enum class Kind : u8 { Line, Point, Text, Mesh };
+    enum class Kind : u8 { Line, Point, Text, Mesh, Legend };
     enum class Shape : u8 { Disc, Square, Diamond, Cross }; // a point's
     enum class Align : u8 { Start, Middle, End };           // a text's, along its line
     Kind kind = Kind::Line;
@@ -58,7 +58,13 @@ struct DrawItem {
     Align align = Align::Middle;
     std::array<float, 2> offset{}; // a text's, in points, right and down from its point
     bool service = false;          // a text laid out by the label service, else fixed where given
-    std::optional<DrawField> field; // a mesh's
+    std::optional<DrawField> field; // a mesh's; a legend's map and range, without values
+    // A legend's: its bar's width and length in points, along which way, and its ticks, as a
+    // count or as values.
+    std::array<float, 2> bar{12.0f, 160.0f};
+    bool across = false; // along the view's right, rather than up
+    u32 tickCount = 5;
+    std::vector<double> ticks;
     DrawLook look;
 };
 
@@ -75,6 +81,7 @@ struct DrawingLimits {
     u32 points = 1000000; // of every item
     u32 texts = 10000;
     u32 triangles = 2000000; // of every mesh
+    u32 legends = 16;        // each some 140 strokes and 12 texts
 };
 
 /// Reads draw.set's params: {id, look?, items}, `look` giving every item's look where its own

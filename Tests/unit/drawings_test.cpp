@@ -98,7 +98,7 @@ TEST_CASE("an item that can't be drawn is skipped in its place, and said; the re
           std::vector<std::string>{
               "Item 0: a line has two points or more.",
               "Item 1: its colour is not \"#rrggbb\" or \"#rrggbbaa\".",
-              "Item 2: its kind, wave, is not line, point, text or mesh.",
+              "Item 2: its kind, wave, is not line, point, text, mesh or legend.",
               "Item 3: a point in the model is three numbers; two are for the view.",
               "Item 4: the label service lays out text in the model, not on the view.",
               "Item 5: one on the view has no frame.",
@@ -294,4 +294,95 @@ TEST_CASE("colour maps: named ones run as matplotlib's, and lookups blend betwee
     const render::ColourMap grey = *render::namedColourMap("gray");
     CHECK(grey[128] == 0xFF808080u);
     CHECK_FALSE(render::namedColourMap("turbo").has_value());
+}
+
+TEST_CASE("a legend: a bar of its map on the view, its ticks' values and its title") {
+    const Drawing drawing = read(R"({"id": "d", "items": [
+        {"kind": "legend", "at": [10, 20], "map": "inferno", "range": [0, 350], "title": "Stress"},
+        {"kind": "legend", "at": [10, 20], "range": [-1, 1], "ticks": [-1, 0, 0.5], "bar": [8, 90],
+         "direction": "right"},
+        {"kind": "legend", "at": [10, 20, 0], "range": [0, 1]},
+        {"kind": "legend", "at": [10, 20]},
+        {"kind": "legend", "at": [10, 20], "range": [0, 1], "ticks": [2]},
+        {"kind": "legend", "at": [10, 20], "range": [0, 1], "ticks": 1},
+        {"kind": "legend", "at": [10, 20], "range": [0, 1], "direction": "down"},
+        {"kind": "legend", "at": [10, 20], "range": [0, 1], "bar": [0, 10]},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "map": "grey"}]})");
+    REQUIRE(drawing.items.size() == 9);
+    CHECK(drawing.skipped ==
+          std::vector<std::string>{
+              "Item 2: a legend has one point, its at, two numbers on the view.",
+              "Item 3: a legend has a range: the values at its map's ends.",
+              "Item 4: a tick is outside its range.",
+              "Item 5: its ticks are not 2 to 11, or up to 11 values.",
+              "Item 6: its direction is not up or right.",
+              "Item 7: its bar is not a width and a length, each 1 to 1,000 points.",
+              "Item 8: a line has no map; a legend has.",
+          });
+    const DrawItem& first = drawing.items[0];
+    CHECK(first.kind == DrawItem::Kind::Legend);
+    CHECK(first.look.onView);
+    CHECK(first.text == "Stress");
+    CHECK(first.tickCount == 5);
+    REQUIRE(first.field.has_value());
+    CHECK(first.field->map == *render::namedColourMap("inferno"));
+    CHECK(first.field->high == 350.0f);
+    CHECK(drawing.items[1].ticks == std::vector<double>{-1, 0, 0.5});
+    CHECK(drawing.items[1].tickCount == 0);
+    CHECK(drawing.items[1].across);
+
+    // Built: 128 pieces of the bar, its outline, a tick and a value each, and the title.
+    const scene::Scene scene;
+    Drawings drawings;
+    drawings.set("c1", drawing, scene);
+    Marks marks;
+    std::vector<DrawnItem> items;
+    drawings.build(scene, marks, items);
+    usize pieces = 0, ink = 0;
+    for (const MarkSegment& s : marks.segments) {
+        CHECK((s.flags & kMarkView) != 0);
+        ((s.flags & kMarkSmoothA) != 0 && (s.flags & kMarkSmoothB) != 0 && s.b.w > 1.0f ? pieces
+                                                                                        : ink)++;
+    }
+    CHECK(pieces == 2 * 128);
+    CHECK(ink == 4 + 5 + 4 + 3); // outlines and ticks
+    std::vector<std::string> texts;
+    for (const MarkLabel& label : marks.labels) {
+        CHECK(label.onView);
+        std::string text;
+        for (const u32 code : label.text) {
+            text += char(code);
+        }
+        texts.push_back(text);
+    }
+    CHECK(texts ==
+          std::vector<std::string>{"0", "87.5", "175", "262.5", "350", "Stress", "-1", "0", "0.5"});
+    // Low at the bottom of an upright bar: the first piece is the map's first colour, lowest.
+    const MarkSegment& lowest = marks.segments[0];
+    CHECK(lowest.color == render::colourAt(*render::namedColourMap("inferno"), 0.5f / 128.0f));
+    CHECK(lowest.a.y > lowest.b.y);
+    CHECK(lowest.a.y == doctest::Approx(20.0 + 1.6 * 11.0 + 160.0));
+}
+
+TEST_CASE("a legend's values are short, and a drawing has 16 legends at most") {
+    const scene::Scene scene;
+    Drawings drawings;
+    drawings.set("c1", read(R"({"id": "d", "items": [{"kind": "legend", "at": [0, 0],
+        "range": [-1, 2e6], "ticks": [0, 1e6, 0.000025, -0.5, 123456, 1.23456]}]})"),
+                 scene);
+    Marks marks;
+    std::vector<DrawnItem> items;
+    drawings.build(scene, marks, items);
+    std::vector<std::string> texts;
+    for (const MarkLabel& label : marks.labels) {
+        texts.push_back(std::string(label.text.begin(), label.text.end()));
+    }
+    CHECK(texts == std::vector<std::string>{"0", "1e6", "2.5e-5", "-0.5", "123000", "1.235"});
+
+    std::string many = R"({"id": "d", "items": [)";
+    for (u32 k = 0; k < 17; ++k) {
+        many += std::format(R"({}{{"kind": "legend", "at": [0, 0], "range": [0, 1]}})",
+                            k == 0 ? "" : ", ");
+    }
+    CHECK(refusal(many + "]}") == "The drawing has more than 16 legends.");
 }

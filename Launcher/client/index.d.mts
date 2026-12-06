@@ -275,6 +275,20 @@ export type DrawItem = DrawLook &
         /** Values at its points, drawn through a colour map in place of its colour. */
         field?: DrawField;
       }
+    | {
+        /** A key to a colour map, on the view: `at` its top left, in points. */
+        kind: "legend";
+        at: [number, number];
+        range: [number, number];
+        map?: DrawField["map"];
+        title?: string;
+        /** A count, 2 to 11, or up to 11 values within the range. 5 without. */
+        ticks?: number | number[];
+        /** Width and length in points. [12, 160] without. */
+        bar?: [number, number];
+        direction?: "up" | "right";
+        size?: number;
+      }
   );
 
 /** (api/2) draw.set's params. */
