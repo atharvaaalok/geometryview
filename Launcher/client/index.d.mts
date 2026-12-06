@@ -83,6 +83,10 @@ export interface Item {
   places?: Place[];
   /** (0.10) How much it shows until it is focused, in place of its layer's. */
   show?: Show;
+  /** (0.10) The heading the Annotations list shows it under. */
+  group?: string;
+  /** (0.10) Rows of its detail card, 32 at most, which its Copy puts on the clipboard. */
+  facts?: Array<{ key: string; value: string | number }>;
 }
 
 /** (0.10) How much items show until one is focused: while none is, and beside another's focus. */

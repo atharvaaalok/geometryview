@@ -157,6 +157,30 @@ enum Automation {
 
     private static var programsUsed = false
     private static var itemPassed = false
+    private static var factsCopied = false
+
+    /// Where the detail card's Copy puts an item's facts: during `--programs-check`, a pasteboard of
+    /// the check's own, so a test run leaves the person's clipboard as it was.
+    static var pasteboard: NSPasteboard {
+        CommandLine.arguments.contains("--programs-check")
+            ? NSPasteboard(name: NSPasteboard.Name("com.aalok.geometryview.check")) : .general
+    }
+
+    /// With `--programs-check`, once a focused item's card has facts: presses its Copy, and reports
+    /// what the pasteboard then holds, tabs and line ends written `\t` and `\n`.
+    static func copyFacts(_ card: DetailCard, panel: DisplayPanel?) {
+        guard CommandLine.arguments.contains("--programs-check"), !factsCopied, let panel,
+            panel.items.contains(where: { $0.target_kind == GeoTargetDetail.rawValue })
+        else {
+            return
+        }
+        factsCopied = true
+        card.onCopy?()
+        let copied = pasteboard.string(forType: .string) ?? ""
+        let shown = copied.replacingOccurrences(of: "\t", with: "\\t")
+            .replacingOccurrences(of: "\n", with: "\\n")
+        report("facts copied: " + shown)
+    }
 
     /// With `--programs-check`, once a layer lists two items: the pointer passes over the second's
     /// row and off the list, as a person's would, so the program hears the item hovered and then
@@ -175,6 +199,11 @@ enum Automation {
             try? await Task.sleep(for: .milliseconds(200))
             list.passPointer(over: nil)
             report("programs passed over an item")
+            // The list as it shows, a group's heading after `# `; then as a search leaves it.
+            report("annotations listed: " + list.listed.joined(separator: "|"))
+            list.search(for: "again")
+            report("annotations searched: " + list.listed.joined(separator: "|"))
+            list.search(for: "")
         }
     }
 

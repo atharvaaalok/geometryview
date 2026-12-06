@@ -1,8 +1,9 @@
 import Foundation
 
 /// The annotation layers shown and their items, as the engine lists them
-/// (GeoEventAnnotationLayers), in rows: each layer's own, then its items unless it is folded. The
-/// page's AnnotationRows (structure.js) is the same.
+/// (GeoEventAnnotationLayers), in rows: each layer's own, then its items unless it is folded, each
+/// group's under its heading. A search keeps the items whose title, label, group or id has it, in
+/// every layer, folded or not. The page's AnnotationRows (structure.js) is the same.
 struct AnnotationRows {
     struct Item {
         var id: String
@@ -11,6 +12,15 @@ struct AnnotationRows {
         var tone: Int
         /// One of its targets did not resolve.
         var problem: Bool
+        /// The heading it is listed under; empty for none. The engine lists a group's items
+        /// together, after those of none.
+        var group: String = ""
+        var label: String = ""
+
+        /// Whether `query`, in lower case, is in its title, label, group or id.
+        func matches(_ query: String) -> Bool {
+            [title, label, group, id].contains { $0.lowercased().contains(query) }
+        }
     }
 
     struct Layer {
@@ -22,10 +32,11 @@ struct AnnotationRows {
         var items: [Item]
     }
 
-    /// A row: a layer's own, or one of its items.
+    /// A row: a layer's own, a group's heading, or one of its items.
     struct Row {
         var layer: Int
         var item: Int?
+        var heading: String? = nil
     }
 
     static let tones = ["critical", "caution", "accent", "note", "partner", "reference"]
@@ -34,6 +45,8 @@ struct AnnotationRows {
     private(set) var rows: [Row] = []
     /// Ids of layers folded away.
     private var folded: Set<String> = []
+    /// What the list is searched for, in lower case; empty for everything.
+    private(set) var query = ""
 
     /// Takes the engine's list, keeping which layers are folded.
     mutating func set(list: String) {
@@ -51,7 +64,9 @@ struct AnnotationRows {
                         id: item["id"] as? String ?? "",
                         title: item["title"] as? String ?? "",
                         tone: Self.tones.firstIndex(of: item["tone"] as? String ?? "") ?? 3,
-                        problem: item["problem"] as? Bool ?? false
+                        problem: item["problem"] as? Bool ?? false,
+                        group: item["group"] as? String ?? "",
+                        label: item["label"] as? String ?? ""
                     )
                 }
             )
@@ -61,8 +76,17 @@ struct AnnotationRows {
     }
 
     func isExpanded(_ layer: Int) -> Bool {
-        layer < layers.count && !folded.contains(layers[layer].id)
+        layer < layers.count && (!query.isEmpty || !folded.contains(layers[layer].id))
     }
+
+    /// Keeps the items `text` is in, or every item again when it is empty.
+    mutating func search(_ text: String) {
+        query = text.trimmingCharacters(in: .whitespaces).lowercased()
+        rebuild()
+    }
+
+    /// How many items the search keeps.
+    var found: Int { rows.filter { $0.item != nil }.count }
 
     mutating func toggle(_ layer: Int) {
         guard layer < layers.count else {
@@ -92,8 +116,16 @@ struct AnnotationRows {
         rows = []
         for (index, layer) in layers.enumerated() {
             rows.append(Row(layer: index, item: nil))
-            if !folded.contains(layer.id) {
-                rows += layer.items.indices.map { Row(layer: index, item: $0) }
+            guard isExpanded(index) else {
+                continue
+            }
+            var group = ""
+            for (i, item) in layer.items.enumerated() where query.isEmpty || item.matches(query) {
+                if !item.group.isEmpty && item.group != group {
+                    rows.append(Row(layer: index, item: nil, heading: item.group))
+                }
+                group = item.group
+                rows.append(Row(layer: index, item: i))
             }
         }
     }

@@ -413,6 +413,11 @@ typedef struct GeoPanel {
 /// the next call.
 bool geo_engine_detail(GeoEngine* engine, GeoPanel* panel);
 
+/// The focused item's facts as the detail card's Copy (GeoTargetDetail 0) puts them on the
+/// clipboard (0.10): a line each, its key, a tab and its value. Empty without any. What it points
+/// to stays until the next call.
+const char* geo_engine_detail_facts(GeoEngine* engine);
+
 /// Shows or hides the annotation layer `id`. Hidden, it tones nothing and its items can't be
 /// focused; it keeps its place and its report. Announced by GeoEventAnnotationLayers.
 void geo_engine_show_annotations(GeoEngine* engine, const char* id, bool shown);

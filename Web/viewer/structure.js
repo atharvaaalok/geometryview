@@ -16,11 +16,13 @@ const kInk = [0x23, 0x1e, 0x16];
 const kDocumentRow = -1;
 
 // The annotation layers shown and their items, as the engine lists them, in rows: each layer's
-// own, then its items unless it is folded.
+// own, then its items unless it is folded, each group's under its heading. A search keeps the items
+// whose title, label, group or id has it, in every layer, folded or not.
 export const kTones = ["critical", "caution", "accent", "note", "partner", "reference"];
 export class AnnotationRows {
   layers = [];
-  rows = []; // { layer, item }, item -1 for the layer's own row
+  rows = []; // { layer, item, heading? }: item -1 for the layer's own row, or a group's heading
+  query = ""; // what the list is searched for, in lower case
   #folded = new Set(); // ids of layers folded away
 
   set(list) {
@@ -30,7 +32,16 @@ export class AnnotationRows {
     this.#rebuild();
   }
 
-  isExpanded(layer) { return !this.#folded.has(this.layers[layer]?.id); }
+  isExpanded(layer) { return this.query !== "" || !this.#folded.has(this.layers[layer]?.id); }
+
+  // Keeps the items `text` is in, or every item again when it is empty.
+  search(text) {
+    this.query = text.trim().toLowerCase();
+    this.#rebuild();
+  }
+
+  // How many items the search keeps.
+  get found() { return this.rows.filter((row) => row.item >= 0).length; }
 
   toggle(layer) {
     const id = this.layers[layer]?.id;
@@ -49,9 +60,19 @@ export class AnnotationRows {
 
   #rebuild() {
     this.rows = [];
+    const q = this.query;
+    const matches = (item) => [item.title, item.label, item.group, item.id].some((t) => t?.toLowerCase().includes(q));
     this.layers.forEach((layer, l) => {
       this.rows.push({ layer: l, item: -1 });
-      if (!this.#folded.has(layer.id)) layer.items.forEach((_, i) => this.rows.push({ layer: l, item: i }));
+      if (!this.isExpanded(l)) return;
+      // The engine lists a group's items together, after those of none.
+      let group = "";
+      layer.items.forEach((item, i) => {
+        if (q && !matches(item)) return;
+        if (item.group && item.group !== group) this.rows.push({ layer: l, item: -1, heading: item.group });
+        group = item.group ?? "";
+        this.rows.push({ layer: l, item: i });
+      });
     });
   }
 }
@@ -222,6 +243,10 @@ export class StructureCard {
   #highlighted = null; // from the pointer in the view
   #highlightedItem = null; // the annotation item hovered in the view, {layer, item}
   #pointerNote = ""; // the item whose row is under the pointer, as "layer\nitem"
+  #noteSearch;
+  #noteMatch;
+  #noteSearchbox;
+  #noteFound = -1; // the item Return last focused, among those the search keeps
   #pointerRow = -1;
   // The annotation layers, in place of the tree while their segment is chosen.
   annotations = new AnnotationRows();
@@ -253,6 +278,22 @@ export class StructureCard {
     this.#notes = new VirtualList({ role: "list", rowHeight, count: () => this.annotations.rows.length,
                                     row: (index) => this.#noteRow(index) });
     this.#notes.element.classList.add("notes");
+    // Its search: the items whose title, label, group or id has it; Return focuses each in turn.
+    this.#noteSearch = el("input.search", { type: "search", placeholder: "Search annotations",
+                                            "aria-label": "Search annotations", spellcheck: "false" });
+    this.#noteMatch = el("span.match");
+    this.#noteSearch.addEventListener("input", () => this.#noteSearchChanged());
+    this.#noteSearch.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        this.#noteSearch.value = "";
+        this.#noteSearchChanged();
+        this.#noteSearch.blur();
+      } else if (e.key === "Enter") {
+        this.#focusNextFound();
+      }
+    });
+    this.#noteSearchbox = el("label.searchbox.notes-search", {}, [el("span.glyph", { html: icons.search(14) }),
+                                                                this.#noteSearch, this.#noteMatch]);
     this.#notes.element.addEventListener("pointerleave", () => this.#hoverNote(null, null));
     this.#context = segmented(["Quiet", "Glass", "Hidden"], {
       selected: 0, help: "How the rest shows while an item is focused",
@@ -299,6 +340,7 @@ export class StructureCard {
       this.#nothing,
       this.#searchbox,
       this.#list.element,
+      this.#noteSearchbox,
       this.#notes.element,
       this.#programsView,
       this.#footer,
@@ -402,6 +444,7 @@ export class StructureCard {
     this.#searchbox.hidden = !tree || nothing;
     this.#list.element.hidden = !tree || nothing;
     this.#notes.element.hidden = !notes || nothing;
+    this.#noteSearchbox.hidden = !notes || nothing;
     this.#programsView.hidden = !programs;
     this.#footer.hidden = !tree || !this.#counts;
     this.#contextFooter.hidden = !notes || nothing;
@@ -414,6 +457,15 @@ export class StructureCard {
     const layer = this.annotations.layers[row.layer];
     const element = el("div.row", { role: "listitem", "data-index": index });
     element.classList.toggle("hidden-node", !layer.shown);
+    if (row.heading !== undefined) {
+      // A group's heading: its name, muted, and how many it holds.
+      element.classList.add("heading");
+      element.style.paddingLeft = `${8 + kIndent}px`;
+      element.append(el("span.chevron"), el("span.name", { text: row.heading }),
+                     el("span.count", { text: String(layer.items.filter((i) => i.group === row.heading).length) }));
+      element.addEventListener("pointerenter", () => this.#hoverNote(null, null));
+      return element;
+    }
     if (row.item < 0) {
       // The layer's own row: folds its items away, and hides or shows it.
       element.classList.add("layer");
@@ -437,7 +489,7 @@ export class StructureCard {
     }
     // An item: its tone's mark and its title. Choosing it focuses it, and again leaves it.
     const item = layer.items[row.item];
-    element.style.paddingLeft = `${8 + kIndent}px`;
+    element.style.paddingLeft = `${8 + kIndent * (item.group ? 2 : 1)}px`;
     const focused = Boolean(this.#focus && this.#focus.layer === layer.id && this.#focus.item === item.id);
     element.classList.toggle("selected", focused);
     const tone = el("span.tone", { title: item.tone, "aria-label": item.tone });
@@ -459,6 +511,26 @@ export class StructureCard {
     // Under the pointer, the view shows it as its focus would.
     element.addEventListener("pointerenter", () => this.#hoverNote(layer.id, item.id));
     return element;
+  }
+
+  #noteSearchChanged() {
+    this.annotations.search(this.#noteSearch.value);
+    this.#noteFound = -1;
+    const found = this.annotations.found;
+    this.#noteMatch.textContent = !this.annotations.query ? "" : found === 0 ? "no match" : `${found} found`;
+    this.#notes.render();
+  }
+
+  // Return in the search: the next item it keeps, focused.
+  #focusNextFound() {
+    const found = this.annotations.rows.map((row, index) => (row.item >= 0 ? index : -1)).filter((i) => i >= 0);
+    if (!this.annotations.query || found.length === 0) return;
+    this.#noteFound = (this.#noteFound + 1) % found.length;
+    const row = this.annotations.rows[found[this.#noteFound]];
+    const layer = this.annotations.layers[row.layer];
+    if (layer.shown) this.#engine.focus(layer.id, layer.items[row.item].id);
+    this.#noteMatch.textContent = `${this.#noteFound + 1} of ${found.length}`;
+    this.#notes.scrollToRow(found[this.#noteFound]);
   }
 
   // The item whose row is under the pointer, or none.

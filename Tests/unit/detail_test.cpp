@@ -39,6 +39,7 @@ annotate::Detail sample() {
         .title = "End cover: draft missing on the inner wall",
         .body = "The cover's inner wall has no draft, so it won't release from the mould.\n\n"
                 "Add 1\xC2\xB0 at least.",
+        .facts = {},
         .placement = 0,
         .placements = 0,
         .given = false,
@@ -76,6 +77,71 @@ TEST_CASE("text wraps between words, keeps its line breaks, and breaks a word lo
                   width)) {
         CHECK(textWidth(line, kPanelText) <= width + 0.01f);
     }
+}
+
+TEST_CASE("an item's facts are rows of a key and its value, with Copy, and copy tab-separated") {
+    const std::vector<annotate::Fact> facts = {
+        {"Max stress", "212 MPa"},
+        {"Safety factor", "1.25"},
+        {"A key long enough to be cut short in half the card", "a value long enough to be cut too"},
+        {"Tab\there", "line\nbreak"}};
+    annotate::Detail detail = sample();
+    detail.facts = facts;
+    Display out;
+    const float with = annotate::layoutDetail(detail, render::StyleName::Illustration,
+                                              annotate::kDetailWidth, out);
+    Display plain;
+    const float without = annotate::layoutDetail(sample(), render::StyleName::Illustration,
+                                                 annotate::kDetailWidth, plain);
+    CHECK(with > without);
+    const std::vector<std::string> all = texts(out);
+    const auto at = [&](std::string_view text) {
+        return std::find(all.begin(), all.end(), text) - all.begin();
+    };
+    // After the body, before what it tones; each key, then its value.
+    CHECK(at("Add 1\xC2\xB0 at least.") < at("FACTS"));
+    CHECK(at("FACTS") < at("Copy"));
+    CHECK(at("Copy") < at("Max stress"));
+    CHECK(at("Max stress") + 1 == at("212 MPa"));
+    CHECK(at("Safety factor") + 1 == at("1.25"));
+    CHECK(at("1.25") < at("TONES"));
+    const auto item = [&](std::string_view text) -> const GeoGalleryItem& {
+        return *std::find_if(out.items().begin(), out.items().end(), [&](const GeoGalleryItem& i) {
+            return i.kind == GeoItemText && textOf(out, i) == text;
+        });
+    };
+    // A key on the left, muted; its value on the right, in ink, on the same line.
+    CHECK(item("Max stress").x == 0.0f);
+    CHECK(item("Max stress").fill == chrome::kMuted);
+    CHECK(item("212 MPa").fill == chrome::kInk);
+    CHECK(item("212 MPa").baseline == item("Max stress").baseline);
+    CHECK(item("212 MPa").x + item("212 MPa").width == doctest::Approx(annotate::kDetailWidth));
+    // Long ones are cut short, inside the card.
+    const auto cut = std::find_if(all.begin(), all.end(), [](const std::string& text) {
+        return text.starts_with("A key long") && text.ends_with("\xE2\x80\xA6");
+    });
+    CHECK(cut != all.end());
+    // Copy is the one control, a pill of kind GeoTargetDetail, its text in it.
+    usize targets = 0;
+    for (const GeoGalleryItem& i : out.items()) {
+        if (i.target_kind != GeoTargetNone) {
+            ++targets;
+            CHECK(i.target_kind == GeoTargetDetail);
+            CHECK(i.target == 0);
+            CHECK(i.x + i.width <= annotate::kDetailWidth + 0.01f);
+        }
+    }
+    CHECK(targets == 2);
+    CHECK(item("Copy").target_kind == GeoTargetDetail);
+    // Without facts, no control.
+    CHECK(std::none_of(plain.items().begin(), plain.items().end(),
+                       [](const GeoGalleryItem& i) { return i.target_kind != GeoTargetNone; }));
+
+    CHECK(annotate::factsText(facts) ==
+          "Max stress\t212 MPa\nSafety factor\t1.25\n"
+          "A key long enough to be cut short in half the card\ta value long enough to be cut too\n"
+          "Tab here\tline break\n");
+    CHECK(annotate::factsText({}).empty());
 }
 
 TEST_CASE("a detail card sets its tone, place, title, body and what it tones, inside its width") {

@@ -7,6 +7,7 @@
 #include "gallery/display.h"
 #include "render/style.h"
 
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -31,6 +32,7 @@ struct Detail {
     std::string_view layer;   // its layer's title
     u32 index = 0, count = 0; // its place among the shown layers' items, from 1
     std::string_view title, body;
+    std::span<const Fact> facts;       // as rows under its body, with Copy
     u32 placement = 0, placements = 0; // the place framed, from 1, once stepped through
     bool given = false;                // the places are the item's own, not its parts' placements
     std::string_view placeTitle;       // the place's title, if it gives one
@@ -39,8 +41,13 @@ struct Detail {
 };
 
 /// Lays the card's content out `width` points wide onto `out`, in its own points from its top
-/// left; returns its height. Tones take their colours from `style`.
+/// left; returns its height. Tones take their colours from `style`. Its facts' Copy is a target of
+/// kind GeoTargetDetail.
 float layoutDetail(const Detail& detail, render::StyleName style, float width,
                    gallery::Display& out);
+
+/// An item's facts as Copy puts them on the clipboard: a line each, its key, a tab and its value;
+/// tabs and line breaks within them are spaces. Empty for none.
+std::string factsText(std::span<const Fact> facts);
 
 } // namespace geo::annotate

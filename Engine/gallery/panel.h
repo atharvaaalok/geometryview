@@ -65,6 +65,9 @@ public:
                float indent = 0.0f);
     /// A dot of `fill` before the line that follows, at `indent`, centred on its first line.
     void dot(u32 fill, const TextStyle& line, float indent = 0.0f);
+    /// A row of a key, muted, on the left, in half the width at most, and its value on the right,
+    /// in the rest, each cut short with an ellipsis where it doesn't fit.
+    void value(std::string_view key, std::string_view value);
 
     float width() const { return width_; }
     /// How far down the panel's content reaches.

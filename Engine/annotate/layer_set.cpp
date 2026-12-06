@@ -448,14 +448,22 @@ std::string LayerSet::listJson() const {
                 }
             }
         }
+        // In the list's order, each with its group and label, for the list to head and search.
         out.key("items").open('[');
-        for (usize i = 0; i < layer.items.size(); ++i) {
+        for (usize k = 0; k < layer.items.size(); ++k) {
+            const u32 i = layer.listed(k);
             const Item& item = layer.items[i];
             out.item().open('{');
             out.key("id").text(item.id);
             out.key("title").text(item.title);
             out.key("tone").text(toneName(item.markTone()));
             out.key("problem").flag(problem[i] != 0);
+            if (!item.group.empty()) {
+                out.key("group").text(item.group);
+            }
+            if (!item.label.empty()) {
+                out.key("label").text(item.label);
+            }
             out.close('}');
         }
         out.close(']');

@@ -159,6 +159,7 @@ struct Web {
     bool detailShown = false;
     std::vector<GeoGalleryItem> detailItems;
     std::string detailText;
+    std::string detailFacts; // the focused item's facts, as its Copy gives them
     float detailHeight = 0.0f;
     // The Programs view as published.
     bool programsShown = false;
@@ -328,7 +329,9 @@ public:
         web.programsText = programs != nullptr ? programs->textBuffer() : std::string();
         web.programsHeight = height;
     }
-    void publishDetail(const gallery::Display* detail, float height) override {
+    void publishDetail(const gallery::Display* detail, float height,
+                       std::string_view facts) override {
+        web.detailFacts = facts;
         web.detailShown = detail != nullptr;
         web.detailItems = detail != nullptr ? detail->items() : std::vector<GeoGalleryItem>{};
         web.detailText = detail != nullptr ? detail->textBuffer() : std::string();
@@ -567,6 +570,11 @@ EMSCRIPTEN_KEEPALIVE int geo_web_detail(u32* out, float* height) {
     out[3] = u32(web.detailText.size());
     *height = web.detailHeight;
     return web.detailShown ? 1 : 0;
+}
+
+/// The focused item's facts, as the detail card's Copy gives them (geo_engine_detail_facts).
+EMSCRIPTEN_KEEPALIVE const char* geo_web_detail_facts() {
+    return web.detailFacts.c_str();
 }
 
 EMSCRIPTEN_KEEPALIVE void geo_web_set_overlay_shown(u32 shown) {

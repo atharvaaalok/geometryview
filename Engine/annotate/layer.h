@@ -7,6 +7,7 @@
 #include "annotate/address.h"
 #include "base/types.h"
 
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <string>
@@ -81,6 +82,15 @@ struct Place {
 /// The most places an item may give.
 inline constexpr u32 kMaxPlaces = 256;
 
+/// A fact an item states (0.10), a row of its detail card: its key, 1 to 60 characters, and its
+/// value, a string of 120 at most or a number, written as JSON would write it.
+struct Fact {
+    std::string key, value;
+    bool operator==(const Fact&) const = default;
+};
+/// The most facts an item may state.
+inline constexpr u32 kMaxFacts = 32;
+
 /// How much an item shows while nothing is focused: everything, today's look; its pin and label;
 /// or its pin alone. Tones, marks, meshes and values show only with everything.
 enum class Overview : u8 { Everything, Label, Pin };
@@ -106,6 +116,8 @@ struct Item {
     std::vector<Place> places;
     Show show;        // its own where it gives them, else its layer's
     u8 showGiven = 0; // which of `show` it gives: 1 its overview, 2 its aside
+    std::string group; // the heading the list shows it under (0.10); empty for none
+    std::vector<Fact> facts;
 
     /// The tone of its pin and its mark: its own, else its emphasis's strongest, else note.
     Tone markTone() const;
@@ -130,6 +142,19 @@ struct Layer {
     std::optional<ModelRef> model;
     Show show; // for its items that don't give their own
     std::vector<Item> items;
+    /// Its items in the order the list shows them, and `]` steps through them: those of no group
+    /// first, then each group's, the groups in the order they first come; each in the document's.
+    std::vector<u32> order;
+
+    /// The item `k`th in the list's order: the document's, for a layer not read by readLayer.
+    u32 listed(usize k) const { return order.size() == items.size() ? order[k] : u32(k); }
+    /// Where item `i` stands in the list's order, from 0.
+    usize placeInList(u32 i) const {
+        if (order.size() != items.size()) {
+            return i;
+        }
+        return usize(std::find(order.begin(), order.end(), i) - order.begin());
+    }
     /// What was skipped, and why, one line each: items and targets that break the rules, and forms
     /// this viewer does not know.
     std::vector<std::string> skipped;

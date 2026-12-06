@@ -424,19 +424,9 @@ float layoutPrograms(std::span<const Program> programs, float width, gallery::Di
                 case RowKind::Text:
                     panel.text(row.label, kPanelText, chrome::kInk);
                     break;
-                case RowKind::Value: {
-                    // The key on the left, muted; the value on the right, as much as fits.
-                    const float baseline = top + ascentOf(kPanelText);
-                    const float keyRoom = 0.5f * width;
-                    const std::string key = setText(row.label, kPanelText, keyRoom);
-                    const float used = textWidth(key, kPanelText);
-                    out.text(key, kPanelText, chrome::kMuted, 0.0f, baseline, keyRoom);
-                    const float room = std::max(1.0f, width - used - kPad);
-                    const std::string value = setText(row.value, kPanelText, room);
-                    out.text(value, kPanelText, chrome::kInk, width - room, baseline, room, 2);
-                    panel.space(textLine);
+                case RowKind::Value:
+                    panel.value(row.label, row.value); // the key muted, the value on the right
                     break;
-                }
                 case RowKind::List:
                     for (usize line = 0; line < row.lines.size(); ++line) {
                         if (line > 0) {

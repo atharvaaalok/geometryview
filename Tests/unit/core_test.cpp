@@ -187,8 +187,10 @@ public:
         nodeStates = std::move(states);
     }
     void publishSummary(const engine::Summary& counts) override { summary = counts; }
-    void publishDetail(const gallery::Display* detail, float height) override {
+    void publishDetail(const gallery::Display* detail, float height,
+                       std::string_view facts) override {
         ++detailPublishes;
+        detailFacts = facts;
         detailShown = detail != nullptr;
         detailHeight = height;
         detailTexts.clear();
@@ -264,6 +266,7 @@ public:
     bool detailShown = false;
     float detailHeight = 0.0f;
     std::vector<std::string> detailTexts;
+    std::string detailFacts;
 };
 
 format::NodeRecord node(u32 parent, u32 end, u32 first, u32 last, NodeKind kind) {
@@ -1595,6 +1598,53 @@ TEST_CASE("the Annotations card's list: layers, their items, marks and problems"
     CHECK(list["layers"][0]["id"].asString() == "more");
     rig.core.close();
     CHECK(lastLayers(rig.host)["layers"].size() == 0);
+    unlink(blob.c_str());
+}
+
+TEST_CASE(
+    "the list shows items by group, the keys step through them so, and the card copies facts") {
+    Rig rig;
+    const std::string blob = openDrive(rig);
+    rig.core.setDetail(annotate::kDetailWidth, {0, 0, 100, 0});
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "g", "title": "G",
+        "items": [
+          {"id": "winding", "title": "W", "group": "Electrical",
+            "emphasis": [{"target": {"names": ["drive", "winding"]}, "tone": "caution"}]},
+          {"id": "gizmo", "title": "G", "label": "The gizmo",
+            "facts": [{"key": "Mass", "value": "12 g"}, {"key": "Count", "value": 3}],
+            "emphasis": [{"target": {"names": ["drive", "gizmo"]}, "tone": "partner"}]},
+          {"id": "housing", "title": "H", "group": "Electrical",
+            "emphasis": [{"target": {"names": ["drive", "housing"]}, "tone": "note"}]}]})");
+    REQUIRE(rig.core.frame().has_value());
+    // Listed with no group first, then the group's: each with its group and label.
+    const json::Value list = lastLayers(rig.host);
+    const json::Value& items = list["layers"][0]["items"];
+    REQUIRE(items.size() == 3);
+    CHECK(items[0]["id"].asString() == "gizmo");
+    CHECK(items[0]["label"].asString() == "The gizmo");
+    CHECK(items[0]["group"].isNull());
+    CHECK(items[1]["id"].asString() == "winding");
+    CHECK(items[1]["group"].asString() == "Electrical");
+    CHECK(items[2]["id"].asString() == "housing");
+
+    // ] in the list's order; the card counts in it, and copies the facts of an item with any.
+    rig.core.focusStep(1);
+    CHECK(focusEvents(rig.host).back() == R"({"layer": "g", "item": "gizmo"})");
+    CHECK(rig.host.detailFacts == "Mass\t12 g\nCount\t3\n");
+    CHECK(std::ranges::find(rig.host.detailTexts, "1 OF 3") != rig.host.detailTexts.end());
+    CHECK(std::ranges::find(rig.host.detailTexts, "Copy") != rig.host.detailTexts.end());
+    rig.core.focusStep(1);
+    CHECK(focusEvents(rig.host).back() == R"({"layer": "g", "item": "winding"})");
+    CHECK(rig.host.detailFacts.empty());
+    CHECK(std::ranges::find(rig.host.detailTexts, "2 OF 3") != rig.host.detailTexts.end());
+    rig.core.focusStep(1);
+    CHECK(focusEvents(rig.host).back() == R"({"layer": "g", "item": "housing"})");
+    rig.core.focusStep(1);
+    CHECK(focusEvents(rig.host).back() == R"({"layer": "g", "item": "gizmo"})");
+    rig.core.focusStep(-1);
+    CHECK(focusEvents(rig.host).back() == R"({"layer": "g", "item": "housing"})");
+    rig.core.focus("g", "");
+    CHECK(rig.host.detailFacts.empty());
     unlink(blob.c_str());
 }
 

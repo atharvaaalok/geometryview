@@ -843,7 +843,11 @@ void Core::publishDetail() {
         return;
     }
     publishedDetail_ = std::move(now);
-    host_.publishDetail(d, height);
+    std::string facts;
+    if (const std::optional<annotate::Focus> at = d != nullptr ? findFocus() : std::nullopt) {
+        facts = annotate::factsText(layers_.layers()[at->layer].layer.items[at->item].facts);
+    }
+    host_.publishDetail(d, height, facts);
     emit(GeoEventDetailChanged);
 }
 
@@ -1465,6 +1469,7 @@ const gallery::Display* Core::detail(float width, float& height) {
         .count = 0,
         .title = item.title,
         .body = item.body,
+        .facts = item.facts,
         .placement = 0,
         .placements = 0,
         .given = false,
@@ -1477,7 +1482,7 @@ const gallery::Display* Core::detail(float width, float& height) {
             continue;
         }
         if (l == at->layer) {
-            d.index = d.count + at->item + 1;
+            d.index = d.count + u32(layer.layer.placeInList(at->item)) + 1;
         }
         d.count += u32(shown[l].layer.items.size());
     }
@@ -1702,7 +1707,7 @@ void Core::leaveFocus() {
 }
 
 void Core::focusStep(i32 step) {
-    // Items in order, layer by layer, as one list.
+    // Items in the list's order, layer by layer, as one list.
     const std::vector<annotate::LayerSet::Shown>& shown = layers_.layers();
     const std::optional<annotate::Focus> at = findFocus();
     usize total = 0, current = 0;
@@ -1711,7 +1716,7 @@ void Core::focusStep(i32 step) {
             continue;
         }
         if (at && at->layer == l) {
-            current = total + at->item;
+            current = total + shown[l].layer.placeInList(at->item);
         }
         total += shown[l].layer.items.size();
     }
@@ -1727,7 +1732,7 @@ void Core::focusStep(i32 step) {
             continue;
         }
         if (next < shown[l].layer.items.size()) {
-            focus(shown[l].layer.id, shown[l].layer.items[next].id);
+            focus(shown[l].layer.id, shown[l].layer.items[shown[l].layer.listed(next)].id);
             return;
         }
         next -= shown[l].layer.items.size();

@@ -433,6 +433,52 @@ TEST_CASE("a layer's show is each item's but where it gives its own, wherever it
     CHECK(mentions(odd.skipped, "The layer's show: its aside is not faded, pin or nothing."));
 }
 
+TEST_CASE("an item's facts are kept as written, and its group orders the list") {
+    const Layer layer = read(R"({"schema": "geometryview.annotations/1", "id": "x", "title": "X",
+        "items": [
+          {"id": "a", "title": "A", "group": "Load case 2", "facts": [
+            {"key": "Max stress", "value": "212 MPa"}, {"key": "Safety factor", "value": 1.25},
+            {"key": "Cycles", "value": 2000000}, {"key": "", "value": "x"},
+            {"key": "Long", "value": "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890"},
+            {"key": "Bad", "value": [1]}, {"value": 1}, "fact"]},
+          {"id": "b", "title": "B"},
+          {"id": "c", "title": "C", "group": "Load case 1"},
+          {"id": "d", "title": "D", "group": "Load case 2"},
+          {"id": "e", "title": "E", "group": ""}]})");
+    REQUIRE(layer.items.size() == 5);
+    CHECK(layer.items[0].facts == std::vector<Fact>{{"Max stress", "212 MPa"},
+                                                    {"Safety factor", "1.25"},
+                                                    {"Cycles", "2000000"}});
+    const std::vector<std::string>& skipped = layer.skipped;
+    CHECK(mentions(skipped, "Item a, facts[3]: its key is not 1 to 60 characters."));
+    CHECK(mentions(skipped, "Item a, facts[4]: its value is longer than 120 characters."));
+    CHECK(mentions(skipped, "Item a, facts[5]: its value is not a string or a number."));
+    CHECK(mentions(skipped, "Item a, facts[6]: it has no key."));
+    CHECK(mentions(skipped, "Item a, facts[7]: it is not an object."));
+    // No group first, then each group's items, in the order the groups first came.
+    CHECK(layer.order == std::vector<u32>{1, 4, 0, 3, 2});
+    CHECK(layer.listed(2) == 0);
+    CHECK(layer.placeInList(2) == 4);
+
+    // More than 32 facts, a group too long, or facts not a list: the item is skipped.
+    std::string many;
+    for (int i = 0; i < 33; ++i) {
+        many += std::format(R"({}{{"key": "k{}", "value": {}}})", i == 0 ? "" : ", ", i, i);
+    }
+    const Layer refused = read(layerWith(std::format(R"(
+        {{"id": "a", "title": "A", "facts": [{}]}},
+        {{"id": "b", "title": "B", "group": "0123456789012345678901234567890123456789012345678901234567890"}},
+        {{"id": "c", "title": "C", "facts": {{"key": "k", "value": 1}}}},
+        {{"id": "d", "title": "D"}})",
+                                                     many)));
+    REQUIRE(refused.items.size() == 1);
+    CHECK(mentions(refused.skipped, "Item a: it has more than 32 facts."));
+    CHECK(mentions(refused.skipped, "Item b: its group is longer than 60 characters."));
+    CHECK(mentions(refused.skipped, "Item c: its facts are not a list."));
+    // Without groups the list keeps the document's order.
+    CHECK(refused.order == std::vector<u32>{0});
+}
+
 TEST_CASE("a layer whose shapes have more than the most points is refused whole") {
     LayerLimits limits;
     limits.shapeVertices = 5;

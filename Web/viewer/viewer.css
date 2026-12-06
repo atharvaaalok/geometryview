@@ -394,6 +394,8 @@ body.phone .tree .row { height: 30px; }
   background-color: var(--sheet-sunk);
 }
 .tree .row.layer .name { font-weight: 600; }
+/* A group's heading in the Annotations list, muted, as the Mac's cell sets one. */
+.tree.notes .row.heading { color: var(--muted); }
 .tree .row.hidden-node .tone { opacity: 0.4; }
 .tree .mark.problem { color: var(--ink); }
 .tree .row.ghosted-node .name { color: var(--muted); }
@@ -468,7 +470,7 @@ body.phone .tree.notes .row.layer .actions ~ .count, body.phone .tree.notes .row
 /* What programs declare, in the Structure card: its controls take clicks. */
 .programs-view { flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 2px 0 8px; }
 .programs-view[hidden] { display: none; }
-.panel-content > [data-target] { pointer-events: auto; cursor: pointer; }
+.panel-content > [data-target], .detail-content > [data-target] { pointer-events: auto; cursor: pointer; }
 
 /* ---- The toolbar and its cards ---------------------------------------------------------- */
 

@@ -238,7 +238,13 @@ const library = new LibraryCard(libraryStore, {
   hide: () => setPanelOpen(false),
 });
 const selection = new SelectionCard((action) => engine.perform(action));
-const detail = new DetailCard();
+// The detail card's Copy: the focused item's facts, a line each, tab-separated.
+const detail = new DetailCard({
+  onCopy: () => {
+    const facts = engine.detailFacts();
+    if (facts) navigator.clipboard?.writeText(facts).catch(() => status.showFailure("The facts could not be copied."));
+  },
+});
 const lookCard = new LookCard(look, (next) => applyLook(next));
 const sectionCard = new SectionCard((cuts) => engine.setSection(cuts));
 const toolbar = new Toolbar({

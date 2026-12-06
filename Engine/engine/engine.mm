@@ -259,6 +259,7 @@ struct GeoEngine final : engine::Host {
     float detailHeight = 0.0f;
     std::vector<GeoGalleryItem> readDetailItems;
     std::string readDetailText;
+    std::string detailFacts, readDetailFacts; // the focused item's facts, as its Copy gives them
     // The Programs view as published, and the copy the app's thread last read.
     std::mutex programsMutex;
     bool programsShown = false;
@@ -524,8 +525,10 @@ struct GeoEngine final : engine::Host {
         programsHeight = height;
     }
 
-    void publishDetail(const gallery::Display* detail, float height) override {
+    void publishDetail(const gallery::Display* detail, float height,
+                       std::string_view facts) override {
         std::lock_guard lock(detailMutex);
+        detailFacts = facts;
         detailShown = detail != nullptr;
         detailItems = detail != nullptr ? detail->items() : std::vector<GeoGalleryItem>{};
         detailText = detail != nullptr ? detail->textBuffer() : std::string();
@@ -1123,6 +1126,12 @@ bool geo_engine_detail(GeoEngine* engine, GeoPanel* panel) {
               engine->readDetailText.data(), u32(engine->readDetailText.size()),
               engine->detailHeight};
     return engine->detailShown;
+}
+
+const char* geo_engine_detail_facts(GeoEngine* engine) {
+    std::lock_guard lock(engine->detailMutex);
+    engine->readDetailFacts = engine->detailFacts;
+    return engine->readDetailFacts.c_str();
 }
 
 void geo_engine_set_overlay_shown(GeoEngine* engine, bool shown) {
