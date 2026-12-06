@@ -5,11 +5,10 @@ the list's search and detail views.
 
 ## Context
 
-After 0.9.0 the linter's session wrote a brief of what it still lacked
-(`geometry-linter/research/05_geometryview_general_needs_brief.md`). Each gap in it is also needed
-by other kinds of extension: review, simulation, manufacturing, measurement, and agents. The rule
-of ADR 0020 holds: GeometryView gains only what many kinds of extension need, and a program's own
-ideas stay in it.
+After 0.9.0 the linter's project wrote a brief of what it still lacked. Each gap in it is also
+needed by other kinds of extension: review, simulation, manufacturing, measurement, and agents. The
+rule of ADR 0020 holds: GeometryView gains only what many kinds of extension need, and a program's
+own ideas stay in it.
 
 Two of the gaps are about one item that is in many places:
 - **Stepping went through what an item names,** a part's placements in the order of the tree. A
