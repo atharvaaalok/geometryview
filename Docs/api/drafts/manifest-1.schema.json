@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/atharvaaalok/geometryview/blob/main/Docs/api/manifest-1.schema.json",
+  "title": "A GeometryView extension's manifest, version 1 (draft)",
+  "description": "geometryview-extension.json, at the root of a package: what the extension is, what it runs inside the viewer and outside it, what it may do, and what it adds. A draft for ADR 0023; nothing reads it yet.",
+  "type": "object",
+  "required": ["schema", "id", "name", "publisher", "version", "engines"],
+  "anyOf": [{ "required": ["inside"] }, { "required": ["outside"] }],
+  "properties": {
+    "schema": { "const": "geometryview.extension/1" },
+    "id": {
+      "description": "Reverse-DNS, unique across catalogues: com.example.linter.",
+      "type": "string",
+      "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+){1,7}$",
+      "maxLength": 128
+    },
+    "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "publisher": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$" },
+    "description": { "type": "string", "maxLength": 512 },
+    "icon": { "description": "A PNG in the package, 128 by 128.", "$ref": "#/$defs/packagePath" },
+    "readme": { "description": "Markdown in the package, shown on the extension's page.", "$ref": "#/$defs/packagePath" },
+    "homepage": { "type": "string", "format": "uri", "pattern": "^https://" },
+    "license": { "type": "string", "maxLength": 64 },
+    "engines": {
+      "type": "object",
+      "required": ["geometryview"],
+      "properties": {
+        "geometryview": { "description": "The viewer versions it works with, as a semver range: >=0.12.0.", "type": "string", "maxLength": 64 },
+        "api": { "description": "The protocol versions it speaks.", "type": "array", "items": { "enum": [1, 2] }, "minItems": 1 }
+      }
+    },
+    "inside": {
+      "description": "The module run in the viewer's sandbox (ADR 0023, decision 4): an ES module, which may load WebAssembly from the package.",
+      "type": "object",
+      "required": ["module"],
+      "properties": {
+        "module": { "$ref": "#/$defs/packagePath" },
+        "panels": {
+          "description": "HTML panels it may show (decision 5).",
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "required": ["id", "title", "page"],
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "title": { "type": "string", "maxLength": 120 },
+              "page": { "$ref": "#/$defs/packagePath" },
+              "where": { "enum": ["side", "sheet"], "default": "side" }
+            }
+          }
+        }
+      }
+    },
+    "outside": {
+      "description": "The program the launcher starts, per platform (decision 7). Not offered on the iPhone or the hosted site.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "enum": ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "win32-x64", "any"] },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["command"],
+        "properties": {
+          "command": { "description": "In the package, or a command on the PATH such as node or python3.", "type": "string", "maxLength": 256 },
+          "args": { "type": "array", "items": { "type": "string", "maxLength": 1024 }, "maxItems": 32 },
+          "start": { "description": "When the launcher starts it.", "enum": ["enabled", "model", "asked"], "default": "enabled" }
+        }
+      }
+    },
+    "permissions": {
+      "description": "Shown on the install sheet; nothing beyond them is allowed.",
+      "type": "object",
+      "properties": {
+        "network": {
+          "description": "Origins its requests may go to. None by default.",
+          "type": "array",
+          "maxItems": 16,
+          "items": { "type": "string", "pattern": "^https://[a-z0-9.-]+(:[0-9]+)?$" }
+        },
+        "modelFile": { "description": "Read the open model's file itself, not only its description.", "type": "boolean", "default": false },
+        "pickedFiles": { "description": "Read or write files the person picks in a dialog.", "enum": ["none", "read", "readWrite"], "default": "none" },
+        "clipboard": { "description": "Write to the clipboard.", "type": "boolean", "default": false }
+      },
+      "additionalProperties": false
+    },
+    "contributes": {
+      "type": "object",
+      "properties": {
+        "commands": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": ["id", "title"],
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "title": { "type": "string", "maxLength": 120 },
+              "key": { "type": "string", "pattern": "^(shift\\+)?[a-z]$|^[0-9]$" },
+              "toolbar": { "description": "An icon from the viewer's set, to show it in the toolbar.", "type": "string", "maxLength": 32 }
+            }
+          }
+        },
+        "hooks": {
+          "description": "The hook points it answers (decision 3).",
+          "type": "array",
+          "items": { "enum": ["hover", "click", "card", "contextMenu"] },
+          "uniqueItems": true
+        },
+        "styles": {
+          "description": "Styles it adds to the person's list (open question 4).",
+          "type": "array",
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/packagePath" }
+        },
+        "settings": {
+          "description": "Settings the person can change on its page, kept in its storage.",
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": ["id", "label", "type"],
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "label": { "type": "string", "maxLength": 120 },
+              "type": { "enum": ["toggle", "choice", "text", "number"] },
+              "options": { "type": "array", "items": { "type": "string", "maxLength": 120 }, "minItems": 2, "maxItems": 8 },
+              "default": {}
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$" },
+    "packagePath": {
+      "description": "A path inside the package: relative, forward slashes, no '..'.",
+      "type": "string",
+      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[A-Za-z0-9._/-]{1,256}$"
+    }
+  }
+}

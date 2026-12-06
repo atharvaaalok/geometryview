@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/atharvaaalok/geometryview/blob/main/Docs/api/catalogue-1.schema.json",
+  "title": "A catalogue of GeometryView extensions, version 1 (draft)",
+  "description": "One JSON file at an https URL, usually a GitHub repository's raw file (ADR 0023, decision 8). The Extensions page searches every catalogue the person has; one GeometryView doesn't ship is marked 'Not checked by GeometryView'. A draft; nothing reads it yet.",
+  "type": "object",
+  "required": ["schema", "name", "extensions"],
+  "properties": {
+    "schema": { "const": "geometryview.catalogue/1" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "owner": { "type": "string", "maxLength": 64 },
+    "homepage": { "type": "string", "format": "uri", "pattern": "^https://" },
+    "extensions": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "publisher", "description", "versions"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+){1,7}$", "maxLength": 128 },
+          "name": { "type": "string", "maxLength": 64 },
+          "publisher": { "type": "string", "maxLength": 64 },
+          "description": { "type": "string", "maxLength": 512 },
+          "keywords": { "type": "array", "items": { "type": "string", "maxLength": 32 }, "maxItems": 16 },
+          "icon": { "type": "string", "format": "uri", "pattern": "^https://" },
+          "homepage": { "type": "string", "format": "uri", "pattern": "^https://" },
+          "versions": {
+            "description": "Newest first.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "required": ["version", "engines", "packages"],
+              "properties": {
+                "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$" },
+                "engines": { "type": "object", "required": ["geometryview"], "properties": { "geometryview": { "type": "string", "maxLength": 64 } } },
+                "permissions": { "description": "As the package's manifest gives them, for the search results; the install sheet shows the manifest's own.", "type": "object" },
+                "packages": {
+                  "description": "A zip per platform; 'any' for a package that runs everywhere (inside only, or a portable program).",
+                  "type": "object",
+                  "minProperties": 1,
+                  "propertyNames": { "enum": ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "win32-x64", "any"] },
+                  "additionalProperties": {
+                    "type": "object",
+                    "required": ["url", "sha256", "size"],
+                    "properties": {
+                      "url": { "type": "string", "format": "uri", "pattern": "^https://" },
+                      "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                      "size": { "description": "Bytes; the download stops past it.", "type": "integer", "minimum": 1, "maximum": 536870912 },
+                      "signature": { "description": "Optional: a detached signature over the zip, and who made it.", "type": "object", "properties": { "url": { "type": "string", "pattern": "^https://" }, "publisherKey": { "type": "string", "maxLength": 256 } } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
