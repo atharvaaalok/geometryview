@@ -96,8 +96,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         // A pin at each place's frame, one item's many pins together, as at its placements.
         for (const annotate::Place& place : item.places) {
             if (place.view.frame) {
-                marks.pins.push_back({(vec(place.view.frame->min) + vec(place.view.frame->max)) * 0.5,
-                                      label, i, item.markTone()});
+                marks.pins.push_back(
+                    {(vec(place.view.frame->min) + vec(place.view.frame->max)) * 0.5, label, i,
+                     item.markTone()});
             }
         }
         for (const annotate::Shape& shape : item.shapes) {
