@@ -1,16 +1,12 @@
-# Deploys the hosted viewer, atharvaaalok.github.io/geometryview: the geometryview-web.zip a
-# release carries (Launcher/scripts/site.mjs makes it), unzipped as it is. Built locally, since its
-# WebAssembly needs OCCT and Emscripten, so neither the build nor the sample models enter git.
-name: Hosted viewer
+# The hosted viewer moved to an origin of its own, https://geometryview.github.io/, which the
+# geometryview/geometryview.github.io repository deploys from this repository's latest release.
+# What stays at atharvaaalok.github.io/geometryview is Web/moved: a page, served for every path,
+# that sends each old address to its new one, and a service worker that removes the old viewer's.
+# Deployed when asked, from main.
+name: Hosted viewer moved
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "The release to deploy (the latest if empty)"
-        required: false
 
 permissions:
   contents: read
@@ -28,15 +24,12 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Download the viewer from the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      - uses: actions/checkout@v7
+      - name: The redirect, for every path
         run: |
-          gh release download $TAG --repo "$GITHUB_REPOSITORY" --pattern geometryview-web.zip
           mkdir site
-          unzip -q geometryview-web.zip -d site
-          test -f site/index.html && test -f site/samples/index.json
+          cp Web/moved/index.html Web/moved/isolation-worker.js site/
+          cp Web/moved/index.html site/404.html
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

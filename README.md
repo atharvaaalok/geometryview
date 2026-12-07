@@ -16,7 +16,7 @@
 <p align="center"><sub><b>FIG. 1</b> · TF-1 turbofan, section A–A. 1 Fan · 2 Booster · 3 HP compressor · 4 Combustor · 5 Turbines · 6 Exhaust</sub></p>
 
 <p align="center">
-  <a href="https://atharvaaalok.github.io/geometryview/"><b>Open it in your browser</b></a> ·
+  <a href="https://geometryview.github.io/"><b>Open it in your browser</b></a> ·
   <a href="#use-it-from-your-ai-app"><b>Add it to your AI app</b></a> ·
   <a href="#mac-app"><b>Get the Mac app</b></a>
 </p>
@@ -25,7 +25,7 @@
 
 | | |
 |---|---|
-| **In your browser** | **[Open GeometryView](https://atharvaaalok.github.io/geometryview/)** in Chrome or Edge on Windows or a Mac, or in Safari 26 or later. The page has no server behind it: the files you open stay on your computer. |
+| **In your browser** | **[Open GeometryView](https://geometryview.github.io/)** in Chrome or Edge on Windows or a Mac, or in Safari 26 or later. The page has no server behind it: the files you open stay on your computer. |
 | **From a terminal** | `npx geometryview part.step` serves the viewer from your computer and opens the file in it. Node 20 or later. On Linux it opens a Chrome window of its own, with the Vulkan that WebGPU needs there. |
 | **On a Mac** | [GeometryView for Mac](https://github.com/atharvaaalok/geometryview/releases/latest/download/GeometryView-mac.zip): macOS 26 or later, Apple silicon. Signed and notarized. |
 | **On iPhone and iPad** | Open the site in Safari, then Share ▸ Add to Home Screen. iOS 26 or later. |

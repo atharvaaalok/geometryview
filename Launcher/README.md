@@ -15,7 +15,7 @@ npx geometryview               # the viewer, with your folders and recent files
 The viewer is served from your computer only (127.0.0.1), and your files never leave it. It needs a
 browser with WebGPU: Chrome or Edge, or Safari 26 or later; on Linux it opens a Chrome window of its
 own, with Vulkan on. Or use the hosted copy:
-[atharvaaalok.github.io/geometryview](https://atharvaaalok.github.io/geometryview/).
+[geometryview.github.io](https://geometryview.github.io/).
 
 Connect a folder and every part in it is drawn to scale, five ways: Plates, Sheet, Ladders, Atlas and
 Catalogue.

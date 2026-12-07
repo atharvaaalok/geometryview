@@ -3,6 +3,15 @@
 What each release changed, newest first. Releases before 0.11.2 are described in their notes on
 [GitHub](https://github.com/atharvaaalok/geometryview/releases).
 
+## 0.12.0 (unreleased)
+
+### Changed
+
+- **The hosted viewer is at https://geometryview.github.io/,** an origin of its own, from
+  2026-12-07: what it keeps in the browser is no longer shared with other sites on
+  atharvaaalok.github.io. The old address sends every page to the same page there. Models and
+  extensions kept in the browser at the old address stay there: open or install them again.
+
 ## 0.11.2 (2026-12-07)
 
 Fixes to 0.11, found by reviewing it as an extension's author would, and hardening of where

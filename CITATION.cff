@@ -14,7 +14,7 @@ authors:
     affiliation: Stanford University
     orcid: "https://orcid.org/0000-0002-1132-9333"
 repository-code: "https://github.com/atharvaaalok/geometryview"
-url: "https://atharvaaalok.github.io/geometryview/"
+url: "https://geometryview.github.io/"
 license: MIT
 # Zenodo's DOI for every version (the "concept" DOI); each release also gets one of its own.
 doi: 10.5281/zenodo.24295273

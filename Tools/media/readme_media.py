@@ -451,7 +451,7 @@ def everywhere():
         W, H = WIDTH, 1180
         out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         mac = window(work(f"mac-{theme}"), 1120, ink, bar, title="turbofan.step")
-        browser = window(gallery(t["style"], "plates"), 1100, ink, bar, url="atharvaaalok.github.io/geometryview")
+        browser = window(gallery(t["style"], "plates"), 1100, ink, bar, url="geometryview.github.io")
         out.alpha_composite(mac, (0, 0))
         out.alpha_composite(browser, (W - browser.width, H - browser.height - 10))
         screen = rounded(fit(work(f"phone-{theme}"), 300), 34)

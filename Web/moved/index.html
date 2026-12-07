@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GeometryView has moved</title>
+<meta name="robots" content="noindex">
+<link rel="canonical" href="https://geometryview.github.io/">
+<noscript><meta http-equiv="refresh" content="0; url=https://geometryview.github.io/"></noscript>
+<script>
+  // GeometryView's hosted viewer moved from atharvaaalok.github.io/geometryview to an origin of its
+  // own, https://geometryview.github.io/: the same page there, with the same query and fragment.
+  // The viewer's service worker here goes first (only its own, under /geometryview/; other sites on
+  // this origin keep theirs), so nothing of the old viewer is served again. Served as index.html and
+  // as 404.html, so every old address lands on its new one.
+  (async () => {
+    try {
+      const scope = `${location.origin}/geometryview/`;
+      for (const registration of await navigator.serviceWorker?.getRegistrations?.() ?? []) {
+        if (registration.scope.startsWith(scope)) await registration.unregister();
+      }
+    } catch {}
+    const rest = location.pathname.replace(/^\/geometryview\/?/, "");
+    location.replace(`https://geometryview.github.io/${rest}${location.search}${location.hash}`);
+  })();
+</script>
+</head>
+<body>
+<p>GeometryView has moved to <a href="https://geometryview.github.io/">geometryview.github.io</a>.
+Models and extensions you kept in your browser stay with this old address: open or install them
+again there.</p>
+</body>
+</html>

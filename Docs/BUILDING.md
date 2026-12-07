@@ -198,9 +198,15 @@ the npm page and each draft's weight. Its header says what the folder holds.
    empties `Launcher/dist`), for `geometryview.mcpb` and `geometryview-web.zip`; and
    `Tools/showcase/make.py release` for `things-that-come-in-sizes.zip`, the folder the README
    offers.
-2. A GitHub release with those three files as assets. Publishing it runs the Pages workflow
-   (`.github/workflows/pages.yml`), which deploys the zip as the hosted viewer. The
-   `github-pages` environment allows the `main` branch and `v*` tags, the release's.
+2. A GitHub release with those three files as assets. Then deploy its `geometryview-web.zip` as
+   the hosted viewer, at https://geometryview.github.io/:
+   `gh workflow run deploy.yml --repo geometryview/geometryview.github.io`. That repository's
+   workflow needs nothing from here (releases are public), and it also looks every hour for a newer
+   release; but GitHub turns a schedule off after 60 days without a commit to its repository, so
+   run it at each release (and `gh workflow enable deploy.yml --repo …` if the schedule was
+   turned off). This repository's own Pages, the old address
+   (atharvaaalok.github.io/geometryview), only redirect there (`.github/workflows/pages.yml`,
+   `Web/moved`).
 3. `cd Launcher && npm publish`, after bumping the version and running
    `node Launcher/scripts/readme.mjs`, which pins the npm page's pictures to the new tag.
    Publishing first checks that every link on that page answers, so the tag must be pushed. Run it

@@ -366,6 +366,12 @@ inside the viewer", is the reference.
   has no CSP, so a frame's policy is still its own, and its origin still opaque. Elsewhere they
   load from their files as before: the Mac app's host pages have a CSP a srcdoc frame would take
   too. `hosted.test.mjs` serves the page as GitHub Pages does and runs the scripted check there.
+- **The hosted site has an origin of its own** (2026-12-07): https://geometryview.github.io/,
+  deployed by the `geometryview` organization's Pages repository from the latest release. At
+  atharvaaalok.github.io/geometryview it shared its origin, and so its storage and service
+  workers, with every other page that account's Pages serve. The old address redirects, path,
+  query and fragment, and removes the old viewer's service worker; what the browser kept there
+  (models, extensions, settings) stays there.
 - **The sandbox, not the stand-ins, keeps the network out:** the CSP blocks the frame's and the
   Worker's own requests (without it, the spike's Worker reached another origin); `fetch` is
   replaced by the page's, which checks the manifest's origins, sends no cookies and follows no
