@@ -423,7 +423,7 @@ it; `welcome.inside` says what it is: `{"id", "permissions": {"network": [origin
   what it showed.
 - **Safe mode,** `?safe` on the page, runs none.
 
-**Limits:** a module of 8 MB; 64 origins; an answer to `fetch` of 64 MB.
+**Limits:** a module of 8 MB; a message of 16 MB; 64 origins; an answer to `fetch` of 64 MB.
 
 **Until packages come** (ADR 0023, milestone X7), an extension is run for development from the
 page's console: `geometryViewExtensions.start({id, name, version, module, permissions: {network}})`,

@@ -11,6 +11,7 @@
 // Nothing is made while no extension runs.
 
 const kMostModuleBytes = 8 << 20;
+const kMostMessage = 16 << 20; // as the launcher's sockets take: characters, a byte or more each
 const kMostFetchBytes = 64 << 20;
 const kMostOrigins = 64;
 const kStartMs = 10_000;
@@ -148,6 +149,12 @@ export class ExtensionHost {
     connection.onclose = () => this.#end(entry, "stopped", "");
     channel.port1.onmessage = ({ data }) => {
       if (typeof data?.rpc === "string") {
+        if (data.rpc.length > kMostMessage) {
+          const why = `It sent a message over ${kMostMessage >> 20} MB.`;
+          this.#end(entry, "stopped", why);
+          this.#onStopped(extension.name, why);
+          return;
+        }
         connection.send(data.rpc); // a second hello is refused by the hub
       } else if (data?.fetch) {
         this.#fetch(entry, data.fetch);

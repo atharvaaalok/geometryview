@@ -297,8 +297,9 @@ inside the viewer", is the reference.
 - **Budgets:** the hook deadlines of decision 3, counted per session: an inside hover's answer
   measured 0.4 to 1.1 ms through the launcher's hub while the page drew (median 0.5 ms), so 4 ms
   holds; the engine still waits as long for any answer as for a program's. A Worker that misses
-  the frame's pings for 5 s is stopped, and the person told. Memory is not limited yet: no browser
-  measures a Worker's.
+  the frame's pings for 5 s is stopped, and the person told; Workers it starts itself (Chrome
+  allows them) aren't watched, and go when it is stopped. Memory is not limited yet: no browser
+  measures a Worker's. A message over 16 MB stops it, as the launcher's sockets refuse one.
 - **Starting one:** until packages (X7), `geometryViewExtensions.start({…})` from the page's
   console, for development. Safe mode is `?safe`.
 
