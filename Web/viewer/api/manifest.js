@@ -323,3 +323,9 @@ export function checkManifest(json, { version = null } = {}) {
 export function outsideFor(manifest, platform) {
   return manifest?.outside?.[platform] ?? manifest?.outside?.any ?? null;
 }
+
+/// Whether an outside program's command is a name looked for on the PATH: not `node`, the
+/// launcher's own, nor a path to a file in the package.
+export function namedOnPath(command) {
+  return typeof command === "string" && command !== "node" && !command.includes("/") && !command.includes("\\");
+}

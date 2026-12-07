@@ -309,7 +309,8 @@ export function installedSummary(entry, { catalogues, runner = null, platform })
     signed: Boolean(entry.publisherKey), permissions: manifest?.permissions ?? { network: [] },
     runs: { inside: Boolean(manifest?.inside), outside: (() => {
       const outside = manifest && outsideFor(manifest, platform);
-      return outside ? { command: outside.command, args: outside.args ?? [], start: outside.start ?? "enabled" } : false;
+      return outside ? { command: entry.paths?.[outside.command] ?? outside.command, args: outside.args ?? [],
+                         start: outside.start ?? "enabled" } : false;
     })() },
     contributes: manifest ? { commands: manifest.contributes.commands.length, panels: manifest.contributes.panels.length,
                               styles: manifest.contributes.styles.length, hooks: manifest.contributes.hooks } : null,

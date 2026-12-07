@@ -226,6 +226,10 @@ test("a program from a catalogue stays runnable; it never goes back, reaches no 
       await catalogues.list({ fresh: true });
       await assert.rejects(catalogues.prepare({ id: "com.example.tool" }), /on this computer or its network/, origin);
     }
+    // Nor run a name on the PATH, on any platform: only what it holds, or node.
+    offer("/default.json", "1.2.0", tool("1.2.0", { outside: { "darwin-arm64": { command: "bin/tool" }, "linux-x64": { command: "python3" } } }));
+    await catalogues.list({ fresh: true });
+    await assert.rejects(catalogues.prepare({ id: "com.example.tool" }), /runs python3 from the PATH: only a package you add from a folder/);
 
     // Removed, then installed again from another catalogue: it starts again, and the sheet says so.
     const stored = join(home, "storage", "com.example.tool.json");

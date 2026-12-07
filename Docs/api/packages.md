@@ -45,9 +45,12 @@ A folder with a manifest at its root, `geometryview-extension.json`
   ([protocol-2.md](protocol-2.md), "Extensions inside the viewer").
 - **`outside`:** a program per platform (`darwin-arm64`, `darwin-x64`, `linux-x64`,
   `linux-arm64`, `win32-x64`, or `any`), which the launcher starts (below). `command` is `node`,
-  the launcher's own Node; a path with a `/`, a file in the package; or a name, looked for on the
-  `PATH` the launcher was started with. `start` is `enabled` (the default: while the package is
-  enabled), `model` (once a model is open) or `asked` (when the person starts it).
+  the launcher's own Node; a path with a `/`, a file in the package; or, in a package the person
+  adds from a folder of their own, a name, looked for on their `PATH` as they add it (0.12): where
+  it is found is kept, and run whatever `PATH` the launcher has, as a login item's is short. A name
+  not found is refused then, saying so; one gone since fails, saying to add it again. A package
+  from a catalogue may not name a command on the `PATH`. `start` is `enabled` (the default: while
+  the package is enabled), `model` (once a model is open) or `asked` (when the person starts it).
 - **`permissions.network`:** the origins the extension may reach, https, or http on this
   computer. Nothing else is asked for: a program outside runs as the person's programs do.
 - **`permissions.files`:** `["open"]`, the files the person opens in the viewer, which
@@ -113,8 +116,8 @@ says.
   `USER`, `SHELL`, `LANG` and `LC_*`, `TZ`, `TMPDIR`, `TERM`, and Windows' own), and none of the
   person's other variables, their tokens and keys; one linked from the person's folder, all.
 - **Its command** is `node` (the launcher's own), a file in the package, which must be runnable,
-  or a name on the `PATH`. One that can't be run or can't start is `failed` at once, saying why,
-  and isn't started again.
+  or a name found on the person's `PATH` as it was added (above). One that can't be run or can't
+  start is `failed` at once, saying why, and isn't started again.
 - **The hub knows it by its token,** whatever name it says: its hooks, panels, storage and files
   are its package's. `welcome.package` says `{id, version}`.
 - **Its output** goes to `~/.geometryview/logs/<id>.log`, 4 MB at most a run.

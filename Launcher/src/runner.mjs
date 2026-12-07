@@ -182,6 +182,17 @@ export class Runner {
           throw new Error(`Its command, ${outside.command}, can't be run: its package doesn't mark it as a ` +
                           "program (chmod +x it before packing).");
         }
+      } else if (entry.catalogue) {
+        throw new Error(`Its command, ${command}, is a name on the PATH, which a package from a catalogue may not run.`);
+      } else if (entry.paths?.[command]) {
+        // Where it was found on the person's PATH as it was added.
+        const found = entry.paths[command];
+        try {
+          accessSync(found, constants.X_OK);
+        } catch {
+          throw new Error(`Its command, ${found}, is gone: add it again to look for ${command} on your PATH.`);
+        }
+        command = found;
       }
     } catch (error) {
       program.state = "failed";

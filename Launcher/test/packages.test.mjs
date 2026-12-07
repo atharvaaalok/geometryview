@@ -4,7 +4,7 @@
 // viewer here is a fake one, as in clients.test.mjs; page.test.mjs and app.test.mjs drive the real
 // ones.
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -509,11 +509,35 @@ test("a program that keeps crashing is started again twice, then left stopped; o
 
 test("a program that can't be run, or can't start, fails once, saying why; one from a catalogue sees no secrets", async () => {
   const home = mkdtempSync(join(tmpdir(), "geometryview-start-"));
-  const packages = new Packages(home, { version: kVersion });
-  const program = (id, outside, files) => packages.add(writePackage(join(home, id), base(`com.example.${id}`, {
-    outside: { any: { start: "asked", ...outside } } }), files));
+  // The person's PATH as they add packages, which the launcher's lacks.
+  const tools = join(home, "tools");
+  mkdirSync(tools);
+  for (const name of ["geometryview-test-tool", "geometryview-test-gone"]) {
+    writeFileSync(join(tools, name), "#!/bin/sh\necho ran from the PATH\n");
+    chmodSync(join(tools, name), 0o755);
+  }
+  const packages = new Packages(home, { version: kVersion, path: `relative:${tools}:/no/such/folder` });
+  const program = (id, outside, files, options) => packages.add(writePackage(join(home, id), base(`com.example.${id}`, {
+    outside: { any: { start: "asked", ...outside } } }), files), options);
   program("plain", { command: "bin/tool" }, { "bin/tool": "#!/bin/sh\necho hi\n" });
-  program("absent", { command: "geometryview-no-such-command-anywhere" }, {});
+  // A command named alone is looked for on the PATH as it is added, once, and run from there.
+  assert.throws(() => program("absent", { command: "geometryview-no-such-command-anywhere" }, {}),
+                /runs geometryview-no-such-command-anywhere, which isn't on your PATH/);
+  assert.equal(packages.get("com.example.absent"), null, "nothing is added");
+  program("named", { command: "geometryview-test-tool" }, {});
+  assert.deepEqual(packages.get("com.example.named").paths, { "geometryview-test-tool": join(tools, "geometryview-test-tool") });
+  program("gone", { command: "geometryview-test-gone" }, {});
+  rmSync(join(tools, "geometryview-test-gone"));
+  // One from a catalogue runs what it holds: never a name on the PATH.
+  assert.throws(() => program("listed", { command: "geometryview-test-tool" }, {}, { from: { catalogue: "https://example.com/c.json" } }),
+                /runs geometryview-test-tool from the PATH: only a package you add from a folder of your own may/);
+  // One kept before 0.12, named alone and not found then: spawned by its name, which fails.
+  const kept = readKept(home);
+  kept.installed["com.example.absent"] = { version: "1.0.0", enabled: true, folder: writePackage(join(home, "absent2"),
+    base("com.example.absent", { outside: { any: { start: "asked", command: "geometryview-no-such-command-anywhere" } } })) };
+  kept.installed["com.example.oldlisted"] = { version: "1.0.0", enabled: true, catalogue: "https://example.com/c.json",
+    folder: writePackage(join(home, "oldlisted"), base("com.example.oldlisted", { outside: { any: { start: "asked", command: "ls" } } })) };
+  writeFileSync(join(home, "extensions.json"), JSON.stringify(kept));
   program("env", { command: "node", args: ["env.mjs"] }, { "env.mjs": "console.log(Object.keys(process.env).sort().join(' '))" });
   const runnable = join(home, "linked");
   writePackage(runnable, base("com.example.linked", { outside: { any: { command: "node", args: ["env.mjs"], start: "asked" } } }),
@@ -528,11 +552,19 @@ test("a program that can't be run, or can't start, fails once, saying why; one f
     await assert.rejects(runner.start("com.example.plain"), /bin\/tool, can't be run: its package doesn't mark it as a program/);
     assert.equal(state("plain").state, "failed");
     assert.equal(starts, 0);
+    // A command found on the person's PATH runs from there, whatever the launcher's PATH; one gone
+    // since, or a name a catalogue's package gives, isn't run.
+    await runner.start("com.example.named");
+    assert.ok(await until(() => state("named").state === "exited"));
+    assert.match(readFileSync(join(home, "logs/com.example.named.log"), "utf8"), /ran from the PATH/);
+    await assert.rejects(runner.start("com.example.gone"), /geometryview-test-gone, is gone: add it again to look for/);
+    await assert.rejects(runner.start("com.example.oldlisted"), /a name on the PATH, which a package from a catalogue may not run/);
+    assert.equal(starts, 1);
     // One that can't start is left failed, not started again and again.
     await assert.rejects(runner.start("com.example.absent"), /could not start: .*ENOENT/);
     await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal(state("absent").state, "failed");
-    assert.equal(starts, 1);
+    assert.equal(starts, 2);
     // A program from a catalogue or a copy gets what programs need; one linked from the person's folder, all.
     await runner.start("com.example.env");
     await runner.start("com.example.linked");

@@ -11,7 +11,7 @@
 //   person adds from a folder of their own may.
 
 import { keyFingerprint, sha256Hex, verifySignature } from "./catalogue.js";
-import { checkManifest, compareVersions, kManifestFile, outsideFor } from "./manifest.js";
+import { checkManifest, compareVersions, kManifestFile, namedOnPath, outsideFor } from "./manifest.js";
 import { unzip } from "./zip.js";
 
 /// Whether `origin` is on this computer or a private network: loopback, link-local, the private
@@ -91,6 +91,13 @@ export async function checkPackage({ entry, pick, catalogue, fetchBytes, inflate
   for (const path of [manifest.inside?.module, ...manifest.contributes.panels.map((p) => p.page),
                       ...manifest.contributes.styles, manifest.icon, manifest.readme].filter(Boolean)) {
     if (!byPath.has(path)) throw new Error(`${manifest.name}'s manifest names ${path}, which its package doesn't have.`);
+  }
+  // A name on the PATH is whatever the person's computer has by it: a package from a catalogue
+  // runs what it holds, or node.
+  const named = Object.values(manifest.outside ?? {}).find((outside) => namedOnPath(outside.command));
+  if (named) {
+    throw new Error(`${manifest.name} runs ${named.command} from the PATH: only a package you add from a folder of ` +
+                    "your own may. One from a catalogue runs a file it holds, or node.");
   }
   const local = manifest.permissions.network.filter(localOrigin);
   if (local.length > 0) {
