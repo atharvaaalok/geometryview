@@ -158,6 +158,8 @@ struct Command {
         SetDrawing,
         ClearDrawings,
         SetAppearance,    // as SetDrawing, its `drawing`
+        AnswerHook,       // as SetDrawing, its `drawing`, the ask's number its request
+        SetHooks,         // its `reports`, as GeoHook bits
         ClearAppearances, // as ClearDrawings, its `clear`
         SetSectionPlanes,
         Focus,
@@ -308,6 +310,7 @@ struct GeoEngine final : engine::Host {
             break;
         case Command::Kind::SetDrawing:
         case Command::Kind::SetAppearance:
+        case Command::Kind::AnswerHook:
             std::free(command.drawing.owner);
             std::free(command.drawing.bytes);
             break;
@@ -627,6 +630,15 @@ struct GeoEngine final : engine::Host {
                                     {command->drawing.bytes, command->drawing.length});
                 std::free(command->drawing.owner);
                 std::free(command->drawing.bytes);
+                break;
+            case Command::Kind::AnswerHook:
+                core->answerHook(command->drawing.owner, command->drawing.request,
+                                 {command->drawing.bytes, command->drawing.length});
+                std::free(command->drawing.owner);
+                std::free(command->drawing.bytes);
+                break;
+            case Command::Kind::SetHooks:
+                core->setHooks(command->reports);
                 break;
             case Command::Kind::ClearAppearances:
                 core->clearAppearances(command->clear.owner, command->clear.id);
@@ -1038,6 +1050,18 @@ void geo_engine_set_appearance(GeoEngine* engine, const char* owner, uint32_t re
 
 void geo_engine_clear_appearances(GeoEngine* engine, const char* owner, const char* id) {
     postClear(engine, Command::Kind::ClearAppearances, owner, id);
+}
+
+void geo_engine_set_hooks(GeoEngine* engine, uint32_t hooks) {
+    Command command{};
+    command.kind = Command::Kind::SetHooks;
+    command.reports = hooks;
+    engine->post(command);
+}
+
+void geo_engine_answer_hook(GeoEngine* engine, const char* owner, uint32_t ask, const char* text,
+                            size_t length) {
+    postOwned(engine, Command::Kind::AnswerHook, owner, ask, text, length);
 }
 
 void geo_engine_focus(GeoEngine* engine, const char* layer, const char* item) {

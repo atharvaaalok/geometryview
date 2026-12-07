@@ -634,6 +634,80 @@ test("protocol 2: a program draws on the model and the view, and hears of its it
   }
 });
 
+test("protocol 2: a program answers what hover lights and what a click selects", { skip: !enabled }, async () => {
+  const hooker = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "hooker" }, protocols: [2] });
+  const page = await devtools();
+  const waitFor = async (check, ms = 5000) => {
+    for (const end = Date.now() + ms; Date.now() < end;) {
+      if (check()) return true;
+      await new Promise((done) => setTimeout(done, 5));
+    }
+    return check();
+  };
+  const asked = { hover: [], click: [] };
+  const selections = [];
+  let select = [];
+  hooker.on("selection", (params) => selections.push(params.count));
+  hooker.handle("hook.hover", ({ under }) => {
+    asked.hover.push(under);
+    return under.path ? { show: [{ target: { occurrence: under.path }, colour: "#ff0000", lit: true }] } : {};
+  });
+  hooker.handle("hook.click", ({ under, shift }) => {
+    asked.click.push({ under, shift });
+    return select === null ? { default: true } : { select };
+  });
+  try {
+    await hooker.request("open", { path: model });
+    await page.key("f", "KeyF");
+    await new Promise((done) => setTimeout(done, 800));
+    const view = await hooker.request("camera.get");
+    const x = Math.round(view.clear.left + (view.viewport.width - view.clear.left - view.clear.right) / 2);
+    const y = Math.round(view.clear.top + (view.viewport.height - view.clear.top - view.clear.bottom) / 2);
+    const part = await hooker.request("pick", { x, y });
+    assert.ok(Number.isInteger(part.part), JSON.stringify(part));
+    await hooker.subscribe(["selection"]);
+    assert.deepEqual(await hooker.request("hooks.set", { points: ["hover", "click"] }),
+                     { points: { hover: "owner", click: "owner" } });
+
+    // Over the part: it is asked, as a pick names it, and its answer lights the part in red.
+    await page.move(10, 10);
+    const plain = (await hooker.request("picture")).png;
+    await page.move(x, y);
+    assert.ok(await waitFor(() => asked.hover.some((under) => under.part === part.part)), JSON.stringify(asked.hover));
+    const under = asked.hover.find((u) => u.part === part.part);
+    assert.deepEqual(under.path, part.path);
+    let lit = plain;
+    for (const end = Date.now() + 5000; Date.now() < end && lit === plain;) {
+      await new Promise((done) => setTimeout(done, 50));
+      lit = (await hooker.request("picture")).png;
+    }
+    assert.notEqual(lit, plain, "the part is lit as the program said");
+
+    // A click selects what the program says: nothing, then, answered `default`, the part.
+    await page.click(x, y);
+    assert.ok(await waitFor(() => asked.click.length === 1));
+    assert.equal(asked.click[0].under.part, part.part);
+    assert.equal(asked.click[0].shift, false);
+    await new Promise((done) => setTimeout(done, 400));
+    assert.ok(!selections.some((count) => count > 0), JSON.stringify(selections));
+    select = null;
+    await page.click(x, y);
+    assert.ok(await waitFor(() => selections.at(-1) === 1), JSON.stringify(selections));
+
+    // No longer answered, the viewer's own: nothing more is asked.
+    await hooker.request("hooks.set", { points: [] });
+    const count = asked.hover.length + asked.click.length;
+    await page.move(10, 10);
+    await page.move(x, y);
+    await page.click(x, y);
+    await new Promise((done) => setTimeout(done, 300));
+    assert.equal(asked.hover.length + asked.click.length, count);
+  } finally {
+    page.close();
+    hooker.close();
+  }
+});
+
 test("a program's commands and panel show in the Structure card; the person's clicks and keys reach it alone", { skip: !enabled }, async () => {
   const checker = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "checker", version: "1.0" } });
   const page = await devtools();

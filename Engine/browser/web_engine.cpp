@@ -754,6 +754,18 @@ EMSCRIPTEN_KEEPALIVE void geo_web_clear_appearances(const char* owner, const cha
     web.core->clearAppearances(owner, id);
 }
 
+/// Which hook points programs answer, as geo_engine_set_hooks.
+EMSCRIPTEN_KEEPALIVE void geo_web_set_hooks(u32 hooks) {
+    web.core->setHooks(hooks);
+}
+
+/// `owner`'s answer to the hook ask `ask`, `length` bytes of JSON at `text`, as
+/// geo_engine_answer_hook.
+EMSCRIPTEN_KEEPALIVE void geo_web_answer_hook(const char* owner, u32 ask, const char* text,
+                                              u32 length) {
+    web.core->answerHook(owner, ask, {text, length});
+}
+
 /// Focuses item `item` of the annotation layer `layer`, or leaves the focus if `item` is empty.
 EMSCRIPTEN_KEEPALIVE void geo_web_focus(const char* layer, const char* item) {
     web.core->focus(layer, item);

@@ -18,6 +18,8 @@ protocol ProgramsHost: AnyObject {
     /// The keys programs' commands were given, under each program's name, for the shortcuts sheet
     /// and the view's keys.
     func programKeys(_ programs: [ProgramKeys])
+    /// Programs answer these hook points now; `camera` is the view as camera.get answers it.
+    func hooksSet(_ points: [String], camera: [String: Any])
 }
 
 /// A program's commands that have keys, as the shortcuts sheet lists them.
@@ -278,6 +280,33 @@ final class Programs {
                 }
             }
             return (try? JSONSerialization.jsonObject(with: Data(report.utf8))) ?? [String: Any]()
+
+        case "hooks.set":
+            // The hook points programs answer; each is asked with a hook.ask event.
+            let points = params["points"] as? [String] ?? []
+            engine.setHooks(
+                (points.contains("hover") ? GeoHookHover.rawValue : 0)
+                    | (points.contains("click") ? GeoHookClick.rawValue : 0)
+            )
+            if Automation.checkingPrograms {
+                let camera = await ask(GeoAskCamera)
+                host?.hooksSet(points, camera: camera)
+            }
+            return [String: Any]()
+
+        case "hook.answer":
+            // A program's answer to a hook ask, its owner's, or the default's with none.
+            guard let ask = params["ask"] as? Int, let answer = params["answer"] as? [String: Any],
+                let text = try? JSONSerialization.data(withJSONObject: answer)
+            else {
+                throw Self.invalid("An answer is sent with its ask and answer.")
+            }
+            engine.answerHook(
+                owner: params["owner"] as? String ?? "",
+                ask: UInt32(truncatingIfNeeded: ask),
+                answer: text
+            )
+            return [String: Any]()
 
         case "drawing.clear", "appearance.clear":
             guard let owner = params["owner"] as? String else {
@@ -903,6 +932,23 @@ final class Programs {
                 ?? layersList
         case .trianglesChanged(let count, _):
             trianglesChanged(count: count)
+        case .hookAsk(let ask, let hook, let json):
+            // The launcher asks the programs that answer it, in the person's order.
+            guard joined,
+                var under = (try? JSONSerialization.jsonObject(with: Data(json.utf8)))
+                    as? [String: Any]
+            else {
+                break
+            }
+            let shift = under.removeValue(forKey: "shift") as? Bool ?? false
+            var params: [String: Any] = [
+                "ask": Int(ask), "point": hook == GeoHookHover.rawValue ? "hover" : "click",
+                "under": withPaths(under),
+            ]
+            if shift {
+                params["shift"] = true
+            }
+            send(["event": "hook.ask", "params": params])
         default:
             break
         }

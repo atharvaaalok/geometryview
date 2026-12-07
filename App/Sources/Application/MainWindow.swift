@@ -1778,7 +1778,7 @@ final class MainWindow: NSWindow {
                 refreshSelection()
             }
             showHover()
-        case .answer, .cameraMoved, .picked, .programs, .programCommand, .drawing:
+        case .answer, .cameraMoved, .picked, .programs, .programCommand, .drawing, .hookAsk:
             break  // for programs, above
         }
     }
@@ -2070,6 +2070,10 @@ extension MainWindow: ProgramsHost {
         refreshMasthead()
         Automation.report("programs listed: \(list.map(\.name).joined(separator: ", "))")
         Automation.pressDisconnect(of: list, in: self, at: masthead.disconnectPoint)
+    }
+
+    func hooksSet(_ points: [String], camera: [String: Any]) {
+        Automation.useHooks(points, camera: camera, in: self, viewport: viewport)
     }
 
     func programKeys(_ list: [ProgramKeys]) {

@@ -77,6 +77,21 @@
         "layouts": { "$ref": "#/$defs/names" },
         "maps": { "$ref": "#/$defs/names" }
       }
+    },
+    "hooks": {
+      "description": "Protocol 2: the hook points programs may answer, and the time each answer has from outside, in milliseconds (protocol-2.md, \"Hooks\").",
+      "type": "object",
+      "required": ["points", "budgetMs"],
+      "properties": {
+        "points": { "$ref": "#/$defs/names" },
+        "budgetMs": {
+          "type": "object",
+          "properties": {
+            "hover": { "type": "integer", "minimum": 1 },
+            "click": { "type": "integer", "minimum": 1 }
+          }
+        }
+      }
     }
   },
   "$defs": {

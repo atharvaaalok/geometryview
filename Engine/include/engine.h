@@ -236,6 +236,10 @@ typedef enum GeoEventKind {
     // request number geo_engine_set_drawing or geo_engine_set_appearance was given. With done 0,
     // {"cleared": true}: every drawing and appearance went, as everything closed.
     GeoEventDrawing = 20,
+    // A hook point programs answer (geo_engine_set_hooks) asks what to do: done, the ask's
+    // number, answered with geo_engine_answer_hook; total, the GeoHook; message, what is under the
+    // pointer as JSON, as GeoAskPick answers it, a click's with "shift": true where extended.
+    GeoEventHookAsk = 21,
 } GeoEventKind;
 
 #define GEO_NO_NODE UINT32_MAX
@@ -492,6 +496,25 @@ typedef enum GeoReport {
 
 /// Which reports are made, as GeoReport bits; none, as at first, makes none.
 void geo_engine_set_reports(GeoEngine* engine, uint32_t reports);
+
+// ---- Hooks: programs that replace what hover and a click do (ADR 0023, decision 3) -------------
+
+/// The hook points a program answers in place of the viewer's own default.
+typedef enum GeoHook {
+    GeoHookHover = 1, // what the pointer lights; asked as what is under it changes
+    GeoHookClick = 2, // what a click selects
+} GeoHook;
+
+/// Which hook points programs answer, as GeoHook bits; none, as at first, answers none. Each is
+/// asked with GeoEventHookAsk. Hover waits 50 ms for its answer and a click 200 ms, then does what
+/// it does without one; a hover answer that comes late still shows, if the pointer is still there.
+void geo_engine_set_hooks(GeoEngine* engine, uint32_t hooks);
+
+/// `owner`'s answer to the hook ask `ask`, `length` bytes of JSON at `text` (Docs/api/
+/// protocol-2.md, "Hooks"): {"show": [appearance items]} for hover, {"select": [targets]} for a
+/// click, {"default": true} for what the viewer does without the hook, {} for nothing.
+void geo_engine_answer_hook(GeoEngine* engine, const char* owner, uint32_t ask, const char* text,
+                            size_t length);
 
 // ---- What programs declare for the person to use (ADR 0020, decision 12) -----------------------
 

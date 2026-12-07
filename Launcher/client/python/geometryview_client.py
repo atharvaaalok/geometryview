@@ -55,6 +55,7 @@ class Viewer:
         self._buffer = b""
         self._next = 1
         self._events = collections.deque()
+        self._handlers = {}  # the viewer's questions this program answers, by method
         self.welcome = None
         key = base64.b64encode(os.urandom(16)).decode()
         self._socket.sendall(
@@ -122,6 +123,8 @@ class Viewer:
         self._send(0x1, json.dumps(message).encode("utf-8"))
         while True:
             answer = self._receive()
+            if self._asked(answer):
+                continue
             if answer.get("id") == ask:
                 if "error" in answer:
                     raise ViewerError(answer["error"])
@@ -139,8 +142,36 @@ class Viewer:
             while self._events:
                 yield self._events.popleft()
             message = self._receive()
-            if "method" in message:
+            if not self._asked(message) and "method" in message:
                 yield message["method"], message.get("params")
+
+    def handle(self, method, handler):
+        """(api/2) Answers the viewer's `method`, a hook's question such as "hook.hover", with
+        handler(params), as each comes while this waits for an answer or reads events; None stops
+        answering it. Register the hook point with hooks.set too."""
+        if handler is None:
+            self._handlers.pop(method, None)
+        else:
+            self._handlers[method] = handler
+        return self
+
+    def _asked(self, message):
+        """The viewer asks this program something: answered at once. False for anything else."""
+        if "method" not in message or message.get("id") is None:
+            return False
+        handler = self._handlers.get(message["method"])
+        if handler is None:
+            error = {"code": -32601, "message": f"This program doesn't answer {message['method']}."}
+            reply = {"jsonrpc": "2.0", "id": message["id"], "error": error}
+        else:
+            try:
+                reply = {"jsonrpc": "2.0", "id": message["id"],
+                         "result": handler(message.get("params") or {}) or {}}
+            except Exception as failure:  # the program's own: told to the viewer, which goes on
+                reply = {"jsonrpc": "2.0", "id": message["id"],
+                         "error": {"code": -32603, "message": str(failure)}}
+        self._send(0x1, json.dumps(reply).encode("utf-8"))
+        return True
 
     def close(self):
         try:

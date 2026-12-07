@@ -189,6 +189,7 @@ public:
         messages.push_back(event.message);
         nodes.push_back(event.node);
         dones.push_back(event.done);
+        totals.push_back(event.total);
         if (event.kind == GeoEventAnswer) {
             answers.push_back({event.done, GeoQuestion(event.total), event.message});
         }
@@ -271,6 +272,7 @@ public:
     std::vector<std::string> messages;
     std::vector<u32> nodes;
     std::vector<u32> dones;
+    std::vector<u32> totals;
     struct Answer {
         u32 ask;
         GeoQuestion question;
@@ -2308,6 +2310,131 @@ TEST_CASE("appearances: over the person's state and the kit's tones, their owner
     CHECK((rig.renderer.words[0].flags & kStateHidden) != 0);
     rig.core.close();
     CHECK(report() == std::pair(0u, std::string(R"({"cleared": true})")));
+    unlink(blob.c_str());
+}
+
+TEST_CASE("hooks: hover and a click asked of a program, answered in time, or done as without it") {
+    Rig rig;
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    rig.core.resize(800, 600, 2.0f);
+    REQUIRE(rig.core.frame().has_value());
+    const std::vector<u16> plain = rig.renderer.looks;
+    REQUIRE(plain.size() == 4); // three bolts, then the plate
+    // The pick ids of the first bolt's and the plate's first faces.
+    scene::Scene opened;
+    {
+        const int in = open(blob.c_str(), O_RDONLY);
+        REQUIRE(in >= 0);
+        std::vector<std::shared_ptr<scene::Segment>> segments;
+        std::string error;
+        REQUIRE_MESSAGE(scene::openCacheFile(in, segments, error), error);
+        close(in);
+        scene::Document& added = opened.document(opened.addDocument());
+        for (std::shared_ptr<scene::Segment>& segment : segments) {
+            REQUIRE_MESSAGE(added.add(std::move(segment), error), error);
+        }
+    }
+    const u32 boltId = opened.document(0).idBase(0) + 1;
+    const u32 plateId = opened.document(0).idBase(3) + 1;
+    struct Asked {
+        u32 ask;
+        u32 hook;
+        std::string under;
+    };
+    const auto asked = [&] {
+        std::vector<Asked> out;
+        for (usize e = 0; e < rig.host.events.size(); ++e) {
+            if (rig.host.events[e] == GeoEventHookAsk) {
+                out.push_back({rig.host.dones[e], rig.host.totals[e], rig.host.messages[e]});
+            }
+        }
+        return out;
+    };
+    bool shownLit = false; // as the last frame drew it: no frame is drawn while nothing changes
+    const auto lit = [&] {
+        if (const std::optional<engine::Frame> frame = rig.core.frame()) {
+            shownLit = frame->view.uniforms.hoverEnd != frame->view.uniforms.hoverFirst;
+        }
+        return shownLit;
+    };
+    const auto move = [&](u32 id, double at) {
+        rig.renderer.pixel = render::PixelHit{id, 10.0};
+        rig.core.pointer({GeoPointerMove, GeoButtonNone, 100, 100, 0, 0, at});
+    };
+    const auto click = [&](u32 id, double at, u32 modifiers = 0) {
+        rig.renderer.pixel = render::PixelHit{id, 10.0};
+        rig.core.pointer({GeoPointerDown, GeoButtonLeft, 100, 100, 0, modifiers, at});
+        rig.core.pointer({GeoPointerUp, GeoButtonLeft, 100, 100, 0, modifiers, at + 0.05});
+    };
+
+    rig.core.setHooks(GeoHookHover | GeoHookClick);
+    // Over the first bolt: what is under is asked, and nothing is lit until the answer.
+    move(boltId, 1.0);
+    CHECK_FALSE(lit());
+    REQUIRE(asked().size() == 1);
+    CHECK(asked()[0].hook == GeoHookHover);
+    CHECK(asked()[0].under.starts_with(R"({"document": 0, "node": )"));
+    CHECK(asked()[0].under.ends_with(R"(, "face": 0})"));
+    // Its answer lights the plate in red, as an appearance of its own; the bolt stays unlit.
+    rig.core.answerHook("c1", asked()[0].ask,
+                        R"({"show": [{"target": {"names": ["row", "plate"]}, "colour": "#ff0000",
+                                      "lit": true}]})");
+    CHECK_FALSE(lit());
+    CHECK((rig.renderer.words[3].flags & kStateLit) != 0);
+    CHECK(rig.renderer.looks[3] != plain[3]);
+    rig.host.time += 1.0; // answered, it is never past its time
+    CHECK_FALSE(lit());
+
+    // Over the plate: asked again, and the answer before goes. Unanswered in 50 ms, the default.
+    move(plateId, 2.0);
+    CHECK_FALSE(lit());
+    REQUIRE(asked().size() == 2);
+    CHECK((rig.renderer.words[3].flags & kStateLit) == 0);
+    CHECK(rig.renderer.looks[3] == plain[3]);
+    rig.host.time += 0.06;
+    CHECK(lit());
+    // Late, an answer still shows, the pointer being where it was asked: here, nothing.
+    rig.core.answerHook("c1", asked()[1].ask, "{}");
+    CHECK_FALSE(lit());
+    // One for an ask gone by is nothing.
+    rig.core.answerHook("c1", asked()[0].ask,
+                        R"({"show": [{"target": {"part": "#)" + std::to_string(bolt) +
+                            R"("}, "lit": true}]})");
+    CHECK_FALSE(lit());
+    CHECK((rig.renderer.words[0].flags & kStateLit) == 0);
+
+    // A click is asked, and selects nothing until the answer: here, every bolt.
+    click(plateId, 3.0);
+    REQUIRE(asked().size() == 3);
+    CHECK(asked()[2].hook == GeoHookClick);
+    CHECK(rig.host.summary.selection.occurrences == 0);
+    rig.core.answerHook("c1", asked()[2].ask,
+                        std::format(R"({{"select": [{{"part": "#{}"}}]}})", bolt));
+    rig.core.frame();
+    CHECK(rig.host.summary.selection.occurrences == 3);
+    // Answered with the default, it selects what is under, as without the hook.
+    click(plateId, 4.0);
+    rig.core.answerHook("c1", asked().back().ask, R"({"default": true})");
+    rig.core.frame();
+    CHECK(rig.host.summary.selection.occurrences == 1);
+    // Unanswered in 200 ms, the same; shift is said, and extends.
+    click(boltId, 5.0, GeoModifierShift);
+    CHECK(asked().back().under.ends_with(R"(, "shift": true})"));
+    rig.host.time += 0.25;
+    rig.core.frame();
+    CHECK(rig.host.summary.selection.occurrences == 2);
+
+    // Answered by nobody, a click acts at once and nothing is asked.
+    rig.core.setHooks(0);
+    const usize asks = asked().size();
+    click(plateId, 6.0);
+    rig.core.frame();
+    CHECK(rig.host.summary.selection.occurrences == 1);
+    move(boltId, 7.0);
+    CHECK(lit());
+    CHECK(asked().size() == asks);
     unlink(blob.c_str());
 }
 

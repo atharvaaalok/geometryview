@@ -145,6 +145,12 @@ public:
     /// Which reports are made (GeoReport bits); none, as at first, makes none.
     void setReports(u32 reports);
 
+    // ---- Hooks programs answer (core_hooks.cpp)
+    /// Which hook points programs answer (GeoHook bits), in place of the viewer's defaults.
+    void setHooks(u32 hooks);
+    /// `owner`'s answer to the hook ask `ask`, as JSON.
+    void answerHook(std::string owner, u32 ask, std::string_view text);
+
     // ---- What programs declare for the person to use (annotate/programs.h, core_programs.cpp)
     /// Every connected program's commands and panels at once, as the launcher sends them;
     /// answered by GeoEventPrograms. Draws no frame.
@@ -547,6 +553,45 @@ private:
     std::optional<annotate::DetailPlacement> detailPlacement_;
     annotate::LabelHistory labelHistory_;
     u32 markHover_ = 0;     // the item under the pointer, its pin, label, marks or meshes: mark + 1
+    // ---- Hooks (core_hooks.cpp): what is under the pointer, asked of the program that answers
+    // hover, and a click, asked of the one that answers clicks. Until its answer, or its time,
+    // the default is held back; a click's is done then.
+    struct HoverAsk {
+        u32 ask = 0;
+        std::string under; // what is under the pointer, as asked: a new one is asked again
+        double deadline = 0.0;
+        bool fallen = false; // the default shows: answered so, or not answered in time
+        bool answered = false;
+        std::string shownBy; // the owner whose answer shows, as an appearance of its own
+    };
+    struct ClickAsk {
+        u32 ask = 0;
+        double deadline = 0.0;
+        // The default: a label's, an item's or the surface's click.
+        std::optional<annotate::LabelHit> label;
+        u32 mark = 0; // plus one
+        u32 clickedId = 0;
+        bool extend = false;
+    };
+    u32 hooked_ = 0;
+    u32 nextHookAsk_ = 1;
+    std::optional<HoverAsk> hoverAsk_;
+    std::optional<ClickAsk> clickAsk_;
+    /// Whether the default hover is held back for an answer.
+    bool hoverHeld() const { return hoverAsk_ && !hoverAsk_->fallen; }
+    /// What is under the pointer changed to `under`: asked again, the default held back.
+    void askHover(std::string under);
+    /// The default hover shows for what was asked, and any answer shown goes.
+    void hoverFalls();
+    void clearHoverAnswer();
+    /// The part with pick id `id`, as a pick answer names it without its point; {} for none.
+    std::string partUnder(u32 id) const;
+    /// A click, asked of its program; false if no program answers clicks.
+    bool askClick(const ClickAsk& click, double x, double y, bool shift);
+    void clickDefault(const ClickAsk& click);
+    void selectTargets(std::string_view text);
+    /// Asks past their time take their defaults.
+    void hookDeadlines(double now);
     u32 labelHover_ = 0;    // the item whose label shows as hovered though the pointer isn't on it
     std::string saidHover_; // what the last GeoEventHoverChanged said, to say each change once
     // The owner's section, drawn until you set one; whether its card shows, framed clear of.

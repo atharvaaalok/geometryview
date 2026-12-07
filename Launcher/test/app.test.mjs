@@ -320,6 +320,38 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     checker.close();
   }
 
+  // A program that answers hover and clicks (api/2's hooks): the check moves the pointer to the
+  // middle of the view and clicks there. The program is asked both, with the part there, and what
+  // its answer to the click names is selected.
+  const hooker = await connect({ home, client: { name: "hooker" }, protocols: [2] });
+  const asked = { hover: [], click: [] };
+  const selections = [];
+  hooker.on("selection", (params) => selections.push(params.count));
+  hooker.handle("hook.hover", ({ under }) => {
+    asked.hover.push(under);
+    return {};
+  });
+  hooker.handle("hook.click", ({ under, shift }) => {
+    asked.click.push({ under, shift });
+    return under.path ? { select: [{ occurrence: under.path }] } : {};
+  });
+  try {
+    const { min, max } = await hooker.request("describe");
+    await hooker.request("camera.frame", { box: { min, max } });
+    await hooker.subscribe(["selection"]);
+    assert.deepEqual(await hooker.request("hooks.set", { points: ["hover", "click"] }),
+                     { points: { hover: "owner", click: "owner" } });
+    assert.ok(await until(() => said().includes("programs hooked: clicked the view"), 5000), said().slice(-400));
+    assert.ok(await until(() => asked.click.length === 1, 5000), JSON.stringify(asked));
+    const { under, shift } = asked.click[0];
+    assert.ok(Number.isInteger(under.part) && under.path.length > 0, JSON.stringify(under));
+    assert.equal(shift, false);
+    assert.ok(asked.hover.some((u) => u.part === under.part), JSON.stringify(asked.hover));
+    assert.ok(await until(() => selections.at(-1) >= 1, 5000), JSON.stringify(selections));
+  } finally {
+    hooker.close();
+  }
+
   // The person presses Disconnect beside a program in the masthead: the launcher lets it go.
   const pressed = await connect({ home, client: { name: "press-me", version: "1.0.0" } });
   const gone = new Promise((done) => { pressed.onclose = done; });
