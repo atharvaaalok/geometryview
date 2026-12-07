@@ -39,7 +39,9 @@ fixed into GeometryView for everyone. The core was growing a review tool's polic
 
 **What stays from ADR 0020,** because the direction doesn't touch it:
 - **Speed:** nothing costs anything while no extension is enabled.
-- **Security:** local only, a token per run, the Mac app's sandbox, network only in its service.
+- **Security:** local only, a token per run, the Mac app's sandbox, and no network for what parses
+  a file (network only in its service, until X5 gave the app the network for WebKit and the helpers
+  a service of their own, offline).
 - **The engine draws everything in the 3D view,** in the main pass, on Metal and WebGPU alike.
 - **The same pixels for the same input,** so golden frames can test it.
 - **Addressing** by the file's own ids (decision 4), and the protocol's shape (decision 10).
@@ -522,7 +524,8 @@ programs.
   looks.
 - **Per-frame extension code on the draw loop.**
 - **Code fetched without the person's click,** and packages whose checksum doesn't match.
-- **Network access for the Mac app itself.** Still only in its service.
+- **Network access for what parses a file.** The Mac app holds the network for WebKit since X5;
+  the helpers that parse STEP and STL files have none, started by an offline service of their own.
 - **Domain concepts in the core:** rules, lint levels, simulation units, review workflows.
 
 ### 11. Versions and migration
