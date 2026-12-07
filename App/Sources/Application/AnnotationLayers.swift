@@ -52,8 +52,10 @@ final class AnnotationLayers {
     }
 
     /// Whether `name` is a layer beside a model whose name without its extension is `stem`:
-    /// motor.annotations.json or motor.<name>.annotations.json, the name without dots.
-    nonisolated static func isBeside(_ name: String, stem: String) -> Bool {
+    /// motor.annotations.json or motor.<name>.annotations.json, the name without dots. `models`
+    /// are the names in the same folder: motor.v2.annotations.json is motor.v2.step's own where
+    /// that is there, not a layer named v2 on motor.step.
+    nonisolated static func isBeside(_ name: String, stem: String, models: [String] = []) -> Bool {
         let suffix = ".annotations.json"
         guard name.count >= stem.count + suffix.count, name.hasPrefix(stem + "."),
             name.hasSuffix(suffix)
@@ -61,7 +63,18 @@ final class AnnotationLayers {
             return false
         }
         let between = name.dropFirst(stem.count).dropLast(suffix.count)
-        return between.isEmpty || (between.count > 1 && !between.dropFirst().contains("."))
+        if between.isEmpty {
+            return true
+        }
+        guard between.count > 1, !between.dropFirst().contains(".") else {
+            return false
+        }
+        let other = stem + between
+        return !models.contains { model in
+            let url = URL(fileURLWithPath: model)
+            return ["step", "stp", "stl"].contains(url.pathExtension.lowercased())
+                && url.deletingPathExtension().lastPathComponent == other
+        }
     }
 
     /// Shows a layer file opened, dropped or sent: the grant came with its URL.
@@ -82,7 +95,7 @@ final class AnnotationLayers {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else {
             return
         }
-        for name in names.sorted() where Self.isBeside(name, stem: stem) {
+        for name in names.sorted() where Self.isBeside(name, stem: stem, models: names) {
             showFound(folder.appendingPathComponent(name))
         }
     }
@@ -109,10 +122,12 @@ final class AnnotationLayers {
     func appeared(_ path: String, beside models: [URL]) -> Bool {
         let name = (path as NSString).lastPathComponent
         let folder = (path as NSString).deletingLastPathComponent
+        let here = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
         guard
             models.contains(where: { model in
-                model.deletingLastPathComponent().path == folder
-                    && Self.isBeside(name, stem: model.deletingPathExtension().lastPathComponent)
+                let stem = model.deletingPathExtension().lastPathComponent
+                return model.deletingLastPathComponent().path == folder
+                    && Self.isBeside(name, stem: stem, models: here)
             })
         else {
             return false
@@ -216,7 +231,8 @@ enum BesideCheck {
         for test in beside {
             let name = test["name"] as? String ?? ""
             let stem = test["stem"] as? String ?? ""
-            if AnnotationLayers.isBeside(name, stem: stem) != test["is"] as? Bool {
+            let models = test["models"] as? [String] ?? []
+            if AnnotationLayers.isBeside(name, stem: stem, models: models) != test["is"] as? Bool {
                 print("beside-check: FAILED \(name) beside \(stem)")
                 failures += 1
             }

@@ -9,13 +9,21 @@
 const kSuffix = ".annotations.json";
 const kLayerBytes = 16 << 20;
 
-/** Whether `name` is a layer beside a model whose name without its extension is `stem`. */
-export function isBeside(name, stem) {
+const kModel = /\.(step|stp|stl)$/i;
+
+/**
+ * Whether `name` is a layer beside a model whose name without its extension is `stem`. `models`
+ * are the names of the model files in the same folder: motor.v2.annotations.json is motor.v2.step's
+ * own where that is there, not a layer named v2 on motor.step.
+ */
+export function isBeside(name, stem, models = []) {
   if (name.length < stem.length + kSuffix.length || !name.startsWith(`${stem}.`) || !name.endsWith(kSuffix)) {
     return false;
   }
   const between = name.slice(stem.length, name.length - kSuffix.length);
-  return between === "" || (between.length > 1 && !between.includes(".", 1));
+  if (between === "") return true;
+  if (between.length <= 1 || between.includes(".", 1)) return false;
+  return !models.some((model) => kModel.test(model) && model.replace(/\.[^.]*$/, "") === stem + between);
 }
 
 /** The id a layer shows under: its own, unless another file shown has it, then with -2, -3 … after it. */
@@ -102,8 +110,8 @@ export class BesideLayers {
     return run;
   }
 
-  #besideOne(root, dir, name) {
-    return this.#models.some((m) => m.root === root && m.dir === dir && isBeside(name, m.stem));
+  #besideOne(root, dir, name, models) {
+    return this.#models.some((m) => m.root === root && m.dir === dir && isBeside(name, m.stem, models));
   }
 
   async #lookOnce() {
@@ -121,8 +129,9 @@ export class BesideLayers {
       const here = new Set();
       // In order of their names, as the Mac takes them: a model's own layer keeps its id.
       entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      const models = entries.filter((e) => e.kind === "file" && kModel.test(e.name)).map((e) => e.name);
       for (const { name, kind } of entries) {
-        if (kind !== "file" || !this.#besideOne(root, dir, name)) continue;
+        if (kind !== "file" || !this.#besideOne(root, dir, name, models)) continue;
         const path = dir ? `${dir}/${name}` : name;
         const key = `${root}/${path}`;
         here.add(key);
