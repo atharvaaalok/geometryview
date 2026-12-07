@@ -1128,7 +1128,14 @@ test("an extension inside a page the launcher opened: its session at /inside, wi
     assert.equal(hello.result.protocol, "2.0");
     assert.deepEqual(hello.result.inside, { id: "dev.checks", permissions: { network: ["https://a.example"] } });
     assert.ok(await until(() => viewer.clients.sessions.some((s) => s.name === "checks")), "listed as connected");
-    // No file by path, and none of the others' commands, which are the AI app's to list and run.
+    // No file by path, and none of the others' commands, which are the AI app's to list and run:
+    // its capability report lists none of them, and its storage, which it has by its id.
+    for (const method of ["open", "commands.list", "commands.run"]) {
+      assert.ok(!hello.result.methods.includes(method), `${method} isn't offered`);
+    }
+    assert.ok(hello.result.methods.includes("draw.set") && hello.result.methods.includes("storage.get"));
+    assert.ok(hello.result.groups.includes("storage"));
+    assert.deepEqual(validate(welcomeSchema, hello.result), []);
     assert.equal((await ask(2, "open", { path: "/etc/hosts" })).error.code, -32005);
     assert.equal((await ask(3, "commands.list")).error.code, -32005);
     assert.equal((await ask(4, "commands.run", { client: 1, command: "x" })).error.code, -32005);

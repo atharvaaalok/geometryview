@@ -214,7 +214,7 @@ export class Sessions {
   #nextAsk = 1;
 
   /// `bridge` reaches the viewer: `request(method, params, {waitMs, timeoutMs})`, `connected`,
-  /// `kind` ("browser" or "mac"), and `onevent` and `onattach`, which the hub sets; where there may
+  /// `kind` ("browser", "mac" or "iphone"), and `onevent` and `onattach`, which the hub sets; where there may
   /// be more than one viewer, `requestTo(viewer, method, params, {timeoutMs})` too, `onevent` is
   /// told which viewer sent it, and `onattach` which one requests went to before.
   /// `order` keeps the person's order of programs: `ranks(names)` and `move(name, index)`.
@@ -442,12 +442,20 @@ export class Sessions {
     // Its package, if it has one: its files, panels and hook points are its manifest's.
     const known = this.#identity(session);
     session.package = known && this.#packages ? this.#packages.of(known) : null;
-    const report = welcome(this.#version, this.#bridge.kind === "mac" ? "mac" : "browser", session.protocol);
+    const surface = ["mac", "iphone"].includes(this.#bridge.kind) ? this.#bridge.kind : "browser";
+    const report = welcome(this.#version, surface, session.protocol);
+    // What this session is offered, and no more: an extension inside opens no file by path and
+    // runs no others' commands; a hub that opens none offers no open.
+    const refused = new Set([...(session.inside ? ["open", "commands.list", "commands.run"] : []),
+                             ...(this.#open ? [] : ["open"])]);
+    report.methods = report.methods.filter((method) => !refused.has(method));
     if (session.protocol === 2) {
+      const storage = Boolean(known && this.#storage);
       report.methods = [...report.methods,
-                        ...(known && this.#storage ? ["storage.get", "storage.set"] : []),
+                        ...(storage ? ["storage.get", "storage.set"] : []),
                         ...(session.package ? ["package.read"] : []),
                         ...(!session.inside && !session.program ? Object.keys(this.#methods) : [])];
+      if (storage) report.groups = [...report.groups, "storage"];
       if (session.package) report.package = { id: session.package.id, version: session.package.manifest.version };
     }
     this.#answer(session, id, session.inside && session.protocol === 2

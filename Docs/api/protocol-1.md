@@ -92,10 +92,11 @@ The client's first message:
 ```
 
 **The answer is the capability report** (`welcome-1.schema.json`; `examples/welcome.json`):
-- the protocol version chosen, and the viewer's version and surface;
+- the protocol version chosen, and the viewer's version and surface: `browser`, `mac` or `iphone`;
 - the schemas it reads;
 - the shape kinds, target forms, tones and contexts it knows;
-- its methods and events;
+- its methods and events: those this session is offered, and no others (an extension inside the
+  viewer, say, has no `open` and no `commands.list` or `commands.run`);
 - its limits.
 
 A client uses only what the report lists. A viewer that speaks none of the versions offered answers

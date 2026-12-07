@@ -1659,6 +1659,8 @@ async function openExtensionsPage(tab) {
       const store = () => import("./extensions-store.js");
       connect = await pageHub({
         request: handlersRequest(handlers), version: engine.version, events: (send) => { sendProtocolEvent = send; },
+        // The iPhone's shell says so: the capability report names the surface.
+        kind: window.webkit?.messageHandlers?.shell ? "iphone" : "browser",
         // The packages this page keeps itself, by their manifests, read as it changes them.
         packages: {
           of: (id) => (pageManifests.has(id) ? { id, manifest: pageManifests.get(id) } : null),

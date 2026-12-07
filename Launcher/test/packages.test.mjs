@@ -207,7 +207,8 @@ test("the launcher starts a package's program with a token of its own; the hub k
       import { connect } from ${JSON.stringify(client)};
       const viewer = await connect({ protocols: [2] });
       const results = { package: viewer.welcome.package, argument: process.argv[2], program: process.env.GEOMETRYVIEW_PROGRAM,
-                        methods: viewer.welcome.methods.filter((m) => /^(storage|package|programs)/.test(m)) };
+                        methods: viewer.welcome.methods.filter((m) => /^(storage|package|programs)/.test(m)),
+                        groups: viewer.welcome.groups, open: viewer.welcome.methods.includes("open") };
       const attempt = async (name, f) => { try { results[name] = await f(); } catch (e) { results[name] = { error: e.message }; } };
       await attempt("shown", () => viewer.request("html.show", { id: "controls" }));
       await attempt("unlisted", () => viewer.request("html.show", { id: "other" }));
@@ -244,6 +245,8 @@ test("the launcher starts a package's program with a token of its own; the hub k
     assert.equal(results.argument, "an argument");
     assert.equal(results.program, "com.example.both");
     assert.deepEqual(results.methods, ["storage.get", "storage.set", "package.read"], "programs.* are the person's alone");
+    assert.ok(results.groups.includes("storage"), "its storage, by its id, is offered");
+    assert.equal(results.open, true, "a program outside opens files by path");
     assert.deepEqual(results.shown, { shown: true });
     assert.match(results.unlisted.error, /unless its manifest lists one by that id/);
     assert.match(results.hooks.error, /Its manifest doesn't contribute click/);

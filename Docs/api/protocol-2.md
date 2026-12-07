@@ -41,8 +41,9 @@ A client that speaks both says so, newest first:
 
 **The viewer picks the newest it speaks.** Its capability report then says `"protocol": "2.0"`, and
 adds:
-- `groups`: the groups it offers, of `scene`, `appearance`, `drawing`, `text`, `views`, `events`,
-  `hooks`, `ui`, `pictures` and `storage`;
+- `groups`: the groups it offers this session, of `scene`, `appearance`, `drawing`, `text`, `views`,
+  `events`, `hooks`, `ui`, `pictures` and `storage` (`storage` to an extension or program known by
+  its id, where the viewer keeps it);
 - `scene`: the geometry queries it answers, and the most triangles one reads:
   `{"queries": ["scene.box", …], "triangles": 4000000}`;
 - `appearance`: what appearances may give: `most` appearances a session, and what a part and a face
