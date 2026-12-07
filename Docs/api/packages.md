@@ -133,6 +133,12 @@ stopped, and its log. Once it has declared its commands, they are its own, and g
 manifest command's `when` holds for them too. So a program a person runs on a file now and then is
 best `start: "asked"`: nothing runs until they press it.
 
+**Its state shows beside them:** each enabled package's program has a Program panel in the
+Programs view, with its state, why it stopped, and Start or Stop; so does its page among the
+Extensions page's installed (0.12). The panel is the viewer's: it isn't in the program's own
+report, and isn't added to one that shows four panels of its own. Panel ids beginning
+`geometryview.` are the viewer's, and `panels.set` refuses them.
+
 **From a program:** `programs.list`, `programs.start {id}` and `programs.stop {id}` are the
 launcher's, for clients holding its own token (the CLI's); each answers with the list.
 

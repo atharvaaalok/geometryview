@@ -184,7 +184,7 @@ token), not to programs a package runs:
 | `extensions.catalogues` | `fresh?` | `{catalogues: [{url, name, checked, count, left, problems, error}]}` |
 | `extensions.propose` | `id`, `catalogue?` | `{installed, version?, name?}`, once the person chose |
 | `programs.list` | | `{programs: [{id, name, version, start, enabled, state, why, pid?, log}]}` |
-| `programs.start`, `programs.stop` | `id` | as `programs.list`; `programs.start` once it has started, or an error saying why |
+| `programs.start`, `programs.stop` | `id` | as `programs.list`, once it has started or ended; `programs.start` an error saying why it can't |
 | `programs.propose` | `id` | `{started, programs}`: an `asked` program, once the person chose; another, started |
 
 ## The viewer's calls on the launcher
@@ -194,6 +194,7 @@ The Extensions page, in a viewer the launcher serves, calls on it over the viewe
 above, they are the page's own, which no program is offered: `extensions.addCatalogue {url}`,
 `extensions.removeCatalogue {url}`, `extensions.prepare {id, catalogue?, version?}` (downloads and
 checks, and answers the sheet's facts and a ticket), `extensions.install {ticket}`,
-`extensions.cancel {ticket}`, `extensions.enable {id, enabled}` and `extensions.remove {id}`. A
-ticket waits 15 minutes. The page with no launcher answers the same calls itself
-(`Web/viewer/extensions-store.js`).
+`extensions.cancel {ticket}`, `extensions.enable {id, enabled}`, `extensions.remove {id}`, and
+`extensions.start {id}` and `extensions.stop {id}` (0.12), which start or stop its program and
+answer `{installed}` once it has. A ticket waits 15 minutes. The page with no launcher answers the
+same calls itself (`Web/viewer/extensions-store.js`), all but the last two: there no program runs.

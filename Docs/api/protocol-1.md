@@ -152,7 +152,8 @@ in the viewer.
 - **The answer says which key each command was given,** or why it was refused (`"GeometryView uses
   this key"`, `"another command has this key"`).
 
-**Panels:** `{id, title, rows}`. Each row is one of:
+**Panels:** `{id, title, rows}`; ids beginning `geometryview.` are the viewer's own (0.12). Each
+row is one of:
 
 | Row | Fields | Used |
 |---|---|---|

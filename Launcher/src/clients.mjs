@@ -69,8 +69,8 @@ export class Clients extends hub.Sessions {
           await runner.start(String(params.id ?? ""));
           return { programs: runner.list() };
         },
-        "programs.stop": (params) => {
-          runner.stop(String(params.id ?? ""));
+        "programs.stop": async (params) => {
+          await runner.stop(String(params.id ?? ""));
           return { programs: runner.list() };
         },
       } : {},
@@ -78,6 +78,7 @@ export class Clients extends hub.Sessions {
       programs: runner && {
         list: () => runner.list(),
         start: (id) => runner.start(id),
+        stop: (id) => runner.stop(id),
       },
       // Programs that start once a model is open hear of one.
       watch: runner && {

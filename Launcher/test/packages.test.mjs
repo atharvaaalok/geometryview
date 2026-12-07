@@ -291,9 +291,15 @@ test("the launcher starts a package's program with a token of its own; the hub k
 // viewer gives) and sends events as the person's doings would.
 function answeringPage(handlers = {}) {
   const asked = [];
+  const replies = new Map();
+  let calls = 0;
   const connection = {
     send(text) {
-      const { id, method, params } = JSON.parse(text);
+      const { id, method, params, reply, result, error } = JSON.parse(text);
+      if (reply !== undefined) {
+        replies.get(reply)?.(error ? Promise.reject(new Error(error)) : result);
+        return;
+      }
       asked.push({ method, params });
       if (id === undefined) return;
       setImmediate(async () => {
@@ -306,7 +312,13 @@ function answeringPage(handlers = {}) {
     },
     close() {},
   };
-  return { connection, asked, emit: (event, params) => connection.onmessage(JSON.stringify({ event, params })) };
+  return { connection, asked, emit: (event, params) => connection.onmessage(JSON.stringify({ event, params })),
+           // A call on the launcher, as the Extensions page makes.
+           call: (method, params) => new Promise((resolve) => {
+             const call = ++calls;
+             replies.set(call, resolve);
+             connection.onmessage(JSON.stringify({ call, method, params }));
+           }) };
 }
 
 test("a package's commands show before its program runs; pressed, it starts, and the command reaches it", async () => {
@@ -336,7 +348,12 @@ test("a package's commands show before its program runs; pressed, it starts, and
   // What the viewer was last told the programs are, and their commands, by name.
   const shown = () => {
     const told = page.asked.filter((a) => a.method === "programs").at(-1)?.params.programs ?? [];
-    return Object.fromEntries(told.map((p) => [p.name, { client: p.client, commands: p.commands.map((c) => c.id) }]));
+    return Object.fromEntries(told.map((p) => {
+      const rows = p.panels.find((panel) => panel.id === "geometryview.program")?.rows ?? [];
+      return [p.name, { client: p.client, commands: p.commands.map((c) => c.id),
+                        state: rows.find((r) => r.kind === "value")?.value, button: rows.find((r) => r.kind === "button")?.id,
+                        why: rows.find((r) => r.kind === "text")?.text }];
+    }));
   };
   const notices = () => page.asked.filter((a) => a.method === "notice").map((a) => a.params.text);
   try {
@@ -347,6 +364,8 @@ test("a package's commands show before its program runs; pressed, it starts, and
     assert.ok(waiting >= 0x40000000);
     assert.deepEqual(shown()["Name of com.example.broken"].commands, ["go"]);
     assert.equal(viewer.runner.list().find((p) => p.id === "com.example.lint").state, "stopped");
+    // Each package's program has its state in the Programs view, and Start.
+    assert.deepEqual([shown()["Name of com.example.lint"].state, shown()["Name of com.example.lint"].button], ["Stopped", "start"]);
 
     // A STEP file opens: its Run shows too, before anything runs.
     open = [{ document: 0, name: "bracket.step" }];
@@ -369,15 +388,34 @@ test("a package's commands show before its program runs; pressed, it starts, and
     const running = shown()["Name of com.example.lint"];
     assert.ok(running.client < 0x40000000);
     assert.deepEqual(running.commands, ["run", "about"]);
+    assert.deepEqual([running.state, running.button], ["Running", "stop"]);
     // Closed, the program's Run goes with the STEP file, as its manifest says.
     open = [];
     page.emit("model", { files: [] });
     assert.ok(await until(() => shown()["Name of com.example.lint"]?.commands.join() === "about"), JSON.stringify(shown()));
 
-    // One whose program can't start says why, at once.
+    // Stop, in its panel: it ends, and its manifest's commands and Start show again.
+    page.emit("command", { client: running.client, command: "stop", panel: "geometryview.program" });
+    assert.ok(await until(() => shown()["Name of com.example.lint"]?.state === "Stopped"), JSON.stringify(shown()));
+    assert.ok(shown()["Name of com.example.lint"].client >= 0x40000000);
+    // Start there, then Stop from the Extensions page, which answers once it has.
+    page.emit("command", { client: shown()["Name of com.example.lint"].client, command: "start", panel: "geometryview.program" });
+    assert.ok(await until(() => shown()["Name of com.example.lint"]?.state === "Running"), JSON.stringify(shown()));
+    const { installed } = await page.call("extensions.stop", { id: "com.example.lint" });
+    assert.equal(installed.program.state, "stopped");
+    assert.equal((await page.call("extensions.start", { id: "com.example.lint" })).installed.program.state, "running");
+
+    // One whose program can't start says why, at once, and its panel says so.
     page.emit("command", { client: shown()["Name of com.example.broken"].client, command: "go" });
     assert.ok(await until(() => notices().some((t) => /Name of com\.example\.broken didn't start: .*not a file in the package/.test(t))),
               JSON.stringify(notices()));
+    assert.ok(await until(() => shown()["Name of com.example.broken"]?.state === "Failed"));
+    assert.match(shown()["Name of com.example.broken"].why, /not a file in the package/);
+    assert.equal(shown()["Name of com.example.broken"].button, "start");
+    // A program's own panel can't take the viewer's id.
+    const person = await connect({ home, protocols: [2] });
+    await assert.rejects(person.request("panels.set", { id: "geometryview.program", title: "Mine", rows: [] }), /viewer's own/);
+    person.close();
   } finally {
     await viewer.close();
     rmSync(home, { recursive: true, force: true });

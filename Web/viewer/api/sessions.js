@@ -104,6 +104,12 @@ const kMostDeclaring = 16;
 const kWaitingClients = 0x40000000;
 // How long a command pressed before its program ran waits for the program to declare it.
 const kPressWaitMs = 15_000;
+// The panel the hub adds to a package's program in the Programs view: its state, and Start or
+// Stop. Panel ids beginning `geometryview.` are the viewer's.
+const kProgramPanel = "geometryview.program";
+const kMostPanels = 4; // a program's, as the core shows (annotate/programs.h)
+const kStateWords = { running: "Running", restarting: "Starting again", stopped: "Stopped", exited: "Ended",
+                      failed: "Failed", waiting: "Starts once a model is open" };
 
 export const Codes = Object.freeze({
   Parse: -32700, InvalidRequest: -32600, NoMethod: -32601, InvalidParams: -32602, Internal: -32603,
@@ -214,6 +220,7 @@ export class Sessions {
   #nextWaiting = kWaitingClients;
   #pressed = new Map(); // package id to { command, timer }: pressed before its program declared it
   #openKinds = new Set(); // the kinds of file open, for commands' `when`
+  #following = false; // whether the viewer's model events are followed for them
   #storing = new Map(); // id to its last storage.set, so each reads what the one before wrote
   #sessions = new Set();
   #declarations = 1; // counts sessions as they first declare commands or panels
@@ -274,8 +281,9 @@ export class Sessions {
       this.#hooked = "";
       this.#quietly(this.#hooksChanged({ declare: false }), "hooks.set"); // declared below, if anything is
       if (this.sessions.length > 0) this.#listSessions();
-      if (this.#whenMatters()) this.#quietly(this.#learnFiles(), "describe");
-      if (this.#declaring().length > 0 || this.#waiting().length > 0) this.#quietly(this.#declare(), "programs");
+      this.#following = false;
+      if (this.#programs) this.#quietly(this.#followFiles().then(() => this.#declare()), "programs");
+      else if (this.#declaring().length > 0) this.#quietly(this.#declare(), "programs");
       // Programs' layers, drawings, appearances and HTML panels, as they were: a page reloaded
       // shows them again, and so does one that is the newest now.
       const show = (method, params) =>
@@ -735,6 +743,9 @@ export class Sessions {
       case "panels.set": {
         if (typeof params.id !== "string" || !Array.isArray(params.rows)) {
           throw new ProtocolError(Codes.InvalidParams, "A panel is { id, title, rows }.");
+        }
+        if (params.id.startsWith("geometryview.")) {
+          throw new ProtocolError(Codes.InvalidParams, "Panel ids beginning geometryview. are the viewer's own.");
         }
         const panels = new Map(session.panels).set(params.id, { id: params.id, title: params.title, rows: params.rows });
         this.#fits(session.commands, panels);
@@ -1212,13 +1223,14 @@ export class Sessions {
 
   async #declare() {
     if (!this.#bridge.connected) return null;
+    const listed = this.#programs?.list() ?? [];
     const programs = [...this.#declaring().map((s) => ({
       client: s.id, name: s.client.name, version: s.client.version ?? "",
       commands: s.program ? s.commands.filter((c) => this.#shows(this.#whenOf(s.program.id, c?.id))) : s.commands,
-      panels: [...s.panels.values()],
+      panels: [...s.panels.values(), ...this.#programPanel(listed.find((p) => p.id === s.program?.id), s.panels.size)],
       ...(s.hooks.size > 0 ? { hooks: kHookPoints.filter((p) => s.hooks.has(p)), after: this.#askedBefore(s) } : {}),
       ...(s.hooksOff.size > 0 ? { off: kHookPoints.filter((p) => s.hooksOff.has(p)) } : {}),
-    })), ...this.#waiting()];
+    })), ...this.#waiting(listed)];
     const report = await this.#bridge.request("programs", { programs }, { waitMs: 0, timeoutMs: 10_000 });
     this.#keys.clear();
     for (const entry of report?.programs ?? []) {
@@ -1242,10 +1254,7 @@ export class Sessions {
   programsChanged() {
     if (!this.#programs) return;
     this.#subscribe();
-    this.#quietly((async () => {
-      if (this.#whenMatters()) await this.#learnFiles({ declare: false });
-      await this.#declare();
-    })(), "programs");
+    this.#quietly(this.#followFiles().then(() => this.#declare()), "programs");
   }
 
   // ---- Commands before their programs run (0.12)
@@ -1271,22 +1280,51 @@ export class Sessions {
       (this.#packages.of(program.id)?.manifest?.contributes?.commands ?? []).some((command) => command.when));
   }
 
-  // Each enabled package whose program hasn't declared its commands yet: its manifest's, shown as
-  // the program's would be, under a client number of its own.
-  #waiting() {
-    if (!this.#programs || !this.#packages) return [];
-    return this.#programs.list().flatMap((program) => {
+  // Each enabled package's program that hasn't declared anything yet: its manifest's commands,
+  // shown as the program's would be, and its state, under a client number of its own.
+  #waiting(listed = this.#programs?.list() ?? []) {
+    if (!this.#packages) return [];
+    return listed.flatMap((program) => {
       if (!program.enabled) return [];
-      const session = this.#programSession(program.id);
-      if (session && session.declared > 0 && session.commands.length > 0) return [];
+      if (this.#programSession(program.id)?.declared > 0) return [];
       const commands = (this.#packages.of(program.id)?.manifest?.contributes?.commands ?? [])
         .filter((command) => this.#shows(command.when))
         .map(({ id, title, key, toolbar }) => ({ id, title, ...(key ? { key } : {}), ...(toolbar ? { toolbar } : {}) }));
-      if (commands.length === 0) return [];
       if (!this.#waitingClients.has(program.id)) this.#waitingClients.set(program.id, this.#nextWaiting++);
       return [{ client: this.#waitingClients.get(program.id), name: program.name, version: program.version ?? "",
-                commands, panels: [] }];
+                commands, panels: this.#programPanel(program, 0) }];
     });
+  }
+
+  // A package's program's state, and Start or Stop: a panel of its own, if it has room for one.
+  #programPanel(program, panels) {
+    if (!program || panels >= kMostPanels) return [];
+    const running = program.state === "running" || program.state === "restarting";
+    return [{ id: kProgramPanel, title: "Program", rows: [
+      { kind: "value", key: "State", value: kStateWords[program.state] ?? program.state },
+      ...(program.why && program.state !== "running" ? [{ kind: "text", text: program.why.slice(0, 1000) }] : []),
+      running ? { kind: "button", id: "stop", label: "Stop" } : { kind: "button", id: "start", label: "Start" },
+    ] }];
+  }
+
+  // The person pressed Start or Stop for a package's program.
+  #startOrStop(id, which) {
+    const program = this.#programs.list().find((p) => p.id === id);
+    if (!program) return;
+    if (which === "stop") {
+      this.#quietly(this.#programs.stop(id), "stop");
+      return;
+    }
+    this.#programs.start(id).catch((error) => this.#notice(`${program.name} didn't start: ${error?.message ?? error}`));
+  }
+
+  // While an enabled package has a command for files of a kind, what is open is followed: from
+  // what the viewer has open, as that begins, then its model events.
+  async #followFiles() {
+    const follow = this.#whenMatters();
+    const begins = follow && !this.#following;
+    this.#following = follow;
+    if (begins) await this.#learnFiles({ declare: false });
   }
 
   // The kinds of file open, as a model event or describe lists them; what shows is said again if
@@ -1365,6 +1403,14 @@ export class Sessions {
     this.#watch?.heard(event, params);
     // What is open, for commands shown only with files of a kind.
     if (event === "model" && this.#programs) this.#filesOpen(Array.isArray(params?.files) ? params.files : []);
+    // Start or Stop, in the panel the hub adds to a package's program.
+    if (event === "command" && params?.panel === kProgramPanel) {
+      const id = params.client >= kWaitingClients
+        ? [...this.#waitingClients].find(([, client]) => client === params.client)?.[0]
+        : [...this.#sessions].find((s) => s.id === params.client)?.program?.id;
+      if (id && (params.command === "start" || params.command === "stop")) this.#startOrStop(id, params.command);
+      return;
+    }
     // A package's command, pressed before its program declared it: the program is started, and
     // told once it has.
     if (event === "command" && params?.client >= kWaitingClients) {

@@ -36,6 +36,9 @@ export class Runner {
   #programs = new Map(); // id to { id, name, version, start, token, child, state, why, crashes, stopping, done }
   #tokens = new Map(); // token to id
   #closed = false;
+  #telling = null;
+  /// Called, a moment after, as programs start, stop, end or fail: the hub shows their state.
+  onchange = null;
 
   /// `packages` is the store (packages.mjs); `home` the launcher's folder; `port` where programs
   /// connect. `spawn`, `env` and `restartMs` are Node's and its own, unless a test gives others.
@@ -79,6 +82,7 @@ export class Runner {
     if (this.#modelOpen) return;
     this.#modelOpen = true;
     this.reconcile();
+    this.#changed();
   }
 
   /// Starts and stops programs to match what is installed and enabled now.
@@ -93,7 +97,10 @@ export class Runner {
       const want = wanted.get(id);
       const changed = !want || want.entry.version !== program.version || want.entry.folder !== program.folder;
       if (changed && (program.state === "running" || program.state === "restarting")) this.#stop(program, "");
-      if (changed) this.#programs.delete(id);
+      if (changed) {
+        this.#programs.delete(id);
+        this.#changed();
+      }
     }
     for (const [id, { entry, outside }] of wanted) {
       const program = this.#programs.get(id);
@@ -120,10 +127,15 @@ export class Runner {
     if (now?.state === "failed") throw new Error(now.why);
   }
 
-  /// Stops a program, as the person asked: it stays stopped until asked again.
-  stop(id) {
+  /// Stops a program, as the person asked: it stays stopped until asked again. Resolves once it
+  /// has ended.
+  async stop(id) {
     const program = this.#programs.get(id);
-    if (program && (program.state === "running" || program.state === "restarting")) this.#stop(program, "");
+    if (!program || (program.state !== "running" && program.state !== "restarting")) return;
+    this.#stop(program, "");
+    let waited;
+    await Promise.race([program.ended, new Promise((resolve) => { waited = setTimeout(resolve, kStopMs + 1000); })]);
+    clearTimeout(waited);
   }
 
   /// Stops every program, as the launcher stops: at once, as it may be exiting.
@@ -136,12 +148,24 @@ export class Runner {
     return join(this.#home, "logs", `${id}.log`);
   }
 
+  // Tells the owner, once for a burst of changes.
+  #changed() {
+    if (this.#telling || this.#closed) return;
+    this.#telling = setTimeout(() => {
+      this.#telling = null;
+      if (!this.#closed) this.onchange?.();
+    }, 20);
+    this.#telling.unref?.();
+  }
+
   #run(entry, outside, crashes = []) {
     const token = randomBytes(16).toString("hex");
     const program = { id: entry.id, name: entry.manifest.name, version: entry.version, folder: entry.folder,
                       start: outside.start, hooks: entry.manifest.contributes.hooks, token, child: null,
                       state: "running", why: "", crashes, stopping: false };
+    program.ended = new Promise((resolve) => { program.end = resolve; });
     this.#programs.set(entry.id, program);
+    this.#changed();
     let command = outside.command;
     try {
       if (command === "node") {
@@ -162,6 +186,7 @@ export class Runner {
     } catch (error) {
       program.state = "failed";
       program.why = error.message;
+      program.end();
       return;
     }
     mkdirSync(join(this.#home, "logs"), { recursive: true, mode: 0o700 });
@@ -197,6 +222,7 @@ export class Runner {
       program.state = "failed";
       program.why = `It could not start: ${error.message}`;
       if (log >= 0) closeSync(log);
+      program.end();
       return;
     }
     program.child = child;
@@ -213,6 +239,8 @@ export class Runner {
       ended = true;
       this.#tokens.delete(token);
       clearTimeout(program.killer);
+      program.end();
+      this.#changed();
       if (log >= 0) {
         write(`\n${new Date().toISOString()} ended: ${failure ?? (signal ? `signal ${signal}` : `code ${code}`)}\n`);
         closeSync(log);
@@ -263,11 +291,13 @@ export class Runner {
     clearTimeout(program.restart);
     if (program.state === "restarting") {
       program.state = "stopped";
+      this.#changed();
       return;
     }
     const child = program.child;
     if (!child || child.exitCode !== null || child.signalCode !== null) {
       program.state = "stopped";
+      this.#changed();
       return;
     }
     try {

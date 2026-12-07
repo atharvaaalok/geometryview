@@ -348,5 +348,16 @@ export function extensionCalls({ packages, catalogues, runner = null, platform }
       if (!packages.remove(id(params))) throw new Error(`There is no ${params.id} installed.`);
       return {};
     },
+    // Its program, started or stopped as the person asks: answered once it has.
+    "extensions.start": async (params) => {
+      if (!runner) throw new Error("Programs run where the launcher does.");
+      await runner.start(id(params));
+      return { installed: summary(packages.get(params.id)) };
+    },
+    "extensions.stop": async (params) => {
+      if (!runner) throw new Error("Programs run where the launcher does.");
+      await runner.stop(id(params));
+      return { installed: summary(packages.get(params.id)) };
+    },
   };
 }
