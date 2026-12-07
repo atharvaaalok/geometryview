@@ -34,6 +34,8 @@
     open: (tab) => page.open(tab),
     // An AI app's proposal: the install sheet, and the person's choice.
     propose: (id, catalogue) => page.propose({ id, catalogue }),
+    // An AI app asks to start a program the person starts themselves: the person's choice.
+    proposeStart: (name, command) => page.proposeStart({ name, command }),
     shown: () => page.shown,
   };
   app.postMessage({ ready: true });

@@ -798,7 +798,8 @@ const extensionTools = [
   {
     name: "start_program",
     description: "Starts a program an extension of the user's runs, by its id from list_programs, " +
-                 "starting GeometryView's launcher if it isn't running. A program already running is left so.",
+                 "starting GeometryView's launcher if it isn't running. One the user starts themselves is " +
+                 "started only once they agree in the viewer. A program already running is left so.",
     inputSchema: {
       type: "object",
       properties: { id: { type: "string", description: "The program's extension id." } },
@@ -806,9 +807,10 @@ const extensionTools = [
     },
     async call({ id }) {
       const viewer = await launcher({ start: true });
-      const { programs } = await ask(viewer, "programs.start", { id });
+      const { started, programs } = await ask(viewer, "programs.propose", { id });
       const program = programs.find((p) => p.id === id);
       if (!program) throw new Error(`No extension the user installed runs a program called ${id}.`);
+      if (!started) return [{ type: "text", text: `The user chose not to start ${program.name}.` }];
       return [{ type: "text", text: `${program.name} is ${program.state}${program.why ? `: ${program.why}` : ""}.` }];
     },
   },

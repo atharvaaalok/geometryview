@@ -2189,6 +2189,10 @@ function bridgeHandlers() {
         if (answer.installed) holdHint.notice(`${answer.name} ${answer.version} is installed.`);
         return answer;
       },
+      // An AI app asks to start a program the person starts themselves: they choose.
+      async "programs.propose"({ name, command }) {
+        return (await theExtensionsPage()).proposeStart({ name: String(name ?? ""), command: String(command ?? "") });
+      },
       "extensions.run"({ packages = [], styles = [] }) {
         window.geometryViewExtensions.styles(Array.isArray(styles) ? styles : []);
         window.geometryViewExtensions.run(Array.isArray(packages) ? packages : []).catch(() => {});

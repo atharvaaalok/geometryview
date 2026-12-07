@@ -171,6 +171,8 @@ AI apps find packages, and propose them, never install: the person installs, in 
 - `install_extension {id, catalogue?}`: shows the install sheet in the viewer, opening one if none
   is, and answers once the person chose, within 10 minutes.
 - `list_programs`, `start_program {id}`: the programs the person's packages run, and their state.
+  One the person starts themselves (`start: "asked"`) starts only once they agree, on a sheet in
+  the viewer that names its command, Cancel with the focus.
 
 **Over the protocol** ([protocol-2.md](protocol-2.md)), to the person's programs (the launcher's
 token), not to programs a package runs:
@@ -182,7 +184,8 @@ token), not to programs a package runs:
 | `extensions.catalogues` | `fresh?` | `{catalogues: [{url, name, checked, count, left, problems, error}]}` |
 | `extensions.propose` | `id`, `catalogue?` | `{installed, version?, name?}`, once the person chose |
 | `programs.list` | | `{programs: [{id, name, version, start, enabled, state, why, pid?, log}]}` |
-| `programs.start`, `programs.stop` | `id` | as `programs.list` |
+| `programs.start`, `programs.stop` | `id` | as `programs.list`; `programs.start` once it has started, or an error saying why |
+| `programs.propose` | `id` | `{started, programs}`: an `asked` program, once the person chose; another, started |
 
 ## The viewer's calls on the launcher
 

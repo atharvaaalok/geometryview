@@ -1073,11 +1073,13 @@ test("an extension inside a page the launcher opened: its session at /inside, wi
   assert.equal(await upgrade({ Origin: own }, `/inside?token=${viewer.clientToken}`), 403);
   assert.equal(await upgrade({ Origin: own }, "/inside"), 403);
 
-  const page = fakePage();
+  const files = [{ name: "rotor.stl", bytes: 10, hash: "0".repeat(32), path: "/Users/someone/parts/rotor.stl" }];
+  const page = fakePage({ "api.describe": () => ({ names: ["rotor.stl"], files }) });
   viewer.bridge.attach(page.connection);
   const socket = new WebSocket(`ws://127.0.0.1:${viewer.port}/inside?token=${viewer.token}`, { headers: { Origin: own } });
   const answers = new Map();
   const offs = [];
+  const models = [];
   let took; // what its library says the answer took it, as api/inside.js does
   socket.onmessage = ({ data }) => {
     const message = JSON.parse(data);
@@ -1087,6 +1089,8 @@ test("an extension inside a page the launcher opened: its session at /inside, wi
                                                     ...(took === undefined ? {} : { tookMs: took }) })), 10);
     } else if (message.method === "hooks.off") {
       offs.push(message.params);
+    } else if (message.method === "model") {
+      models.push(message.params);
     } else {
       answers.set(message.id, message);
     }
@@ -1112,6 +1116,12 @@ test("an extension inside a page the launcher opened: its session at /inside, wi
     assert.equal((await ask(3, "commands.list")).error.code, -32005);
     assert.equal((await ask(4, "commands.run", { client: 1, command: "x" })).error.code, -32005);
     assert.equal((await ask(5, "hello", { protocols: [2] })).error.code, -32600, "hello was said");
+    // Its files by name, not where they are on this computer.
+    assert.deepEqual((await ask(20, "describe")).result.files, [{ name: "rotor.stl", bytes: 10, hash: "0".repeat(32) }]);
+    await ask(21, "subscribe", { events: ["model"] });
+    page.emit("model", { names: ["rotor.stl"], files: [{ name: "rotor.stl", path: files[0].path }] });
+    assert.ok(await until(() => models.length === 1));
+    assert.deepEqual(models[0].files, [{ name: "rotor.stl" }]);
 
     // Its hooks' answers have less time than a program's outside: three later than 4 ms take it.
     // What counts is the time it says it took, from hearing the ask to answering, and not the

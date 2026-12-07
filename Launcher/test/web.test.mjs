@@ -56,6 +56,12 @@ test("paths cannot leave the viewer's folders", async () => {
   assert.notEqual((await get("/../../../etc/passwd")).status, 200);
 });
 
+test("a path that isn't percent-encoded text is answered 400, and the launcher runs on", async () => {
+  assert.equal((await get("/%E0%A4%A")).status, 400);
+  assert.equal((await get("/viewer/%ZZ.js")).status, 400);
+  assert.equal((await get("/")).status, 200);
+});
+
 test("a model file is served only when granted, and only with the token", async () => {
   const path = join(tmpdir(), `geometry-launcher-${process.pid}.step`);
   await writeFile(path, "ISO-10303-21;");

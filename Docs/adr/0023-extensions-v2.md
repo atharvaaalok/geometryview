@@ -376,13 +376,14 @@ inside the viewer", is the reference.
   with its handlers as the bridge and the person's order in its storage. Either way, programs and
   extensions share one order, one hook chain, one set of keys.
 - **Inside, an extension is not trusted as the person is:** no `open` by path, no `commands.list`
-  or `commands.run`; the page says its hello, with its id and permissions.
+  or `commands.run`, no file's path in `describe` or the `model` event; the page says its hello,
+  with its id and permissions.
 - **Budgets:** the hook deadlines of decision 3, counted per session: an inside hover's answer
   measured 0.4 to 1.1 ms through the launcher's hub while the page drew (median 0.5 ms), so 4 ms
   holds; the engine still waits as long for any answer as for a program's. A Worker that misses
-  the frame's pings for 5 s is stopped, and the person told; Workers it starts itself (Chrome
-  allows them) aren't watched, and go when it is stopped. Memory is not limited yet: no browser
-  measures a Worker's. A message over 16 MB stops it, as the launcher's sockets refuse one.
+  the frame's pings for 5 s is stopped, and the person told. It starts no Worker of its own
+  (`Worker` is taken away before its module loads), so nothing it runs goes unwatched. Memory is
+  not limited: no browser measures a Worker's, so an extension can use as much as its tab may. A message over 16 MB stops it, as the launcher's sockets refuse one.
 - **Starting one:** until packages (X7), `geometryViewExtensions.start({…})` from the page's
   console, for development. Safe mode is `?safe`.
 
@@ -608,7 +609,8 @@ meet extensions, and its runtime is the first built (milestone X4).
 
 **AI apps may propose,** never install: MCP's `search_extensions` finds, `install_extension` shows
 the sheet in the viewer and answers once the person chose. `list_programs` and `start_program` cover
-programs.
+programs; a program the person starts themselves starts for an AI app only once they agree, on a
+sheet of its own.
 
 **As built (X8):** [catalogues.md](../api/catalogues.md) is the reference.
 - **One module reads catalogues and one unzips,** shared by the launcher and the page
@@ -640,8 +642,9 @@ programs.
 - **Zero cost while nothing is enabled:** no frame, Worker or web view, no service, no hook asked,
   no event made, as version 1's events are made only while asked for. The kit costs what layers cost
   today.
-- **Budgets:** a hook's deadlines (decision 3); an inside extension's memory (256 MB on desktops,
-  64 MB on the iPhone) and CPU (a Worker busy for 5 s on end is stopped, and the person told).
+- **Budgets:** a hook's deadlines (decision 3), and an inside extension's CPU (a Worker busy for 5 s
+  on end is stopped, and the person told). Its memory was to be 256 MB on desktops and 64 MB on the
+  iPhone; no browser measures a Worker's, so it is not limited (decision 4, as built).
 - **Safe mode:** holding Shift while opening the viewer, or `?safe` on the page, starts with every
   extension off.
 - **What an extension can't do:** read another's state or storage; reach the person's files beyond
@@ -654,7 +657,10 @@ programs.
 - **Shaders and GPU code from extensions.** The engine draws; extensions say what, and now how it
   looks.
 - **Per-frame extension code on the draw loop.**
-- **Code fetched without the person's click,** and packages whose checksum doesn't match.
+- **Code fetched without the person's click,** and packages whose checksum doesn't match. One
+  exception the sandbox can't close: an inside extension whose manifest lists origins may fetch code
+  from them and run it, as WebAssembly or a module of its own making (it may not `eval`). The
+  install sheet says so: where its code may reach is where its code may come from.
 - **Network access for what parses a file.** The Mac app holds the network for WebKit since X5;
   the helpers that parse STEP and STL files have none, started by an offline service of their own.
 - **Domain concepts in the core:** rules, lint levels, simulation units, review workflows.

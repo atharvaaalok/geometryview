@@ -13,6 +13,10 @@
 "use strict";
 {
   const kMethodsOfFetch = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
+  // Taken before the extension's module runs, so what it changes of the globals reaches neither
+  // the ports nor what is said on them.
+  const post = Function.prototype.call.bind(MessagePort.prototype.postMessage);
+  const { parse, stringify } = JSON;
   let port = null;
   let control = null;
 
@@ -41,7 +45,7 @@
     message(text) {
       let message;
       try {
-        message = JSON.parse(text);
+        message = parse(text);
       } catch {
         return;
       }
@@ -78,7 +82,7 @@
       // How long it took here, which its hook's budget counts: not the viewer's own wait, before
       // the question reached it or after the answer left.
       reply.tookMs = performance.now() - heard;
-      if (this.#open) port.postMessage({ rpc: JSON.stringify(reply) });
+      if (this.#open) post(port, { rpc: stringify(reply) });
     }
 
     closed() {
@@ -95,7 +99,7 @@
       const id = this.#next++;
       return new Promise((resolve, reject) => {
         this.#pending.set(id, { resolve, reject });
-        port.postMessage({ rpc: JSON.stringify({ jsonrpc: "2.0", id, method, params }) });
+        post(port, { rpc: stringify({ jsonrpc: "2.0", id, method, params }) });
       });
     }
 
@@ -126,7 +130,7 @@
 
     /// Ends the extension's session: the page stops it.
     close() {
-      if (this.#open) port.postMessage({ close: true });
+      if (this.#open) post(port, { close: true });
       this.closed();
     }
   }
@@ -143,20 +147,21 @@
     const id = nextFetch++;
     const answer = await new Promise((resolve) => {
       fetches.set(id, resolve);
-      port.postMessage({ fetch: { id, url: request.url, method, headers: [...request.headers], body } },
-                       body ? [body] : []);
+      post(port, { fetch: { id, url: request.url, method, headers: [...request.headers], body } }, body ? [body] : []);
     });
     if (answer.error) throw new TypeError(answer.error);
     return new Response(answer.body, { status: answer.status, statusText: answer.statusText,
                                        headers: answer.headers });
   };
   Object.defineProperty(self, "fetch", { value: pageFetch, writable: false, configurable: false });
+  // No Worker of its own: one would run beyond the frame's watch on a busy extension.
+  Object.defineProperty(self, "Worker", { value: undefined, writable: false, configurable: false });
 
   const start = async ({ port: given, control: watched, module, welcome }) => {
     port = given;
     control = watched;
     control.onmessage = ({ data }) => {
-      if (data?.ping !== undefined) control.postMessage({ pong: data.ping });
+      if (data?.ping !== undefined) post(control, { pong: data.ping });
     };
     const viewer = new Viewer(welcome);
     port.onmessage = ({ data }) => {
@@ -173,9 +178,9 @@
       const loaded = await import(`data:text/javascript;base64,${btoa(binary)}`);
       if (typeof loaded.activate !== "function") throw new Error("Its module exports no activate(viewer).");
       await loaded.activate(viewer);
-      control.postMessage({ ready: true });
+      post(control, { ready: true });
     } catch (error) {
-      control.postMessage({ failed: String(error?.message ?? error) });
+      post(control, { failed: String(error?.message ?? error) });
     }
   };
 

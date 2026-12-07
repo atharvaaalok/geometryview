@@ -12,6 +12,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pendingShows: [MainWindow.ShowRequest] = []
     private var pendingJoin = false
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        Extensions.readSafeMode()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         if Automation.probeNetwork() {
             exit(0)

@@ -173,14 +173,15 @@ test("extensions run inside the Mac app, sandboxed, on its own hub and then on t
     const checks = JSON.parse(text().match(/^extensions checks: (.*)$/m)[1]);
     assert.deepEqual({ ...checks, parts: checks.parts > 0, trip: undefined }, {
       protocol: "2.0", surface: "mac", origin: "null", idb: "SecurityError", opfs: "SecurityError",
-      other: "refused", listed: "listed answered", open: -32005, wasm: "ran", parts: true, trip: undefined,
+      other: "refused", listed: "listed answered", open: -32005, wasm: "ran", eval: "EvalError",
+      nested: "undefined/undefined", parts: true, paths: 0, trip: undefined,
     });
     assert.deepEqual(hits, ["/yes"], "the network it may reach, and no other: its HTML panel's page reached none");
     // Its HTML panel: a card beside the view, the page in it sandboxed, talking to its extension.
     const panel = JSON.parse(/^extensions panel: (.*)$/m.exec(text())?.[1] ?? "null");
-    assert.deepEqual({ ...panel, trip: undefined }, { origin: "null", parent: "SecurityError", fetch: "refused",
-                                                      open: "null", fonts: true, ink: "#231e16", trips: 21,
-                                                      trip: undefined }, text());
+    assert.deepEqual({ ...panel, trip: undefined }, { origin: "null", rtc: "undefined", parent: "SecurityError",
+                                                      fetch: "refused", open: "null", fonts: true, ink: "#231e16",
+                                                      trips: 21, trip: undefined }, text());
     const shown = JSON.parse(/^extensions panel shown: (.*)$/m.exec(text())?.[1] ?? "[]");
     assert.deepEqual(shown.map((s) => [s.id, s.sheet, s.width, s.web]).sort(),
                      [["controls", false, 286, 160], ["sheet", true, 400, 200]]);
@@ -200,6 +201,17 @@ test("extensions run inside the Mac app, sandboxed, on its own hub and then on t
   } finally {
     listed.close();
     other.close();
+    await quit();
+  }
+
+  // Safe mode, as Shift held at launch makes it: no extension runs.
+  writeFileSync(said, "");
+  try {
+    await run("open", ["-n", "-a", copy, "--env", `GEOMETRYVIEW_HOME=${home}`, "--stdout", said, "--stderr", said,
+                       fresh, "--args", "--safe", "--extensions-check", "https://a.example", "https://b.example"]);
+    assert.ok(await until(() => /^extensions failed: /m.test(text()), 120_000), text());
+    assert.match(text(), /^extensions failed: Safe mode: no extension runs\.$/m);
+  } finally {
     await quit();
   }
 });

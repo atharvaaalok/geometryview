@@ -70,11 +70,22 @@ test("an extension inside the viewer runs in its sandbox in WebKit, and is stopp
         try { r.listed = await (await fetch(${JSON.stringify(listed)} + "/yes")).text(); } catch (e) { r.listed = e.message; }
         try { await viewer.request("open", { path: "/etc/hosts" }); r.open = "opened"; } catch (e) { r.open = e.code; }
         try { await WebAssembly.instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])); r.wasm = "ran"; } catch (e) { r.wasm = e.name; }
+        try { r.eval = new Function("return 'ran'")(); } catch (e) { r.eval = e.name; }
+        r.nested = typeof Worker + "/" + typeof RTCPeerConnection;
+        let caught = 0;
+        const original = MessagePort.prototype.postMessage;
+        MessagePort.prototype.postMessage = function (...args) { caught += 1; return original.apply(this, args); };
+        await viewer.request("layers.list");
+        MessagePort.prototype.postMessage = original;
+        r.capture = caught === 0 ? "none" : "caught";
+        try { await fetch("__HOME__/"); r.home = "reached"; } catch (e) { r.home = "refused"; }
         await viewer.request("panels.set", { id: "r", title: "R", rows: [{ kind: "text", text: JSON.stringify(r) }] });
       }`;
     const result = await inWebKit(`
-      await geometryViewExtensions.start(${JSON.stringify({ id: "dev.checks", name: "checks", version: "1", module,
-                                                            permissions: { network: [listed] } })});
+      // The page's own origin, listed: refused all the same.
+      await geometryViewExtensions.start({ id: "dev.checks", name: "checks", version: "1",
+        module: ${JSON.stringify(module)}.replace("__HOME__", location.origin),
+        permissions: { network: [${JSON.stringify(listed)}, location.origin] } });
       let checks = null;
       for (let i = 0; i < 100 && !checks; ++i) {
         const text = document.querySelector(".structure .programs-view")?.textContent ?? "";
@@ -92,7 +103,8 @@ test("an extension inside the viewer runs in its sandbox in WebKit, and is stopp
       }
       return { checks, busy, seconds: (performance.now() - started) / 1000 };`);
     assert.deepEqual(result.checks, { protocol: "2.0", origin: "null", idb: "SecurityError", opfs: "SecurityError",
-                                      other: "refused", listed: "reached", open: -32005, wasm: "ran" },
+                                      other: "refused", listed: "reached", open: -32005, wasm: "ran", eval: "EvalError",
+                                      nested: "undefined/undefined", capture: "none", home: "refused" },
                      JSON.stringify(result));
     assert.deepEqual(visits, ["0/yes"], "the network it may reach, and no other");
     assert.equal(result.busy?.why, "It was busy for 5 seconds on end.");
@@ -113,9 +125,25 @@ test("an extension's HTML panel in WebKit: beside the view, sandboxed, and off t
     s.listen(0, "127.0.0.1", () => done(s));
   });
   const other = `http://127.0.0.1:${server.address().port}`;
+  // WebRTC's way out: a STUN server here, counting what reaches it.
+  const { createSocket } = await import("node:dgram");
+  const stun = createSocket("udp4");
+  const heard = [];
+  stun.on("message", (bytes) => heard.push(bytes.length));
+  await new Promise((done) => stun.bind(0, "127.0.0.1", done));
   // Its page tries every way out; what it found comes back through its extension.
   const page = `<link rel="stylesheet" href="${other}/css"><script>
-    const found = { origin: self.origin };
+    const rtc = (where) => {
+      try {
+        const Made = where.RTCPeerConnection;
+        if (!Made) return "none";
+        const peer = new Made({ iceServers: [{ urls: "stun:127.0.0.1:${stun.address().port}" }] });
+        peer.createDataChannel("out");
+        peer.createOffer().then((offer) => peer.setLocalDescription(offer)).catch(() => {});
+        return "made";
+      } catch (e) { return e.name; }
+    };
+    const found = { origin: self.origin, rtc: rtc(window) };
     try { parent.document; found.parent = "reached"; } catch (e) { found.parent = e.name; }
     fetch("${other}/fetch").then(() => { found.fetch = "reached"; }, () => { found.fetch = "refused"; });
     new Image().src = "${other}/img";
@@ -123,6 +151,9 @@ test("an extension's HTML panel in WebKit: beside the view, sandboxed, and off t
     geometryView.onmessage = async (message) => {
       await document.fonts.ready;
       found.fonts = document.fonts.check("12px 'Plex Mono'");
+      const blank = document.createElement("iframe");
+      document.body.append(blank);
+      try { found.rtcFrame = blank.contentWindow ? rtc(blank.contentWindow) : "no frame"; } catch (e) { found.rtcFrame = e.name; }
       geometryView.post({ pong: message.ping, found });
       setTimeout(() => { location.href = "${other}/navigate"; }, 50);
     };
@@ -148,12 +179,16 @@ test("an extension's HTML panel in WebKit: beside the view, sandboxed, and off t
       const frame = card?.querySelector("iframe");
       return { said, title: card?.querySelector(".title").textContent, sandbox: frame?.getAttribute("sandbox"),
                height: frame?.getBoundingClientRect().height };`);
-    assert.deepEqual(result.said, { pong: 3, found: { origin: "null", parent: "SecurityError", fetch: "refused",
+    assert.notEqual(result.said?.found?.rtcFrame, "made", "nor WebRTC from a frame it makes");
+    delete result.said?.found?.rtcFrame;
+    assert.deepEqual(result.said, { pong: 3, found: { origin: "null", rtc: "none", parent: "SecurityError", fetch: "refused",
                                                       open: "null", fonts: true } }, JSON.stringify(result));
     assert.deepEqual([result.title, result.sandbox, result.height], ["Controls", "allow-scripts", 150]);
     assert.deepEqual(visits, [], "nothing it tried reached the network");
+    assert.deepEqual(heard, [], "nor WebRTC");
   } finally {
     server.close();
+    stun.close();
   }
 });
 

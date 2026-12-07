@@ -269,7 +269,7 @@ enum Automation {
     private static func checkPanel(_ window: MainWindow, other: String) async {
         let page = """
             <link rel="stylesheet" href="\(other)/css"><script>
-              const found = { origin: self.origin };
+              const found = { origin: self.origin, rtc: typeof RTCPeerConnection };
               try { parent.document; found.parent = "reached"; } catch (e) { found.parent = e.name; }
               fetch("\(other)/fetch").then(() => { found.fetch = "reached"; }, () => { found.fetch = "refused"; });
               new Image().src = "\(other)/img";
@@ -515,7 +515,13 @@ enum Automation {
           try { r.listed = await (await fetch("\(listed)/yes")).text(); } catch (e) { r.listed = e.message; }
           try { await viewer.request("open", { path: "/etc/hosts" }); r.open = "opened"; } catch (e) { r.open = e.code; }
           try { await WebAssembly.instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])); r.wasm = "ran"; } catch (e) { r.wasm = e.name; }
-          try { r.parts = (await viewer.request("describe")).parts; } catch (e) { r.parts = e.message; }
+          try { r.eval = new Function("return 'ran'")(); } catch (e) { r.eval = e.name; }
+          r.nested = typeof Worker + "/" + typeof RTCPeerConnection;
+          try {
+            const described = await viewer.request("describe");
+            r.parts = described.parts;
+            r.paths = (described.files ?? []).filter((file) => file && "path" in file).length;
+          } catch (e) { r.parts = e.message; }
           const trips = [];
           for (let i = 0; i < 21; ++i) { const t = performance.now(); await viewer.request("layers.list"); trips.push(performance.now() - t); }
           r.trip = Number(trips.sort((a, b) => a - b)[10].toFixed(2));

@@ -499,6 +499,17 @@ export class Sessions {
 
   // A report, a focus or a pick, with this session's layer ids as it gave them. An item of a
   // drawing is its owner's to hear of: {drawing, item} to it, nothing to the rest.
+  // What a session is told of the open files: an extension inside the viewer their names, not
+  // where they are on this computer, which a program outside could read anyway.
+  #forSession(session, value) {
+    if (!session.inside || !Array.isArray(value?.files)) return value;
+    return { ...value, files: value.files.map((file) => {
+      if (!file || typeof file !== "object") return file;
+      const { path, ...rest } = file;
+      return rest;
+    }) };
+  }
+
   #ownIds(session, value) {
     if (value && typeof value === "object" && typeof value.owner === "string") {
       const { owner, ...rest } = value;
@@ -536,7 +547,7 @@ export class Sessions {
       }
 
       case "describe":
-        return this.#page("api.describe", {});
+        return this.#forSession(session, await this.#page("api.describe", {}));
 
       case "structure":
         return this.#page("api.structure", {
@@ -1207,7 +1218,7 @@ export class Sessions {
     }
     for (const session of this.#sessions) {
       if (!session.client || !session.events.has(event)) continue;
-      this.#deliver(session, event, { method: event, params: this.#ownIds(session, params) });
+      this.#deliver(session, event, { method: event, params: this.#forSession(session, this.#ownIds(session, params)) });
     }
   }
 

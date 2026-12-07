@@ -14,7 +14,7 @@
 -->
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:; style-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; frame-src 'none'; child-src 'none'; worker-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+      content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:; style-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; frame-src 'none'; child-src 'none'; worker-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'">
 <title>GeometryView panel</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
@@ -27,6 +27,13 @@
   // port comes, once the page has loaded.
   const bootstrap = `"use strict";
 {
+  // No WebRTC: its connections go past the policy's connect-src, to any address, and not every
+  // browser takes the policy's webrtc 'block'. Taken before the page's own scripts run.
+  for (const name of Object.getOwnPropertyNames(window).filter((name) => /^(webkit)?RTC/.test(name))) {
+    try {
+      Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
+    } catch { /* kept, if it can't be taken */ }
+  }
   let port = null;
   const queued = [];
   const listeners = new Set();

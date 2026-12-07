@@ -304,6 +304,9 @@ private final class PanelRelay: NSObject, WKScriptMessageHandler {
         _ controller: WKUserContentController,
         didReceive message: WKScriptMessage
     ) {
+        guard message.fromOwnPage else {
+            return
+        }
         card?.received(message.body)
     }
 }
@@ -317,11 +320,6 @@ private final class PanelNavigation: NSObject, WKNavigationDelegate {
         decidePolicyFor action: WKNavigationAction,
         decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
     ) {
-        let url = action.request.url
-        let own = url?.scheme == Extensions.scheme && url?.host == "host"
-        let frame =
-            action.targetFrame?.isMainFrame == false
-            && ["about:srcdoc", "about:blank"].contains(url?.absoluteString)
-        decisionHandler(own || frame ? .allow : .cancel)
+        decisionHandler(Extensions.ownNavigation(action) ? .allow : .cancel)
     }
 }

@@ -90,6 +90,42 @@ export class ExtensionsPage {
     return answer;
   }
 
+  /// Asks the person to start a program an AI app asked for, one they start themselves: resolves
+  /// `{ started }` once they chose. The page is left as it was.
+  async proposeStart({ name, command }) {
+    const wasShown = this.shown;
+    this.element.hidden = false;
+    this.#show(0);
+    const chosen = await new Promise((resolve) => {
+      this.#sheet = { resolve };
+      this.#card.append(el("div.install-sheet", { role: "alertdialog", "aria-label": `Start ${name}` }, [
+        el("div.panel", {}, [
+          el("h3", { text: `Start ${name}?` }),
+          el("p.proposed", { text: "An AI app asked to start it. Nothing starts unless you choose to." }),
+          el("dl.facts", {}, [
+            el("dt", { text: "Runs" }),
+            el("dd", { text: command }),
+          ]),
+          el("p.warning", { text: "The program can read and change your files and reach the network, as your own " +
+                                   "programs can." }),
+          this.#actions("Start"),
+        ]),
+      ]));
+      this.#card.querySelector(".install-sheet .cancel")?.focus();
+    });
+    if (!wasShown && this.shown) this.close();
+    return { started: chosen };
+  }
+
+  // A sheet's Cancel and its choice; Cancel is marked so it can have the focus.
+  #actions(title) {
+    const cancel = pill({ title: "Cancel", style: "ghostly", onPress: () => this.#closeSheet(false) });
+    cancel.classList.add("cancel");
+    const confirm = pill({ title, onPress: () => this.#closeSheet(true) });
+    confirm.classList.add("confirm");
+    return el("div.actions", {}, [cancel, confirm]);
+  }
+
   #show(tab) {
     this.#tab = tab;
     this.#tabs.selected = tab;
@@ -297,18 +333,7 @@ export class ExtensionsPage {
         ]),
         unchecked ? el("p.warning", { text: `${kUnchecked}: what it does is its publisher's to answer for. ` +
                                             "Install it only if you trust them." }) : null,
-        el("div.actions", {}, [
-          (() => {
-            const cancel = pill({ title: "Cancel", style: "ghostly", onPress: () => this.#closeSheet(false) });
-            cancel.classList.add("cancel");
-            return cancel;
-          })(),
-          (() => {
-            const confirm = pill({ title: prepared.installed ? "Update" : "Install", onPress: () => this.#closeSheet(true) });
-            confirm.classList.add("confirm");
-            return confirm;
-          })(),
-        ]),
+        this.#actions(prepared.installed ? "Update" : "Install"),
       ]),
     ]);
   }

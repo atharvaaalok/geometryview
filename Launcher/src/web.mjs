@@ -24,7 +24,7 @@ import { shared } from "./shared.mjs";
 import { acceptWebSocket } from "./websocket.mjs";
 
 const { kDefaultCatalogue } = await import(shared("api/catalogue.js"));
-const { platformKey } = await import(shared("api/manifest.js"));
+const { outsideFor, platformKey } = await import(shared("api/manifest.js"));
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -129,7 +129,12 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
     return host === `127.0.0.1:${server.address().port}` || host === `localhost:${server.address().port}`;
   };
 
-  const server = createServer(async (request, response) => {
+  // What goes wrong in answering is that request's alone: answered 400, and the launcher runs on.
+  const server = createServer((request, response) => answer(request, response).catch(() => {
+    if (!response.headersSent) response.writeHead(400, headers).end();
+    else response.destroy();
+  }));
+  const answer = async (request, response) => {
     if (!ours(request)) {
       response.writeHead(421).end();
       return;
@@ -161,8 +166,13 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
     }
     const path = url.pathname === "/" ? "/index.html" : url.pathname;
     const [prefix, directory] = mounts.find(([p]) => path.startsWith(p));
-    const file = resolve(directory, decodeURIComponent(path.slice(prefix.length)));
-    if (!file.startsWith(resolve(directory) + sep)) {
+    let file = null;
+    try {
+      file = resolve(directory, decodeURIComponent(path.slice(prefix.length)));
+    } catch {
+      // a path that isn't percent-encoded text
+    }
+    if (!file || !file.startsWith(resolve(directory) + sep)) {
       response.writeHead(400, headers).end();
       return;
     }
@@ -174,7 +184,7 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
     } catch {
       response.writeHead(404, headers).end();
     }
-  });
+  };
 
   server.on("upgrade", (request, socket) => {
     const url = new URL(request.url, address || "http://127.0.0.1");
@@ -242,6 +252,23 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
       if (bridge.pages.length === 0) await launch?.(`${address}/?token=${token}`);
       return bridge.request("extensions.propose", { id: params.id, ...(typeof params.catalogue === "string"
         ? { catalogue: params.catalogue } : {}) }, { timeoutMs: 10 * 60_000 });
+    },
+    // An AI app asks to start a program. One the person starts themselves (`start: "asked"`)
+    // starts only once they say so in the viewer; another, stopped, starts as it would anyway.
+    "programs.propose": async (params) => {
+      const id = String(params.id ?? "");
+      const program = runner?.list().find((p) => p.id === id);
+      if (!program) throw new Error(`There is no package ${id} installed that runs a program here.`);
+      if (program.state !== "running" && program.start === "asked") {
+        const outside = outsideFor(packages.get(id).manifest, platform);
+        if (bridge.pages.length === 0) await launch?.(`${address}/?token=${token}`);
+        const answer = await bridge.request("programs.propose", {
+          id, name: program.name, command: [outside.command, ...(outside.args ?? [])].join(" "),
+        }, { timeoutMs: 10 * 60_000 });
+        if (answer?.started !== true) return { started: false, programs: runner.list() };
+      }
+      if (program.state !== "running") await runner.start(id);
+      return { started: true, programs: runner.list() };
     },
   } : {};
   const clients = new Clients({ bridge, token: clientToken, version: kVersion, grant,

@@ -566,12 +566,18 @@ it; `welcome.inside` says what it is: `{"id", "permissions": {"network": [origin
 - **A frame with an origin of its own** (an opaque one), and a Worker in it: none of the page's
   storage, where the person's models and library are, and none of its document.
 - **No network but what its manifest lists:** `fetch` is the viewer's, to those origins alone
-  (https, or http on this computer), without the person's cookies, following no redirect. Nothing
-  else reaches the network: no WebSocket, no script from elsewhere.
+  (https, or http on this computer), never the viewer's own, without the person's cookies,
+  following no redirect: `GET`, `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE`, no header a browser
+  keeps for itself, 64 MB each way. Nothing else reaches the network: no WebSocket, no WebRTC, no
+  script from elsewhere. What it fetches it may run, as WebAssembly or a module of its own making:
+  its permissions say where its code may come from.
+- **No `eval`, and no Worker of its own:** `Function` from text is refused, and `Worker` is not
+  there, so all it runs is watched (below).
 - **WebAssembly** runs; its bytes come from the module or through `fetch`. The module is one file:
   it has no folder to import others from.
 - **What a program outside may and it may not:** `open` a file by its path, and `commands.list`
-  and `commands.run`, which are the AI app's: `-32005`.
+  and `commands.run`, which are the AI app's: `-32005`. `describe` and the `model` event give it
+  the files' names, not their paths.
 - **Its hooks' answers have less time:** 4 ms for hover, 16 ms for a click and the card;
   `welcome.hooks.budgetMs` says so. Three late in a row take the point, as a program's do, but
   what counts is its own time, from hearing the question to answering it, which its library adds
