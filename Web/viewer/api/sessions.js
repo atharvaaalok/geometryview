@@ -456,7 +456,7 @@ export class Sessions {
   }
 
   // A picture: what the person sees, or a view asked for (viewOf), with a layer and item of this
-  // session's own. The Mac app pictures what the person sees; other views of a file open there are
+  // session's own. The viewer pictures what the person sees; other views of a file open there are
   // drawn by gcli, as the MCP tools draw them on a Mac.
   async #picture(session, params) {
     const view = {};
@@ -481,14 +481,17 @@ export class Sessions {
     const asked = kViewKeys.some((key) => params[key] !== undefined) || view.annotations !== undefined;
     if (!asked) return this.#page("picture", {});
     checkView(params);
-    if (this.#bridge.kind !== "mac") {
-      return this.#page("picture", { ...viewOf(params), section: params.section ?? [], ...view });
-    }
-    const { files = [] } = await this.#page("api.files", {});
-    if (files.length !== 1 || !this.#renderNative) {
+    // Another view is drawn apart from the person's, by gcli, never in the view they are looking
+    // at: that is theirs (ADR 0023, decision 2).
+    const mac = this.#bridge.kind === "mac";
+    const { files = [] } = await this.#page(mac ? "api.files" : "api.describe", {});
+    const where = mac ? "The Mac app" : "The viewer";
+    if (files.length !== 1 || typeof files[0]?.path !== "string" || !this.#renderNative) {
       throw new ProtocolError(Codes.NotOffered, files.length !== 1
-        ? "The Mac app pictures other views of one file open at a time: leave the view out for what the person sees."
-        : "Other views from the Mac app need gcli, the native engine: leave the view out for what the person sees.");
+        ? `${where} pictures other views of one file open at a time: leave the view out for what the person sees.`
+        : !this.#renderNative
+          ? `Other views need gcli, the native engine, which isn't here: leave the view out for what the person sees.`
+          : `${where} pictures other views of a file opened by its path: leave the view out for what the person sees.`);
     }
     // The session's own drawings and appearances, as the person's view shows them.
     if (session.drawings.size > 0) view.drawings = JSON.stringify([...session.drawings.values()]);

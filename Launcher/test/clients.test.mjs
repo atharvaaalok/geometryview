@@ -933,21 +933,35 @@ test("pictures: what the person sees, from either viewer; other views as render_
   });
   const client = await connect({ home: folder });
   const drawer = await connect({ home: folder, protocols: [2, 1] });
-  const page = fakePage({ picture: () => ({ png: "cGFnZQ==", width: 2, height: 2 }) });
+  let opened = [{ name: "rotor.stl", path: model }];
+  const page = fakePage({ picture: () => ({ png: "cGFnZQ==", width: 2, height: 2 }),
+                          "api.describe": () => ({ names: opened.map((f) => f.name), files: opened }) });
   launcher.bridge.attach(page.connection);
   let app = null;
   try {
-    // The page draws a view asked for by name, as render_view takes it.
+    // The page pictures what the person sees. Another view, asked for by name as render_view takes
+    // it, is drawn apart, by gcli, and never in the view the person is looking at.
+    assert.deepEqual(await client.request("picture"), { png: "cGFnZQ==", width: 2, height: 2 });
+    const before = drawn.length;
     await client.request("picture", { style: "blueprint", colour: "mono", section: [{ axis: "z", at: 0.5 }],
                                       width: 64, height: 48 });
-    const asked = page.asked.at(-1).params;
+    assert.ok(!page.asked.some((a) => a.method === "picture" && Object.keys(a.params).length > 0),
+              "the person's view is left alone");
+    assert.equal(drawn.length, before + 1);
+    assert.equal(drawn.at(-1).path, model);
+    const asked = drawn.at(-1).view;
     assert.equal(asked.style, 3);
     assert.equal(asked.colour, 2);
-    assert.deepEqual(asked.section, [{ axis: "z", at: 0.5 }]);
+    assert.equal(asked.section, "z0.5");
     assert.deepEqual([asked.width, asked.height, asked.azimuth, asked.elevation], [64, 48, 35, 25]);
     await assert.rejects(client.request("picture", { width: 1e6 }), (error) => error.code === -32602);
     await assert.rejects(client.request("picture", { section: "z" }), (error) => error.code === -32602);
     await assert.rejects(client.request("picture", { focus: "a" }), (error) => error.code === -32602);
+    // A file dropped on the page has no path for gcli to read: another view of it isn't offered.
+    opened = [{ name: "dropped.stl" }];
+    await assert.rejects(client.request("picture", { view: "top" }),
+                         (error) => error.code === -32005 && /opened by its path/.test(error.message));
+    assert.ok(!page.asked.some((a) => a.method === "picture" && Object.keys(a.params).length > 0));
     page.detach();
 
     // The app pictures what the person sees; another view of its one file comes from gcli.
@@ -960,8 +974,8 @@ test("pictures: what the person sees, from either viewer; other views as render_
     assert.deepEqual(app.asked.at(-1), { method: "picture", params: {} });
     const native = await client.request("picture", { view: "top", width: 64, height: 48 });
     assert.deepEqual(native, { png: Buffer.from("native").toString("base64"), width: 64, height: 48 });
-    assert.equal(drawn[0].path, model);
-    assert.deepEqual([drawn[0].view.azimuth, drawn[0].view.elevation, drawn[0].view.style], [0, 89.9, 0]);
+    assert.equal(drawn.at(-1).path, model);
+    assert.deepEqual([drawn.at(-1).view.azimuth, drawn.at(-1).view.elevation, drawn.at(-1).view.style], [0, 89.9, 0]);
 
     // A session's drawings go with its pictures: a mesh kept by its id with the points it had.
     const sheet = { kind: "mesh", id: "sheet", positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], triangles: [0, 1, 2] };

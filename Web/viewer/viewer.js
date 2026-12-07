@@ -2309,12 +2309,13 @@ function bridgeHandlers() {
         return {};
       },
 
-      // What the person sees, or a view asked for, as the render request draws one.
+      // What the person sees. Another view is never drawn in theirs (ADR 0023, decision 2): the
+      // hub has gcli draw it, apart.
       async picture(view) {
         if (names.filter(Boolean).length === 0) throw notOpen();
-        const asked = ["azimuth", "elevation", "perspective", "style", "colour", "isolate", "section",
-                       "planes", "annotations", "focus", "place", "triangles"].some((k) => view[k] !== undefined);
-        if (asked) return own.render(view);
+        if (Object.keys(view ?? {}).length > 0) {
+          throw Object.assign(new Error("The viewer pictures what the person sees: leave the view out."), { code: -32005 });
+        }
         const blob = await pictureBlob();
         if (!blob) throw Object.assign(new Error("The viewer could not draw a picture."), { code: -32603 });
         const bitmap = await createImageBitmap(blob);

@@ -1399,9 +1399,9 @@ test("the simulation viewer example, a package: added, it runs in the page; its 
     assert.equal(frame.height, 232);
     // Playing, the field changes from one picture to the next.
     const pictures = async () => {
-      const first = (await client.request("picture", { width: 480, height: 320 })).png;
+      const first = (await client.request("picture")).png;
       await new Promise((done) => setTimeout(done, 700));
-      return [first, (await client.request("picture", { width: 480, height: 320 })).png];
+      return [first, (await client.request("picture")).png];
     };
     let [a, b] = await pictures();
     assert.notEqual(a, b, "playing");
@@ -1430,7 +1430,18 @@ test("a package's styles show in the look card; one chosen, the view is drawn in
   const button = (title) => `[...document.querySelectorAll(".look .row button")].find((b) => b.textContent === ${JSON.stringify(title)})`;
   try {
     await client.request("open", { path: model });
-    const before = (await client.request("picture", { width: 480, height: 320 })).png;
+    // What the person sees, once it stops changing.
+    const settled = async () => {
+      let last = (await client.request("picture")).png;
+      for (let k = 0; k < 20; ++k) {
+        await new Promise((done) => setTimeout(done, 150));
+        const now = (await client.request("picture")).png;
+        if (now === last) return now;
+        last = now;
+      }
+      return last;
+    };
+    const before = await settled();
     viewer.packages.add(fileURLToPath(new URL("../../Docs/api/examples/extensions/styles", import.meta.url)));
     const names = await page.until(`(() => {
       const row = [...document.querySelectorAll(".look .row")].find((r) => !r.hidden && r.querySelector(".label")?.textContent === "Extensions");
@@ -1440,11 +1451,11 @@ test("a package's styles show in the look card; one chosen, the view is drawn in
     await page.evaluate(`${button("Night studio")}.click()`);
     assert.ok(await page.until(`document.body.classList.contains("on-dark")`), "its sheet is dark, so the chrome turns light");
     assert.equal(JSON.parse(await page.evaluate(`localStorage.getItem("look")`)).custom, `${id}/styles/night-studio.json`);
-    const night = (await client.request("picture", { width: 480, height: 320 })).png;
+    const night = await settled();
     assert.notEqual(night, before);
     await page.evaluate(`${button("Sepia print")}.click()`);
     assert.ok(await page.until(`!document.body.classList.contains("on-dark")`));
-    const sepia = (await client.request("picture", { width: 480, height: 320 })).png;
+    const sepia = await settled();
     if (process.env.GEOMETRYVIEW_SHOTS) {
       writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "style-night.png"), Buffer.from(night, "base64"));
       writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "style-sepia.png"), Buffer.from(sepia, "base64"));
@@ -1457,7 +1468,7 @@ test("a package's styles show in the look card; one chosen, the view is drawn in
     await page.evaluate(`${button("Metal")}.click()`);
     assert.equal(JSON.parse(await page.evaluate(`localStorage.getItem("look")`)).custom, undefined);
     await page.evaluate(`${button("Illustration")}.click()`);
-    assert.equal((await client.request("picture", { width: 480, height: 320 })).png, before);
+    assert.equal(await settled(), before);
   } finally {
     viewer.packages.remove(id);
     client.close();
