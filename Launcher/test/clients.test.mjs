@@ -1421,3 +1421,33 @@ test("a viewer that stops being the newest is cleared of what programs showed th
     first.detach();
   }
 });
+
+test("what fails with nothing waiting on it is said, unless the viewer it went to went", async () => {
+  const { Sessions } = await import("../../Web/viewer/api/sessions.js");
+  const warned = [];
+  const asked = [];
+  let failing = Object.assign(new Error("The viewer's page was closed."), { gone: true });
+  const bridge = {
+    kind: "browser", connected: true, onevent: null, onattach: null,
+    request: async (method) => {
+      asked.push(method);
+      if (method === "clients") throw failing;
+      return {};
+    },
+  };
+  const hub = new Sessions({ bridge, version: "0", order: { ranks: () => new Map(), move() {} },
+                             authorise: () => true, warn: (text) => warned.push(text) });
+  const connection = { send() {}, close() {}, buffered: 0 };
+  hub.attach(connection);
+  // Told who is connected as it says hello, the viewer goes: that isn't said.
+  connection.onmessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "hello", params: { token: "t", protocols: [1] } }));
+  assert.ok(await until(() => asked.includes("clients")));
+  await new Promise((done) => setTimeout(done, 20));
+  assert.deepEqual(warned, []);
+  // Another connects, and fails to hear it: that is.
+  failing = new Error("The page broke.");
+  bridge.onattach();
+  assert.ok(await until(() => warned.length > 0));
+  assert.deepEqual(warned, ["clients: The page broke."]);
+  connection.onclose();
+});

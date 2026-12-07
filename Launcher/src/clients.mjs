@@ -41,6 +41,10 @@ export class Clients extends hub.Sessions {
     let self = null;
     super({
       bridge, version, launch, renderNative, order: new ProgramOrder(home),
+      // What failed with nothing waiting on it, for whoever is finding out why.
+      warn: (text) => {
+        if (process.env.GEOMETRYVIEW_DEBUG) process.stderr.write(`GeometryView: ${text}\n`);
+      },
       authorise: (given) => {
         if (sameToken(given, token)) return true;
         const program = runner?.identify(given);

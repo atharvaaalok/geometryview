@@ -202,6 +202,7 @@ export class Sessions {
   #storage;
   #methods;
   #watch;
+  #warn;
   #storing = new Map(); // id to its last storage.set, so each reads what the one before wrote
   #sessions = new Set();
   #declarations = 1; // counts sessions as they first declare commands or panels
@@ -229,9 +230,11 @@ export class Sessions {
   /// each extension's, by its id: `read(id)` and `write(id, values)`, both async. `methods` are
   /// the owner's own, by name, `(params) => result`, offered to the person's programs alone.
   /// `watch`, the owner's own interest in the viewer's events: `events()`, their names, and
-  /// `heard(event, params)`.
+  /// `heard(event, params)`. `warn(text)` hears of what failed with nothing waiting on it: a
+  /// request to a viewer that went (`error.gone`) is not said.
   constructor({ bridge, version, order, authorise = () => false, open = null, launch = async () => {},
-                renderNative = null, packages = null, storage = null, methods = {}, watch = null }) {
+                renderNative = null, packages = null, storage = null, methods = {}, watch = null,
+                warn = () => {} }) {
     this.#bridge = bridge;
     this.#version = version;
     this.#authorise = authorise;
@@ -242,6 +245,7 @@ export class Sessions {
     this.#storage = storage;
     this.#methods = methods;
     this.#watch = watch;
+    this.#warn = warn;
     this.#order = order;
     bridge.onevent = (event, params, viewer) => this.#event(event, params, viewer);
     // A page that connects starts with no programs listed and no events asked for: it is told only
@@ -251,12 +255,13 @@ export class Sessions {
       this.#subscribed = "";
       this.#subscribe();
       this.#hooked = "";
-      this.#hooksChanged({ declare: false }).catch(() => {}); // declared above, if anything is
+      this.#quietly(this.#hooksChanged({ declare: false }), "hooks.set"); // declared below, if anything is
       if (this.sessions.length > 0) this.#listSessions();
-      if (this.#declaring().length > 0) this.#declare().catch(() => {});
+      if (this.#declaring().length > 0) this.#quietly(this.#declare(), "programs");
       // Programs' layers, drawings, appearances and HTML panels, as they were: a page reloaded
       // shows them again, and so does one that is the newest now.
-      const show = (method, params) => this.#bridge.request(method, params, { waitMs: 0, timeoutMs: 10_000 }).catch(() => {});
+      const show = (method, params) =>
+        this.#quietly(this.#bridge.request(method, params, { waitMs: 0, timeoutMs: 10_000 }), method);
       for (const session of this.#sessions) {
         for (const document of session.layers.values()) {
           show("annotations", { text: JSON.stringify({ ...document, id: this.#layerId(session, document.id) }) });
@@ -271,7 +276,8 @@ export class Sessions {
   // A viewer requests no longer go to: what programs showed there is cleared, and it is told to
   // send and ask nothing more. What can't be told, it being on its way out, is let go.
   #leave(viewer) {
-    const tell = (method, params) => this.#bridge.requestTo(viewer, method, params, { timeoutMs: 10_000 }).catch(() => {});
+    const tell = (method, params) =>
+      this.#quietly(this.#bridge.requestTo(viewer, method, params, { timeoutMs: 10_000 }), method);
     tell("subscribe", { events: [] });
     tell("hooks.set", { points: [] });
     tell("programs", { programs: [] });
@@ -282,6 +288,14 @@ export class Sessions {
       if (session.appearances.size > 0) tell("appearance.clear", { owner: this.#owner(session) });
       if (session.html.size > 0) tell("html.hide", { owner: this.#owner(session) });
     }
+  }
+
+  // What nothing waits on: a failure is said to the owner's warn, unless the viewer it went to
+  // went, as one closing does.
+  #quietly(promise, what) {
+    return promise.catch((error) => {
+      if (!error?.gone) this.#warn(`${what}: ${error?.message ?? error}`);
+    });
   }
 
   /// The sessions connected, as the status card lists them.
@@ -316,18 +330,18 @@ export class Sessions {
       if (session.client) this.#listSessions();
       // Its commands and panels go with it: nothing would answer them. So do its drawings and
       // appearances, a presentation nobody is left to clear.
-      if (session.declared > 0) this.#declare().catch(() => {});
+      if (session.declared > 0) this.#quietly(this.#declare(), "programs");
       // Its hook points pass to the next in order, or back to the viewer; what it was asked, too.
       for (const finish of [...session.asks.values()]) finish(null, false);
       if (session.hooks.size > 0) {
         session.hooks.clear();
-        this.#hooksChanged().catch(() => {});
+        this.#quietly(this.#hooksChanged(), "hooks.set");
       }
       for (const [kept, method] of [[session.drawings, "drawing.clear"], [session.appearances, "appearance.clear"],
                                     [session.html, "html.hide"]]) {
         if (kept.size > 0 && this.#bridge.connected) {
-          this.#bridge.request(method, { owner: this.#owner(session) }, { waitMs: 0, timeoutMs: 10_000 })
-            .catch(() => {});
+          this.#quietly(this.#bridge.request(method, { owner: this.#owner(session) }, { waitMs: 0, timeoutMs: 10_000 }),
+                        method);
         }
       }
     };
@@ -941,6 +955,7 @@ export class Sessions {
         // One at a time for an id, so each reads what the one before wrote.
         const before = this.#storing.get(id) ?? Promise.resolve();
         const now = before.then(() => this.#store(id, values));
+        // The next waits on this one whether or not it failed; its failure is this caller's.
         this.#storing.set(id, now.catch(() => {}));
         await now;
         return {};
@@ -1001,7 +1016,7 @@ export class Sessions {
 
   /// The owner's interest in the viewer's events changed (`watch`): the viewer is told again.
   watchChanged() {
-    this.#subscribe().catch(() => {});
+    this.#quietly(this.#subscribe(), "subscribe");
   }
 
   // Tells the page which events to send: those some session asked for, and the owner watches.
@@ -1035,7 +1050,7 @@ export class Sessions {
     this.#ranks = hooked.length > 0 ? this.#order.ranks(hooked.map((s) => this.#key(s))) : new Map();
     const points = kHookPoints.filter((point) => hooked.some((s) => s.hooks.has(point)));
     // The Programs view says who answers what, and in which order.
-    if (declare && this.#bridge.connected) this.#declare().catch(() => {});
+    if (declare && this.#bridge.connected) this.#quietly(this.#declare(), "programs");
     const key = points.join(" ");
     if (key === this.#hooked || !this.#bridge.connected) return;
     this.#hooked = key;
@@ -1062,8 +1077,9 @@ export class Sessions {
     if (!this.#bridge.connected) return;
     // To the viewer that asked, though another may be the newest by now.
     const params = { ask, owner, answer };
-    await (viewer ? this.#bridge.requestTo(viewer, "hook.answer", params, { timeoutMs: 10_000 })
-                  : this.#bridge.request("hook.answer", params, { waitMs: 0, timeoutMs: 10_000 })).catch(() => {});
+    await this.#quietly(viewer ? this.#bridge.requestTo(viewer, "hook.answer", params, { timeoutMs: 10_000 })
+                               : this.#bridge.request("hook.answer", params, { waitMs: 0, timeoutMs: 10_000 }),
+                        "hook.answer");
   }
 
   // What a hook point is asked with, as this session may hear it: what is under the pointer, or
@@ -1124,7 +1140,7 @@ export class Sessions {
     session.hooksOff.add(point);
     this.#deliver(session, "hooks.off", { method: "hooks.off", params: {
       point, why: `Three answers in a row came later than ${budget} ms.` } });
-    this.#hooksChanged().catch(() => {});
+    this.#quietly(this.#hooksChanged(), "hooks.set");
   }
 
   // A program's commands and panels must fit their limit, or none of the change is kept.
@@ -1169,7 +1185,7 @@ export class Sessions {
       if (!(error instanceof ProtocolError)) throw error;
       session.commands = [];
       session.panels.clear();
-      await this.#declare().catch(() => {});
+      await this.#quietly(this.#declare(), "programs");
       throw error;
     }
   }
@@ -1204,7 +1220,8 @@ export class Sessions {
   // Tells the page who is connected, for the person to see and disconnect.
   #listSessions() {
     if (!this.#bridge.connected) return;
-    this.#bridge.request("clients", { sessions: this.sessions }, { waitMs: 0, timeoutMs: 10_000 }).catch(() => {});
+    this.#quietly(this.#bridge.request("clients", { sessions: this.sessions }, { waitMs: 0, timeoutMs: 10_000 }),
+                  "clients");
   }
 
   // An event from the page, to each session that asked for it; or the person disconnecting one.
@@ -1225,7 +1242,7 @@ export class Sessions {
     }
     // The viewer asks programs what a hook point does.
     if (event === "hook.ask") {
-      this.#hookAsk(params ?? {}, viewer).catch(() => {});
+      this.#quietly(this.#hookAsk(params ?? {}, viewer), "hook.ask");
       return;
     }
     // The person asked a program first for its hook points: it goes first in their order.
@@ -1233,7 +1250,7 @@ export class Sessions {
       const session = [...this.#sessions].find((s) => s.id === params?.client && s.client);
       if (session) {
         this.#order.move(this.#key(session), 0);
-        this.#hooksChanged().catch(() => {});
+        this.#quietly(this.#hooksChanged(), "hooks.set");
       }
       return;
     }

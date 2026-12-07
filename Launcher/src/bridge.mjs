@@ -66,7 +66,7 @@ export class Bridge {
         if (pending.page === connection) {
           this.#pending.delete(id);
           clearTimeout(pending.timer);
-          pending.reject(new Error("The viewer's page was closed."));
+          pending.reject(Object.assign(new Error("The viewer's page was closed."), { gone: true }));
         }
       }
     };
@@ -133,8 +133,9 @@ export class Bridge {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.#waiting = this.#waiting.filter((w) => w !== waiting);
-        reject(new Error(kind === "mac" ? "The GeometryView app did not join in time."
-                                        : "The viewer did not open in a browser in time."));
+        reject(Object.assign(new Error(kind === "mac" ? "The GeometryView app did not join in time."
+                                                      : "The viewer did not open in a browser in time."),
+                             { gone: true }));
       }, timeoutMs);
       const waiting = {
         kind,
@@ -155,7 +156,7 @@ export class Bridge {
 
   /// Asks one viewer, connected, to do `method`, and returns its result.
   async requestTo(page, method, params = {}, { timeoutMs = 120_000 } = {}) {
-    if (!this.#pages.includes(page)) throw new Error("That viewer is gone.");
+    if (!this.#pages.includes(page)) throw Object.assign(new Error("That viewer is gone."), { gone: true });
     const id = this.#next++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
