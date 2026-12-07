@@ -344,8 +344,8 @@ inside the viewer", is the reference.
   the page's headers cross-origin isolated, as the launcher, the hosted site's service worker and
   the iPhone's loopback server give them, and not, as its `geo:` scheme gives them: an opaque
   origin, IndexedDB and the private file storage refused, no request reaching a server but through
-  `fetch` (counted at the server), WebAssembly running. Not checked yet: the hosted site itself,
-  and Firefox (not installed here). A Worker can't start Workers of its own in WebKit this way.
+  `fetch` (counted at the server), WebAssembly running. Not checked yet: Firefox (not installed
+  here). A Worker can't start Workers of its own in WebKit this way.
 - **On the iPhone itself** (2026-12-06, an iPhone 16 Pro, the shell's
   `loopback:viewer:model=ple120-kinds&test=extensions`, offline): the sandbox as above, an HTML
   panel across the bottom of the view, sandboxed and off the network, a busy one stopped in its
@@ -357,6 +357,14 @@ inside the viewer", is the reference.
   row went past 4 ms, and the point was taken. So an extension inside is counted by its own time,
   from the moment its library hears the ask to the moment it answers, and not by the viewer's
   wait on either side, as the busy watch already didn't count it.
+- **On the hosted site** (0.11.0, 2026-12-07, Chrome): no extension started. GitHub Pages sends
+  no isolation headers, so the page's own service worker adds them (`isolation-worker.js`), but no
+  service worker sees a sandboxed frame's navigation: the frame came without COEP, and Chrome
+  blocked it inside a page that has it. Where the page is isolated by its worker, the frames are
+  now made from their pages' text (`srcdoc`, `frames.js`), which takes the page's COEP; the page
+  has no CSP, so a frame's policy is still its own, and its origin still opaque. Elsewhere they
+  load from their files as before: the Mac app's host pages have a CSP a srcdoc frame would take
+  too. `hosted.test.mjs` serves the page as GitHub Pages does and runs the scripted check there.
 - **The sandbox, not the stand-ins, keeps the network out:** the CSP blocks the frame's and the
   Worker's own requests (without it, the spike's Worker reached another origin); `fetch` is
   replaced by the page's, which checks the manifest's origins, sends no cookies and follows no

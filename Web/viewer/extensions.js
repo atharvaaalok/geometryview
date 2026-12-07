@@ -10,11 +10,16 @@
 // and passes the rest along. Its network is the page's `fetch`, for the origins its manifest lists.
 // Nothing is made while no extension runs.
 
+import { frameReady, frameSource } from "./frames.js";
+
 const kMostModuleBytes = 8 << 20;
 const kMostMessage = 16 << 20; // as the launcher's sockets take: characters, a byte or more each
 const kMostFetchBytes = 64 << 20;
 const kMostOrigins = 64;
 const kStartMs = 10_000;
+// The pages an extension runs in, and its HTML panels show in (frames.js says how they load).
+const kFrame = new URL("./extension-frame.html", import.meta.url).href;
+const kPanel = new URL("./extension-panel.html", import.meta.url).href;
 
 // An origin a manifest may list: https, or http on this computer.
 function originOf(text) {
@@ -105,6 +110,7 @@ export class ExtensionHost {
     const extension = this.#checked(given);
     if (this.#running.get(extension.id)?.state === "running") this.stop(extension.id);
     this.#worker ??= `data:text/javascript;base64,${base64(await (await fetch(new URL("./api/inside.js", import.meta.url))).text())}`;
+    await Promise.all([frameReady(kFrame), frameReady(kPanel)]);
     const entry = { extension, frame: null, port: null, connection: null, state: "starting", why: "", packaged };
     this.#running.set(extension.id, entry);
     try {
@@ -190,7 +196,7 @@ export class ExtensionHost {
     frame.hidden = true;
     frame.setAttribute("aria-hidden", "true");
     frame.title = extension.name;
-    frame.src = new URL("./extension-frame.html", import.meta.url).href;
+    frameSource(frame, kFrame);
     entry.frame = frame;
     const channel = new MessageChannel();
     entry.port = channel.port1;

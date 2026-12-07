@@ -1091,17 +1091,22 @@ test("an extension inside the viewer runs in a sandbox, through the launcher's h
     const started = performance.now();
     await page.evaluate(`geometryViewExtensions.start({ id: "dev.busy", name: "busy", version: "1.0",
       module: "export function activate() { setTimeout(() => { for (;;) {} }, 100); }" })`);
+    // Its states as seen, and when, so a stop late or missing says which (it has been, now and
+    // then, in the whole suite only).
+    const seen = [];
     const stopped = await new Promise(async (done) => {
-      for (const end = performance.now() + 9000; performance.now() < end;) {
+      for (const end = performance.now() + 20000; performance.now() < end;) {
         const busy = (await page.evaluate("geometryViewExtensions.list()")).find((e) => e.id === "dev.busy");
+        const at = Math.round(performance.now() - started);
+        if (seen.at(-1)?.state !== busy?.state) seen.push({ at, state: busy?.state ?? null });
         if (busy?.state === "stopped") return done(busy);
         await new Promise((wait) => setTimeout(wait, 100));
       }
       done(null);
     });
     const seconds = (performance.now() - started) / 1000;
-    assert.equal(stopped?.why, "It was busy for 5 seconds on end.");
-    assert.ok(seconds > 5 && seconds < 8, `${seconds} s`);
+    assert.equal(stopped?.why, "It was busy for 5 seconds on end.", JSON.stringify(seen));
+    assert.ok(seconds > 5 && seconds < 8, `${seconds} s: ${JSON.stringify(seen)}`);
     assert.match(await page.evaluate(`document.querySelector("section.card.status").textContent`),
                  /busy was stoppedIt was busy for 5 seconds on end\./);
   } finally {
