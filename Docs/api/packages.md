@@ -51,7 +51,9 @@ A folder with a manifest at its root, `geometryview-extension.json`
 - **`permissions.network`:** the origins the extension may reach, https, or http on this
   computer. Nothing else is asked for: a program outside runs as the person's programs do.
 - **`contributes`:** what it adds.
-  - `commands`, as `commands.set` gives them (protocol 2);
+  - `commands`, as `commands.set` gives them (protocol 2), each with `when: {files: ["step",
+    "stl"]}` if it is only for files of those kinds (0.12, so with `engines.geometryview`
+    `>=0.12.0`): shown in the viewer before the program runs (below);
   - `hooks`, the points it may answer (`hover`, `click`, `card`): `hooks.set` asks for no others;
   - `panels`, its HTML pages, each shown by `html.show {id}` with no `html`;
   - `styles`, files of [style-1.schema.json](style-1.schema.json) (below).
@@ -121,6 +123,15 @@ says.
   (SIGTERM), then made to after 3 seconds.
 - **States:** `running`, `restarting`, `stopped`, `exited`, `failed`, `waiting` (for a model to
   open) and `disabled`.
+
+**Its commands show before it runs** (0.12): each enabled package's manifest commands are in the
+viewer (its toolbar, keys and Programs view) from the start, as its program's would be, those with
+a `when` only while a file of its kinds is open. Pressing one starts the program, whatever its
+`start`, as the person's own asking; the command reaches it once it has declared that command with
+`commands.set`. If it hasn't in 15 seconds, the viewer says why: the program's state, why it
+stopped, and its log. Once it has declared its commands, they are its own, and go with it; a
+manifest command's `when` holds for them too. So a program a person runs on a file now and then is
+best `start: "asked"`: nothing runs until they press it.
 
 **From a program:** `programs.list`, `programs.start {id}` and `programs.stop {id}` are the
 launcher's, for clients holding its own token (the CLI's); each answers with the list.

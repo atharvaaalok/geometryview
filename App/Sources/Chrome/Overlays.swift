@@ -29,13 +29,13 @@ final class HoldHint: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     /// A word of what just happened, such as "Picture copied", for a moment.
-    func notice(_ text: String) {
+    func notice(_ text: String, seconds: Double = 1.4) {
         chip.fillColor = Palette.sheet
         chip.setContent([Chip.text(text)])
         isHidden = false
         shown += 1
         let mine = shown
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
             if self?.shown == mine {
                 self?.isHidden = true
             }

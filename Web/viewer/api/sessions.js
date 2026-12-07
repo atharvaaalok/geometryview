@@ -15,6 +15,7 @@
 // is attached by the page that runs it, and is not: it opens no file by path, and hears its own
 // session's events alone.
 
+import { fileKind } from "./kinds.js";
 import { viewOf } from "./view.js";
 
 export const kProtocol = "1.1";
@@ -98,6 +99,11 @@ const kAppearancesPerSession = 64;
 const kDeclaredBytes = 32 << 10;
 const kEncoder = new TextEncoder();
 const kMostDeclaring = 16;
+// A package's commands, shown before its program runs (0.12), go to the viewer as a program's
+// would, under client numbers no session has: from here up, one a package.
+const kWaitingClients = 0x40000000;
+// How long a command pressed before its program ran waits for the program to declare it.
+const kPressWaitMs = 15_000;
 
 export const Codes = Object.freeze({
   Parse: -32700, InvalidRequest: -32600, NoMethod: -32601, InvalidParams: -32602, Internal: -32603,
@@ -203,6 +209,11 @@ export class Sessions {
   #methods;
   #watch;
   #warn;
+  #programs;
+  #waitingClients = new Map(); // package id to the client number its commands go under, before it runs
+  #nextWaiting = kWaitingClients;
+  #pressed = new Map(); // package id to { command, timer }: pressed before its program declared it
+  #openKinds = new Set(); // the kinds of file open, for commands' `when`
   #storing = new Map(); // id to its last storage.set, so each reads what the one before wrote
   #sessions = new Set();
   #declarations = 1; // counts sessions as they first declare commands or panels
@@ -232,9 +243,14 @@ export class Sessions {
   /// `watch`, the owner's own interest in the viewer's events: `events()`, their names, and
   /// `heard(event, params)`. `warn(text)` hears of what failed with nothing waiting on it: a
   /// request to a viewer that went (`error.gone`) is not said.
+  /// `programs`, where the owner runs packages' programs (a launcher): `list()`, each installed
+  /// package's program as `{ id, name, version, enabled, state, why, log }`, and `start(id)`,
+  /// which resolves once it has started or rejects saying why. Each enabled one's manifest commands
+  /// show in the viewer before it runs; pressing one starts it, and the command reaches it once it
+  /// has declared it (0.12).
   constructor({ bridge, version, order, authorise = () => false, open = null, launch = async () => {},
                 renderNative = null, packages = null, storage = null, methods = {}, watch = null,
-                warn = () => {} }) {
+                warn = () => {}, programs = null }) {
     this.#bridge = bridge;
     this.#version = version;
     this.#authorise = authorise;
@@ -246,6 +262,7 @@ export class Sessions {
     this.#methods = methods;
     this.#watch = watch;
     this.#warn = warn;
+    this.#programs = programs;
     this.#order = order;
     bridge.onevent = (event, params, viewer) => this.#event(event, params, viewer);
     // A page that connects starts with no programs listed and no events asked for: it is told only
@@ -257,7 +274,8 @@ export class Sessions {
       this.#hooked = "";
       this.#quietly(this.#hooksChanged({ declare: false }), "hooks.set"); // declared below, if anything is
       if (this.sessions.length > 0) this.#listSessions();
-      if (this.#declaring().length > 0) this.#quietly(this.#declare(), "programs");
+      if (this.#whenMatters()) this.#quietly(this.#learnFiles(), "describe");
+      if (this.#declaring().length > 0 || this.#waiting().length > 0) this.#quietly(this.#declare(), "programs");
       // Programs' layers, drawings, appearances and HTML panels, as they were: a page reloaded
       // shows them again, and so does one that is the newest now.
       const show = (method, params) =>
@@ -709,7 +727,9 @@ export class Sessions {
         if (!Array.isArray(params.commands)) throw new ProtocolError(Codes.InvalidParams, "commands is an array.");
         this.#fits(params.commands, session.panels);
         session.commands = params.commands;
-        return this.#ownReport(session, await this.#declared(session));
+        const report = this.#ownReport(session, await this.#declared(session));
+        this.#deliverPressed(session);
+        return report;
       }
 
       case "panels.set": {
@@ -1023,7 +1043,7 @@ export class Sessions {
   // Nothing is made for none.
   async #subscribe() {
     const events = [...new Set([...[...this.#sessions].flatMap((s) => (s.client ? [...s.events] : [])),
-                                ...(this.#watch?.events() ?? [])])].sort();
+                                ...(this.#watch?.events() ?? []), ...(this.#whenMatters() ? ["model"] : [])])].sort();
     const key = events.join(" ");
     if (key === this.#subscribed || !this.#bridge.connected) return;
     this.#subscribed = key;
@@ -1192,12 +1212,13 @@ export class Sessions {
 
   async #declare() {
     if (!this.#bridge.connected) return null;
-    const programs = this.#declaring().map((s) => ({
+    const programs = [...this.#declaring().map((s) => ({
       client: s.id, name: s.client.name, version: s.client.version ?? "",
-      commands: s.commands, panels: [...s.panels.values()],
+      commands: s.program ? s.commands.filter((c) => this.#shows(this.#whenOf(s.program.id, c?.id))) : s.commands,
+      panels: [...s.panels.values()],
       ...(s.hooks.size > 0 ? { hooks: kHookPoints.filter((p) => s.hooks.has(p)), after: this.#askedBefore(s) } : {}),
       ...(s.hooksOff.size > 0 ? { off: kHookPoints.filter((p) => s.hooksOff.has(p)) } : {}),
-    }));
+    })), ...this.#waiting()];
     const report = await this.#bridge.request("programs", { programs }, { waitMs: 0, timeoutMs: 10_000 });
     this.#keys.clear();
     for (const entry of report?.programs ?? []) {
@@ -1217,6 +1238,121 @@ export class Sessions {
     return { shown: true, commands: own.commands ?? [], problems: own.problems ?? [] };
   }
 
+  /// The owner's packages or their programs changed: what the viewer shows of them is said again.
+  programsChanged() {
+    if (!this.#programs) return;
+    this.#subscribe();
+    this.#quietly((async () => {
+      if (this.#whenMatters()) await this.#learnFiles({ declare: false });
+      await this.#declare();
+    })(), "programs");
+  }
+
+  // ---- Commands before their programs run (0.12)
+
+  // The program a package's session is, once it has said hello: its token was its package's.
+  #programSession(id) {
+    return [...this.#sessions].find((s) => s.client && s.program?.id === id) ?? null;
+  }
+
+  // A manifest command's `when`, or undefined.
+  #whenOf(id, command) {
+    return this.#packages?.of(id)?.manifest?.contributes?.commands?.find((c) => c.id === command)?.when;
+  }
+
+  #shows(when) {
+    return !when || when.files.some((kind) => this.#openKinds.has(kind));
+  }
+
+  // Whether an enabled package has a command shown only with files of a kind: what is open is
+  // then followed.
+  #whenMatters() {
+    return Boolean(this.#programs && this.#packages) && this.#programs.list().some((program) => program.enabled &&
+      (this.#packages.of(program.id)?.manifest?.contributes?.commands ?? []).some((command) => command.when));
+  }
+
+  // Each enabled package whose program hasn't declared its commands yet: its manifest's, shown as
+  // the program's would be, under a client number of its own.
+  #waiting() {
+    if (!this.#programs || !this.#packages) return [];
+    return this.#programs.list().flatMap((program) => {
+      if (!program.enabled) return [];
+      const session = this.#programSession(program.id);
+      if (session && session.declared > 0 && session.commands.length > 0) return [];
+      const commands = (this.#packages.of(program.id)?.manifest?.contributes?.commands ?? [])
+        .filter((command) => this.#shows(command.when))
+        .map(({ id, title, key, toolbar }) => ({ id, title, ...(key ? { key } : {}), ...(toolbar ? { toolbar } : {}) }));
+      if (commands.length === 0) return [];
+      if (!this.#waitingClients.has(program.id)) this.#waitingClients.set(program.id, this.#nextWaiting++);
+      return [{ client: this.#waitingClients.get(program.id), name: program.name, version: program.version ?? "",
+                commands, panels: [] }];
+    });
+  }
+
+  // The kinds of file open, as a model event or describe lists them; what shows is said again if
+  // they changed.
+  #filesOpen(files, { declare = true } = {}) {
+    const kinds = new Set(files.map((file) => fileKind(file?.name)).filter(Boolean));
+    const changed = kinds.size !== this.#openKinds.size || [...kinds].some((kind) => !this.#openKinds.has(kind));
+    this.#openKinds = kinds;
+    if (changed && declare) this.#quietly(this.#declare(), "programs");
+  }
+
+  // What a viewer has open: nothing, if it says no model is.
+  async #learnFiles({ declare = true } = {}) {
+    const mac = this.#bridge.kind === "mac";
+    const answer = await this.#bridge.request(mac ? "api.files" : "api.describe", {}, { waitMs: 0, timeoutMs: 10_000 })
+      .catch(() => ({ files: [] }));
+    this.#filesOpen(Array.isArray(answer?.files) ? answer.files : [], { declare });
+  }
+
+  // A package's command pressed before its program declared it: started, and the command held for
+  // it. If it hasn't declared the command in kPressWaitMs, the person is told why.
+  #press(id, command) {
+    const program = this.#programs.list().find((p) => p.id === id);
+    if (!program) return;
+    const session = this.#programSession(id);
+    if (session?.commands.some((c) => c?.id === command)) {
+      this.#deliver(session, "command", { method: "command", params: { command } });
+      return;
+    }
+    clearTimeout(this.#pressed.get(id)?.timer);
+    const pressed = { command };
+    pressed.timer = setTimeout(() => {
+      if (this.#pressed.get(id) !== pressed) return;
+      this.#pressed.delete(id);
+      const now = this.#programs.list().find((p) => p.id === id) ?? program;
+      const why = now.state === "failed" || now.state === "restarting" ? ` ${now.why}`
+        : now.state === "running" ? " It is running, but didn't offer that command." : ` It is ${now.state}.`;
+      this.#notice(`${program.name} didn't take the command in ${kPressWaitMs / 1000} seconds.${why} Its log: ${now.log}`);
+    }, kPressWaitMs);
+    pressed.timer.unref?.();
+    this.#pressed.set(id, pressed);
+    if (program.state !== "running") this.#notice(`Starting ${program.name}…`, 2);
+    this.#programs.start(id).catch((error) => {
+      if (this.#pressed.get(id) !== pressed) return;
+      clearTimeout(pressed.timer);
+      this.#pressed.delete(id);
+      this.#notice(`${program.name} didn't start: ${error?.message ?? error}`);
+    });
+  }
+
+  // A package's program declared its commands: one pressed before it did reaches it now.
+  #deliverPressed(session) {
+    const id = session.program?.id;
+    const pressed = id ? this.#pressed.get(id) : null;
+    if (!pressed || !session.commands.some((c) => c?.id === pressed.command)) return;
+    clearTimeout(pressed.timer);
+    this.#pressed.delete(id);
+    this.#deliver(session, "command", { method: "command", params: { command: pressed.command } });
+  }
+
+  // A line for the person, in the viewer: for `seconds`.
+  #notice(text, seconds = 10) {
+    if (!this.#bridge.connected) return;
+    this.#quietly(this.#bridge.request("notice", { text, seconds }, { waitMs: 0, timeoutMs: 10_000 }), "notice");
+  }
+
   // Tells the page who is connected, for the person to see and disconnect.
   #listSessions() {
     if (!this.#bridge.connected) return;
@@ -1227,6 +1363,15 @@ export class Sessions {
   // An event from the page, to each session that asked for it; or the person disconnecting one.
   #event(event, params, viewer = null) {
     this.#watch?.heard(event, params);
+    // What is open, for commands shown only with files of a kind.
+    if (event === "model" && this.#programs) this.#filesOpen(Array.isArray(params?.files) ? params.files : []);
+    // A package's command, pressed before its program declared it: the program is started, and
+    // told once it has.
+    if (event === "command" && params?.client >= kWaitingClients) {
+      const id = [...this.#waitingClients].find(([, client]) => client === params.client)?.[0];
+      if (id && typeof params.command === "string" && params.command !== "#first") this.#press(id, params.command);
+      return;
+    }
     if (event === "client.disconnect") {
       for (const session of this.#sessions) if (session.id === params?.id) session.connection.close(1000);
       return;

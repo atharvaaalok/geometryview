@@ -331,6 +331,7 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
         changing = setTimeout(() => {
           runner.reconcile();
           clients.watchChanged();
+          clients.programsChanged();
           if (runs) tellViewer();
         }, 150);
       });

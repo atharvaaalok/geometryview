@@ -6,6 +6,8 @@ import GeometryViewEngine
 protocol ProgramsHost: AnyObject {
     /// The files open, in order.
     var openFiles: [URL] { get }
+    /// A line for the person over the view, for `seconds`.
+    func notice(_ text: String, seconds: Double)
     /// The look, as programs name it: the style and colours in lower case, and whether the sheet
     /// is dark.
     var lookForPrograms: (style: String, colour: String, dark: Bool, extensionKey: String) { get }
@@ -382,6 +384,13 @@ final class Programs {
                 id: id,
                 catalogue: params["catalogue"] as? String
             )
+        case "notice":
+            // A line for the person from the launcher, such as why a program they started didn't
+            // take a command.
+            let text = String((params["text"] as? String ?? "").prefix(400))
+            let seconds = min(30, max(1, params["seconds"] as? Double ?? 10))
+            host?.notice(text, seconds: seconds)
+            return [:]
         case "programs.propose":
             guard let host else {
                 throw Failure(code: -32004, message: "No window is open.")

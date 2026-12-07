@@ -287,6 +287,103 @@ test("the launcher starts a package's program with a token of its own; the hub k
   }
 });
 
+// A viewer as the bridge sees one, which answers as `handlers` say (an error thrown is one the
+// viewer gives) and sends events as the person's doings would.
+function answeringPage(handlers = {}) {
+  const asked = [];
+  const connection = {
+    send(text) {
+      const { id, method, params } = JSON.parse(text);
+      asked.push({ method, params });
+      if (id === undefined) return;
+      setImmediate(async () => {
+        try {
+          connection.onmessage(JSON.stringify({ id, result: (await handlers[method]?.(params)) ?? {} }));
+        } catch (error) {
+          connection.onmessage(JSON.stringify({ id, error: error.message, code: -32004 }));
+        }
+      });
+    },
+    close() {},
+  };
+  return { connection, asked, emit: (event, params) => connection.onmessage(JSON.stringify({ event, params })) };
+}
+
+test("a package's commands show before its program runs; pressed, it starts, and the command reaches it", async () => {
+  const home = mkdtempSync(join(tmpdir(), "geometryview-press-"));
+  const packages = new Packages(home, { version: kVersion });
+  const commands = [{ id: "run", title: "Run the linter", toolbar: "alert", when: { files: ["step"] } }, { id: "about", title: "About" }];
+  packages.add(writePackage(join(home, "lint"), base("com.example.lint", {
+    outside: { any: { command: "node", args: ["lint.mjs"], start: "asked" } }, contributes: { commands },
+  }), {
+    "lint.mjs": `
+      import { connect } from ${JSON.stringify(client)};
+      const viewer = await connect({ protocols: [2] });
+      viewer.on("command", ({ command }) => viewer.request("storage.set", { values: { heard: command } }));
+      await viewer.request("commands.set", { commands: [{ id: "run", title: "Run the linter" }, { id: "about", title: "About" }] });
+      setInterval(() => {}, 1000);
+    `,
+  }));
+  packages.add(writePackage(join(home, "broken"), base("com.example.broken", {
+    outside: { any: { command: "./bin/missing", start: "asked" } }, contributes: { commands: [{ id: "go", title: "Go" }] },
+  }), { "bin/.keep": "" }));
+  const viewer = await startViewer({ home, runFile: true });
+  let open = [];
+  const page = answeringPage({ "api.describe": () => {
+    if (open.length === 0) throw new Error("No model is open.");
+    return { files: open };
+  } });
+  // What the viewer was last told the programs are, and their commands, by name.
+  const shown = () => {
+    const told = page.asked.filter((a) => a.method === "programs").at(-1)?.params.programs ?? [];
+    return Object.fromEntries(told.map((p) => [p.name, { client: p.client, commands: p.commands.map((c) => c.id) }]));
+  };
+  const notices = () => page.asked.filter((a) => a.method === "notice").map((a) => a.params.text);
+  try {
+    viewer.bridge.attach(page.connection);
+    // Nothing open: only the command that isn't for a kind of file, under a client no session has.
+    assert.ok(await until(() => shown()["Name of com.example.lint"]?.commands.join() === "about"), JSON.stringify(shown()));
+    const waiting = shown()["Name of com.example.lint"].client;
+    assert.ok(waiting >= 0x40000000);
+    assert.deepEqual(shown()["Name of com.example.broken"].commands, ["go"]);
+    assert.equal(viewer.runner.list().find((p) => p.id === "com.example.lint").state, "stopped");
+
+    // A STEP file opens: its Run shows too, before anything runs.
+    open = [{ document: 0, name: "bracket.step" }];
+    page.emit("model", { files: open });
+    assert.ok(await until(() => shown()["Name of com.example.lint"]?.commands.join() === "run,about"), JSON.stringify(shown()));
+
+    // Pressed: the program starts, declares its commands, and is given the one pressed.
+    page.emit("command", { client: waiting, command: "run" });
+    const stored = join(home, "storage/com.example.lint.json");
+    const heard = () => {
+      try {
+        return JSON.parse(readFileSync(stored, "utf8")).heard;
+      } catch {
+        return null;
+      }
+    };
+    assert.ok(await until(() => heard() === "run", 10_000), "the command reached the program it started");
+    assert.match(notices()[0], /^Starting Name of com\.example\.lint/);
+    // Its own commands now, under its session's client.
+    const running = shown()["Name of com.example.lint"];
+    assert.ok(running.client < 0x40000000);
+    assert.deepEqual(running.commands, ["run", "about"]);
+    // Closed, the program's Run goes with the STEP file, as its manifest says.
+    open = [];
+    page.emit("model", { files: [] });
+    assert.ok(await until(() => shown()["Name of com.example.lint"]?.commands.join() === "about"), JSON.stringify(shown()));
+
+    // One whose program can't start says why, at once.
+    page.emit("command", { client: shown()["Name of com.example.broken"].client, command: "go" });
+    assert.ok(await until(() => notices().some((t) => /Name of com\.example\.broken didn't start: .*not a file in the package/.test(t))),
+              JSON.stringify(notices()));
+  } finally {
+    await viewer.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("extensions inside run in one viewer, the newest; it is told as packages change", async () => {
   const home = mkdtempSync(join(tmpdir(), "geometryview-inside-"));
   const packages = new Packages(home, { version: kVersion });

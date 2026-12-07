@@ -1209,9 +1209,13 @@ final class MainWindow: NSWindow {
         Task { await extensionsSheet.show() }
     }
 
-    /// A short notice over the view, such as what was just copied.
+    /// A short notice over the view, such as what was just copied; or a longer one, for `seconds`.
     func notice(_ text: String) {
         holdHint.notice(text)
+    }
+
+    func notice(_ text: String, seconds: Double) {
+        holdHint.notice(text, seconds: seconds)
     }
 
     private func run(_ command: KeyCommand) {

@@ -74,6 +74,11 @@ export class Clients extends hub.Sessions {
           return { programs: runner.list() };
         },
       } : {},
+      // The packages' programs: their commands show before they run, and pressing one starts it.
+      programs: runner && {
+        list: () => runner.list(),
+        start: (id) => runner.start(id),
+      },
       // Programs that start once a model is open hear of one.
       watch: runner && {
         events: () => (runner.list().some((p) => p.state === "waiting") ? ["model"] : []),

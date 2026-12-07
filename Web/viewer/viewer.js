@@ -2196,6 +2196,12 @@ function bridgeHandlers() {
         if (answer.installed) holdHint.notice(`${answer.name} ${answer.version} is installed.`);
         return answer;
       },
+      // A line for the person from the launcher, such as why a program they started didn't take
+      // a command: for `seconds`, 1 to 30.
+      notice({ text, seconds = 10 }) {
+        holdHint.notice(String(text ?? "").slice(0, 400), Math.min(30, Math.max(1, Number(seconds) || 10)) * 1000);
+        return {};
+      },
       // An AI app asks to start a program the person starts themselves: they choose.
       async "programs.propose"({ name, command }) {
         return (await theExtensionsPage()).proposeStart({ name: String(name ?? ""), command: String(command ?? "") });
