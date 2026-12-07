@@ -1,7 +1,8 @@
 // Measures what this browser or app pane offers the universal viewer: WebGPU features and limits,
 // WebAssembly features, threads, frame pacing, private file storage, WebGPU in a worker, how fast
 // the iOS shell streams a file, and, when asked with ?mode=gpu-memory, ?mode=wasm-memory or
-// ?mode=shared-memory, how much memory it really grants.
+// ?mode=shared-memory, how much memory it really grants. ?mode=guard checks instead that the iOS
+// shell answers only its own page.
 // Each finished step is posted to the census server, so a page the system kills still reports.
 
 const params = new URLSearchParams(location.search);
@@ -353,23 +354,76 @@ async function wasmMemory(shared) {
   return result;
 }
 
+// ---- The shell's own page (?mode=guard) ------------------------------------------------------
+
+// Whether the iOS shell answers its own page alone. A sandboxed frame posts a finished report, under
+// a label of its own, to the shell's census handler: the shell must save none (the report's folder
+// is checked off the phone), and it must ignore the frame's other messages too. And the person's
+// files are served only with the cookie the shell puts in its own web view: a request without it
+// is refused (403), one with it is looked for (404 for a name nothing was opened under).
+async function guard() {
+  const frameLabel = `${report.label}-from-frame`;
+  const frame = await new Promise((resolve) => {
+    const element = document.createElement("iframe");
+    element.sandbox = "allow-scripts";
+    const timer = setTimeout(() => resolve({ error: "the frame did not answer" }), 5000);
+    addEventListener("message", function answer(event) {
+      if (event.source !== element.contentWindow) {
+        return;
+      }
+      removeEventListener("message", answer);
+      clearTimeout(timer);
+      resolve(event.data);
+    });
+    element.srcdoc = `<script>
+      const handlers = window.webkit?.messageHandlers ?? {};
+      const seen = ["shell", "library", "census"].filter((name) => handlers[name]);
+      const posted = [];
+      for (const [name, body] of [
+        ["census", JSON.stringify({ label: ${JSON.stringify(frameLabel)}, partial: false })],
+        ["shell", { ready: true }],
+      ]) {
+        try {
+          handlers[name]?.postMessage(body);
+          posted.push(name);
+        } catch {}
+      }
+      parent.postMessage({ origin: self.origin, handlersSeen: seen, posted }, "*");
+    <\/script>`;
+    document.body.append(element);
+  });
+  const status = async (path, init) => (await fetch(path, init)).status;
+  return {
+    frame,
+    frameLabel,
+    openWithoutCookie: await status("/open/guard-probe/none.step", { credentials: "omit" }),
+    openWithCookie: await status("/open/guard-probe/none.step"),
+    listWithoutCookie: await status("/list/", { credentials: "omit" }),
+    scanWithoutCookie: await status("/scan/", { credentials: "omit" }),
+  };
+}
+
 // ---- Run ----------------------------------------------------------------------------------------
 
-await step("environment", environment);
-await step("wasm", wasmFeatures);
-await step("webgpu", webgpu);
-await step("framePacing", framePacing);
-await step("storage", storage);
-await step("workerGpu", workerGpu);
-await step("threads", threads);
-if (window.webkit?.messageHandlers?.census) {
-  await step("streaming", streaming);
-}
-if (mode === "gpu-memory" && device) {
-  await step("gpuMemory", gpuMemory);
-}
-if (mode === "wasm-memory" || mode === "shared-memory") {
-  await step("wasmMemory", () => wasmMemory(mode === "shared-memory"));
+if (mode === "guard") {
+  await step("guard", guard);
+} else {
+  await step("environment", environment);
+  await step("wasm", wasmFeatures);
+  await step("webgpu", webgpu);
+  await step("framePacing", framePacing);
+  await step("storage", storage);
+  await step("workerGpu", workerGpu);
+  await step("threads", threads);
+  if (window.webkit?.messageHandlers?.census) {
+    await step("streaming", streaming);
+  }
+  if (mode === "gpu-memory" && device) {
+    await step("gpuMemory", gpuMemory);
+  }
+  if (mode === "wasm-memory" || mode === "shared-memory") {
+    await step("wasmMemory", () => wasmMemory(mode === "shared-memory"));
+  }
 }
 report.finishedAt = new Date().toISOString();
 await post(false);
