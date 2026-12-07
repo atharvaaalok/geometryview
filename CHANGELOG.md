@@ -3,7 +3,7 @@
 What each release changed, newest first. Releases before 0.11.2 are described in their notes on
 [GitHub](https://github.com/atharvaaalok/geometryview/releases).
 
-## 0.11.2 (unreleased)
+## 0.11.2 (2026-12-07)
 
 Fixes to 0.11, found by reviewing it as an extension's author would, and hardening of where
 extensions run.
@@ -65,3 +65,5 @@ extensions run.
   decisions 0023 replaced.
 - The npm README covers `extensions`, `programs` and `service`; `packages.md` says how a program's
   command is found, and when a linked package's change shows.
+- `Docs/measurements/extensions/release-0.11.2.md` times what 0.11's extensions cost with none
+  enabled: frames as 0.10.1's (but 0.1 ms on Dawn at 10M triangles), a page engine 16% larger.
