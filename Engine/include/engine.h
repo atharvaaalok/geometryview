@@ -503,16 +503,19 @@ void geo_engine_set_reports(GeoEngine* engine, uint32_t reports);
 typedef enum GeoHook {
     GeoHookHover = 1, // what the pointer lights; asked as what is under it changes
     GeoHookClick = 2, // what a click selects
+    GeoHookCard = 4,  // the detail card: asked as the selection or the focus changes
 } GeoHook;
 
 /// Which hook points programs answer, as GeoHook bits; none, as at first, answers none. Each is
-/// asked with GeoEventHookAsk. Hover waits 50 ms for its answer and a click 200 ms, then does what
-/// it does without one; a hover answer that comes late still shows, if the pointer is still there.
+/// asked with GeoEventHookAsk. Hover waits 50 ms for its answer and a click or the card 200 ms,
+/// then does what it does without one; a hover or card answer that comes late still shows, if
+/// what it was asked about is still so.
 void geo_engine_set_hooks(GeoEngine* engine, uint32_t hooks);
 
 /// `owner`'s answer to the hook ask `ask`, `length` bytes of JSON at `text` (Docs/api/
 /// protocol-2.md, "Hooks"): {"show": [appearance items]} for hover, {"select": [targets]} for a
-/// click, {"default": true} for what the viewer does without the hook, {} for nothing.
+/// click, {"rows": [panel rows], "title", "program"} for the card, {"default": true} for what the
+/// viewer does without the hook, {} for nothing.
 void geo_engine_answer_hook(GeoEngine* engine, const char* owner, uint32_t ask, const char* text,
                             size_t length);
 

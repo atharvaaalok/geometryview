@@ -36,6 +36,11 @@ final class PanelView: NSView {
     /// The control under `point`, in the panel's coordinates: the last laid out there wins, as it
     /// is drawn over the others.
     func target(at point: NSPoint) -> UInt32? {
+        control(at: point)?.target
+    }
+
+    /// The control under `point`, as `target(at:)`, with its kind.
+    func control(at point: NSPoint) -> GeoGalleryItem? {
         (panel?.items ?? []).last { item in
             item.target_kind != 0
                 && CGRect(
@@ -44,12 +49,16 @@ final class PanelView: NSView {
                     width: CGFloat(item.width),
                     height: CGFloat(item.height)
                 ).contains(point)
-        }?.target
+        }
     }
 
+    /// The kind of the control pressed, as onTarget hears of it (GeoTargetKind).
+    private(set) var pressedKind: UInt32 = 0
+
     override func mouseDown(with event: NSEvent) {
-        if let onTarget, let target = target(at: convert(event.locationInWindow, from: nil)) {
-            onTarget(target)
+        if let onTarget, let control = control(at: convert(event.locationInWindow, from: nil)) {
+            pressedKind = control.target_kind
+            onTarget(control.target)
         } else {
             super.mouseDown(with: event)
         }
@@ -59,7 +68,8 @@ final class PanelView: NSView {
         guard onTarget != nil else {
             return
         }
-        for item in panel?.items ?? [] where item.target_kind != 0 && item.kind == GeoItemRect.rawValue {
+        for item in panel?.items ?? []
+        where item.target_kind != 0 && item.kind == GeoItemRect.rawValue {
             addCursorRect(
                 CGRect(
                     x: CGFloat(item.x),
@@ -152,13 +162,24 @@ final class DetailCard: StickerCard {
     private let panelView = PanelView()
     private let scroll = NSScrollView()
     private var height: NSLayoutConstraint!
-    /// Its one control, the facts' Copy (GeoTargetDetail 0); other clicks pass on to the view.
+    /// The facts' Copy (GeoTargetDetail 0); other clicks pass on to the view.
     var onCopy: (() -> Void)?
+    /// A control of a card a program answered (GeoTargetProgram), with its target.
+    var onProgram: ((UInt32) -> Void)?
 
     override init(radius: CGFloat = Metrics.radiusCard, shadow: CGFloat = Metrics.shadowCard) {
         super.init(radius: radius, shadow: shadow)
         scroll.documentView = panelView
-        panelView.onTarget = { [weak self] _ in self?.onCopy?() }
+        panelView.onTarget = { [weak self] target in
+            guard let self else {
+                return
+            }
+            if self.panelView.pressedKind == GeoTargetProgram.rawValue {
+                self.onProgram?(target)
+            } else {
+                self.onCopy?()
+            }
+        }
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true

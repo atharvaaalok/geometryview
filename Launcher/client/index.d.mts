@@ -431,7 +431,7 @@ export interface Events {
 export type EventName = keyof Events;
 
 /** (api/2) A hook point a program may answer (Docs/api/protocol-2.md, "Hooks"). */
-export type HookPoint = "hover" | "click";
+export type HookPoint = "hover" | "click" | "card";
 
 /** (api/2) What is under the pointer, as a hook is asked it: as a pick says it, less the point. */
 export type HookUnder = Omit<Extract<PickResult, { node: number }>, "point"> | Exclude<PickResult, { node: number }>;
@@ -443,6 +443,12 @@ export interface Hooks {
   "hook.hover": [{ under: HookUnder }, { show: AppearanceItem[] } | { default: true } | Record<string, never>];
   /** What a click selects, in place of the selection; `default`, or `{}` for nothing. 200 ms. */
   "hook.click": [{ under: HookUnder; shift: boolean }, { select: Target[] } | { default: true } | Record<string, never>];
+  /** The detail card: rows, as a panel's, under a title, in place of the viewer's card; `{}`: no
+   *  card. Asked as the selection (its first 16) or the focus changes. 200 ms. */
+  "hook.card": [
+    { selection: Events["selection"]; focus?: { layer: string; item: string } },
+    { title?: string; rows: Row[] } | { default: true } | Record<string, never>,
+  ];
 }
 
 /** An error the viewer answered with: its JSON-RPC code, and data where it gives some. */

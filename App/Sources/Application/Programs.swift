@@ -287,6 +287,7 @@ final class Programs {
             engine.setHooks(
                 (points.contains("hover") ? GeoHookHover.rawValue : 0)
                     | (points.contains("click") ? GeoHookClick.rawValue : 0)
+                    | (points.contains("card") ? GeoHookCard.rawValue : 0)
             )
             if Automation.checkingPrograms {
                 let camera = await ask(GeoAskCamera)
@@ -938,6 +939,25 @@ final class Programs {
                 var under = (try? JSONSerialization.jsonObject(with: Data(json.utf8)))
                     as? [String: Any]
             else {
+                break
+            }
+            if hook == GeoHookCard.rawValue {
+                // The card is about the selection, each placed, and the focus.
+                let selection = under["selection"] as? [String: Any] ?? [:]
+                let selected = (selection["selected"] as? [[String: Any]] ?? []).map { entry in
+                    var row = placed(
+                        document: entry["document"] as? Int ?? 0,
+                        node: entry["node"] as? Int ?? 0
+                    )
+                    row["face"] = entry["face"]
+                    return row
+                }
+                var params: [String: Any] = [
+                    "ask": Int(ask), "point": "card",
+                    "selection": ["count": selection["count"] ?? 0, "selected": selected],
+                ]
+                params["focus"] = under["focus"]
+                send(["event": "hook.ask", "params": params])
                 break
             }
             let shift = under.removeValue(forKey: "shift") as? Bool ?? false

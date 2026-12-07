@@ -361,7 +361,8 @@ std::string programsReport(std::span<const Program> programs) {
     return out;
 }
 
-float layoutPrograms(std::span<const Program> programs, float width, gallery::Display& out) {
+float layoutPrograms(std::span<const Program> programs, float width, gallery::Display& out,
+                     u32 first) {
     using namespace gallery;
     constexpr float kControl = 26.0f; // a button's height, as the chrome's pills
     constexpr float kChip = 22.0f;
@@ -404,7 +405,7 @@ float layoutPrograms(std::span<const Program> programs, float width, gallery::Di
             panel.space(kRowGap);
             const Command& command = program.commands[c];
             button(command.title, command.key.empty() ? "" : keyCap(command.key),
-                   targetOf(p, true, c, 0, 0));
+                   targetOf(p + first, true, c, 0, 0));
         }
         for (u32 i = 0; i < program.panels.size(); ++i) {
             const annotate::Panel& declared = program.panels[i];
@@ -440,7 +441,7 @@ float layoutPrograms(std::span<const Program> programs, float width, gallery::Di
                 case RowKind::Toggle: {
                     // The label, and a switch on the right: ink and to the right while on.
                     const float rowHeight = std::max(textLine, kTrackHeight + 4.0f);
-                    out.target(GeoTargetProgram, targetOf(p, false, i, r, 0));
+                    out.target(GeoTargetProgram, targetOf(p + first, false, i, r, 0));
                     // The whole row takes a click.
                     out.rect(0.0f, top, width, rowHeight, 0, 0, 0.0f);
                     const float baseline =
@@ -461,7 +462,7 @@ float layoutPrograms(std::span<const Program> programs, float width, gallery::Di
                     break;
                 }
                 case RowKind::Button:
-                    button(row.label, "", targetOf(p, false, i, r, 0));
+                    button(row.label, "", targetOf(p + first, false, i, r, 0));
                     break;
                 case RowKind::Choice: {
                     // Its label, then its options as chips, the one chosen in ink, wrapping.
@@ -479,7 +480,7 @@ float layoutPrograms(std::span<const Program> programs, float width, gallery::Di
                             y += kChip + 4.0f;
                         }
                         const bool chosen = o == row.chosen;
-                        out.target(GeoTargetProgram, targetOf(p, false, i, r, o));
+                        out.target(GeoTargetProgram, targetOf(p + first, false, i, r, o));
                         out.rect(x, y, chip, kChip, chosen ? chrome::kInk : chrome::kPaper,
                                  chosen ? chrome::kInk : chrome::kRule, 1.25f, 0.5f * kChip);
                         const float baseline = y + 0.5f * (kChip - textLine) + ascentOf(kPanelText);

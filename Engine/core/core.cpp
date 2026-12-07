@@ -349,6 +349,9 @@ void Core::stateChanged() {
     }
     seenSelection_ = interaction_.state().selectionVersion();
     seenFocus_ = focus;
+    if ((hooked_ & GeoHookCard) != 0) {
+        publishDetail(); // the card is about the selection: asked again
+    }
     if (focus) {
         emit(GeoEventSelectionChanged, "", focus->document, focus->node);
     } else {
@@ -810,6 +813,9 @@ void Core::publishDetail() {
     if (detailWidth_ <= 0.0f) {
         return;
     }
+    if (cardHeld()) {
+        return; // the card shown stays until a program answers what it shows, or its time passes
+    }
     float height = 0.0f;
     const gallery::Display* d = detail(detailWidth_, height);
     std::optional<std::pair<std::string, float>> now;
@@ -824,7 +830,8 @@ void Core::publishDetail() {
         return;
     }
     publishedDetail_ = std::move(now);
-    host_.publishDetail(d, height, d != nullptr ? hooks_->cardText() : std::string());
+    const bool programs = (hooked_ & GeoHookCard) != 0 && cardAnswered_;
+    host_.publishDetail(d, height, d != nullptr && !programs ? hooks_->cardText() : std::string());
     emit(GeoEventDetailChanged);
 }
 

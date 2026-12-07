@@ -158,6 +158,18 @@ enum Automation {
     private static var programsUsed = false
     private static var hooksUsed = false
 
+    /// With `--programs-check`, the detail card's texts as it shows them, joined by `|`: a
+    /// program's card is headed by its name (Launcher/test/app.test.mjs).
+    static func sayDetail(_ panel: DisplayPanel?) {
+        guard checkingPrograms, let panel else {
+            return
+        }
+        let texts = panel.items.filter { $0.kind == GeoItemText.rawValue }.map {
+            panel.text(of: $0)
+        }
+        report("detail card: " + texts.joined(separator: "|"))
+    }
+
     /// Whether this run is `--programs-check`'s.
     static var checkingPrograms: Bool { CommandLine.arguments.contains("--programs-check") }
 

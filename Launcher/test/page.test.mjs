@@ -694,6 +694,25 @@ test("protocol 2: a program answers what hover lights and what a click selects",
     await page.click(x, y);
     assert.ok(await waitFor(() => selections.at(-1) === 1), JSON.stringify(selections));
 
+    // The card: asked about the selection, a part now; its rows show in the detail card, under its
+    // name, and its toggle tells it.
+    const used = [];
+    hooker.on("command", (params) => used.push(params));
+    hooker.handle("hook.card", ({ selection }) => (selection.count > 0
+      ? { title: "Checked", rows: [{ kind: "value", key: "Wall", value: "2.5 mm" },
+                                   { kind: "toggle", id: "thin", label: "Thin walls", on: false }] }
+      : { default: true }));
+    await hooker.request("hooks.set", { points: ["hover", "click", "card"] });
+    assert.ok(await page.until(`(() => { const card = document.querySelector(".card.detail");
+                                         return !card.hidden && card.textContent.includes("Wall") &&
+                                                card.textContent.includes("HOOKER"); })()`));
+    const toggle = await page.evaluate(`(() => {
+      const r = document.querySelector('.card.detail [data-kind="7"]').getBoundingClientRect();
+      return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]; })()`);
+    await page.click(toggle[0], toggle[1]);
+    assert.ok(await waitFor(() => used.some((u) => u.command === "thin" && u.panel === "card" && u.value === true)),
+              JSON.stringify(used));
+
     // No longer answered, the viewer's own: nothing more is asked.
     await hooker.request("hooks.set", { points: [] });
     const count = asked.hover.length + asked.click.length;

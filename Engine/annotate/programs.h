@@ -84,8 +84,14 @@ inline constexpr float kProgramsWidth = 258.0f;
 
 /// Lays every program's commands and panels out from the top down, `width` points wide, onto
 /// `out`, each control a target (GeoTargetProgram) to hand back to `usePrograms`. Returns the
-/// height.
-float layoutPrograms(std::span<const Program> programs, float width, gallery::Display& out);
+/// height. `first` is added to each program's place in its targets: a card a program answers is
+/// laid out apart, as kCardPrograms.
+float layoutPrograms(std::span<const Program> programs, float width, gallery::Display& out,
+                     u32 first = 0);
+
+/// Where a card's targets begin (layoutPrograms' `first`): their top bit tells them from the
+/// Programs view's.
+inline constexpr u32 kCardPrograms = 0x80;
 
 /// The person used the control `target` names: a toggle flips, a choice takes the option. Returns
 /// what to tell its program, `{"client", "command", "panel", "value"}`, or nothing if the target

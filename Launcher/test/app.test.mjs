@@ -324,7 +324,7 @@ test("a program drives the Mac app through the launcher, and hears what happens 
   // middle of the view and clicks there. The program is asked both, with the part there, and what
   // its answer to the click names is selected.
   const hooker = await connect({ home, client: { name: "hooker" }, protocols: [2] });
-  const asked = { hover: [], click: [] };
+  const asked = { hover: [], click: [], card: [] };
   const selections = [];
   hooker.on("selection", (params) => selections.push(params.count));
   hooker.handle("hook.hover", ({ under }) => {
@@ -335,12 +335,16 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     asked.click.push({ under, shift });
     return under.path ? { select: [{ occurrence: under.path }] } : {};
   });
+  hooker.handle("hook.card", (params) => {
+    asked.card.push(params);
+    return { title: "Checked", rows: [{ kind: "value", key: "Wall", value: "2.5 mm" }] };
+  });
   try {
     const { min, max } = await hooker.request("describe");
     await hooker.request("camera.frame", { box: { min, max } });
     await hooker.subscribe(["selection"]);
-    assert.deepEqual(await hooker.request("hooks.set", { points: ["hover", "click"] }),
-                     { points: { hover: "owner", click: "owner" } });
+    assert.deepEqual(await hooker.request("hooks.set", { points: ["hover", "click", "card"] }),
+                     { points: { hover: "owner", click: "owner", card: "owner" } });
     assert.ok(await until(() => said().includes("programs hooked: clicked the view"), 5000), said().slice(-400));
     assert.ok(await until(() => asked.click.length === 1, 5000), JSON.stringify(asked));
     const { under, shift } = asked.click[0];
@@ -348,6 +352,10 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     assert.equal(shift, false);
     assert.ok(asked.hover.some((u) => u.part === under.part), JSON.stringify(asked.hover));
     assert.ok(await until(() => selections.at(-1) >= 1, 5000), JSON.stringify(selections));
+    // The card is asked about what that selected, each placed.
+    assert.ok(await until(() => asked.card.some((c) => c.selection.selected[0]?.path?.length > 0), 5000),
+              JSON.stringify(asked.card));
+    assert.ok(await until(() => said().includes("detail card: HOOKER|Checked|Wall|2.5 mm"), 5000), said().slice(-400));
   } finally {
     hooker.close();
   }

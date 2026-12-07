@@ -12,11 +12,10 @@ Its groups land milestone by milestone. This page says what a viewer offers now,
 - **Drawing:** `draw.set` and `draw.clear`. Lines, points, text and meshes on the model or on the
   view, each in its own colour, width, pattern, opacity and hidden look, or the style's; meshes
   coloured by a field through a colour map, with a legend (below).
-- **Hooks:** `hooks.set`. What hover lights and what a click selects, answered by a program in place
-  of the viewer's own, in the person's order (below).
+- **Hooks:** `hooks.set`. What hover lights, what a click selects and what the detail card shows,
+  answered by a program in place of the viewer's own, in the person's order (below).
 
-**Still to come,** in ADR 0023's milestones: the card, context menu and toolbar as hook points,
-HTML panels, and storage.
+**Still to come,** in ADR 0023's milestones: toolbar buttons, HTML panels, and storage.
 
 ## The handshake
 
@@ -36,7 +35,8 @@ adds:
 - `drawing`: what drawings may be: `most` drawings a session, the item kinds, point shapes, hidden
   looks, named patterns, anchors and text layouts;
 - `hooks`: the hook points a program may answer, and the time each answer has from outside, in
-  milliseconds: `{"points": ["hover", "click"], "budgetMs": {"hover": 50, "click": 200}}`;
+  milliseconds: `{"points": ["hover", "click", "card"], "budgetMs": {"hover": 50, "click": 200,
+  "card": 200}}`;
 - `methods`: version 1's, `appearance.set`, `appearance.clear`, `draw.set`, `draw.clear` and
   `hooks.set`;
 - `events`: version 1's, and `hooks.off`.
@@ -294,8 +294,8 @@ quality.
 
 ## Hooks
 
-A hook point is something the viewer does that a program may do instead: what hover lights, and
-what a click selects. `hooks.set {points}` says which this session answers, in place of those it
+A hook point is something the viewer does that a program may do instead: what hover lights, what
+a click selects, and what the detail card shows. `hooks.set {points}` says which this session answers, in place of those it
 answered before; `hooks.set {"points": []}` none.
 
 ```json
@@ -318,10 +318,14 @@ request of its own, with an id, and the program answers it as the viewer answers
 |---|---|---|---|
 | `hook.hover` | `under`: what is under the pointer, as a `pick` says it without its point, each time it changes | `{"show": [items]}`: appearance items (above), shown while the pointer stays; `{}`: nothing lit | The viewer's hover: the part lit, a layer's item previewed |
 | `hook.click` | `under`, and `shift`: whether the click adds to the selection | `{"select": [targets]}`: what is selected, in place of the selection; `{}`: nothing changes | The viewer's click: the part selected, a layer's item focused |
+| `hook.card` | `selection`, as the `selection` event gives it, its first 16; `focus`, `{layer, item}`, if an item is focused; each time either changes | `{"title", "rows": [rows]}`: the detail card, its rows as a panel's ([protocol-1.md](protocol-1.md), "Commands and panels"), under the program's name; `{}`: no card | The viewer's card: a focused item's facts and steps, or none |
 
 `under` names a part as `pick` does, an item of a layer as `{layer, item}`, an item of this
 session's drawing as `{drawing, item}`, and anything else, or nothing, as `{}`. Any point may be
 answered `{"default": true}`: what the viewer does without the hook.
+
+**A card's controls** (toggles, choices and buttons) tell the program as a panel's do: a `command`
+event, `{"command": "thin", "panel": "card", "value": true}`.
 
 **In time or not at all.** An answer has 50 ms for hover and 200 ms for a click, from the moment
 the viewer asks:
@@ -329,6 +333,8 @@ the viewer asks:
   shows, and the answer, when it comes, replaces it if the pointer is still over the same thing.
 - **Click:** nothing is selected while the answer is awaited. Past its time, the viewer's own
   click is done, and the answer is not used.
+- **Card:** the card shown stays while the answer is awaited. Past its time, the viewer's card
+  shows, and the answer, when it comes, replaces it if the selection and focus are still the same.
 - **Three late answers in a row** take the point from the session: it hears
   `hooks.off {point, why}`, whether subscribed or not, and the next program in order answers, or
   the viewer. `hooks.set` again takes it back. An answer not come in 2 seconds is not waited for.

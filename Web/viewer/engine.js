@@ -14,7 +14,7 @@ export const Events = Object.freeze({
   HookAsk: 21,
 });
 // The hook points programs answer (engine.h's GeoHook), as `setHooks` takes them.
-export const Hooks = Object.freeze({ Hover: 1, Click: 2 });
+export const Hooks = Object.freeze({ Hover: 1, Click: 2, Card: 4 });
 // How the pointer picks: what a click selects (engine.h's GeoSelectionMode).
 export const SelectionModes = Object.freeze({ Faces: 0, Bodies: 1, Parts: 2, Triangles: 3 });
 const kHoveredTriangle = 0xFFFFFFFF;

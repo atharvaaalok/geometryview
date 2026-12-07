@@ -315,16 +315,22 @@ const cssOf = (rgba) => `rgba(${rgba & 255}, ${(rgba >>> 8) & 255}, ${(rgba >>> 
 // (annotate/detail.h), painted as the gallery paints its display list, so the Mac and the page set
 // the same lines in the same places. As tall as its content, unless the room is shorter: then it
 // scrolls.
+const kTargetProgram = 7; // engine.h's GeoTargetProgram
+
 export class DetailCard {
   static contentWidth = 258; // the card's 286 less its border and padding
   #content = el("div.detail-content");
   #ascents = new Map();
 
-  // `onCopy`: its one control, the facts' Copy (GeoTargetDetail 0), pressed.
-  constructor({ onCopy } = {}) {
+  // `onCopy`: the facts' Copy (GeoTargetDetail 0), pressed; `onProgram`: a control of a card a
+  // program answered (GeoTargetProgram), with its target.
+  constructor({ onCopy, onProgram } = {}) {
     this.element = el("section.card.detail", { hidden: true, "aria-label": "Detail" }, [this.#content]);
     this.#content.addEventListener("click", (e) => {
-      if (e.target.closest?.("[data-target]")) onCopy?.();
+      const control = e.target.closest?.("[data-target]");
+      if (!control) return;
+      if (control.dataset.kind === String(kTargetProgram)) onProgram?.(Number(control.dataset.target));
+      else onCopy?.();
     });
   }
 
@@ -359,7 +365,10 @@ export function paintPanel(content, ascents, panel) {
     } else {
       continue; // a panel has no pictures or lines
     }
-    if (item.targetKind !== 0) node.dataset.target = String(item.target);
+    if (item.targetKind !== 0) {
+      node.dataset.target = String(item.target);
+      node.dataset.kind = String(item.targetKind);
+    }
     nodes.push([node, item]);
   }
   content.replaceChildren(...nodes.map(([node]) => node));

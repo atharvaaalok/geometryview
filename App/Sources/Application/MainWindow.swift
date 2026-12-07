@@ -403,6 +403,8 @@ final class MainWindow: NSWindow {
         libraryCard.onConnect = { [weak self] in self?.connectFolder(nil) }
         libraryCard.onHide = { [weak self] in self?.setSidebarHidden(true) }
         structure.onHide = { [weak self] in self?.setSidebarHidden(true) }
+        // A control of a card a program answered: its program is told.
+        detail.onProgram = { [weak self] target in self?.engine.useProgram(target) }
         // The detail card's Copy: the focused item's facts, a line each, tab-separated.
         detail.onCopy = { [weak self] in
             guard let facts = self?.engine.detailFacts(), !facts.isEmpty else {
@@ -1787,6 +1789,7 @@ final class MainWindow: NSWindow {
     private func showDetail() {
         let panel = inGallery ? nil : engine.detail()
         detail.show(panel)
+        Automation.sayDetail(panel)
         Automation.copyFacts(detail, panel: panel)
         selectionAtTop?.isActive = panel == nil
         selectionBelowDetail?.isActive = panel != nil

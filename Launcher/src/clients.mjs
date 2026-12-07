@@ -41,8 +41,8 @@ const kMethods2 = ["draw.set", "draw.clear", "appearance.set", "appearance.clear
 // Hook points (ADR 0023, decision 3): what a program may answer in place of the viewer's default,
 // and how long its answer may take from outside. Late, the default shows; three late in a row, the
 // hook is the session's no longer. An answer not come in kHookWaitMs is not waited for.
-const kHookPoints = ["hover", "click"];
-const kHookBudgetMs = { hover: 50, click: 200 };
+const kHookPoints = ["hover", "click", "card"];
+const kHookBudgetMs = { hover: 50, click: 200, card: 200 };
 const kLateInARow = 3;
 const kHookWaitMs = 2000;
 const kOwnEvents2 = ["hooks.off"];
@@ -787,15 +787,14 @@ export class Clients {
 
   // The viewer asks what to do at a hook point: each program that answers it, in order, until one
   // answers other than `default`; its answer goes back, or `default` if all passed.
-  async #hookAsk({ ask, point, under = {}, shift = false } = {}) {
+  async #hookAsk({ ask, point, ...asked } = {}) {
     if (!kHookPoints.includes(point) || !Number.isInteger(ask)) return;
     let answer = { default: true };
     let owner = "";
     for (const session of this.#hookOwners(point)) {
-      const reply = await this.#askHook(session, point, under, shift === true);
+      const reply = await this.#askHook(session, point, asked);
       if (!reply || reply.default === true) continue;
-      const list = point === "hover" ? reply.show : reply.select;
-      answer = Array.isArray(list) ? { [point === "hover" ? "show" : "select"]: list } : {};
+      answer = this.#hookAnswer(session, point, reply);
       owner = this.#owner(session);
       break;
     }
@@ -803,8 +802,24 @@ export class Clients {
     await this.#bridge.request("hook.answer", { ask, owner, answer }, { waitMs: 0, timeoutMs: 10_000 }).catch(() => {});
   }
 
+  // What a hook point is asked with, as this session may hear it: what is under the pointer, or
+  // what the card is about.
+  #hookParams(session, point, { under = {}, shift = false, selection = { count: 0, selected: [] }, focus } = {}) {
+    if (point === "card") return { selection, ...(focus ? { focus: this.#ownIds(session, focus) } : {}) };
+    return { under: this.#ownIds(session, under), ...(point === "click" ? { shift: shift === true } : {}) };
+  }
+
+  // A program's answer, as the viewer takes it: what it shows, selects, or puts in the card.
+  #hookAnswer(session, point, reply) {
+    if (point === "hover") return Array.isArray(reply.show) ? { show: reply.show } : {};
+    if (point === "click") return Array.isArray(reply.select) ? { select: reply.select } : {};
+    if (!Array.isArray(reply.rows)) return {};
+    return { rows: reply.rows, ...(typeof reply.title === "string" ? { title: reply.title } : {}),
+             program: session.client.name };
+  }
+
   // One program's answer, or null for none: an error, or nothing in kHookWaitMs.
-  #askHook(session, point, under, shift) {
+  #askHook(session, point, asked) {
     const id = `hook-${this.#nextAsk++}`;
     const started = performance.now();
     return new Promise((resolve) => {
@@ -816,8 +831,7 @@ export class Clients {
       };
       const timer = setTimeout(() => finish(null), kHookWaitMs);
       session.asks.set(id, finish);
-      this.#send(session, { id, method: `hook.${point}`,
-                            params: { under: this.#ownIds(session, under), ...(point === "click" ? { shift } : {}) } });
+      this.#send(session, { id, method: `hook.${point}`, params: this.#hookParams(session, point, asked) });
     });
   }
 

@@ -244,6 +244,7 @@ const detail = new DetailCard({
     const facts = engine.detailFacts();
     if (facts) navigator.clipboard?.writeText(facts).catch(() => status.showFailure("The facts could not be copied."));
   },
+  onProgram: (target) => engine.useProgram(target),
 });
 const lookCard = new LookCard(look, (next) => applyLook(next));
 const sectionCard = new SectionCard((cuts) => engine.setSection(cuts));
@@ -1924,7 +1925,14 @@ function bridgeHandlers() {
     listeners.add((event) => {
       if (event.kind === Events.ProgramCommand) sendProtocolEvent("command", JSON.parse(event.message));
       // A hook point programs answer asks what to do: the launcher asks them, in the person's order.
-      if (event.kind === Events.HookAsk) {
+      if (event.kind === Events.HookAsk && event.total === Hooks.Card) {
+        // The card is about the selection, each placed, and the focus.
+        const { selection, focus } = JSON.parse(event.message);
+        sendProtocolEvent("hook.ask", { ask: event.done, point: "card", selection: {
+          count: selection.count,
+          selected: selection.selected.map((s) => ({ ...placed(s.document, s.node), ...(s.face !== undefined ? { face: s.face } : {}) })),
+        }, ...(focus ? { focus } : {}) });
+      } else if (event.kind === Events.HookAsk) {
         const { shift, ...under } = JSON.parse(event.message);
         sendProtocolEvent("hook.ask", { ask: event.done, point: event.total === Hooks.Hover ? "hover" : "click",
                                         under: pickWithPath(under), ...(shift ? { shift: true } : {}) });
@@ -2029,7 +2037,8 @@ function bridgeHandlers() {
 
       // The hook points programs answer; each is asked with a hook.ask event.
       async "hooks.set"({ points = [] }) {
-        engine.setHooks((points.includes("hover") ? Hooks.Hover : 0) | (points.includes("click") ? Hooks.Click : 0));
+        engine.setHooks((points.includes("hover") ? Hooks.Hover : 0) | (points.includes("click") ? Hooks.Click : 0) |
+                        (points.includes("card") ? Hooks.Card : 0));
         return {};
       },
 

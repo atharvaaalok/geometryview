@@ -171,9 +171,8 @@ public:
     std::optional<std::pair<std::string, std::string>> focused() const { return kit_.focused(); }
     /// The focused item's detail card, `width` points wide: its display list, and its height in
     /// `height`. Null while nothing is focused; valid until the next call.
-    const gallery::Display* detail(float width, float& height) {
-        return hooks_->card(width, height);
-    }
+    /// While a program answers the card (GeoHookCard), its rows, once it has (core_hooks.cpp).
+    const gallery::Display* detail(float width, float& height);
     /// Which occurrences see-through fades, one flag each in global order; empty until it has been
     /// asked for. For tests and tools.
     const std::vector<u8>& shells() const { return look_.shells(); }
@@ -573,10 +572,27 @@ private:
         u32 clickedId = 0;
         bool extend = false;
     };
+    // The card: what it shows, asked as the selection or the focus changes; until the answer, or
+    // its time, the card shown stays. A program's rows are laid out as its panel.
+    struct CardAsk {
+        u32 ask = 0;
+        std::string about;
+        double deadline = 0.0;
+        bool settled = false;
+    };
     u32 hooked_ = 0;
     u32 nextHookAsk_ = 1;
     std::optional<HoverAsk> hoverAsk_;
     std::optional<ClickAsk> clickAsk_;
+    std::optional<CardAsk> cardAsk_;
+    bool cardAnswered_ = false;                  // a program's card shows: its rows, or none
+    std::vector<annotate::Program> cardProgram_; // the one that answered, its rows one panel
+    gallery::Display cardDisplay_;
+    /// What the card is about now: the selection and the focus, as JSON.
+    std::string cardAbout() const;
+    /// The card's subject changed, perhaps: asked again if so. True while the card is held.
+    bool cardHeld();
+    void readCard(std::string_view owner, std::string_view text);
     /// Whether the default hover is held back for an answer.
     bool hoverHeld() const { return hoverAsk_ && !hoverAsk_->fallen; }
     /// What is under the pointer changed to `under`: asked again, the default held back.

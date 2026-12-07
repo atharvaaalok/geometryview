@@ -49,6 +49,15 @@ void Core::setProgramsWidth(float width) {
 }
 
 void Core::useProgram(u32 target) {
+    // A control of a card a program answered (core_hooks.cpp): its program is told.
+    if ((target >> 24) >= annotate::kCardPrograms) {
+        if (const std::optional<std::string> use =
+                annotate::usePrograms(cardProgram_, target - (annotate::kCardPrograms << 24))) {
+            emit(GeoEventProgramCommand, use->c_str());
+            publishDetail();
+        }
+        return;
+    }
     if (const std::optional<std::string> use = annotate::usePrograms(programs_, target)) {
         emit(GeoEventProgramCommand, use->c_str());
         publishPrograms(); // a toggle flipped, or a choice taken

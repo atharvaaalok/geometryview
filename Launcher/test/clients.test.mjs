@@ -483,9 +483,10 @@ test("protocol 2: hooks are asked of their programs in the person's order; late 
   const second = await connect({ home, protocols: [2], client: { name: "hooks-second" } });
   const answers = () => page.asked.filter((a) => a.method === "hook.answer").map((a) => a.params);
   try {
-    assert.deepEqual(first.welcome.hooks, { points: ["hover", "click"], budgetMs: { hover: 50, click: 200 } });
+    assert.deepEqual(first.welcome.hooks, { points: ["hover", "click", "card"],
+                                            budgetMs: { hover: 50, click: 200, card: 200 } });
     assert.ok(first.welcome.events.includes("hooks.off"));
-    await assert.rejects(first.request("hooks.set", { points: ["card"] }), (error) => error.code === -32005);
+    await assert.rejects(first.request("hooks.set", { points: ["contextMenu"] }), (error) => error.code === -32005);
     await assert.rejects(first.request("hooks.set", { points: "hover" }), (error) => error.code === -32602);
 
     // The person's order is kept in their folder: whoever registers first goes first in it, and
@@ -549,6 +550,22 @@ test("protocol 2: hooks are asked of their programs in the person's order; late 
     assert.ok(await until(() => answers().length === 8));
     assert.equal(answers().at(-1).answer.show.length, 1, "the second program's");
     assert.deepEqual(page.asked.findLast((a) => a.method === "hooks.set").params, { points: ["hover", "click"] });
+
+    // The card: asked about the selection and the focus; its rows go to the viewer with the
+    // program's name, to say whose they are.
+    await second.request("hooks.set", { points: ["hover", "card"] });
+    assert.deepEqual(page.asked.findLast((a) => a.method === "hooks.set").params, { points: ["hover", "click", "card"] });
+    const cards = [];
+    second.handle("hook.card", (params) => {
+      cards.push(params);
+      return { title: "Bolt", rows: [{ kind: "value", key: "Mass", value: "12 g" }] };
+    });
+    const selection = { count: 1, selected: [{ document: 0, node: 3, name: "bolt", path: ["#5"] }] };
+    page.emit("hook.ask", { ask: 15, point: "card", selection, focus: { layer: "review", item: "a" } });
+    assert.ok(await until(() => answers().length === 9));
+    assert.deepEqual(cards, [{ selection, focus: { layer: "review", item: "a" } }]);
+    assert.deepEqual(answers()[8], { ask: 15, owner: answers()[8].owner, answer: {
+      rows: [{ kind: "value", key: "Mass", value: "12 g" }], title: "Bolt", program: "hooks-second" } });
 
     // When its programs go, the viewer is told no hook is answered, and asks none.
     second.close();
