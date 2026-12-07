@@ -93,8 +93,11 @@ window.geometryViewHost = {
     return moving;
   },
   // The app joined the launcher, or left it: its extensions move to that hub, one move at a time.
+  // The app's own hub keeps no packages, so the person's stay with the launcher, to run again
+  // there.
   moveTo: (toLauncher) => {
-    moving = moving.then(async () => host.moveTo(toLauncher ? launcherHub : await ownHub()));
+    moving = moving.then(async () => host.moveTo(toLauncher ? launcherHub : await ownHub(),
+                                                 { packages: toLauncher }));
     return moving;
   },
   relayed: (session, text) => relayed.get(session)?.onmessage?.(text),

@@ -433,11 +433,26 @@ enum Automation {
             window.programs.hookAnswerMs = []
             await sweep(window)
             reportHover("extensions hover through the launcher", window.programs.hookAnswerMs)
+            // A package, as the launcher runs one: it doesn't go with the others to the app's own
+            // hub, which keeps no packages, but stops, saying why.
+            await window.extensions.run([
+                [
+                    "id": "dev.packaged", "name": "packaged", "version": "1.0",
+                    "module": "export function activate() {}",
+                ]
+            ])
             // And back, as the app leaves it.
             window.programs.leave("the check left")
             for _ in 0..<200 where !window.programs.hookPoints.contains("hover") {
                 try? await Task.sleep(for: .milliseconds(50))
             }
+            let packaged = await window.extensions.list().first {
+                $0["id"] as? String == "dev.packaged"
+            }
+            report(
+                "extensions packaged after leaving: \(packaged?["state"] as? String ?? "none"): "
+                    + "\(packaged?["why"] as? String ?? "")"
+            )
             report(
                 window.programs.hookPoints.contains("hover")
                     ? "extensions moved back to the app's own hub"

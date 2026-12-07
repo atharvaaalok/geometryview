@@ -197,6 +197,8 @@ test("extensions run inside the Mac app, sandboxed, on its own hub and then on t
     assert.match(text(), /^extensions hover through the launcher: [1-9]\d* asked/m);
     assert.ok(await until(() => /^extensions moved back/m.test(text()), 20_000), text());
     assert.match(text(), /^extensions moved back to the app's own hub$/m);
+    // A package doesn't go with them: the app's own hub keeps none, so it stops, saying why.
+    assert.match(text(), /^extensions packaged after leaving: stopped: It runs while GeometryView is joined to the launcher/m);
     console.log(text().split("\n").filter((line) => /^extensions (started|hover)/.test(line)).join("\n"));
   } finally {
     listed.close();

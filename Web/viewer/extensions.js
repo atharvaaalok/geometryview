@@ -131,14 +131,23 @@ export class ExtensionHost {
 
   /// Moves every extension to another hub, as the Mac app's do when it joins a launcher or leaves
   /// it: each is started again there, since its session, and what it showed, were the old hub's.
-  /// One whose session the old hub closed, as it went, moves too.
-  async moveTo(connect) {
+  /// One whose session the old hub closed, as it went, moves too. `packages`: whether that hub
+  /// keeps the person's packages, their files and storage. Where it doesn't, as the Mac app's own
+  /// doesn't yet, the packaged ones stop, saying why, and start again where a launcher runs them.
+  async moveTo(connect, { packages = true } = {}) {
     this.#connect = connect;
     const moving = [...this.#running.values()]
       .filter((entry) => entry.state === "running" || entry.state === "starting" ||
                          (entry.state === "stopped" && entry.closed));
     for (const { extension } of moving) this.stop(extension.id);
-    for (const { extension, packaged } of moving) await this.start(extension, { packaged }).catch(() => {});
+    for (const entry of moving) {
+      if (entry.packaged && !packages) {
+        entry.closed = false;
+        entry.why = "It runs while GeometryView is joined to the launcher that keeps its package.";
+        continue;
+      }
+      await this.start(entry.extension, { packaged: entry.packaged }).catch(() => {});
+    }
   }
 
   /// Stops an extension: its session ends, and with it what it showed.
