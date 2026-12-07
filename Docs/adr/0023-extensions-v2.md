@@ -371,6 +371,34 @@ An extension may show its own HTML, in its own style, in a panel beside the view
 - **Panels are chrome:** they are not in pictures, and nothing anchored to the model is drawn in
   them. What belongs on the model is drawn by the engine (decision 2).
 
+**As built (X6):** [protocol-2.md](../api/protocol-2.md), "HTML panels", is the reference.
+- **Two frames, and the outer's policy keeps the inner in.** A panel is a frame sandboxed with
+  scripts alone, loaded from the viewer's `extension-panel.html`, whose policy allows no network
+  and no frame; the panel's page runs in a `srcdoc` frame it makes, sandboxed again, which
+  inherits that policy. A page can always navigate its own frame, and a policy of its own can't
+  stop it; its parent's `frame-src` can, since that navigation is the parent's child's. The spike
+  showed it both ways in Chrome and WebKit: with `frame-src 'none'`, a page's `location.href` and
+  `<meta http-equiv="refresh">` reached nothing; with `frame-src *`, both reached the server.
+  `fetch`, pictures, styles, forms and windows reached nothing either way. One frame, its page
+  written in with `document.write`, would have left navigation open.
+- **No CORS for the type:** the viewer reads its fonts once and hands their bytes to each page,
+  which loads them with `FontFace`; a page with no network can't fetch them, and an opaque origin
+  couldn't use them if it did.
+- **The calls are `html.show`, `html.hide` and `html.post`, by `id`,** as `draw.set` and
+  `panels.set` name theirs (the draft had `{panel}`). The page comes as text until packages (X7),
+  when a manifest's `inside.panels` may name a file instead. A program outside shows them too: the
+  frame is the viewer's, whoever's page is in it.
+- **The Mac app** shows each in a web view of the card's own (`HtmlPanels.swift`), whose page
+  (`extension-panel-host.html`) makes the same frame with the same `panels.js`. Its navigation
+  delegate lets it load nothing but the app's own files and the frames' `srcdoc`, as a second wall.
+  Messages cross as JSON text. A message to the page and back, extension to page to extension:
+  about 2 ms. Each card's web view is a WebContent process of its own, made as it shows.
+- **Where:** a column on the right, above the selection and detail cards, which stand below it;
+  on a phone, above the toolbar. A sheet is a card over the view.
+- **Not yet:** a page's own file picker (an `<input type="file">` opens nothing in the Mac app
+  until its web view answers for one); the person resizing a panel; a dark theme, which the chrome
+  doesn't have yet either.
+
 ### 6. The kit: today's annotation features, as a bundled extension
 
 **What the kit is:** the annotation layer format (`geometryview.annotations/1`) and everything
@@ -517,6 +545,12 @@ programs.
 
 **A simulation viewer:** per-vertex scalars on parts through a colour map with a legend
 (Appearance); time steps by sending the next field, batched by frame; its controls as an HTML panel.
+*Built (X6):* [simulation.mjs](../api/examples/extensions/simulation.mjs), an extension inside the
+viewer on `api/2` alone: heat from a torch wandering over a plate under the model, solved as it
+plays (a step in half a millisecond), drawn as its own mesh with a fixed range, the values alone
+each step; play, step, colour map and a deformed shape in its panel. It found that a drawing's own
+text (a legend's values, a text item) showed in pictures but never in the view: the view laid
+labels out only for pins and the kit's texts (`Core::syncLabels`, now with a test).
 **Deformed shapes are meshes the extension draws** (Drawing), coloured by the field, with the part
 itself shown faintly or hidden: the core does not move vertices by a displacement field. Moving them
 would touch culling bounds, picking, sections and edges in both renderers, and cost every model. If
@@ -535,7 +569,7 @@ pin looks if they want them.
 | X3 | Hooks, from outside; the person's order | Built: hover, click, card, toolbar; the order in the Programs view |
 | X4 | The inside runtime on the page and the iPhone: a frame with an opaque origin per extension, its Worker inside; permissions | Built: the sandbox, one hub a viewer, network origins, budgets, safe mode |
 | X5 | The Mac runtime: the spike (a hover's round trip within 4 ms, start cost, memory), then the hidden WKWebView, or JavaScriptCore if it doesn't fit | Built: WebKit, the app with the network and the helpers behind an offline service; both hubs |
-| X6 | HTML panels; the simulation viewer example, in JavaScript on `api/2` | Proves the API |
+| X6 | HTML panels; the simulation viewer example, in JavaScript on `api/2` | Built: panels sandboxed off the network, on every surface; the simulation viewer |
 | X7 | Packages, styles as data, programs started from the viewer, the login item | |
 | X8 | Catalogues, the Extensions page (the hosted site's included), MCP | The VS Code-like experience |
 | X9 | The default catalogue: GeometryView's examples; the linter once it publishes | |

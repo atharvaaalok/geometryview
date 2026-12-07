@@ -22,6 +22,12 @@ protocol ProgramsHost: AnyObject {
     func programButtons(_ buttons: [Toolbar.ProgramButton])
     /// Programs answer these hook points now; `camera` is the view as camera.get answers it.
     func hooksSet(_ points: [String], camera: [String: Any])
+    /// Programs' HTML panels (ADR 0023, decision 5): shown, in place of one with the same owner and
+    /// id; hidden, or all of an owner's without an id; sent a message, as JSON text; all gone.
+    func showHtml(_ shown: HtmlPanels.Shown)
+    func hideHtml(owner: String, id: String?)
+    func postHtml(owner: String, id: String, json: String)
+    func clearHtml()
 }
 
 /// A program's commands that have keys, as the shortcuts sheet lists them.
@@ -173,6 +179,7 @@ final class Programs {
         engine.setHooks(0)
         hookPoints = []
         host?.showPrograms([], disconnect: { _ in })
+        host?.clearHtml()
         if !declared.isEmpty {
             declared = []
             engine.setPrograms("[]")
@@ -324,6 +331,47 @@ final class Programs {
                 }
             }
             return (try? JSONSerialization.jsonObject(with: Data(report.utf8))) ?? [String: Any]()
+
+        case "html.show":
+            // A program's HTML panel, as the hub checked and sized it.
+            guard let owner = params["owner"] as? String, let id = params["id"] as? String,
+                let html = params["html"] as? String
+            else {
+                throw Self.invalid("A panel is sent with its owner, id and page.")
+            }
+            host?.showHtml(
+                HtmlPanels.Shown(
+                    owner: owner,
+                    id: id,
+                    title: params["title"] as? String ?? "",
+                    html: html,
+                    sheet: params["where"] as? String == "sheet",
+                    width: CGFloat(params["width"] as? Double ?? 560),
+                    height: CGFloat(params["height"] as? Double ?? 240),
+                    program: params["program"] as? String ?? ""
+                )
+            )
+            return [String: Any]()
+
+        case "html.hide":
+            guard let owner = params["owner"] as? String else {
+                throw Self.invalid("Panels are hidden by their owner.")
+            }
+            host?.hideHtml(owner: owner, id: params["id"] as? String)
+            return [String: Any]()
+
+        case "html.post":
+            guard let owner = params["owner"] as? String, let id = params["id"] as? String,
+                let message = params["message"],
+                let data = try? JSONSerialization.data(
+                    withJSONObject: message,
+                    options: [.fragmentsAllowed]
+                )
+            else {
+                throw Self.invalid("A panel's message is sent with its owner and id.")
+            }
+            host?.postHtml(owner: owner, id: id, json: String(decoding: data, as: UTF8.self))
+            return [String: Any]()
 
         case "hooks.set":
             // The hook points programs answer; each is asked with a hook.ask event.
@@ -1112,6 +1160,27 @@ final class Programs {
     /// Everything open closed.
     func closed() {
         emit("model", ["files": []])
+    }
+
+    /// A panel's page posted its program a message, as JSON text.
+    func htmlMessage(owner: String, id: String, json: String) {
+        guard linked,
+            let message = try? JSONSerialization.jsonObject(
+                with: Data(json.utf8),
+                options: [.fragmentsAllowed]
+            )
+        else {
+            return
+        }
+        send(["event": "html.message", "params": ["owner": owner, "id": id, "message": message]])
+    }
+
+    /// The person closed a program's panel.
+    func htmlClosed(owner: String, id: String) {
+        guard linked else {
+            return
+        }
+        send(["event": "html.closed", "params": ["owner": owner, "id": id]])
     }
 
     private func emit(_ event: String, _ params: Any) {

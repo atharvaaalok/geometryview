@@ -20,7 +20,7 @@ import { GalleryToolbar } from "./gallery-toolbar.js";
 import { kContentInsets as kGalleryInsets } from "./gallery-view.js";
 import { evict as evictImports, forget as forgetKeptKey, forgetNamed, keptImport, keptSource as keptSourceOf,
          keyOf as keptKeyOf, meshRevisionOf, persistOnce } from "./kept.js";
-import { DetailCard, DropZone, HoldHint, HoverChip, Look, LookCard, Masthead, SectionCard, SelectionCard,
+import { DetailCard, DropZone, HoldHint, HoverChip, HtmlPanels, Look, LookCard, Masthead, SectionCard, SelectionCard,
          ShortcutsSheet, StatusCard, Styles, Toolbar } from "./chrome.js";
 import { el, formatNumber } from "./ui.js";
 
@@ -246,6 +246,15 @@ const detail = new DetailCard({
   },
   onProgram: (target) => engine.useProgram(target),
 });
+// Programs' and extensions' own HTML panels: the selection and detail cards stand below them.
+const htmlPanels = new HtmlPanels({
+  onMessage: (owner, id, message) => sendProtocolEvent("html.message", { owner, id, message }),
+  onClosed: (owner, id) => sendProtocolEvent("html.closed", { owner, id }),
+  onLayout: () => {
+    const height = phone ? 0 : htmlPanels.height;
+    document.body.style.setProperty("--right-top", `${172 + (height > 0 ? Math.ceil(height) + 12 : 0)}px`);
+  },
+});
 const lookCard = new LookCard(look, (next) => applyLook(next));
 const sectionCard = new SectionCard((cuts) => engine.setSection(cuts));
 const toolbar = new Toolbar({
@@ -293,7 +302,7 @@ picker.addEventListener("change", () => {
   openFiles([...picker.files], picker.dataset.adding === "1");
   picker.value = "";
 });
-document.body.append(masthead.element, structure.element, library.element, selection.element, detail.element,
+document.body.append(masthead.element, structure.element, library.element, htmlPanels.column, selection.element, detail.element,
                      lookCard.element, sectionCard.element, toolbar.element, toolbar.viewsMenu, toolbar.moreMenu,
                      toolbar.pictureMenu,
                      galleryToolbar.element, galleryToolbar.posterBar,
@@ -2078,6 +2087,21 @@ function bridgeHandlers() {
       async "hooks.set"({ points = [] }) {
         engine.setHooks((points.includes("hover") ? Hooks.Hover : 0) | (points.includes("click") ? Hooks.Click : 0) |
                         (points.includes("card") ? Hooks.Card : 0));
+        return {};
+      },
+
+      // `owner`'s HTML panel `id` (panels.js): shown, in place of the one before; hidden, or all
+      // of `owner`'s without an id; or sent a message.
+      async "html.show"(params) {
+        await htmlPanels.show({ ...params, owner: String(params.owner) });
+        return {};
+      },
+      async "html.hide"({ owner, id }) {
+        htmlPanels.hide({ owner: String(owner), id });
+        return {};
+      },
+      async "html.post"({ owner, id, message }) {
+        htmlPanels.post({ owner: String(owner), id, message });
         return {};
       },
 

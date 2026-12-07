@@ -1,0 +1,108 @@
+<!doctype html>
+<!--
+  Where an extension's HTML panel shows (ADR 0023, decision 5; panels.js). The viewer makes one of
+  these frames for each panel, sandboxed with scripts alone, so it has an origin of its own,
+  opaque. The panel's page runs in a frame this one makes from its text (srcdoc), sandboxed again,
+  under this frame's policy, which a srcdoc frame inherits: no network at all, and no frame of its
+  own. The policy's frame-src also keeps the page from going elsewhere: its own navigation is this
+  frame's child's, which frame-src governs, so what the viewer posts a panel stays on the computer,
+  as an extension's own network is only what its manifest lists.
+
+  The page reaches its extension through the port the viewer gives it: `geometryView.post(message)`
+  and `geometryView.onmessage`. The viewer's look comes as CSS variables, and its type as fonts it
+  hands over, which load from their bytes.
+-->
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:; style-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; frame-src 'none'; child-src 'none'; worker-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>GeometryView panel</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  iframe { display: block; width: 100%; height: 100%; border: 0; }
+</style>
+<script>
+"use strict";
+{
+  // What runs first in the panel's page: `geometryView`, which queues what the page posts until the
+  // port comes, once the page has loaded.
+  const bootstrap = `"use strict";
+{
+  let port = null;
+  const queued = [];
+  const listeners = new Set();
+  const report = (error) => { if (port) port.postMessage({ failed: String(error?.message ?? error) }); };
+  const deliver = (message) => {
+    for (const listener of [api.onmessage, ...listeners]) {
+      if (typeof listener !== "function") continue;
+      try { listener(message); } catch (error) { console.error(error); report(error); }
+    }
+  };
+  const theme = (given) => {
+    for (const [name, value] of Object.entries(given?.variables ?? {})) {
+      if (name.startsWith("--gv-")) document.documentElement.style.setProperty(name, String(value));
+    }
+    api.theme = given;
+  };
+  const api = {
+    onmessage: null,
+    theme: null,
+    post(message) {
+      if (port) port.postMessage({ message });
+      else if (queued.length < 1000) queued.push(message);
+    },
+    addEventListener(type, listener) { if (type === "message") listeners.add(listener); },
+    removeEventListener(type, listener) { if (type === "message") listeners.delete(listener); },
+  };
+  Object.defineProperty(window, "geometryView", { value: api, enumerable: true });
+  addEventListener("message", (event) => {
+    if (event.source !== parent || port) return;
+    const start = event.data?.start;
+    if (!start?.port) return;
+    port = start.port;
+    theme(start.theme);
+    for (const font of start.fonts ?? []) {
+      try {
+        const face = new FontFace(String(font.family), font.data, { weight: String(font.weight ?? 400) });
+        document.fonts.add(face);
+        face.load().catch(() => {});
+      } catch { /* the fallbacks the variable names */ }
+    }
+    port.onmessage = ({ data }) => {
+      if (data?.theme) theme(data.theme);
+      else if (data && "message" in data) deliver(data.message);
+    };
+    for (const message of queued.splice(0)) port.postMessage({ message });
+  });
+  addEventListener("error", (event) => report(event.error ?? event.message));
+}`;
+  // The viewer's look, before the port brings it: what an element of the page's own gets, unless
+  // the page says otherwise (:where adds nothing to its rules' weight).
+  const prelude = (variables) => {
+    const declared = Object.entries(variables ?? {})
+      .filter(([name]) => /^--gv-[a-z0-9-]+$/.test(name))
+      .map(([name, value]) => `${name}: ${String(value).replace(/[<>;{}]/g, "")};`).join(" ");
+    return `<!doctype html><meta charset="utf-8"><style>:root { color-scheme: light; ${declared} }
+:where(html) { font-family: var(--gv-font); font-size: var(--gv-text-m); color: var(--gv-ink); background: transparent; }
+:where(body) { margin: 0; }</style><script>${bootstrap}<\/script>`;
+  };
+
+  let started = false;
+  addEventListener("message", (event) => {
+    if (event.source !== parent || started) return;
+    const start = event.data?.start;
+    if (!start?.port) return;
+    started = true;
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.setAttribute("allow", "");
+    frame.title = String(start.title ?? "");
+    frame.srcdoc = prelude(start.theme?.variables) + String(start.html ?? "");
+    frame.addEventListener("load", () => {
+      frame.contentWindow.postMessage({ start: { port: start.port, theme: start.theme, fonts: start.fonts } }, "*",
+                                      [start.port]);
+    }, { once: true });
+    document.body.append(frame);
+  });
+}
+</script>
+<body></body>

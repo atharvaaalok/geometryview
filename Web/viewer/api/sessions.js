@@ -38,7 +38,8 @@ const kMethods = ["open", "describe", "structure", "layers.set", "layers.patch",
                   "commands.list", "commands.run", "panels.set", "panels.clear"];
 // Version 2's own (ADR 0023): drawing on the model and the view, and showing its parts, each
 // drawing and appearance its session's.
-const kMethods2 = ["draw.set", "draw.clear", "appearance.set", "appearance.clear", "hooks.set"];
+const kMethods2 = ["draw.set", "draw.clear", "appearance.set", "appearance.clear", "hooks.set",
+                   "html.show", "html.hide", "html.post"];
 // Hook points (ADR 0023, decision 3): what a program may answer in place of the viewer's default,
 // and how long its answer may take from outside. Late, the default shows; three late in a row, the
 // hook is the session's no longer. An answer not come in kHookWaitMs is not waited for.
@@ -48,7 +49,14 @@ const kHookBudgetMs = { hover: 50, click: 200, card: 200 };
 const kInsideBudgetMs = { hover: 4, click: 16, card: 16 };
 const kLateInARow = 3;
 const kHookWaitMs = 2000;
-const kOwnEvents2 = ["hooks.off"];
+const kOwnEvents2 = ["hooks.off", "html.message", "html.closed"];
+// HTML panels (ADR 0023, decision 5): a session's pages beside the view or in a sheet, each of
+// them and each message to or from one at most so large. Sizes are in points, clamped to these.
+const kHtmlPerSession = 4;
+const kHtmlBytes = 2 << 20;
+const kHtmlMessageBytes = 1 << 20;
+const kHtmlTitleLength = 120;
+const kHtmlSizes = { side: { height: [80, 1000, 240] }, sheet: { width: [280, 1200, 560], height: [160, 1000, 420] } };
 // The icons a command's toolbar button may show, as the engine takes them (annotate/programs.h's
 // kToolbarIcons), and how many buttons the toolbar has room for, every program's.
 const kToolbarIcons = ["alert", "assembly", "atlas", "camera", "catalogue", "check", "cube", "eye", "eyeSlash",
@@ -137,6 +145,8 @@ export function welcome(version, surface = "browser", protocol = 1) {
       },
       hooks: { points: kHookPoints, budgetMs: kHookBudgetMs },
       toolbar: { most: kMostToolbar, icons: kToolbarIcons },
+      html: { most: kHtmlPerSession, bytes: kHtmlBytes, messageBytes: kHtmlMessageBytes,
+              where: Object.keys(kHtmlSizes) },
     } : {}),
     limits: { messageBytes: kMessageBytes, documentBytes: kMessageBytes, items: 100000,
               vertices: 1000000, labels: 10000, sectionPlanes: 6 },
@@ -208,6 +218,12 @@ export class Sessions {
       this.#hooksChanged({ declare: false }).catch(() => {}); // declared above, if anything is
       if (this.sessions.length > 0) this.#listSessions();
       if (this.#declaring().length > 0) this.#declare().catch(() => {});
+      // Its HTML panels, as they were: a page reloaded shows them again.
+      for (const session of this.#sessions) {
+        for (const shown of session.html.values()) {
+          this.#bridge.request("html.show", shown, { waitMs: 0, timeoutMs: 10_000 }).catch(() => {});
+        }
+      }
     };
   }
 
@@ -232,6 +248,7 @@ export class Sessions {
                       commands: [], panels: new Map(), declared: 0,
                       hooks: new Set(), late: new Map(), asks: new Map(), // hook points, late answers, asks out
                       hooksOff: new Set(), // taken from it for answering late
+                      html: new Map(), // its HTML panels: id to what the viewer was asked to show
                       window: [], outstanding: 0, waiting: [], pending: new Map() };
     this.#sessions.add(session);
     connection.onmessage = (text) => this.#message(session, text);
@@ -249,7 +266,8 @@ export class Sessions {
         session.hooks.clear();
         this.#hooksChanged().catch(() => {});
       }
-      for (const [kept, method] of [[session.drawings, "drawing.clear"], [session.appearances, "appearance.clear"]]) {
+      for (const [kept, method] of [[session.drawings, "drawing.clear"], [session.appearances, "appearance.clear"],
+                                    [session.html, "html.hide"]]) {
         if (kept.size > 0 && this.#bridge.connected) {
           this.#bridge.request(method, { owner: this.#owner(session) }, { waitMs: 0, timeoutMs: 10_000 })
             .catch(() => {});
@@ -693,6 +711,64 @@ export class Sessions {
         return {};
       }
 
+      case "html.show": {
+        if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, "html.show is protocol 2's: say hello with protocols [2, 1].");
+        if (typeof params.id !== "string" || params.id.length > kDrawingIdLength ||
+            !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(params.id)) {
+          throw new ProtocolError(Codes.InvalidParams, "A panel needs an id: 1 to 64 letters, digits and . _ : -");
+        }
+        if (typeof params.html !== "string") throw new ProtocolError(Codes.InvalidParams, "A panel's html is its page, as text.");
+        if (kEncoder.encode(params.html).length > kHtmlBytes) {
+          throw new ProtocolError(Codes.OverLimit, `A panel's page is ${kHtmlBytes} bytes at most.`);
+        }
+        const where = params.where ?? "side";
+        if (!Object.hasOwn(kHtmlSizes, where)) throw new ProtocolError(Codes.InvalidParams, "A panel shows where \"side\" or \"sheet\".");
+        if (params.title !== undefined && typeof params.title !== "string") {
+          throw new ProtocolError(Codes.InvalidParams, "A panel's title is text.");
+        }
+        if (!session.html.has(params.id) && session.html.size >= kHtmlPerSession) {
+          throw new ProtocolError(Codes.OverLimit, `A session shows ${kHtmlPerSession} HTML panels at most: hide one first.`);
+        }
+        const size = {};
+        for (const [key, [least, most, otherwise]] of Object.entries(kHtmlSizes[where])) {
+          if (params[key] !== undefined && !Number.isFinite(params[key])) {
+            throw new ProtocolError(Codes.InvalidParams, `A panel's ${key} is a number of points.`);
+          }
+          size[key] = Math.round(Math.min(most, Math.max(least, params[key] ?? otherwise)));
+        }
+        const shown = { owner: this.#owner(session), id: params.id, title: (params.title ?? "").slice(0, kHtmlTitleLength),
+                        html: params.html, where, ...size, program: session.client?.name ?? "" };
+        session.html.set(params.id, shown);
+        if (!this.#bridge.connected) return { shown: false };
+        await this.#page("html.show", shown);
+        return { shown: true };
+      }
+
+      case "html.hide": {
+        if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, "html.hide is protocol 2's: say hello with protocols [2, 1].");
+        if (params.id !== undefined && !session.html.has(params.id)) {
+          throw new ProtocolError(Codes.NotYours, `This session has no HTML panel ${params.id}.`);
+        }
+        if (session.html.size > 0 && this.#bridge.connected) {
+          await this.#page("html.hide", { owner: this.#owner(session), ...(params.id !== undefined ? { id: params.id } : {}) });
+        }
+        if (params.id === undefined) session.html.clear();
+        else session.html.delete(params.id);
+        return {};
+      }
+
+      // A message to one of its panels' pages, as it is: JSON, as the page posts its own.
+      case "html.post": {
+        if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, "html.post is protocol 2's: say hello with protocols [2, 1].");
+        if (!session.html.has(params.id)) throw new ProtocolError(Codes.NotYours, `This session has no HTML panel ${params.id}.`);
+        if (!("message" in params)) throw new ProtocolError(Codes.InvalidParams, "html.post sends a message.");
+        if (kEncoder.encode(JSON.stringify(params.message) ?? "").length > kHtmlMessageBytes) {
+          throw new ProtocolError(Codes.OverLimit, `A panel's message is ${kHtmlMessageBytes} bytes at most.`);
+        }
+        await this.#page("html.post", { owner: this.#owner(session), id: params.id, message: params.message });
+        return {};
+      }
+
       // The hook points this session answers, in place of those it answered before.
       case "hooks.set": {
         if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, "hooks.set is protocol 2's: say hello with protocols [2, 1].");
@@ -940,6 +1016,16 @@ export class Sessions {
         this.#order.move(session.client.name, 0);
         this.#hooksChanged().catch(() => {});
       }
+      return;
+    }
+    // A panel's page posted its program a message, or the person closed the panel: its program
+    // alone is told.
+    if (event === "html.message" || event === "html.closed") {
+      const owner = [...this.#sessions].find((s) => this.#owner(s) === params?.owner && s.html.has(params?.id));
+      if (!owner) return;
+      if (event === "html.closed") owner.html.delete(params.id);
+      const said = event === "html.message" ? { id: params.id, message: params.message } : { id: params.id };
+      this.#deliver(owner, event, { method: event, params: said });
       return;
     }
     // The person used a program's command or control: that program alone is told.

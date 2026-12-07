@@ -55,7 +55,11 @@ set_property(TARGET GeometryView APPEND PROPERTY LINK_DEPENDS "${chrome_icons}")
 # the Mac's host page, which a web view no one sees runs (App/Sources/Application/Extensions.swift).
 set(extension_files "${CMAKE_SOURCE_DIR}/Web/viewer/extensions.js"
     "${CMAKE_SOURCE_DIR}/Web/viewer/extension-frame.html"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Resources/extension-host.html")
+    "${CMAKE_CURRENT_SOURCE_DIR}/Resources/extension-host.html"
+    # HTML panels (X6): the page's frame for one, and the Mac's page that holds it.
+    "${CMAKE_SOURCE_DIR}/Web/viewer/panels.js"
+    "${CMAKE_SOURCE_DIR}/Web/viewer/extension-panel.html"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Resources/extension-panel-host.html")
 set(extension_api_files "${CMAKE_SOURCE_DIR}/Web/viewer/api/inside.js"
     "${CMAKE_SOURCE_DIR}/Web/viewer/api/sessions.js" "${CMAKE_SOURCE_DIR}/Web/viewer/api/view.js")
 set_property(TARGET GeometryView APPEND PROPERTY LINK_DEPENDS ${extension_files} ${extension_api_files})

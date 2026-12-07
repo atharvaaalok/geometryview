@@ -321,18 +321,25 @@ private final class AppMessages: NSObject, WKScriptMessageHandlerWithReply {
 }
 
 /// The host's files, from the bundle's Resources/extensions: the page's extension host, frame and
-/// library, and the Mac's host page.
-private final class BundledFiles: NSObject, WKURLSchemeHandler {
-    private static let types = ["html": "text/html", "js": "text/javascript"]
+/// library, and the Mac's host pages, of extensions and of HTML panels; and the chrome's type, from
+/// Resources/Fonts, for panels.
+final class BundledFiles: NSObject, WKURLSchemeHandler {
+    private static let types = ["html": "text/html", "js": "text/javascript", "ttf": "font/ttf"]
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+        let fonts = task.request.url?.path.hasPrefix("/fonts/") == true
         guard let url = task.request.url,
-            let root = Bundle.main.resourceURL?.appendingPathComponent("extensions")
+            let root = Bundle.main.resourceURL?.appendingPathComponent(
+                fonts ? "Fonts" : "extensions"
+            )
         else {
             task.didFailWithError(URLError(.badURL))
             return
         }
-        let file = root.appendingPathComponent(url.path).standardizedFileURL
+        let file = root.appendingPathComponent(
+            fonts ? String(url.path.dropFirst("/fonts".count)) : url.path
+        )
+        .standardizedFileURL
         guard file.path.hasPrefix(root.standardizedFileURL.path + "/"),
             let data = try? Data(contentsOf: file),
             let response = HTTPURLResponse(

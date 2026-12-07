@@ -1,0 +1,38 @@
+<!doctype html>
+<!--
+  One of a program's HTML panels in the Mac app (ADR 0023, decision 5). The app shows each in a web
+  view of its own (App/Sources/Chrome/HtmlPanels.swift), which loads this page from its bundle. It
+  makes the panel's frame as the page does (Web/viewer/panels.js): sandboxed, off the network, the
+  panel's page in it. Messages pass between that frame and the app as JSON text.
+-->
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src geometryview-extensions: 'unsafe-inline'; connect-src geometryview-extensions:; frame-src geometryview-extensions:; style-src 'unsafe-inline'">
+<title>GeometryView panel</title>
+<style>
+  /* The card's own sheet, behind a page that gives none. */
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f7f5ee; }
+  .html-panel-frame { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
+</style>
+<script type="module">
+  import { HtmlPanel, panelFonts } from "./panels.js";
+
+  const app = window.webkit.messageHandlers.panel;
+  let panel = null;
+  window.geometryViewPanel = {
+    async show({ html, title }) {
+      const fonts = await panelFonts(new URL("./", location.href));
+      panel = new HtmlPanel({
+        html, title, fonts,
+        onmessage: (message) => app.postMessage({ json: JSON.stringify(message) ?? "null" }),
+        onfailed: (failed) => app.postMessage({ failed }),
+      });
+      document.body.append(panel.element);
+    },
+    post(json) {
+      panel?.post(JSON.parse(json));
+    },
+  };
+  app.postMessage({ ready: true });
+</script>
+<body></body>

@@ -18,6 +18,9 @@ final class MainWindow: NSWindow {
     // The selection card stands where it always has, or below the detail card while it shows.
     private var selectionAtTop: NSLayoutConstraint?
     private var selectionBelowDetail: NSLayoutConstraint?
+    /// Programs' HTML panels: a column above the selection and detail cards, which stand below it.
+    let htmlPanels = HtmlPanels()
+    private var detailBelowPanels: NSLayoutConstraint?
     private let toolBar = Toolbar()
     private let status = StatusCard()
     private let holdHint = HoldHint()
@@ -239,7 +242,8 @@ final class MainWindow: NSWindow {
         gallery.isHidden = true
         galleryToolbar.isHidden = true
         let views: [NSView] = [
-            viewport, gallery, dragArea, masthead, structure, libraryCard, selection, detail,
+            viewport, gallery, dragArea, masthead, structure, libraryCard, htmlPanels.column,
+            selection, detail,
             toolBar,
             galleryToolbar, lookCard,
             sectionCard,
@@ -304,8 +308,20 @@ final class MainWindow: NSWindow {
             selection.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -Self.edge),
             selection.widthAnchor.constraint(equalToConstant: Self.selectionWidth),
             detail.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -Self.edge),
-            detail.topAnchor.constraint(equalTo: root.topAnchor, constant: Self.selectionTop),
             detail.widthAnchor.constraint(equalToConstant: Self.selectionWidth),
+            htmlPanels.column.trailingAnchor.constraint(
+                equalTo: root.trailingAnchor,
+                constant: -Self.edge
+            ),
+            htmlPanels.column.topAnchor.constraint(
+                equalTo: root.topAnchor,
+                constant: Self.selectionTop
+            ),
+            htmlPanels.column.widthAnchor.constraint(equalToConstant: Self.selectionWidth),
+            htmlPanels.column.bottomAnchor.constraint(
+                lessThanOrEqualTo: root.bottomAnchor,
+                constant: -Self.cardBottom
+            ),
             // The detail card scrolls rather than run past the toolbar, or push the selection
             // card past it.
             detail.bottomAnchor.constraint(
@@ -350,10 +366,11 @@ final class MainWindow: NSWindow {
             shortcuts.topAnchor.constraint(equalTo: root.topAnchor),
             shortcuts.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
-        let atTop = selection.topAnchor.constraint(
-            equalTo: root.topAnchor,
-            constant: Self.selectionTop
-        )
+        // Below the programs' panels, with no gap while there are none.
+        let detailTop = detail.topAnchor.constraint(equalTo: htmlPanels.column.bottomAnchor)
+        detailTop.isActive = true
+        detailBelowPanels = detailTop
+        let atTop = selection.topAnchor.constraint(equalTo: htmlPanels.column.bottomAnchor)
         atTop.isActive = true
         selectionAtTop = atTop
         selectionBelowDetail = selection.topAnchor.constraint(
@@ -373,6 +390,21 @@ final class MainWindow: NSWindow {
     }
 
     private func connect() {
+        htmlPanels.container = contentView
+        htmlPanels.onMessage = { [weak self] owner, id, json in
+            self?.programs.htmlMessage(owner: owner, id: id, json: json)
+        }
+        htmlPanels.onClosed = { [weak self] owner, id in
+            self?.programs.htmlClosed(owner: owner, id: id)
+        }
+        htmlPanels.onLayout = { [weak self] in
+            guard let self else {
+                return
+            }
+            let gap: CGFloat = self.htmlPanels.hasSide ? 12 : 0
+            self.detailBelowPanels?.constant = gap
+            self.selectionAtTop?.constant = gap
+        }
         viewport.onDropFiles = { [weak self] urls in
             // Folders connect; files open, and holding Command adds them to what is shown.
             let adding = NSApp.currentEvent?.modifierFlags.contains(.command) == true
@@ -2084,6 +2116,22 @@ extension MainWindow: ProgramsHost {
     func programButtons(_ buttons: [Toolbar.ProgramButton]) {
         toolBar.setPrograms(buttons)
         Automation.pressProgramButton(buttons, in: self, toolbar: toolBar)
+    }
+
+    func showHtml(_ shown: HtmlPanels.Shown) {
+        htmlPanels.show(shown)
+    }
+
+    func hideHtml(owner: String, id: String?) {
+        htmlPanels.hide(owner: owner, id: id)
+    }
+
+    func postHtml(owner: String, id: String, json: String) {
+        htmlPanels.post(owner: owner, id: id, json: json)
+    }
+
+    func clearHtml() {
+        htmlPanels.clear()
     }
 
     func hooksSet(_ points: [String], camera: [String: Any]) {

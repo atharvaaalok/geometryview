@@ -95,13 +95,14 @@ requests, which the extension answers within the deadlines of ADR 0023, decision
 
 ## UI
 
-`commands.set`, `panels.set`, `panels.clear` as version 1. HTML panels:
+`commands.set`, `panels.set`, `panels.clear` as version 1. HTML panels, as built in X6
+([protocol-2.md](../protocol-2.md), "HTML panels"):
 
 | Method | Params |
 |---|---|
-| `html.show` | `{panel}`: one its manifest lists; the viewer opens it beside the view or as a sheet |
-| `html.hide` | `{panel}` |
-| `html.post` | `{panel, message}`; the panel's page receives it, and posts back as `html.message` events |
+| `html.show` | `{id, title, html, where, height, width}`: the page as text (from X7, also one its manifest lists); beside the view or as a sheet |
+| `html.hide` | `{id}`, or `{}` for all |
+| `html.post` | `{id, message}`; the panel's page receives it, and posts back as `html.message {id, message}` events; `html.closed {id}` when the person closes it |
 
 ## Storage
 

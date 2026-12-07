@@ -190,6 +190,21 @@ export interface Panel {
   rows: Row[];
 }
 
+/** (api/2) A program's own page, beside the view or in a sheet (Docs/api/protocol-2.md, "HTML
+ *  panels"). Sizes in points, kept within the viewer's bounds. */
+export interface HtmlPanel {
+  id: string;
+  title?: string;
+  /** The page, as text: 2 MB at most. It reaches nothing on the network, and talks to its program
+   *  through `geometryView.post(message)` and `geometryView.onmessage`. */
+  html: string;
+  where?: "side" | "sheet";
+  /** 80 to 1000 beside the view (240 if not given); 160 to 1000 in a sheet (420). */
+  height?: number;
+  /** A sheet's: 280 to 1200 (560). */
+  width?: number;
+}
+
 export interface Declared {
   /** False past the first 16 programs, whose are shown. */
   shown: boolean;
@@ -420,6 +435,12 @@ export interface Methods {
   /** (api/2) The hook points this session answers, in place of those before; each is this
    *  session's (`owner`) or another's that comes first in the person's order (`waiting`). */
   "hooks.set": [{ points: HookPoint[] }, { points: Partial<Record<HookPoint, "owner" | "waiting">> }];
+  /** (api/2) This session's HTML panel, in place of the one with its id; `shown` is false while no
+   *  viewer is connected, which shows it once one is. */
+  "html.show": [HtmlPanel, { shown: boolean }];
+  "html.hide": [{ id?: string }, Record<string, never>];
+  /** (api/2) A message to a panel's page: JSON, 1 MB at most. */
+  "html.post": [{ id: string; message: unknown }, Record<string, never>];
 }
 
 /** Each event's params. */
@@ -437,6 +458,10 @@ export interface Events {
   /** (api/2) A hook point is this session's no longer: three answers in a row were late. Sent
    *  whether subscribed to or not. */
   "hooks.off": { point: HookPoint; why: string };
+  /** (api/2) A panel's page posted this program a message. Sent whether subscribed to or not. */
+  "html.message": { id: string; message: unknown };
+  /** (api/2) The person closed one of this program's panels. Sent whether subscribed to or not. */
+  "html.closed": { id: string };
 }
 
 export type EventName = keyof Events;

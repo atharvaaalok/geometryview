@@ -99,3 +99,58 @@ test("an extension inside the viewer runs in its sandbox in WebKit, and is stopp
     servers.forEach((server) => server.close());
   }
 });
+
+test("an extension's HTML panel in WebKit: beside the view, sandboxed, and off the network", { skip: !enabled }, async () => {
+  const visits = [];
+  const server = await new Promise((done) => {
+    const s = createServer((request, response) => {
+      visits.push(request.url);
+      response.writeHead(200, { "Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin" });
+      response.end("reached");
+    });
+    s.listen(0, "127.0.0.1", () => done(s));
+  });
+  const other = `http://127.0.0.1:${server.address().port}`;
+  // Its page tries every way out; what it found comes back through its extension.
+  const page = `<link rel="stylesheet" href="${other}/css"><script>
+    const found = { origin: self.origin };
+    try { parent.document; found.parent = "reached"; } catch (e) { found.parent = e.name; }
+    fetch("${other}/fetch").then(() => { found.fetch = "reached"; }, () => { found.fetch = "refused"; });
+    new Image().src = "${other}/img";
+    try { found.open = String(window.open("${other}/open")); } catch (e) { found.open = e.name; }
+    geometryView.onmessage = async (message) => {
+      await document.fonts.ready;
+      found.fonts = document.fonts.check("12px 'Plex Mono'");
+      geometryView.post({ pong: message.ping, found });
+      setTimeout(() => { location.href = "${other}/navigate"; }, 50);
+    };
+  </script><meta http-equiv="refresh" content="1;url=${other}/refresh"><p>Controls</p>`;
+  const module = `export async function activate(viewer) {
+    viewer.on("html.message", ({ message }) => { globalThis.found = message; });
+    await viewer.request("html.show", { id: "controls", title: "Controls", html: ${JSON.stringify(page)}, height: 150 });
+    await viewer.request("html.post", { id: "controls", message: { ping: 3 } });
+    for (let i = 0; i < 100 && !globalThis.found; ++i) await new Promise((d) => setTimeout(d, 50));
+    await viewer.request("panels.set", { id: "said", title: "Said", rows: [{ kind: "text", text: JSON.stringify(globalThis.found) }] });
+  }`;
+  try {
+    const result = await inWebKit(`
+      await geometryViewExtensions.start(${JSON.stringify({ id: "dev.panel", name: "panel", version: "1", module })});
+      let said = null;
+      for (let i = 0; i < 200 && !said; ++i) {
+        const text = document.querySelector(".structure .programs-view")?.textContent ?? "";
+        if (text.includes("pong")) said = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+        else await new Promise((d) => setTimeout(d, 50));
+      }
+      await new Promise((d) => setTimeout(d, 1500)); // the page's refresh, a second on
+      const card = document.querySelector(".html-panels .html-panel");
+      const frame = card?.querySelector("iframe");
+      return { said, title: card?.querySelector(".title").textContent, sandbox: frame?.getAttribute("sandbox"),
+               height: frame?.getBoundingClientRect().height };`);
+    assert.deepEqual(result.said, { pong: 3, found: { origin: "null", parent: "SecurityError", fetch: "refused",
+                                                      open: "null", fonts: true } }, JSON.stringify(result));
+    assert.deepEqual([result.title, result.sandbox, result.height], ["Controls", "allow-scripts", 150]);
+    assert.deepEqual(visits, [], "nothing it tried reached the network");
+  } finally {
+    server.close();
+  }
+});

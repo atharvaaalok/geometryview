@@ -883,3 +883,102 @@ export class ShortcutsSheet {
     this.#grid.append(...this.#programRows);
   }
 }
+
+// ---- Programs' HTML panels --------------------------------------------------------------------
+
+// What a program or an extension shows in its own HTML (ADR 0023, decision 5; panels.js): a card
+// each in a column on the right, above the selection card, or a sheet over the view. The viewer
+// draws each card, its title and the program's name, so a page can't pass for the viewer's own;
+// the page in it is the program's. Nothing is loaded until the first shows.
+const kPanelMessageBytes = 1 << 20;
+
+export class HtmlPanels {
+  column = el("div.html-panels", { hidden: true, "aria-label": "Programs' panels" });
+  #shown = new Map(); // "owner id" to { element, panel }
+  #fonts = null;
+  #onMessage;
+  #onClosed;
+  #onLayout;
+
+  // `onMessage(owner, id, message)`: a page posted its program; `onClosed(owner, id)`: the person
+  // closed a panel; `onLayout()`: the column changed height.
+  constructor({ onMessage, onClosed, onLayout }) {
+    this.#onMessage = onMessage;
+    this.#onClosed = onClosed;
+    this.#onLayout = onLayout;
+    new ResizeObserver(() => this.#onLayout?.()).observe(this.column);
+  }
+
+  /** The column's height, while it shows. */
+  get height() {
+    return this.column.hidden ? 0 : this.column.getBoundingClientRect().height;
+  }
+
+  /** Shows `owner`'s panel `id`, in place of one shown before. */
+  async show({ owner, id, title = "", html, where = "side", height = 240, width = 560, program = "" }) {
+    const { HtmlPanel, panelFonts } = await import("./panels.js");
+    this.#fonts ??= panelFonts(new URL("./", import.meta.url));
+    const fonts = await this.#fonts;
+    this.#remove(owner, id);
+    const panel = new HtmlPanel({
+      html, title, fonts,
+      onmessage: (message) => {
+        // A message too large for its program's socket is not sent.
+        if ((JSON.stringify(message) ?? "").length <= kPanelMessageBytes) this.#onMessage(owner, id, message);
+      },
+      onfailed: (why) => console.warn(`${program}'s panel ${id}: ${why}`),
+    });
+    panel.element.style.height = `${height}px`;
+    const close = pill({ icon: icons.close, help: `Close ${title || "the panel"}`, style: "ghostly", onPress: () => {
+      this.#remove(owner, id);
+      this.#onClosed(owner, id);
+    } });
+    const head = el("div.html-panel-head", {}, [
+      el("div.titles", {}, [el("div.title", { text: title || program }), el("div.program", { text: program })]),
+      close,
+    ]);
+    const card = el(`section.card.html-panel.${where}`, { "aria-label": title || program, "data-owner": owner, "data-id": id },
+                    [head, panel.element]);
+    let element = card;
+    if (where === "sheet") {
+      card.style.width = `min(${width}px, calc(100vw - 48px))`;
+      panel.element.style.height = `min(${height}px, calc(100vh - 140px))`;
+      element = el("div.sheet.html-sheet", {}, [card]);
+      document.body.append(element);
+    } else {
+      this.column.append(card);
+      this.column.hidden = false;
+    }
+    this.#shown.set(`${owner} ${id}`, { element, panel });
+  }
+
+  /** Hides `owner`'s panel `id`, or all of its panels without one. */
+  hide({ owner, id }) {
+    for (const key of [...this.#shown.keys()]) {
+      const [shownOwner, shownId] = [key.slice(0, key.indexOf(" ")), key.slice(key.indexOf(" ") + 1)];
+      if (shownOwner === owner && (id === undefined || id === "" || shownId === id)) this.#remove(shownOwner, shownId);
+    }
+  }
+
+  /** Sends `owner`'s panel `id` a message, if it shows. */
+  post({ owner, id, message }) {
+    this.#shown.get(`${owner} ${id}`)?.panel.post(message);
+  }
+
+  /** Every panel goes, as their programs did. */
+  clear() {
+    for (const key of [...this.#shown.keys()]) {
+      const at = key.indexOf(" ");
+      this.#remove(key.slice(0, at), key.slice(at + 1));
+    }
+  }
+
+  #remove(owner, id) {
+    const shown = this.#shown.get(`${owner} ${id}`);
+    if (!shown) return;
+    this.#shown.delete(`${owner} ${id}`);
+    shown.panel.remove();
+    shown.element.remove();
+    this.column.hidden = this.column.childElementCount === 0;
+  }
+}

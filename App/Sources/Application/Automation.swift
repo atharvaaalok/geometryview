@@ -264,6 +264,90 @@ enum Automation {
     /// the pointer swept the model, and a busy one stopped. Then it joins the launcher, if one
     /// runs, and reports hover's answers again, the extension moved to the launcher's hub; and
     /// leaves it, the extension moved back.
+    /// An extension's HTML panel: its page tries every way out, and says what it found; messages
+    /// go to it and back, timed; the card is measured in the window, and goes with its extension.
+    private static func checkPanel(_ window: MainWindow, other: String) async {
+        let page = """
+            <link rel="stylesheet" href="\(other)/css"><script>
+              const found = { origin: self.origin };
+              try { parent.document; found.parent = "reached"; } catch (e) { found.parent = e.name; }
+              fetch("\(other)/fetch").then(() => { found.fetch = "reached"; }, () => { found.fetch = "refused"; });
+              new Image().src = "\(other)/img";
+              try { found.open = String(window.open("\(other)/open")); } catch (e) { found.open = e.name; }
+              geometryView.onmessage = (message) => {
+                if (message.ping !== undefined) geometryView.post({ pong: message.ping });
+                if (message.leave) location.href = "\(other)/navigate";
+              };
+              document.fonts.ready.then(() => setTimeout(() => {
+                found.fonts = document.fonts.check("12px 'Plex Mono'");
+                found.ink = getComputedStyle(document.documentElement).getPropertyValue("--gv-ink").trim();
+                geometryView.post({ found });
+              }, 300));
+            </script><meta http-equiv="refresh" content="1;url=\(other)/refresh"><p style="margin:0">Controls</p>
+            """
+        let pageText = String(
+            decoding: (try? JSONSerialization.data(withJSONObject: [page])) ?? Data(),
+            as: UTF8.self
+        )
+        try? await window.extensions.start([
+            "id": "dev.geometryview.panel", "name": "panel", "version": "1.0",
+            "module": """
+            const page = \(pageText)[0];
+            export async function activate(viewer) {
+              const trips = [];
+              let found = null;
+              viewer.on("html.message", ({ message }) => {
+                if (message.found) found = message.found;
+                if (message.pong !== undefined) trips.push(performance.now() - message.pong);
+              });
+              await viewer.request("html.show", { id: "controls", title: "Controls", html: page, height: 160 });
+              for (let i = 0; i < 100 && !found; ++i) await new Promise((d) => setTimeout(d, 50));
+              for (let i = 0; i < 21; ++i) {
+                await viewer.request("html.post", { id: "controls", message: { ping: performance.now() } });
+                await new Promise((d) => setTimeout(d, 30));
+              }
+              for (let i = 0; i < 100 && trips.length < 21; ++i) await new Promise((d) => setTimeout(d, 50));
+              await viewer.request("html.post", { id: "controls", message: { leave: true } });
+              await viewer.request("html.show", { id: "sheet", title: "A sheet", html: "<p>Over the view</p>",
+                                                  where: "sheet", width: 400, height: 200 });
+              await new Promise((d) => setTimeout(d, 1500));
+              trips.sort((a, b) => a - b);
+              const trip = Math.round(trips[Math.floor(trips.length / 2)] * 100) / 100;
+              await viewer.request("panels.set", { id: "said", title: "Said", rows: [{ kind: "text",
+                text: JSON.stringify({ ...found, trips: trips.length, trip }) }] });
+            }
+            """,
+        ])
+        for _ in 0..<200 {
+            let panel = window.programs.declaredPrograms.flatMap {
+                $0["panels"] as? [[String: Any]] ?? []
+            }
+            .first { $0["id"] as? String == "said" }
+            if let text = (panel?["rows"] as? [[String: Any]])?.first?["text"] as? String {
+                report("extensions panel: \(text)")
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        // Its picture, asked for: the window's snapshot can't draw a web view.
+        if CommandLine.arguments.contains("--extensions-pictures"),
+            let png = await window.htmlPanels.picture()
+        {
+            report("extensions panel picture: \(png.base64EncodedString())")
+        }
+        let shown = window.htmlPanels.report
+        if let data = try? JSONSerialization.data(withJSONObject: shown, options: [.sortedKeys]) {
+            report("extensions panel shown: \(String(decoding: data, as: UTF8.self))")
+        }
+        window.extensions.stop("dev.geometryview.panel")
+        for _ in 0..<100 where !window.htmlPanels.report.isEmpty {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        report(
+            window.htmlPanels.report.isEmpty ? "extensions panel gone" : "extensions panel stayed"
+        )
+    }
+
     static func checkExtensions(_ window: MainWindow) {
         let arguments = CommandLine.arguments
         guard let at = arguments.firstIndex(of: "--extensions-check"), arguments.count > at + 2
@@ -312,8 +396,9 @@ enum Automation {
                 }
                 try? await Task.sleep(for: .milliseconds(50))
             }
-            // Hover answered by an extension, the pointer sweeping the model where nothing covers it.
             window.extensions.stop("dev.geometryview.checks")
+            await checkPanel(window, other: other)
+            // Hover answered by an extension, the pointer sweeping the model where nothing covers it.
             try? await window.extensions.start([
                 "id": "dev.geometryview.hover", "name": "hover", "version": "1.0",
                 "module": """
