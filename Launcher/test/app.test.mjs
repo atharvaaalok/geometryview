@@ -230,6 +230,7 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     assert.deepEqual(described.names, ["ple120_gearbox.step"]);
     assert.ok(described.parts > 0 && described.bodies > 0 && described.faces > 0 && described.triangles > 0);
     assert.match(described.files[0].hash, /^[0-9a-f]{32}$/);
+    assert.equal(described.files[0].path, inTemp);
     assert.ok(described.max[0] > described.min[0]);
     assert.ok(await until(() => said().includes("programs listed: e2e"), 5000), said());
 

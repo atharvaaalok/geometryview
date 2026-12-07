@@ -125,11 +125,12 @@ std::string Core::selectionJson(u32 max) const {
 std::string Core::filesJson() const {
     std::string out = "{\"files\": [";
     bool first = true;
-    for (const OpenDocument& document : documents_) {
+    for (u32 index = 0; index < documents_.size(); ++index) {
+        const OpenDocument& document = documents_[index];
         if (!document.opened) {
             continue;
         }
-        out += first ? "{\"name\": " : ", {\"name\": ";
+        out += fmt("{}{{\"document\": {}, \"name\": ", first ? "" : ", ", index);
         first = false;
         const usize slash = document.path.find_last_of('/');
         json::writeString(out, slash == std::string::npos ? document.path

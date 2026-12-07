@@ -2959,7 +2959,7 @@ TEST_CASE(
     // The files open.
     rig.core.ask(12, GeoAskFiles, 0, 0);
     CHECK(rig.host.answers.back().json.starts_with(
-        R"({"files": [{"name": "rig.step", "path": "/models/rig.step")"));
+        R"({"files": [{"document": 0, "name": "rig.step", "path": "/models/rig.step")"));
 
     // What is open, counted, and its box.
     rig.core.ask(13, GeoAskScene, 0, 0);

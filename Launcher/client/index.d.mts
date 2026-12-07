@@ -226,7 +226,8 @@ export interface Description {
   triangles: number;
   min: Point;
   max: Point;
-  files: Array<{ name: string; bytes: number; hash: string }>;
+  /** `path`, where the viewer has one: not for a file dropped on a page. */
+  files: Array<{ name: string; bytes: number; hash: string; path?: string }>;
 }
 
 /** Where a click landed: on a part, on one of a layer's marks, or on nothing (`{}`). */
@@ -445,7 +446,7 @@ export interface Methods {
 
 /** Each event's params. */
 export interface Events {
-  model: { files: Array<{ name: string }> } | [];
+  model: { files: Array<{ name: string; path?: string }> } | [];
   selection: { count: number; selected: Array<{ document: number; node: number; name: string; path: SourceId[]; face?: number }> };
   /** A part, an annotation item (0.10: `annotations.features` lists `hover`), or `{}`. */
   hover: PickResult | Record<string, never>;

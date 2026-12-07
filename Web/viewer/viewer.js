@@ -163,6 +163,10 @@ let look = Look.saved(engine.defaultLook());
 let perspective = false;
 let trianglesShown = false; // each triangle's sides inked: kept for every file opened, not remembered
 let names = [];
+// Each document's path on this computer, where the launcher opened it; none for a file dropped or
+// read from a folder the browser connected, whose path the page never learns.
+let paths = [];
+const launcherPaths = new Map(); // a file's name to its path, while the launcher opens it
 const progress = new Map();
 let hovered = null; // { document, node, face }
 let focused = false; // whether an annotation item is focused
@@ -403,6 +407,8 @@ function handle(kind, document, node, done, total, message) {
   switch (kind) {
     case Events.Loading:
       names[document] = message;
+      paths[document] = launcherPaths.get(message) ?? null;
+      launcherPaths.delete(message);
       progress.set(document, 0);
       structure.addDocument(message);
       // The left card stays as the person left it: they may be browsing the Library file by file.
@@ -1194,6 +1200,7 @@ function openKeys() {
 
 function forget() {
   names = [];
+  paths = [];
   progress.clear();
   structure.reset();
   selection.element.hidden = true;
@@ -1814,8 +1821,9 @@ function bridgeHandlers() {
   };
 
   const own = {
-    async open({ url, name, add = false, lastModified }) {
+    async open({ url, name, add = false, lastModified, path }) {
       const ready = waitFor(Events.SceneReady);
+      if (typeof path === "string") launcherPaths.set(name, path);
       if (/\.geoblob$/i.test(name)) {
         openCache(url, name, add);
       } else {
@@ -1972,7 +1980,8 @@ function bridgeHandlers() {
       if (wanted.size === 0) return;
       switch (event.kind) {
         case Events.SceneReady:
-          emit("model", { files: names.filter(Boolean).map((name) => ({ name })) });
+          emit("model", { files: names.map((name, d) => (name ? { name, ...(paths[d] ? { path: paths[d] } : {}) } : null))
+                                       .filter(Boolean) });
           break;
         case Events.SelectionChanged:
           if (wanted.has("selection")) {
@@ -2093,7 +2102,8 @@ function bridgeHandlers() {
       async "api.describe"() {
         if (names.filter(Boolean).length === 0) throw notOpen();
         const { files } = await engine.ask(Questions.Files);
-        return { ...describe(), files: files.map(({ name, bytes, hash }) => ({ name, bytes, hash })) };
+        return { ...describe(), files: files.map(({ document, name, bytes, hash }) =>
+          ({ name, bytes, hash, ...(paths[document] ? { path: paths[document] } : {}) })) };
       },
 
       // Rows of the tree, each with its address; those whose names contain `filter`, up to `max`.
