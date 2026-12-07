@@ -168,7 +168,7 @@ bool prepareOffscreen(render::Backend& backend,
         error = "The focus context is not quiet, glass or hidden.";
         return false;
     }
-    kit::Picture picture;                    // what the layer shows, focused as asked
+    kit::Picture picture; // what the layer shows, focused as asked
     std::shared_ptr<scene::Document> meshes;
     MeshFields fields; // the layer's, packed
     if (options.annotations != nullptr) {

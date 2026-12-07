@@ -55,13 +55,13 @@ struct DrawItem {
     bool kept = false;
     std::vector<Point> points;  // a line's, two or more; a point's or a text's, one; a mesh's
     std::vector<u32> triangles; // a mesh's: three indices into its points a triangle
-    bool closed = false;       // a line's: back to its first point
-    float size = 0.0f;         // a point's across, a text's height, in points; 0 for the style's
+    bool closed = false;        // a line's: back to its first point
+    float size = 0.0f;          // a point's across, a text's height, in points; 0 for the style's
     Shape shape = Shape::Disc;
     std::string text;
     Align align = Align::Middle;
-    std::array<float, 2> offset{}; // a text's, in points, right and down from its point
-    bool service = false;          // a text laid out by the label service, else fixed where given
+    std::array<float, 2> offset{};  // a text's, in points, right and down from its point
+    bool service = false;           // a text laid out by the label service, else fixed where given
     std::optional<DrawField> field; // a mesh's; a legend's map and range, without values
     // A legend's: its bar's width and length in points, along which way, and its ticks, as a
     // count or as values.

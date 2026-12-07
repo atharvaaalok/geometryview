@@ -554,7 +554,7 @@ private:
     std::optional<annotate::DetailView> extraView_;
     std::optional<annotate::DetailPlacement> detailPlacement_;
     annotate::LabelHistory labelHistory_;
-    u32 markHover_ = 0;     // the item under the pointer, its pin, label, marks or meshes: mark + 1
+    u32 markHover_ = 0; // the item under the pointer, its pin, label, marks or meshes: mark + 1
     // ---- Hooks (core_hooks.cpp): what is under the pointer, asked of the program that answers
     // hover, and a click, asked of the one that answers clicks. Until its answer, or its time,
     // the default is held back; a click's is done then.

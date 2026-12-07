@@ -227,8 +227,16 @@ test("the launcher starts a package's program with a token of its own; the hub k
     const page = fakePage();
     viewer.bridge.attach(page.connection);
     const stored = join(home, "storage/com.example.both.json");
-    assert.ok(await until(() => statSync(stored, { throwIfNoEntry: false })), "it started, and kept what it found");
-    const kept = JSON.parse(readFileSync(stored, "utf8"));
+    // It sets its storage twice: what it found, then a key taken away. The second is waited for.
+    const read = () => {
+      try {
+        return JSON.parse(readFileSync(stored, "utf8"));
+      } catch {
+        return null; // not there yet, or being written
+      }
+    };
+    assert.ok(await until(() => read()?.more), "it started, and kept what it found");
+    const kept = read();
     assert.equal(kept.count, undefined, "null takes a key away");
     assert.deepEqual(kept.more, [1, 2]);
     const { results } = kept;
