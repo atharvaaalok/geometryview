@@ -1,0 +1,107 @@
+<!doctype html>
+<!--
+  Extensions inside the Mac app (ADR 0023, decision 4; milestone X5): a web view no one sees runs
+  the page's host (extensions.js), so an extension finds on the Mac what it finds on the page. Its
+  sessions are the viewer's hub's, one hub at a time, as the page's are:
+  - while the app has joined no launcher, the page's own hub (api/sessions.js), here, whose bridge
+    is the app's handlers (Programs.swift): its requests go to them, and the app's events come in
+    through geometryViewHost.event;
+  - while it has joined one, the launcher's, each session relayed through the app and its network
+    service, which says the hello with the launcher's token.
+  An extension's fetch goes to the app, and on to its network service, which checks its origin.
+
+  The app reaches this page as `geometryViewHost`: start, stop, list, moveTo, relayed, relayClosed,
+  event.
+-->
+<meta charset="utf-8">
+<title>GeometryView extensions</title>
+<script>
+// What fails here, for the app's reports: the page has no console anyone sees.
+const told = (what) => window.webkit.messageHandlers.app.postMessage({ failed: String(what) });
+addEventListener("error", (event) => told(`${event.message} (${event.filename}:${event.lineno})`));
+addEventListener("unhandledrejection", (event) => told(event.reason?.stack ?? event.reason));
+</script>
+<script type="module">
+import { ExtensionHost, keptOrder, pageHub } from "./extensions.js";
+
+const app = window.webkit.messageHandlers.app;
+
+// A request of the app's, answered as JSON: { result } or { error, code }.
+async function ask(message) {
+  const answer = JSON.parse(await app.postMessage(message));
+  if (answer.error !== undefined) throw Object.assign(new Error(answer.error), answer.code ? { code: answer.code } : {});
+  return answer.result;
+}
+
+let send = () => {};
+const { version, order, joined } = await ask({ hello: true });
+
+// The app's own hub, while it has joined no launcher: made afresh each time, so nothing of an
+// earlier one's carries over.
+const ownHub = () => pageHub({
+  request: (method, params) => ask({ request: { method, params } }),
+  version, kind: "mac", events: (given) => { send = given; },
+  order: keptOrder(order, (kept) => app.postMessage({ order: kept })),
+});
+
+// The launcher's hub, while the app has joined it: each session through the app and its network
+// service, which gives the hello the launcher's token. The relay keeps their order.
+const relay = window.webkit.messageHandlers.relay;
+const relayed = new Map();
+let nextSession = 1;
+const launcherHub = () => {
+  const session = nextSession++;
+  const connection = {
+    onmessage: null,
+    onclose: null,
+    send: (text) => relay.postMessage({ session, text }),
+    close: () => relayed.delete(session) && relay.postMessage({ session, close: true }),
+  };
+  relayed.set(session, connection);
+  relay.postMessage({ session, open: true });
+  return connection;
+};
+
+// The network, through the app's network service, which checks the origin again.
+const fetcher = async (url, { method, headers, body, origins }) => {
+  let text = "";
+  if (body) {
+    const bytes = new Uint8Array(body);
+    for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  const answer = await ask({ fetch: { url, method, headers: [...new Headers(headers)], body: body ? btoa(text) : null,
+                                      origins } });
+  const binary = atob(answer.body);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; ++i) bytes[i] = binary.charCodeAt(i);
+  return new Response(bytes, { status: answer.status, statusText: answer.statusText, headers: answer.headers });
+};
+
+const host = new ExtensionHost({
+  connect: joined ? launcherHub : await ownHub(), fetcher,
+  onStopped: (name, why) => app.postMessage({ stopped: { name, why } }),
+});
+
+let moving = Promise.resolve();
+window.geometryViewHost = {
+  start: (extension) => host.start(extension),
+  stop: (id) => host.stop(id),
+  list: () => host.list(),
+  // The app joined the launcher, or left it: its extensions move to that hub, one move at a time.
+  moveTo: (toLauncher) => {
+    moving = moving.then(async () => host.moveTo(toLauncher ? launcherHub : await ownHub()));
+    return moving;
+  },
+  relayed: (session, text) => relayed.get(session)?.onmessage?.(text),
+  relayClosed: (session) => {
+    const connection = relayed.get(session);
+    relayed.delete(session);
+    connection?.onclose?.();
+  },
+  event: (text) => {
+    const { event, params } = JSON.parse(text);
+    send(event, params);
+  },
+};
+app.postMessage({ ready: true });
+</script>

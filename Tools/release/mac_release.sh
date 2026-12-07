@@ -37,12 +37,16 @@ mkdir -p build/release-dist/native
 app=build/release-dist/GeometryView.app
 ditto build/release/App/GeometryView.app "$app"
 
-# Inside out: the helpers, the network service, then the app, each with the hardened runtime. The
-# helpers keep the sandbox they inherit from the app, which has no network; the network service,
-# which never reads a model, has a sandbox of its own with it (ADR 0020, decision 11).
+# Inside out: the helpers, the helper service, the network service, then the app, each with the
+# hardened runtime. The helpers that parse files inherit the helper service's sandbox, which has no
+# network; the app has it, for WebKit (ADR 0023, X5); the network service, which never reads a
+# model, has a sandbox of its own with it (ADR 0020, decision 11).
+helpers="$app/Contents/XPCServices/GeometryViewHelpers.xpc"
 codesign --force --sign "$identity" --options runtime $timestamp \
   --entitlements App/Resources/Helper.entitlements \
-  "$app/Contents/MacOS/geometryview-import" "$app/Contents/MacOS/geometryview-occt-worker"
+  "$helpers/Contents/MacOS/geometryview-import" "$helpers/Contents/MacOS/geometryview-occt-worker"
+codesign --force --sign "$identity" --options runtime $timestamp \
+  --entitlements App/HelperService/Helpers.entitlements "$helpers"
 codesign --force --sign "$identity" --options runtime $timestamp \
   --entitlements App/NetworkService/Network.entitlements \
   "$app/Contents/XPCServices/GeometryViewNetwork.xpc"
@@ -59,7 +63,8 @@ codesign --force --sign "$identity" --options runtime $timestamp "$native/gcli" 
 codesign --verify --strict --verbose=2 "$native/gcli" "$native/geometryview-occt-worker"
 
 if $check; then
-  for signed in "$app" "$app/Contents/XPCServices/GeometryViewNetwork.xpc"; do
+  for signed in "$app" "$helpers" "$helpers/Contents/MacOS/geometryview-import" \
+                "$app/Contents/XPCServices/GeometryViewNetwork.xpc"; do
     echo "$signed:"
     codesign --display --entitlements - "$signed" 2>/dev/null | grep -E "Key|String|key|string" | head -20
   done

@@ -39,16 +39,20 @@ export class ExtensionHost {
   #connect;
   #onStopped;
   #safe;
+  #fetcher;
   #running = new Map(); // id to { extension, frame, port, connection, state, why }
   #worker = null; // the library's source, as a data: URL, read once
 
   /// `connect()` opens a connection to the hub: `send(text)`, `close()`, and `onmessage` and
   /// `onclose`, which the host sets. `onStopped(name, why)` tells the person an extension was
-  /// stopped. `safe`: safe mode, where none runs.
-  constructor({ connect, onStopped = () => {}, safe = false }) {
+  /// stopped. `safe`: safe mode, where none runs. `fetcher(url, init)` reaches the network for
+  /// an extension, once its origin is checked: the page's own `fetch`, or the Mac app's network
+  /// service.
+  constructor({ connect, onStopped = () => {}, safe = false, fetcher = (url, init) => fetch(url, init) }) {
     this.#connect = connect;
     this.#onStopped = onStopped;
     this.#safe = safe;
+    this.#fetcher = fetcher;
   }
 
   /// The extensions run, and those stopped, with why.
@@ -76,6 +80,19 @@ export class ExtensionHost {
       this.#end(entry, "failed", String(error?.message ?? error));
       throw error;
     }
+  }
+
+  /// Moves every extension to another hub, as the Mac app's do when it joins a launcher or leaves
+  /// it: each is started again there, since its session, and what it showed, were the old hub's.
+  /// One whose session the old hub closed, as it went, moves too.
+  async moveTo(connect) {
+    this.#connect = connect;
+    const moving = [...this.#running.values()]
+      .filter((entry) => entry.state === "running" || entry.state === "starting" ||
+                         (entry.state === "stopped" && entry.closed))
+      .map((entry) => entry.extension);
+    for (const extension of moving) this.stop(extension.id);
+    for (const extension of moving) await this.start(extension).catch(() => {});
   }
 
   /// Stops an extension: its session ends, and with it what it showed.
@@ -146,7 +163,10 @@ export class ExtensionHost {
 
     // The session's messages to it, and its to the session; and its fetches, for its origins.
     connection.onmessage = (text) => channel.port1.postMessage({ rpc: text });
-    connection.onclose = () => this.#end(entry, "stopped", "");
+    connection.onclose = () => {
+      entry.closed = true; // by its hub, as one going does
+      this.#end(entry, "stopped", "");
+    };
     channel.port1.onmessage = ({ data }) => {
       if (typeof data?.rpc === "string") {
         if (data.rpc.length > kMostMessage) {
@@ -206,8 +226,9 @@ export class ExtensionHost {
       return;
     }
     try {
-      const response = await fetch(url, { method, headers, body, credentials: "omit", redirect: "error",
-                                          mode: "cors", cache: "no-store" });
+      const response = await this.#fetcher(url, { method, headers, body, credentials: "omit", redirect: "error",
+                                                  mode: "cors", cache: "no-store",
+                                                  origins: entry.extension.permissions.network });
       const bytes = await response.arrayBuffer();
       if (bytes.byteLength > kMostFetchBytes) {
         answer({ error: `fetch: an answer is ${kMostFetchBytes >> 20} MB at most.` });
@@ -262,24 +283,25 @@ export function launcherConnection(token) {
   };
 }
 
-/// The page's own hub, where there is no launcher: the shared sessions (api/sessions.js), whose
-/// requests go straight to the page's handlers, the same the launcher's bridge reaches. `events`
-/// takes the function the page sends its events through.
-export async function pageHub({ handlers, version, events }) {
-  const { Sessions } = await import("./api/sessions.js");
-  const bridge = {
-    kind: "browser",
-    connected: true,
-    onevent: null,
-    onattach: null,
-    async request(method, params = {}) {
-      const handler = Object.hasOwn(handlers, method) ? handlers[method] : null;
-      if (!handler) throw Object.assign(new Error(`The viewer does not know ${method}.`), { code: -32601 });
-      return handler(params);
-    },
+/// The viewer's requests answered by its handlers, by method, as the launcher's bridge reaches them.
+export function handlersRequest(handlers) {
+  return async (method, params = {}) => {
+    const handler = Object.hasOwn(handlers, method) ? handlers[method] : null;
+    if (!handler) throw Object.assign(new Error(`The viewer does not know ${method}.`), { code: -32601 });
+    return handler(params);
   };
+}
+
+/// The viewer's own hub, where no launcher's is: the shared sessions (api/sessions.js), whose
+/// requests go straight to the viewer, `request(method, params)`: the page's handlers, or the Mac
+/// app's. `events` takes the function the viewer sends its events through. `kind` is the
+/// viewer's, as the welcome says it; `order` keeps the person's order, by default in the page's
+/// storage.
+export async function pageHub({ request, version, events, kind = "browser", order = storedOrder() }) {
+  const { Sessions } = await import("./api/sessions.js");
+  const bridge = { kind, connected: true, onevent: null, onattach: null, request };
   events((event, params) => bridge.onevent?.(event, params));
-  const hub = new Sessions({ bridge, version, order: storedOrder() });
+  const hub = new Sessions({ bridge, version, order });
   return () => {
     const outside = { onmessage: null, onclose: null };
     const inside = {
@@ -295,6 +317,26 @@ export async function pageHub({ handlers, version, events }) {
     outside.close = () => queueMicrotask(() => inside.onclose?.());
     hub.attach(inside, { inside: true });
     return outside;
+  };
+}
+
+/// The person's order kept as `order` says, a list of names, told to `keep(order)` when it changes.
+export function keptOrder(order, keep) {
+  let kept = order.filter((name) => typeof name === "string");
+  return {
+    ranks(names) {
+      const missing = names.filter((name) => !kept.includes(name));
+      if (missing.length > 0) {
+        kept = [...kept, ...new Set(missing)];
+        keep(kept);
+      }
+      return new Map(kept.map((name, rank) => [name, rank]));
+    },
+    move(name, index) {
+      kept = kept.filter((n) => n !== name);
+      kept.splice(Math.max(0, Math.min(index, kept.length)), 0, name);
+      keep(kept);
+    },
   };
 }
 

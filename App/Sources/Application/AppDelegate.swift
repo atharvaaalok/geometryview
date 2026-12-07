@@ -44,6 +44,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.programs.join()
             pendingJoin = false
         }
+        if Automation.checkingExtensions {
+            Automation.checkExtensions(window)
+        }
 
         // GEOMETRYVIEW_SNAPSHOT_SETTINGS saves the Settings window to settings.png in the temporary
         // directory, for checking its layout.

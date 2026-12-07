@@ -40,6 +40,12 @@ final class MainWindow: NSWindow {
     private var focused: (layer: String, item: String)?
     /// Programs on this computer that drive the window, once the launcher asks it to join.
     let programs: Programs
+    /// Extensions inside the app: their web view is made with the first (Extensions.swift).
+    lazy var extensions: Extensions = {
+        let extensions = Extensions(programs: programs, container: contentView)
+        extensions.onStopped = { name, why in Automation.extensionStopped(name, why) }
+        return extensions
+    }()
     /// The layers whose targets have resolved, by id, so a focus asked for waits for its layer.
     private var resolvedLayers = Set<String>()
     /// An item an AI app's tool asked to focus, once its layer has resolved.

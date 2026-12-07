@@ -1,15 +1,18 @@
 // The protocol against the Mac app (ADR 0020, decision 11): a program drives the app through the
-// launcher, which the app's network service joins, and the app answers as the page does. And the
-// sandbox: the app, and a helper spawned as the importer is, cannot reach the network at all.
+// launcher, which the app's network service joins, and the app answers as the page does. The
+// sandbox: a helper started as the importer is, by the helper service, cannot reach the network at
+// all; the app can, for WebKit (ADR 0023, X5). And extensions inside the app: sandboxed as on the
+// page, on the app's own hub, then moved to the launcher's as the app joins it.
 //
 // It runs a copy of the release build, with GEOMETRYVIEW_E2E_APP=1, on a Mac. The copy is the
 // app as built but for three things: its own bundle id, so its settings and caches are its own and
 // nothing sent to it can reach the person's app; the network service may also read this test's run
-// folder, as it reads ~/.geometryview; and a probe helper for --network-probe. It is unregistered
-// from Launch Services when done.
+// folder, as it reads ~/.geometryview; and a probe helper for --network-probe, beside the importer
+// in the helper service. It is unregistered from Launch Services when done.
 
 import { execFile, execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,9 +59,11 @@ before(async () => {
   const sign = (entitlements, path) =>
     execFileSync("codesign", ["--force", "--sign", "-", "--options", "runtime", "--entitlements", entitlements, path],
                  { stdio: "ignore" });
-  const probe = join(copy, "Contents/MacOS/geometryview-netprobe");
+  const helpers = join(copy, "Contents/XPCServices/GeometryViewHelpers.xpc");
+  const probe = join(helpers, "Contents/MacOS/geometryview-netprobe");
   execFileSync("clang", ["-O2", "-o", probe, join(root, "Tests/sandbox/netprobe.c")]);
   sign(join(root, "App/Resources/Helper.entitlements"), probe);
+  sign(join(root, "App/HelperService/Helpers.entitlements"), helpers);
   const service = join(folder, "network.entitlements");
   writeFileSync(service, plist(`
     <key>com.apple.security.app-sandbox</key><true/>
@@ -76,9 +81,8 @@ before(async () => {
   });
 });
 
-after(async () => {
-  if (!enabled) return;
-  await viewer?.close();
+// Quits every copy of the app this test started, and waits for them to go.
+async function quit() {
   try {
     execFileSync("pkill", ["-TERM", "-f", `${copy}/Contents/MacOS/GeometryView`]);
   } catch {
@@ -92,18 +96,74 @@ after(async () => {
       return true;
     }
   }, 10_000);
+}
+
+after(async () => {
+  if (!enabled) return;
+  await viewer?.close();
+  await quit();
   execFileSync(lsregister, ["-u", copy]);
   rmSync(folder, { recursive: true, force: true });
 });
 
-test("neither the app nor its helpers can reach the network; only the network service can",
+test("the helpers that parse files cannot reach the network; the app can, for WebKit",
      { skip: !enabled }, async () => {
   const said = join(folder, "probe.log");
   await run("open", ["-n", "-W", "-a", copy, "--stdout", said, "--stderr", said, "--args", "--network-probe",
                      String(viewer.port)]);
   const lines = readFileSync(said, "utf8");
-  assert.match(lines, /^network app: Operation not permitted$/m);
+  assert.match(lines, /^network app: connected$/m);
   assert.match(lines, /^network helper: Operation not permitted$/m);
+});
+
+test("extensions run inside the Mac app, sandboxed, on its own hub and then on the launcher's",
+     { skip: !enabled }, async () => {
+  const hits = [];
+  const listed = await new Promise((done) => {
+    const server = createServer((request, response) => {
+      hits.push(request.url);
+      response.end("listed answered");
+    });
+    server.listen(0, "127.0.0.1", () => done(server));
+  });
+  // Another origin, which no extension lists: its fetch must not leave the app.
+  const other = await new Promise((done) => {
+    const server = createServer((request, response) => {
+      hits.push(`other ${request.url}`);
+      response.end();
+    });
+    server.listen(0, "127.0.0.1", () => done(server));
+  });
+  // A copy of its own, so the importer runs, through the helper service, rather than the cache.
+  const fresh = join(folder, "extensions.step");
+  copyFileSync(model, fresh);
+  const said = join(folder, "extensions.log");
+  writeFileSync(said, "");
+  const text = () => readFileSync(said, "utf8");
+  try {
+    await run("open", ["-n", "-a", copy, "--env", `GEOMETRYVIEW_HOME=${home}`, "--stdout", said, "--stderr", said,
+                       fresh, "--args", "--extensions-check", `http://127.0.0.1:${listed.address().port}`,
+                       `http://127.0.0.1:${other.address().port}`]);
+    assert.ok(await until(() => /^extensions (hover through the launcher|moved: no)/m.test(text()), 120_000),
+              `the checks ran:\n${text()}`);
+    const checks = JSON.parse(text().match(/^extensions checks: (.*)$/m)[1]);
+    assert.deepEqual({ ...checks, parts: checks.parts > 0, trip: undefined }, {
+      protocol: "2.0", surface: "mac", origin: "null", idb: "SecurityError", opfs: "SecurityError",
+      other: "refused", listed: "listed answered", open: -32005, wasm: "ran", parts: true, trip: undefined,
+    });
+    assert.deepEqual(hits, ["/yes"]);
+    assert.match(text(), /^extensions hover: [1-9]\d* asked/m);
+    assert.match(text(), /^extensions stopped: busy: It was busy for 5 seconds on end\./m);
+    assert.match(text(), /^extensions moved to the launcher's hub$/m);
+    assert.match(text(), /^extensions hover through the launcher: [1-9]\d* asked/m);
+    assert.ok(await until(() => /^extensions moved back/m.test(text()), 20_000), text());
+    assert.match(text(), /^extensions moved back to the app's own hub$/m);
+    console.log(text().split("\n").filter((line) => /^extensions (started|hover)/.test(line)).join("\n"));
+  } finally {
+    listed.close();
+    other.close();
+    await quit();
+  }
 });
 
 test("a program drives the Mac app through the launcher, and hears what happens there",
@@ -350,7 +410,7 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     assert.deepEqual(await hooker.request("hooks.set", { points: ["hover", "click", "card"] }),
                      { points: { hover: "owner", click: "owner", card: "owner" } });
     assert.ok(await until(() => said().includes("programs hooked: clicked the view"), 5000), said().slice(-400));
-    assert.ok(await until(() => asked.click.length === 1, 5000), JSON.stringify(asked));
+    assert.ok(await until(() => asked.click.length === 1, 5000), `${JSON.stringify(asked)}\n${said().slice(-600)}`);
     const { under, shift } = asked.click[0];
     assert.ok(Number.isInteger(under.part) && under.path.length > 0, JSON.stringify(under));
     assert.equal(shift, false);

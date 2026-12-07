@@ -11,8 +11,12 @@
 
 namespace geo::ipc {
 
+class HelperProcess;
+
 /// Where imports run and are kept, and how patiently.
 struct ImportPaths {
+    /// The importer: a path, or `xpc:<service>/<name>` for the Mac app's helper service
+    /// (ipc/helper_process.h).
     std::string helper;
     std::string cacheDirectory;
     /// How long the helper of a file on a network volume may go without a word before it is
@@ -68,7 +72,7 @@ public:
 
     /// Stops the helper, if there is one.
     void cancel();
-    void setHelper(int pid);
+    void setHelper(std::shared_ptr<HelperProcess> helper);
     bool cancelled() const;
 
 private:

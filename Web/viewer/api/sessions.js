@@ -339,6 +339,13 @@ export class Sessions {
       session.connection.close(1008);
       return;
     }
+    // With the token, a session may still be an extension's, as the Mac app's are while it has
+    // joined the launcher: it says so, and is trusted as one. Its answers come as a program's do,
+    // through a socket and the app, and have a program's time.
+    if (!session.inside && inside !== undefined && inside !== null && typeof inside === "object") {
+      session.inside = true;
+      session.relayed = true;
+    }
     if (!Array.isArray(protocols) || !(protocols.includes(1) || protocols.includes(2))) {
       this.#fail(session, id, new ProtocolError(Codes.NotOffered, "This viewer speaks protocols 2 and 1.",
                                                 { protocols: [2, 1] }));
@@ -355,7 +362,7 @@ export class Sessions {
     }
     const report = welcome(this.#version, this.#bridge.kind === "mac" ? "mac" : "browser", session.protocol);
     this.#answer(session, id, session.inside && session.protocol === 2
-      ? { ...report, inside: session.inside, hooks: { ...report.hooks, budgetMs: kInsideBudgetMs } } : report);
+      ? { ...report, inside: session.inside, hooks: { ...report.hooks, budgetMs: this.#budget(session) } } : report);
     this.#listSessions();
   }
 
@@ -802,9 +809,15 @@ export class Sessions {
     });
   }
 
+  // How long a session's hook answers may take: an extension's inside the viewer less than a
+  // program's, which come through a socket.
+  #budget(session) {
+    return session.inside && !session.relayed ? kInsideBudgetMs : kHookBudgetMs;
+  }
+
   // An answer came in its time, or late: the third late in a row takes the hook point from it.
   #timed(session, point, ms) {
-    const budget = (session.inside ? kInsideBudgetMs : kHookBudgetMs)[point];
+    const budget = this.#budget(session)[point];
     if (ms <= budget) {
       session.late.set(point, 0);
       return;
