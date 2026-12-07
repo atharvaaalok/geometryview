@@ -18,6 +18,8 @@ protocol ProgramsHost: AnyObject {
     /// The keys programs' commands were given, under each program's name, for the shortcuts sheet
     /// and the view's keys.
     func programKeys(_ programs: [ProgramKeys])
+    /// Programs' commands' toolbar buttons, as the engine granted them.
+    func programButtons(_ buttons: [Toolbar.ProgramButton])
     /// Programs answer these hook points now; `camera` is the view as camera.get answers it.
     func hooksSet(_ points: [String], camera: [String: Any])
 }
@@ -600,6 +602,33 @@ final class Programs {
                         return (key, title as? String ?? id ?? "")
                     }
                 )
+            }
+        )
+        // Their commands' toolbar buttons: pressed, the program is told, as by its key.
+        host?.programButtons(
+            entries.flatMap { entry -> [Toolbar.ProgramButton] in
+                let client = entry["client"] as? Int ?? 0
+                let program = declared.first { $0["client"] as? Int == client }
+                let commands = program?["commands"] as? [[String: Any]] ?? []
+                return (entry["commands"] as? [[String: Any]] ?? []).compactMap { granted in
+                    guard let id = granted["id"] as? String,
+                        let icon = (granted["toolbar"] as? String).flatMap(
+                            Icons.Name.init(rawValue:)
+                        )
+                    else {
+                        return nil
+                    }
+                    let title = commands.first { $0["id"] as? String == id }?["title"] as? String
+                    return Toolbar.ProgramButton(
+                        key: "program:\(client):\(id)",
+                        icon: icon,
+                        title: title ?? id
+                    ) { [weak self] in
+                        self?.send([
+                            "event": "command", "params": ["client": client, "command": id],
+                        ])
+                    }
+                }
             }
         )
     }

@@ -28,6 +28,17 @@ inline constexpr u32 kMostListed = 16;   // a list's lines
 inline constexpr usize kMostLabel = 120; // a title, label, key or value, in characters
 inline constexpr usize kMostText = 1024; // a text row, in bytes
 inline constexpr usize kMostId = 64;
+inline constexpr u32 kMostToolbar = 8; // toolbar buttons, every program's
+
+/// The icons a command's toolbar button may show: the chrome's own (Web/viewer/icons.js), less
+/// those that mean the chrome's navigation. As the capability report lists them
+/// (Launcher/src/clients.mjs).
+inline constexpr std::string_view kToolbarIcons[] = {
+    "alert",   "assembly", "atlas",      "camera", "catalogue", "check",     "cube",
+    "eye",     "eyeSlash", "file",       "fit",    "folder",    "ghost",     "layer",
+    "palette", "parts",    "plates",     "plus",   "poster",    "redo",      "scissors",
+    "scope",   "search",   "seeThrough", "sheet",  "ladders",   "triangles", "undo",
+};
 
 enum class RowKind : u8 { Heading, Text, Value, List, Toggle, Button, Choice };
 
@@ -51,6 +62,7 @@ struct Command {
     std::string asked;   // the key asked for, as written
     std::string key;     // the key granted, or empty
     std::string refused; // why the key asked for was not granted
+    std::string toolbar; // the icon of its button in the toolbar, or empty for none
 };
 
 struct Program {

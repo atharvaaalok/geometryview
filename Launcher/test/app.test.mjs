@@ -296,10 +296,11 @@ test("a program drives the Mac app through the launcher, and hears what happens 
   checker.on("command", (params) => used.push(params));
   try {
     const commands = await checker.request("commands.set", { commands: [
-      { id: "next", title: "Next finding", key: "n" },
+      { id: "next", title: "Next finding", key: "n", toolbar: "alert" },
       { id: "fit", title: "Fit the finding", key: "f" },
     ] });
-    assert.deepEqual(commands.commands, [{ id: "next", key: "n" }, { id: "fit", refused: "GeometryView uses this key" }]);
+    assert.deepEqual(commands.commands, [{ id: "next", key: "n", toolbar: "alert" },
+                                         { id: "fit", refused: "GeometryView uses this key" }]);
     const panel = await checker.request("panels.set", { id: "checks", title: "Checks", rows: [
       { kind: "heading", text: "Thin walls" },
       { kind: "value", key: "Findings", value: 3 },
@@ -309,8 +310,11 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     ] });
     assert.equal(panel.shown, true);
     assert.ok(await until(() => said().includes("programs view: 6 controls"), 5000), said().slice(-400));
-    assert.ok(await until(() => used.length === 2, 5000), JSON.stringify(used) + said().slice(-400));
-    assert.deepEqual(used, [{ command: "thin", panel: "checks", value: true }, { command: "next" }]);
+    // The toggle and the key, and the toolbar's button the check pressed as it showed.
+    assert.ok(await until(() => used.length === 3, 5000), JSON.stringify(used) + said().slice(-400));
+    assert.match(said(), /programs pressed the toolbar's Next finding/);
+    assert.deepEqual(used.filter((u) => u.panel), [{ command: "thin", panel: "checks", value: true }]);
+    assert.deepEqual(used.filter((u) => !u.panel), [{ command: "next" }, { command: "next" }]);
     assert.match(said(), /programs' keys: checker n/);
     const waited = /programs control in place after (\d+) ms/.exec(said());
     assert.ok(waited && Number(waited[1]) < 2000, said().slice(-400));

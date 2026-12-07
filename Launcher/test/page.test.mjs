@@ -800,10 +800,33 @@ test("a program's commands and panel show in the Structure card; the person's cl
     const sheet = await page.evaluate(`document.querySelector(".sheet .grid").textContent`);
     assert.match(sheet, /This sheetcheckerNNext finding$/);
 
+    // A command with a toolbar button: an icon of the viewer's, the title its tip, in a group of
+    // its own before More; pressed, the program is told, as by its key.
+    const again = await checker.request("commands.set", { commands: [
+      { id: "next", title: "Next finding", key: "n", toolbar: "alert" },
+      { id: "odd", title: "Its own icon", toolbar: "rocket" },
+    ] });
+    assert.deepEqual(again.commands, [{ id: "next", key: "n", toolbar: "alert" }, { id: "odd" }]);
+    assert.deepEqual(again.problems, ["odd's toolbar icon is not one of the viewer's: it has no button"]);
+    const pill = await page.until(`(() => {
+      const b = [...document.querySelectorAll(".toolbar .program")].find((e) => !e.classList.contains("folded"));
+      if (!b) return null;
+      const r = b.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2, tip: b.title || b.getAttribute("aria-label"),
+               before: b.nextElementSibling?.dataset.tool };
+    })()`);
+    assert.ok(pill, "the button shows");
+    assert.match(pill.tip, /Next finding/);
+    assert.equal(pill.before, "more");
+    await page.click(pill.x, pill.y);
+    assert.ok(await waitFor(() => heard.length === 3));
+    assert.deepEqual(heard[2], { command: "next" });
+
     // Gone with its program: the card is the parts' again, and the sheet lists none.
     checker.close();
     assert.ok(await page.until(`document.querySelector(".structure .programs-view").hidden`), "the Programs view goes");
     assert.equal(await page.evaluate(`document.querySelectorAll(".sheet .grid .program").length`), 0);
+    assert.ok(await page.until(`document.querySelectorAll(".toolbar .program").length === 0`), "its button goes");
     process.stdout.write(`# programs: panel shown ${shownMs.toFixed(0)} ms after panels.set; ` +
                          `${submits} GPU submits after a toggle\n`);
     assert.equal(submits, 0, "a panel's change draws no frame");

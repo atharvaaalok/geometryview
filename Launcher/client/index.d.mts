@@ -160,10 +160,19 @@ export interface LayerReport {
 /** A key asked for: a letter or a digit, or `shift+` and a letter. */
 export type Key = string;
 
+/** Protocol 2: an icon of the viewer's, for a command's toolbar button. The welcome's
+ *  `toolbar.icons` lists those a viewer offers. */
+export type ToolbarIcon =
+  | "alert" | "assembly" | "atlas" | "camera" | "catalogue" | "check" | "cube" | "eye" | "eyeSlash"
+  | "file" | "fit" | "folder" | "ghost" | "layer" | "palette" | "parts" | "plates" | "plus" | "poster"
+  | "redo" | "scissors" | "scope" | "search" | "seeThrough" | "sheet" | "ladders" | "triangles" | "undo";
+
 export interface Command {
   id: string;
   title: string;
   key?: Key;
+  /** Protocol 2: a button in the toolbar, with this icon and the title as its tip. */
+  toolbar?: ToolbarIcon;
 }
 
 export type Row =
@@ -184,7 +193,9 @@ export interface Panel {
 export interface Declared {
   /** False past the first 16 programs, whose are shown. */
   shown: boolean;
-  commands: Array<{ id: string; key: Key } | { id: string; key?: undefined; refused: string }>;
+  /** `toolbar`: the icon of the command's button, when it has one. */
+  commands: Array<({ id: string; key: Key } | { id: string; key?: undefined; refused?: string }) &
+                  { toolbar?: ToolbarIcon }>;
   problems: string[];
 }
 

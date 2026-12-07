@@ -208,6 +208,30 @@ an order the person can change; the first that registers for a hook point owns i
 the page shows which extension owns each hook point. The order, not who registered first, decides:
 otherwise what hover does would change between launches with which program happened to start first.
 
+**As built (X3, from outside):** [protocol-2.md](../api/protocol-2.md), "Hooks" and "Toolbar
+buttons", is the reference.
+- **`hover`, `click` and `card`, asked by the engine.** The core asks through an event
+  (`GeoEventHookAsk`) and is answered by `geo_engine_answer_hook`; the front ends only carry the
+  ask to the launcher and the answer back. The engine holds its default while it waits: hover for
+  50 ms, click and card for 200 ms. A late hover or card answer replaces the default if the
+  pointer, or the selection and focus, are still the same; a late click's is dropped, since the
+  default click was done. A new click flushes a pending one by its default, so clicks never queue.
+- **The card's answer is a program's panel,** built by the engine as the Programs view's are and
+  laid out in the detail card; its controls are command events with `panel: "card"`.
+- **Late, three in a row, the launcher takes the point:** `hooks.off {point, why}` to the session,
+  and the next in order answers. An answer not come in 2 s is not waited for.
+- **The person's order is a file,** `~/.geometryview/extensions.json` `{"order": [names]}`, by
+  program name until X7 gives packages ids. A program goes last the first time it registers a
+  hook. Until the Extensions page (X8), the Programs view shows the order: each program says which
+  points it answers and after whom, with **Ask first**, and a point taken for lateness.
+- **`contextMenu` waits:** the viewer has no context menu to hook. It comes with one, if one comes.
+- **`toolbar`:** a command's `toolbar` icon, one of 28 of the viewer's own (those that don't mean
+  its navigation), gives it a button, 8 for every program's. Programs' buttons are a group before
+  More, folding into More before any of the viewer's tools (`kProgramRank` in toolbar-fold.js, as
+  `Toolbar.programRank`).
+- **`keys`** are version 1's commands' keys, unchanged.
+- **Nothing installed, nothing asked:** with no hook set, the engine takes none of these paths.
+
 ### 4. Two runtimes
 
 **Outside: programs, as now.** Any language, on a desktop, through the launcher. New: the launcher
@@ -423,7 +447,7 @@ pin looks if they want them.
 | X0 | This ADR, and its drafts in `Docs/api/drafts/` made the reference | |
 | X1 | The kit split: the annotate code onto a capability layer and hook points, no visible change; the layer check keeps the kit to them | Proves the split |
 | X2 | `api/2` Appearance and Drawing with explicit looks; colour maps and a legend; the cost of replacing a large mesh each time step | The linter's asks, outside |
-| X3 | Hooks, from outside; the person's order | |
+| X3 | Hooks, from outside; the person's order | Built: hover, click, card, toolbar; the order in the Programs view |
 | X4 | The inside runtime on the page and the iPhone: a frame with an opaque origin per extension, its Worker inside; permissions | |
 | X5 | The Mac runtime: the spike (a hover's round trip within 4 ms, start cost, memory), then the hidden WKWebView, or JavaScriptCore if it doesn't fit | |
 | X6 | HTML panels; the simulation viewer example, in JavaScript on `api/2` | Proves the API |

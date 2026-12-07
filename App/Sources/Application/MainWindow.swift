@@ -2075,6 +2075,11 @@ extension MainWindow: ProgramsHost {
         Automation.pressDisconnect(of: list, in: self, at: masthead.disconnectPoint)
     }
 
+    func programButtons(_ buttons: [Toolbar.ProgramButton]) {
+        toolBar.setPrograms(buttons)
+        Automation.pressProgramButton(buttons, in: self, toolbar: toolBar)
+    }
+
     func hooksSet(_ points: [String], camera: [String: Any]) {
         Automation.useHooks(points, camera: camera, in: self, viewport: viewport)
     }

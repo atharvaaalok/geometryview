@@ -2,25 +2,32 @@
 // the least used first, a rank at a time, until it fits. Pure, so it can be tested; the Mac's
 // Toolbar.swift folds by the same rule (foldPlan there).
 
-// The order tools fold in: lower first; tools of a rank fold together. Tools not named never fold.
+// The order tools fold in: lower first; tools of a rank fold together. Tools not named never fold,
+// but for programs' buttons, which say their rank (kProgramRank): they fold before any of the
+// viewer's own.
 export const kFoldRanks = Object.freeze({
   shortcuts: 0, projection: 1, triangles: 1, views: 2, picture: 2, fit: 3, open: 4, connect: 4, look: 5, section: 6,
   seeThrough: 7, isolate: 8, ghost: 9, hide: 9, undo: 10, redo: 10, showAll: 11,
 });
 
+export const kProgramRank = -1;
+
+// A tool's rank, its own if it says one; undefined for one that never folds.
+const rankOf = (item) => item.rank ?? kFoldRanks[item.key];
+
 // The toolbar's measures, as drawn: a card's inset each side, the gap between items, a divider's
 // width, the More button's.
 export const kToolbarMeasures = Object.freeze({ inset: 10, gap: 8, rule: 1.5, more: 30 });
 
-// `items`, in toolbar order: { key, width, group }, width 0 for a tool not shown at all (another
-// platform's, say). Groups are divided by rules, drawn only between groups with something showing;
+// `items`, in toolbar order: { key, width, group, rank? }, width 0 for a tool not shown at all
+// (another platform's, say). Groups are divided by rules, drawn only between groups with something showing;
 // More goes last, in the last group. Returns the keys to fold, a Set, empty if all fit.
 export function foldPlan(items, available, measures = kToolbarMeasures) {
-  const ranks = [...new Set(items.filter((i) => i.width > 0 && i.key in kFoldRanks)
-                                 .map((i) => kFoldRanks[i.key]))].sort((a, b) => a - b);
+  const ranks = [...new Set(items.filter((i) => i.width > 0 && rankOf(i) !== undefined).map(rankOf))]
+    .sort((a, b) => a - b);
   let folded = new Set();
   for (let n = 0; n <= ranks.length; ++n) {
-    folded = new Set(n === 0 ? [] : items.filter((i) => i.key in kFoldRanks && kFoldRanks[i.key] <= ranks[n - 1])
+    folded = new Set(n === 0 ? [] : items.filter((i) => rankOf(i) !== undefined && rankOf(i) <= ranks[n - 1])
                                          .map((i) => i.key));
     if (widthOf(items, folded, measures) <= available) break;
   }

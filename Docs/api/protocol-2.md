@@ -14,8 +14,9 @@ Its groups land milestone by milestone. This page says what a viewer offers now,
   coloured by a field through a colour map, with a legend (below).
 - **Hooks:** `hooks.set`. What hover lights, what a click selects and what the detail card shows,
   answered by a program in place of the viewer's own, in the person's order (below).
+- **Toolbar buttons:** a command's `toolbar`, a button in the viewer's toolbar (below).
 
-**Still to come,** in ADR 0023's milestones: toolbar buttons, HTML panels, and storage.
+**Still to come,** in ADR 0023's milestones: HTML panels, and storage.
 
 ## The handshake
 
@@ -356,6 +357,31 @@ it back.
 
 **Nothing is asked for nothing:** with no program registered, the viewer asks nothing and does
 what it does. Pictures never ask: they show what the viewer does.
+
+**No context menu yet:** the viewer has none to hook. A program's commands, keys and toolbar
+buttons do what a menu item would.
+
+## Toolbar buttons
+
+A command declared with `toolbar`, one of the viewer's icons, has a button in the toolbar: the
+icon, with the command's title as its tip. Pressed, it tells the program as the command's key
+does, with a `command` event, `{"command": "next"}`.
+
+```json
+{ "jsonrpc": "2.0", "id": 5, "method": "commands.set", "params": { "commands": [
+  { "id": "next", "title": "Next finding", "key": "n", "toolbar": "alert" } ] } }
+→ { "shown": true, "commands": [{ "id": "next", "key": "n", "toolbar": "alert" }], "problems": [] }
+```
+
+- **The icons** are the viewer's own, so a program's buttons look as its tools do. The welcome
+  lists them, as `toolbar.icons`: `alert`, `check`, `search`, `layer`, `eye` and others. An icon
+  not among them gives the command no button, and says so in `problems`.
+- **Where:** every program's buttons are a group of their own, after the viewer's tools and before
+  More, in the order programs declared them.
+- **Room:** the toolbar has 8 buttons for every program's (`toolbar.most`); a command past them has
+  none, and says so in `problems`. A narrow window folds programs' buttons into More first, before
+  any of the viewer's tools; there, each is a row with its icon and title.
+- **Gone** with the program, or when it declares its commands again without them.
 
 ## Versions
 

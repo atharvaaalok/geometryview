@@ -170,6 +170,45 @@ enum Automation {
         report("detail card: " + texts.joined(separator: "|"))
     }
 
+    /// With `--programs-check`, once a program's command has a toolbar button: presses it, with
+    /// the mouse events a click makes (Launcher/test/app.test.mjs).
+    private static var buttonPressed = false
+    static func pressProgramButton(
+        _ buttons: [Toolbar.ProgramButton],
+        in window: NSWindow,
+        toolbar: Toolbar
+    ) {
+        guard checkingPrograms, !buttonPressed, let first = buttons.first else {
+            return
+        }
+        buttonPressed = true
+        Task {
+            window.contentView?.layoutSubtreeIfNeeded()
+            guard let pill = toolbar.view(for: first.key), !pill.isHidden else {
+                report("programs toolbar: no button for \(first.key)")
+                return
+            }
+            let location = pill.convert(NSPoint(x: pill.bounds.midX, y: pill.bounds.midY), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = NSEvent.mouseEvent(
+                    with: type,
+                    location: location,
+                    modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber,
+                    context: nil,
+                    eventNumber: 0,
+                    clickCount: 1,
+                    pressure: type == .leftMouseDown ? 1 : 0
+                )
+                if let event {
+                    window.sendEvent(event)
+                }
+            }
+            report("programs pressed the toolbar's \(first.title)")
+        }
+    }
+
     /// Whether this run is `--programs-check`'s.
     static var checkingPrograms: Bool { CommandLine.arguments.contains("--programs-check") }
 

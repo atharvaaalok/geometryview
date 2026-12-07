@@ -1957,6 +1957,16 @@ function bridgeHandlers() {
         });
         engine.setPrograms(JSON.stringify(programs));
         const report = await answered;
+        // Their commands' toolbar buttons: pressed, the program is told, as by its key.
+        const buttons = (report.programs ?? []).flatMap((entry) => {
+          const program = declared.find((p) => p.client === entry.client);
+          return entry.commands.filter((c) => c.toolbar).map((c) => ({
+            key: `program:${entry.client}:${c.id}`, icon: c.toolbar,
+            title: program?.commands.find((d) => d?.id === c.id)?.title ?? c.id,
+            onPress: () => sendProtocolEvent("command", { client: entry.client, command: c.id }),
+          }));
+        });
+        if (!report.error && toolbar.setPrograms(buttons)) fitToolbar();
         shortcuts.setPrograms((report.programs ?? []).map((entry) => {
           const program = declared.find((p) => p.client === entry.client);
           return {

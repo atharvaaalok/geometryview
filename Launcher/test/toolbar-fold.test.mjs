@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { foldPlan, ruleShows, widthOf } from "../../Web/viewer/toolbar-fold.js";
+import { foldPlan, kProgramRank, ruleShows, widthOf } from "../../Web/viewer/toolbar-fold.js";
 
 // The desktop toolbar, as measured on a Mac: 981 points with nothing folded.
 const desktop = [
@@ -45,4 +45,15 @@ test("a phone, whose toolbar lacks the desktop's tools, folds until it fits or n
   const folded = foldPlan(phone, 386);
   assert.ok(widthOf(phone, folded) <= 386);
   assert.ok(!folded.has("parts") && !folded.has("pick"));
+});
+
+test("programs' buttons, a group of their own at the end, fold before any of the viewer's tools", () => {
+  const programs = [...desktop, { key: "program:3:next", width: 30, group: 5, rank: kProgramRank },
+                    { key: "program:3:fix", width: 30, group: 5, rank: kProgramRank }];
+  assert.equal(foldPlan(programs, widthOf(programs, new Set())).size, 0);
+  // Narrower by a little: their group folds whole, rule and all, and nothing of the viewer's.
+  const folded = foldPlan(programs, widthOf(programs, new Set()) - 1);
+  assert.deepEqual([...folded].sort(), ["program:3:fix", "program:3:next"]);
+  assert.equal(ruleShows(programs, folded, 4), true, "the last group's rule stays for More");
+  assert.ok(widthOf(programs, folded) <= widthOf(programs, new Set()) - 1);
 });

@@ -28,3 +28,14 @@ test("the icons the chrome uses are all there", async () => {
     assert.ok(iconMarkup[name], name);
   }
 });
+
+test("a program's toolbar button may show the icons the capability report lists, as the engine takes them", async () => {
+  const { iconMarkup } = await import(source.href);
+  const { welcome } = await import("../src/clients.mjs");
+  const { icons, most } = welcome("0.0.0", "browser", 2).toolbar;
+  for (const name of icons) assert.ok(iconMarkup[name], name);
+  const header = readFileSync(new URL("../../Engine/annotate/programs.h", import.meta.url), "utf8");
+  const list = /kToolbarIcons\[\] = \{([^}]*)\}/.exec(header)[1];
+  assert.deepEqual([...list.matchAll(/"(\w+)"/g)].map((m) => m[1]), icons);
+  assert.equal(Number(/kMostToolbar = (\d+)/.exec(header)[1]), most);
+});

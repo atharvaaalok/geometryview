@@ -76,6 +76,17 @@ final class Toolbar: StickerCard {
     /// The tools, by name, in order, each in a group; groups are divided by rules.
     private var tools: [(key: String, view: NSView, group: Int)] = []
     private var rules: [NSView] = []
+    private var viewerRules = 0  // the viewer's own: the programs' group's rule follows
+    private var stack: NSStackView?
+    /// Programs' buttons (api/2): each a command, with an icon from the viewer's set.
+    struct ProgramButton {
+        let key: String
+        let icon: Icons.Name
+        let title: String
+        let press: () -> Void
+    }
+    private var programButtons: [ProgramButton] = []
+    private var programsShown = ""
     private var widths: [String: CGFloat] = [:]
     private var folded: Set<String> = []
     private var fittedTo: CGFloat = -1
@@ -130,7 +141,9 @@ final class Toolbar: StickerCard {
             }
         }
         views.append(more)
+        viewerRules = rules.count
         let stack = NSStackView(views: views)
+        self.stack = stack
         stack.orientation = .horizontal
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -176,6 +189,50 @@ final class Toolbar: StickerCard {
         pictureMenu.toggle(above: picture)
     }
 
+    /// A tool's view, by its key: for the programs check.
+    func view(for key: String) -> NSView? {
+        tools.first { $0.key == key }?.view
+    }
+
+    /// Programs' buttons, in a group of their own before More, folding before any of the viewer's
+    /// tools, as the page's (chrome.js).
+    func setPrograms(_ buttons: [ProgramButton]) {
+        let key = buttons.map { "\($0.key) \($0.icon.rawValue) \($0.title)" }
+            .joined(separator: "\n")
+        guard key != programsShown, let stack else {
+            return
+        }
+        programsShown = key
+        for tool in tools where tool.group > viewerRules {
+            stack.removeArrangedSubview(tool.view)
+            tool.view.removeFromSuperview()
+            widths[tool.key] = nil
+        }
+        tools.removeAll { $0.group > viewerRules }
+        for divider in rules[viewerRules...] {
+            stack.removeArrangedSubview(divider)
+            divider.removeFromSuperview()
+        }
+        rules.removeSubrange(viewerRules...)
+        programButtons = buttons
+        if !buttons.isEmpty {
+            let divider = rule()
+            rules.append(divider)
+            stack.insertArrangedSubview(divider, at: stack.arrangedSubviews.count - 1)  // before More
+            for button in buttons {
+                let pill = PillButton(icon: button.icon, help: button.title)
+                pill.onPress = button.press
+                tools.append((button.key, pill, viewerRules + 1))
+                stack.insertArrangedSubview(pill, at: stack.arrangedSubviews.count - 1)
+            }
+        }
+        let room = fittedTo
+        fittedTo = -1
+        if room >= 0 {
+            fit(available: room)
+        }
+    }
+
     // MARK: Folding
 
     /// Folds the least used tools into More until the toolbar fits `available` points: the
@@ -185,15 +242,15 @@ final class Toolbar: StickerCard {
             return
         }
         fittedTo = available
-        if widths.isEmpty {
-            for tool in tools {
-                widths[tool.key] = tool.view.fittingSize.width
-            }
+        for tool in tools where widths[tool.key] == nil {
+            widths[tool.key] = tool.view.fittingSize.width
         }
         // The sidebar's pill takes no room, and shows not at all, while the sidebar is out.
         let absent = { (key: String) in key == "parts" && self.sidebarShown }
         let items = tools.map {
-            FoldItem(key: $0.key, width: absent($0.key) ? 0 : widths[$0.key] ?? 0, group: $0.group)
+            FoldItem(
+                key: $0.key, width: absent($0.key) ? 0 : widths[$0.key] ?? 0, group: $0.group,
+                rank: $0.group > viewerRules ? Self.programRank : nil)
         }
         folded = Self.foldPlan(items, available: available)
         for tool in tools {
@@ -238,7 +295,15 @@ final class Toolbar: StickerCard {
         let key: String
         let width: CGFloat
         let group: Int
+        /// Its own rank, as a program's button says (programRank); else foldRanks' for its key.
+        var rank: Int? = nil
     }
+
+    /// A program's button's rank, as kProgramRank in toolbar-fold.js: it folds before any of the
+    /// viewer's tools.
+    static let programRank = -1
+
+    private static func rank(of item: FoldItem) -> Int? { item.rank ?? foldRanks[item.key] }
 
     /// The order tools fold in, as kFoldRanks in toolbar-fold.js: lower first, a rank at a time.
     static let foldRanks: [String: Int] = [
@@ -251,10 +316,10 @@ final class Toolbar: StickerCard {
     private static let inset: CGFloat = 10, gap: CGFloat = 8, ruleWidth = Metrics.line, moreWidth: CGFloat = 30
 
     static func foldPlan(_ items: [FoldItem], available: CGFloat) -> Set<String> {
-        let ranks = Set(items.filter { $0.width > 0 }.compactMap { foldRanks[$0.key] }).sorted()
+        let ranks = Set(items.filter { $0.width > 0 }.compactMap { rank(of: $0) }).sorted()
         var folded: Set<String> = []
         for n in 0...ranks.count {
-            folded = n == 0 ? [] : Set(items.filter { (foldRanks[$0.key] ?? .max) <= ranks[n - 1] }.map(\.key))
+            folded = n == 0 ? [] : Set(items.filter { (rank(of: $0) ?? .max) <= ranks[n - 1] }.map(\.key))
             if width(items, folded: folded) <= available {
                 break
             }
@@ -357,7 +422,13 @@ final class Toolbar: StickerCard {
                     }
                 )
             case "shortcuts": items.append(row("shortcuts", nil, "Shortcuts") { [weak self] in self?.onShowShortcuts?() })
-            default: break
+            default:
+                if let button = programButtons.first(where: { $0.key == tool.key }) {
+                    items.append(
+                        .row(
+                            title: button.title, icon: button.icon, checked: false, enabled: true,
+                            action: button.press))
+                }
             }
         }
         moreMenu.setItems(items)

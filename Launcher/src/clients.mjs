@@ -46,6 +46,12 @@ const kHookBudgetMs = { hover: 50, click: 200, card: 200 };
 const kLateInARow = 3;
 const kHookWaitMs = 2000;
 const kOwnEvents2 = ["hooks.off"];
+// The icons a command's toolbar button may show, as the engine takes them (annotate/programs.h's
+// kToolbarIcons), and how many buttons the toolbar has room for, every program's.
+const kToolbarIcons = ["alert", "assembly", "atlas", "camera", "catalogue", "check", "cube", "eye", "eyeSlash",
+                       "file", "fit", "folder", "ghost", "layer", "palette", "parts", "plates", "plus", "poster",
+                       "redo", "scissors", "scope", "search", "seeThrough", "sheet", "ladders", "triangles", "undo"];
+const kMostToolbar = 8;
 
 // A drawing as the viewer keeps it, for pictures drawn elsewhere: a mesh given by its id alone has
 // the positions and triangles it had in the drawing's `last` version, as the engine gives it them.
@@ -126,6 +132,7 @@ export function welcome(version, surface = "browser", protocol = 1) {
         layouts: ["fixed", "service"],
       },
       hooks: { points: kHookPoints, budgetMs: kHookBudgetMs },
+      toolbar: { most: kMostToolbar, icons: kToolbarIcons },
     } : {}),
     limits: { messageBytes: kMessageBytes, documentBytes: kMessageBytes, items: 100000,
               vertices: 1000000, labels: 10000, sectionPlanes: 6 },

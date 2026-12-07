@@ -192,6 +192,17 @@ void readProgram(const json::Value& value, Program& program) {
         if (c["key"].isString()) {
             command.asked = c["key"].asString().substr(0, kMostLabel);
         }
+        if (const json::Value& icon = c["toolbar"]; !icon.isNull()) {
+            const bool known =
+                icon.isString() && std::find(std::begin(kToolbarIcons), std::end(kToolbarIcons),
+                                             icon.asString()) != std::end(kToolbarIcons);
+            if (known) {
+                command.toolbar = icon.asString();
+            } else {
+                program.problems.push_back(fmt(
+                    "{}'s toolbar icon is not one of the viewer's: it has no button", command.id));
+            }
+        }
         program.commands.push_back(std::move(command));
     }
 
@@ -305,6 +316,18 @@ bool readPrograms(std::string_view text, std::vector<Program>& out, std::string&
             readProgram(value[i], out.emplace_back());
         }
     }
+    // The toolbar has room for so many buttons, the first declared.
+    u32 buttons = 0;
+    for (Program& program : out) {
+        for (Command& command : program.commands) {
+            if (!command.toolbar.empty() && ++buttons > kMostToolbar) {
+                command.toolbar.clear();
+                program.problems.push_back(
+                    fmt("{} has no toolbar button: the toolbar has {} for every program's",
+                        command.id, kMostToolbar));
+            }
+        }
+    }
     return true;
 }
 
@@ -366,6 +389,10 @@ std::string programsReport(std::span<const Program> programs) {
             } else if (!command.refused.empty()) {
                 out += ", \"refused\": ";
                 json::writeString(out, command.refused);
+            }
+            if (!command.toolbar.empty()) {
+                out += ", \"toolbar\": ";
+                json::writeString(out, command.toolbar);
             }
             out += "}";
         }
