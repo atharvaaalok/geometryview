@@ -15,6 +15,7 @@ import { LibraryStore } from "./library-store.js";
 import { Importers } from "./importers.js";
 import { Gallery } from "./gallery.js";
 import { Navigation } from "./navigation.js";
+import { BesideLayers } from "./beside-layers.js";
 import { Flags as ItemFlags, Kinds, Targets } from "./gallery-core.js";
 import { GalleryToolbar } from "./gallery-toolbar.js";
 import { kContentInsets as kGalleryInsets } from "./gallery-view.js";
@@ -120,6 +121,16 @@ function packMeshes(request) {
 let chromeReady = false;
 
 let engine;
+
+// The layers beside the models open from connected folders, followed as they change; and the layer
+// files dropped or opened, each a layer of its own.
+const besideLayers = new BesideLayers({
+  folders: libraryStore.folders,
+  show: (text) => engine.setAnnotations(text),
+  clear: (id) => engine.clearAnnotations(id),
+  onTooLarge: (name) => status.showLayerFailure(`${name} is larger than a layer can be (16 MB).`),
+});
+
 try {
   engine = await Engine.start(canvas, {
     event: handle,
@@ -163,6 +174,10 @@ let look = Look.saved(engine.defaultLook());
 let perspective = false;
 let trianglesShown = false; // each triangle's sides inked: kept for every file opened, not remembered
 let names = [];
+// Each document's path on this computer, where the launcher opened it; none for a file dropped or
+// read from a folder the browser connected, whose path the page never learns.
+let paths = [];
+const launcherPaths = new Map(); // a file's name to its path, while the launcher opens it
 const progress = new Map();
 let hovered = null; // { document, node, face }
 let focused = false; // whether an annotation item is focused
@@ -403,6 +418,8 @@ function handle(kind, document, node, done, total, message) {
   switch (kind) {
     case Events.Loading:
       names[document] = message;
+      paths[document] = launcherPaths.get(message) ?? null;
+      launcherPaths.delete(message);
       progress.set(document, 0);
       structure.addDocument(message);
       // The left card stays as the person left it: they may be browsing the Library file by file.
@@ -430,6 +447,7 @@ function handle(kind, document, node, done, total, message) {
       progress.clear();
       status.hide();
       refreshMasthead();
+      besideLayers.follow(folderModels());
       break;
     case Events.Failed:
       progress.clear();
@@ -1194,6 +1212,8 @@ function openKeys() {
 
 function forget() {
   names = [];
+  paths = [];
+  besideLayers.reset();
   progress.clear();
   structure.reset();
   selection.element.hidden = true;
@@ -1248,6 +1268,10 @@ async function openFiles(files, adding) {
 const kLayerBytes = 16 << 20;
 const isLayerFile = (file) => /\.json$/i.test(file.name);
 
+// The models open from connected folders, whose layers beside them show.
+const folderModels = () => names.filter(Boolean).map((name) => sources.get(name))
+  .filter((source) => source?.root && source.path && library.readyFolders.has(source.root));
+
 // Shows an annotation layer file over what is open. It goes on the file its model names, and
 // resolves once that file's model is in; its report says how, or why it was refused.
 async function showLayerFile(file) {
@@ -1259,7 +1283,7 @@ async function showLayerFile(file) {
     status.showLayerFailure(`${file.name} is larger than a layer can be (16 MB).`);
     return;
   }
-  engine.setAnnotations(await file.text());
+  await besideLayers.showFile(file);
 }
 
 // A layer's report: a refusal is said.
@@ -1814,8 +1838,9 @@ function bridgeHandlers() {
   };
 
   const own = {
-    async open({ url, name, add = false, lastModified }) {
+    async open({ url, name, add = false, lastModified, path }) {
       const ready = waitFor(Events.SceneReady);
+      if (typeof path === "string") launcherPaths.set(name, path);
       if (/\.geoblob$/i.test(name)) {
         openCache(url, name, add);
       } else {
@@ -1972,7 +1997,8 @@ function bridgeHandlers() {
       if (wanted.size === 0) return;
       switch (event.kind) {
         case Events.SceneReady:
-          emit("model", { files: names.filter(Boolean).map((name) => ({ name })) });
+          emit("model", { files: names.map((name, d) => (name ? { name, ...(paths[d] ? { path: paths[d] } : {}) } : null))
+                                       .filter(Boolean) });
           break;
         case Events.SelectionChanged:
           if (wanted.has("selection")) {
@@ -2093,7 +2119,8 @@ function bridgeHandlers() {
       async "api.describe"() {
         if (names.filter(Boolean).length === 0) throw notOpen();
         const { files } = await engine.ask(Questions.Files);
-        return { ...describe(), files: files.map(({ name, bytes, hash }) => ({ name, bytes, hash })) };
+        return { ...describe(), files: files.map(({ document, name, bytes, hash }) =>
+          ({ name, bytes, hash, ...(paths[document] ? { path: paths[document] } : {}) })) };
       },
 
       // Rows of the tree, each with its address; those whose names contain `filter`, up to `max`.
@@ -2352,9 +2379,14 @@ async function runImportTest() {
 // the iPhone shell, the shell connects one in its own storage), opens a file from it, then the
 // same file from Recent, which should come from the kept import, and counts the frames drawn while
 // nothing happens with the Library showing. Reports each step. With keep, what an earlier run kept
-// is left, so the first open shows whether it lasted.
+// is left, so the first open shows whether it lasted. Two layers beside the file, of the same id,
+// show with it; in a folder on a disk, one written later shows too.
 async function runLibraryTest() {
   const name = params.get("file") ?? "pack.step";
+  const stem = name.replace(/\.[^.]*$/, "");
+  const besideLayer = (title) => JSON.stringify({ schema: "geometryview.annotations/1", id: "beside", title,
+                                                  model: { name }, items: [{ id: "a", title: "A" }] });
+  const layersShown = () => shownLayers.layers.map((l) => `${l.id}:${l.title}`).sort();
   if (!params.has("keep")) await forgetImport(name);
   const keptBefore = (await libraryEntries()).map((e) => e.name);
   let id;
@@ -2371,9 +2403,16 @@ async function runLibraryTest() {
     await writable.write(bytes);
     await writable.close();
     await (await (await folder.getFileHandle("notes.txt", { create: true })).createWritable()).close();
+    const layers = [[`${stem}.annotations.json`, besideLayer("Own")], [`${stem}.lint.annotations.json`, besideLayer("Lint")]];
+    for (const [layer, text] of layers) {
+      const out = await (await inner.getFileHandle(layer, { create: true })).createWritable();
+      await out.write(text);
+      await out.close();
+    }
     id = libraryStore.kind === "visit"
       ? libraryStore.folders.adoptFiles("library-test", new Map([
-          [`sub/${name}`, new File([bytes], name, { lastModified: 1 })], ["notes.txt", new File([], "notes.txt")]]))
+          [`sub/${name}`, new File([bytes], name, { lastModified: 1 })], ["notes.txt", new File([], "notes.txt")],
+          ...layers.map(([layer, text]) => [`sub/${layer}`, new File([text], layer, { lastModified: 1 })])]))
       : await libraryStore.folders.adoptHandle(folder);
   }
   await showConnected([id]);
@@ -2389,6 +2428,22 @@ async function runLibraryTest() {
   await ready;
   const firstMs = Math.round(performance.now() - opened);
   const imported = lastImport?.type === "done";
+  const until = async (check, ms) => {
+    for (const end = performance.now() + ms; performance.now() < end && !check();) await sleep(50);
+    return check();
+  };
+  await until(() => shownLayers.layers.length >= 2, 3000);
+  const beside = layersShown();
+  let besideLate = null;
+  if (libraryStore.kind === "access") {
+    const inner = await (await (await navigator.storage.getDirectory()).getDirectoryHandle("library-test"))
+      .getDirectoryHandle("sub");
+    const out = await (await inner.getFileHandle(`${stem}.late.annotations.json`, { create: true })).createWritable();
+    await out.write(besideLayer("Late"));
+    await out.close();
+    await until(() => shownLayers.layers.length >= 3, 6000);
+    besideLate = layersShown();
+  }
   // Opening a file leaves the Library showing: the card switches only when the person switches it.
   const stayedOnLibrary = !library.element.hidden || phone;
   await sleep(300);
@@ -2416,7 +2471,7 @@ async function runLibraryTest() {
     await opfs.removeEntry("library-test", { recursive: true }).catch(() => {});
   }
   await post({ backend: libraryStore.kind, origin: location.origin, keptBefore, listed, walked, firstMs, imported,
-               stayedOnLibrary, stillOnLibrary: !library.element.hidden || phone,
+               beside, besideLate, stayedOnLibrary, stillOnLibrary: !library.element.hidden || phone,
                recentFirst: recent[0]?.key,
                recentWhere: recent[0]?.where, reopenMs, reopenedFromCache,
                idleFrames: idle.frames - settled.frames, looping: idle.looping, rows });

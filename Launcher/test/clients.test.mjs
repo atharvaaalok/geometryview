@@ -195,6 +195,7 @@ test("open grants the page the file; only models open", async () => {
     assert.equal(asked.method, "open");
     assert.equal(asked.params.name, "rotor.stl");
     assert.match(asked.params.url, /^\/file\/[0-9a-f]+\/rotor\.stl\?token=/);
+    assert.equal(asked.params.path, model); // the page keeps it, for describe and the model event
     await assert.rejects(client.request("open", { path: join(home, "run.json") }), (error) => error.code === -32602);
     await assert.rejects(client.request("open", { path: join(home, "nothing.step") }), (error) => error.code === -32602);
   } finally {

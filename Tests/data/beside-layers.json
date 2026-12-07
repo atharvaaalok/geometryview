@@ -1,0 +1,109 @@
+{
+  "about": "The layers beside a model, as the Mac app (AnnotationLayers.swift, --beside-check) and the web viewer (beside-layers.js) both find them, and the id a layer takes where another file shown has its own.",
+  "beside": [
+    {
+      "name": "motor.annotations.json",
+      "stem": "motor",
+      "is": true
+    },
+    {
+      "name": "motor.lint.annotations.json",
+      "stem": "motor",
+      "is": true
+    },
+    {
+      "name": "motor.v2.annotations.json",
+      "stem": "motor.v2",
+      "is": true
+    },
+    {
+      "name": "motor.v2.annotations.json",
+      "stem": "motor",
+      "is": true
+    },
+    {
+      "name": "motor.a.b.annotations.json",
+      "stem": "motor",
+      "is": false
+    },
+    {
+      "name": "motors.annotations.json",
+      "stem": "motor",
+      "is": false
+    },
+    {
+      "name": "motor.json",
+      "stem": "motor",
+      "is": false
+    },
+    {
+      "name": "motor..annotations.json",
+      "stem": "motor",
+      "is": false
+    },
+    {
+      "name": "motor.annotations.JSON",
+      "stem": "motor",
+      "is": false
+    },
+    {
+      "name": "Motor.annotations.json",
+      "stem": "motor",
+      "is": false
+    },
+    {
+      "name": "a.annotations.json",
+      "stem": "a.annotations",
+      "is": false
+    },
+    {
+      "name": "motor.annotations.json",
+      "stem": "motor.annotations",
+      "is": false
+    }
+  ],
+  "unique": [
+    {
+      "id": "review",
+      "taken": [],
+      "is": "review"
+    },
+    {
+      "id": "review",
+      "taken": [
+        "lint"
+      ],
+      "is": "review"
+    },
+    {
+      "id": "review",
+      "taken": [
+        "review"
+      ],
+      "is": "review-2"
+    },
+    {
+      "id": "review",
+      "taken": [
+        "review",
+        "review-2"
+      ],
+      "is": "review-3"
+    },
+    {
+      "id": "review",
+      "taken": [
+        "review",
+        "review-3"
+      ],
+      "is": "review-2"
+    },
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "taken": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "is": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-2"
+    }
+  ]
+}

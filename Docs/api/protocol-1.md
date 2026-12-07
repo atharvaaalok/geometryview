@@ -106,7 +106,7 @@ A client uses only what the report lists. A viewer that speaks none of the versi
 | Method | Params | Result |
 |---|---|---|
 | `open` | `{path, add, where}` | The model's description, as `describe`. `where` is `app` or `browser`. Unless it is given, the file opens where the viewer connected is; with none connected, in the Mac app on a Mac that has one with its network service (0.8 or later), else in the browser, which is opened. `-32005` if the app was asked for and can't be driven. |
-| `describe` | `{}` | `{names, assemblies, parts, bodies, faces, triangles, min, max, files: [{name, bytes, hash}]}`. `hash` is the cache's XXH3-128 of the file's contents, as layers' `model.hash` names it. |
+| `describe` | `{}` | `{names, assemblies, parts, bodies, faces, triangles, min, max, files: [{name, bytes, hash, path?}]}`. `hash` is the cache's XXH3-128 of the file's contents, as layers' `model.hash` names it. `path` is the file's on this computer, where the viewer has one, as the `model` event's. |
 | `structure` | `{filter, max, document}` | `{count, rows: [{document, node, parent, kind, name, path}]}`. Rows whose names contain `filter`, up to `max` (10,000 unless given). `count` is how many match. |
 | `layers.set` | A whole layer document (`geometryview.annotations/1`) | The resolution report (annotations-1.md, "The report") |
 | `layers.patch` | `{id, items: {set: [items], remove: [ids]}}` | The report. Items in `set` replace those with their id, or are added; the rest stay. |
@@ -188,7 +188,7 @@ toggle's or a choice's value itself sends its panel again.
 
 | Event | Params | When |
 |---|---|---|
-| `model` | `{files: [{name}]}`; `[]` once everything closed | A file finished opening, or everything closed |
+| `model` | `{files: [{name, path?}]}`; `[]` once everything closed | A file finished opening, or everything closed. `path`, where the viewer has one: the Mac app's files, and those the launcher opened in a page; not one dropped on a page or read from a folder it connected. |
 | `selection` | `{count, selected: [{document, node, name, path, face}]}`. The first 1,000 entries: each wholly selected body, and each face selected on its own (with `face`). In triangle mode, `{count, selected: [], triangles: [{document, node, name, path, triangle}]}`, the first 1,000 triangles in the order clicked. | The selection changed |
 | `hover` | As `pick` for a part; `{layer, item}` for an annotation item (0.10), its pin, label, marks or meshes in the view, or its row in the Annotations list; or `{}`. In triangle mode, once the triangle under the pointer is known, `{document, node, name, path, triangle}` | It changed |
 | `pick` | As `pick`'s result | The person clicked in the view, before the click selected anything |

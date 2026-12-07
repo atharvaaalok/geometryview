@@ -164,11 +164,25 @@ Resolution Addresses::byPath(std::span<const u32> path) const {
 
 Resolution Addresses::byNames(std::span<const NameStep> names) const {
     Resolution out;
+    const u32 count = u32(model_.nodes.size());
     if (names.empty()) {
-        out.status = Status::Missing;
+        // The root, where there is one; a file of several roots doesn't say which.
+        u32 roots = 0;
+        for (u32 c = 0; c < count; c = node(c).subtreeEnd) {
+            if (node(c).parent == format::kNoParent) {
+                if (roots == 0) {
+                    out.nodes.push_back(c);
+                }
+                ++roots;
+            }
+        }
+        if (roots != 1) {
+            out.nodes.clear();
+            out.status = roots == 0 ? Status::Missing : Status::Ambiguous;
+            out.count = roots;
+        }
         return out;
     }
-    const u32 count = u32(model_.nodes.size());
     u32 at = format::kNoParent;
     for (u32 step = 0; step < names.size(); ++step) {
         const NameStep& wanted = names[step];

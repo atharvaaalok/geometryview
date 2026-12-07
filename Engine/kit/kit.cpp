@@ -44,10 +44,13 @@ std::string addressOf(const Target& target) {
         }
         break;
     case Target::Form::Names:
+        if (target.names.empty()) {
+            out = "the root";
+        }
         for (usize i = 0; i < target.names.size(); ++i) {
             const NameStep& step = target.names[i];
             out += i == 0 ? "" : " › ";
-            out += step.name;
+            out += step.name.empty() ? std::string("\"\"") : step.name;
             if (step.instance != NameStep::kOnly) {
                 out += fmt("[{}]", step.instance);
             }

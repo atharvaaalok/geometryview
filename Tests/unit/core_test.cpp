@@ -653,6 +653,19 @@ TEST_CASE("a layer is refused when no model is open, and says why") {
     CHECK(annotationReports(rig.host).back()["refused"].isString());
 }
 
+TEST_CASE("an STL's only node, which has no name or ids, is named as the root") {
+    Rig rig;
+    rig.openMesh();
+    rig.core.setAnnotations(
+        rigLayer("l", "mesh.stl", R"({"target": {"names": []}, "tone": "critical"},
+                                                         {"target": {"names": [""]}, "tone": "note"})"));
+    const std::vector<json::Value> reports = annotationReports(rig.host);
+    REQUIRE(reports.size() == 1);
+    CHECK(reports[0]["targets"]["ok"].asNumber() == 2);
+    CHECK(reports[0]["problems"].size() == 0);
+    CHECK(reports[0]["skipped"].size() == 0);
+}
+
 TEST_CASE("a layer resolves once its file has finished opening, and reports how") {
     Rig rig;
     rig.core.openFile("/models/rig.step", false);
@@ -660,8 +673,7 @@ TEST_CASE("a layer resolves once its file has finished opening, and reports how"
     for (const auto& segment : rigSegments()) {
         rig.core.addSegment(token, segment);
     }
-    // The rig keeps no source ids, so ids are unsupported; its nodes have no names, and a name
-    // must have one character at least, so the first emphasis is skipped as it is read.
+    // The rig keeps no source ids, so ids are unsupported; its root has no name, which "" names.
     rig.core.setAnnotations(rigLayer("l", "rig.step",
                                      R"({"target": {"names": [""]}, "tone": "note"},
                                         {"target": {"part": "#5"}, "tone": "caution"},
@@ -677,7 +689,7 @@ TEST_CASE("a layer resolves once its file has finished opening, and reports how"
     CHECK(report["layer"].asString() == "l");
     CHECK(report["file"].asNumber() == 0);
     CHECK_FALSE(report["stale"].asBool(true));
-    CHECK(report["targets"]["ok"].asNumber() == 0);
+    CHECK(report["targets"]["ok"].asNumber() == 1);
     CHECK(report["targets"]["unsupported"].asNumber() == 1);
     CHECK(report["targets"]["missing"].asNumber() == 1);
     REQUIRE(report["problems"].size() == 2);
@@ -685,8 +697,7 @@ TEST_CASE("a layer resolves once its file has finished opening, and reports how"
     CHECK(report["problems"][1]["item"].asString() == "a");
     CHECK(report["problems"][1]["emphasis"].asNumber() == 2); // its place in the document
     CHECK(report["problems"][1]["step"].asNumber() == 0);
-    REQUIRE(report["skipped"].size() == 1);
-    CHECK(report["skipped"][0].asString().find("emphasis[0]") != std::string::npos);
+    CHECK(report["skipped"].size() == 0);
 
     // Set again with the same id, now that the file is open, it replaces the first and reports at
     // once; made for another file, what does not resolve is stale.
@@ -2948,7 +2959,7 @@ TEST_CASE(
     // The files open.
     rig.core.ask(12, GeoAskFiles, 0, 0);
     CHECK(rig.host.answers.back().json.starts_with(
-        R"({"files": [{"name": "rig.step", "path": "/models/rig.step")"));
+        R"({"files": [{"document": 0, "name": "rig.step", "path": "/models/rig.step")"));
 
     // What is open, counted, and its box.
     rig.core.ask(13, GeoAskScene, 0, 0);

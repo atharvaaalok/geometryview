@@ -129,3 +129,7 @@ add_custom_target(install-app
 # Back and forward keep the web viewer's rules: both run Tests/data/navigation.json.
 add_test(NAME navigation
     COMMAND sh -c "\"$<TARGET_FILE:GeometryView>\" --navigation-check < \"${CMAKE_SOURCE_DIR}/Tests/data/navigation.json\"")
+
+# The layers beside a model are found as the web viewer finds them: both run Tests/data/beside-layers.json.
+add_test(NAME beside-layers
+    COMMAND sh -c "\"$<TARGET_FILE:GeometryView>\" --beside-check < \"${CMAKE_SOURCE_DIR}/Tests/data/beside-layers.json\"")

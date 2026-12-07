@@ -496,6 +496,46 @@ TEST_CASE("a model without the file's ids says so, and names still work") {
     CHECK(faces.nodes.empty());
 }
 
+TEST_CASE("no names name the root, where there is one; an empty name, a node that has none") {
+    // As an STL's only node: no name, no ids.
+    const auto unnamedRoots = [](u32 roots) {
+        import::ModelData data;
+        data.definitions.push_back({{0, 0, 0}, {1, 1, 1}, 2, 0});
+        for (u32 r = 0; r < roots; ++r) {
+            format::OccurrenceRecord occurrence{};
+            occurrence.transform = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+            data.occurrences.push_back(occurrence);
+            format::NodeRecord root{};
+            root.parent = format::kNoParent;
+            root.subtreeEnd = r + 1;
+            root.firstOccurrence = r;
+            root.occurrenceEnd = r + 1;
+            root.kind = u32(format::NodeKind::Part);
+            data.nodes.push_back(root);
+        }
+        return data;
+    };
+    Target root;
+    root.form = Target::Form::Names;
+    {
+        const Written one(unnamedRoots(1));
+        const Addresses addresses(one.view);
+        const Resolution whole = addresses.resolve(root);
+        REQUIRE(whole.status == Status::Ok);
+        CHECK(whole.nodes == std::vector<u32>{0});
+        Target unnamed = root;
+        unnamed.names = {{""}};
+        CHECK(addresses.resolve(unnamed).nodes == std::vector<u32>{0});
+        unnamed.names = {{"mesh"}};
+        CHECK(addresses.resolve(unnamed).status == Status::Missing);
+    }
+    const Written two(unnamedRoots(2));
+    const Resolution several = Addresses(two.view).resolve(root);
+    CHECK(several.status == Status::Ambiguous);
+    CHECK(several.count == 2);
+    CHECK(several.nodes.empty());
+}
+
 TEST_CASE("the same file imports to the same addresses") {
     const Rig rig;
     const Model first(rig.text), second(rig.text);

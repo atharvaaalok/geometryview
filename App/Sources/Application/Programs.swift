@@ -621,7 +621,7 @@ final class Programs {
         }
         let scene = await ask(GeoAskScene)
         let files = ((await ask(GeoAskFiles))["files"] as? [[String: Any]] ?? []).map { file in
-            file.filter { ["name", "bytes", "hash"].contains($0.key) }
+            file.filter { ["name", "bytes", "hash", "path"].contains($0.key) }
         }
         return [
             "names": names, "assemblies": assemblies, "parts": parts, "bodies": bodies,
@@ -1006,7 +1006,16 @@ final class Programs {
                     waiter(nil)
                 }
             }
-            emit("model", ["files": (host?.openFiles ?? []).map { ["name": $0.lastPathComponent] }])
+            emit(
+                "model",
+                [
+                    "files": (host?.openFiles ?? []).map { url in
+                        url.isFileURL
+                            ? ["name": url.lastPathComponent, "path": url.path]
+                            : ["name": url.lastPathComponent]
+                    }
+                ]
+            )
         case .failed(let document, let message):
             let paths = openPaths
             if Int(document) < paths.count {

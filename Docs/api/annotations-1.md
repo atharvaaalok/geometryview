@@ -50,11 +50,19 @@ A design-review note on a gearbox: two parts toned, a point marked, and a view t
 
 | Where | How |
 |---|---|
-| The Mac app | The layer beside a model, `motor.annotations.json` beside `motor.step`, shows with it where the app may read the model's folder, one connected in the Library, and again whenever it changes. A layer file opened or dropped shows over what is open, and is followed too. |
-| The browser | A layer file opened (⌘O) or dropped shows over what is open. |
+| The Mac app | The layers beside a model show with it where the app may read the model's folder, one connected in the Library: those written later too, each again whenever it changes, and one deleted goes. A layer file opened or dropped shows over what is open, and is followed too. |
+| The browser and the iPhone | A layer file opened (⌘O) or dropped shows over what is open. The layers beside a model opened from a folder connected in the Library show with it, as on the Mac. The page isn't told when a file changes, so while the model shows, it looks every 2 seconds for layers new, changed or gone. |
 | `gcli render` | `--annotations layer.json`, with `--focus ID` and `--context quiet\|glass\|hidden` to focus an item, `--place N` (0.10) to frame its place `N`, and `--report` to print how its targets resolved. |
 | AI apps (MCP) | `render_view` and `open_in_viewer` take the document whole as `annotations`, or its path as `annotations_file`, with `focus`, `context` and (0.10) `place`. Their answer gives the report. |
 | C API | `geo_engine_set_annotations` and `geo_engine_focus`; pictures take `annotations`, `focus` and `focus_context` in `GeoRenderOptions`. |
+
+**The layers beside a model** are its own, `motor.annotations.json` beside `motor.step`, and others
+under its name, `motor.<name>.annotations.json`, the name without dots: `motor.lint.annotations.json`.
+
+**Each layer file is a layer of its own.** One whose `id` another file shown already has shows under
+that id with `-2` after it (then `-3`, and so on), so two files never replace each other. A file
+changed on disk shows again under the id it had. Programs' layers are kept apart as the protocol
+says ([protocol-1.md](protocol-1.md)).
 
 **To check a layer** in every picture its users might see it in, `gcli annotate-check` (or
 `geometryview annotate-check`) holds it to the rules here: every target resolved, no label over
@@ -187,7 +195,8 @@ A target names exactly one of `occurrence`, `names` or `part`. It may add `faces
 | Form | Names |
 |---|---|
 | `{"occurrence": ["#16", "#412"]}` | One placed part or body, by the source ids along its path from the root |
-| `{"names": ["Gearbox", ["Cover", 1]]}` | The same, by names. `["Cover", 1]` is the second sibling called Cover, counting from 0. A bare name must be unique among its siblings. |
+| `{"names": ["Gearbox", ["Cover", 1]]}` | The same, by names. `["Cover", 1]` is the second sibling called Cover, counting from 0. A bare name must be unique among its siblings. `""` names a node that has none. |
+| `{"names": []}` | The root: the whole model, where the file has one root. An STL file's only node is its root. |
 | `{"part": "#55"}` | Every placement of a part (a definition) |
 | `… "faces": ["#8812", "#8813"]` | Those faces of what the rest names |
 
@@ -210,7 +219,7 @@ A target names exactly one of `occurrence`, `names` or `part`. It may add `faces
 |---|---|
 | `ok` | Resolved |
 | `missing` | No such id or name. The report gives the step where the path failed. |
-| `ambiguous` | A bare name matched several siblings, or a solid one that a part maps several times. The report gives how many. |
+| `ambiguous` | A bare name matched several siblings, a solid one that a part maps several times, or `"names": []` a file of several roots. The report gives how many. |
 | `stale` | The layer was made for another version of the file, and this target didn't resolve in this one |
 | `unsupported` | The file keeps no ids of that kind. An STL file, or a STEP file read whole by the importer's fallback, keeps none, so only `names` work there. |
 

@@ -119,7 +119,7 @@ export async function openInPage(path, { launch = true, waitMs = 30_000 } = {}) 
     }
   }
   const description = await server.bridge.request("open", {
-    url: server.grant(source), name: basename(source), lastModified: info.mtimeMs,
+    url: server.grant(source), name: basename(source), lastModified: info.mtimeMs, path: source,
   }, { timeoutMs: 600_000, waitMs });
   shownFor = source;
   return description;

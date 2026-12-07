@@ -120,7 +120,7 @@ export class Clients extends hub.Sessions {
     if (!this.#bridge.has("browser")) await this.#launch();
     await this.#bridge.prefer("browser", 30_000);
     await this.#bridge.request("open", { url: this.#grant(source), name: basename(source), lastModified: info.mtimeMs,
-                                         add }, { waitMs: 0, timeoutMs: 600_000 });
+                                         add, path: source }, { waitMs: 0, timeoutMs: 600_000 });
   }
 
   // Opens a file in the Mac app, asking it to join if it hasn't. The app is told to expect the

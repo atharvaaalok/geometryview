@@ -5,6 +5,10 @@ import GeometryViewEngine
 if NavigationCheck.isRequested {
     exit(NavigationCheck.run())
 }
+// --beside-check runs the cases for the layers beside a model, as the web viewer finds them.
+if BesideCheck.isRequested {
+    exit(BesideCheck.run())
+}
 
 MainActor.assumeIsolated {
     geo_trace_memory("main")

@@ -108,6 +108,20 @@ struct Rig {
 
 } // namespace
 
+TEST_CASE("a layer names the root with no names, and a node that has none with an empty one") {
+    const Layer layer = read(layerWith(R"(
+        {"id": "whole", "title": "Whole", "emphasis": [{"target": {"names": []}, "tone": "note"}]},
+        {"id": "unnamed", "title": "Unnamed", "emphasis": [{"target": {"names": ["", ["", 1]]}, "tone": "note"}]})"));
+    REQUIRE(layer.items.size() == 2);
+    CHECK(layer.skipped.empty());
+    CHECK(layer.items[0].emphasis[0].target.form == Target::Form::Names);
+    CHECK(layer.items[0].emphasis[0].target.names.empty());
+    const std::vector<NameStep>& steps = layer.items[1].emphasis[0].target.names;
+    REQUIRE(steps.size() == 2);
+    CHECK(steps[0].name.empty());
+    CHECK(steps[1].instance == 1);
+}
+
 TEST_CASE("a layer reads its items, their emphasis and views") {
     const Layer layer = read(layerWith(R"(
         {"id": "a", "title": "Gap", "label": "0.4 mm", "body": "Line one\nline two",
