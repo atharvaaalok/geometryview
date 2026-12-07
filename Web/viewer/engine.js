@@ -19,7 +19,7 @@ export const Hooks = Object.freeze({ Hover: 1, Click: 2, Card: 4 });
 export const SelectionModes = Object.freeze({ Faces: 0, Bodies: 1, Parts: 2, Triangles: 3 });
 const kHoveredTriangle = 0xFFFFFFFF;
 // What `ask` can ask, and the reports `setReports` turns on (engine.h).
-export const Questions = Object.freeze({ Camera: 0, Pick: 1, Selection: 2, Files: 3 });
+export const Questions = Object.freeze({ Camera: 0, Pick: 1, Selection: 2, Files: 3, Scene: 4, Query: 5 });
 export const Reports = Object.freeze({ Camera: 1, Picks: 2 });
 const kCameraFields = Object.freeze({ eye: 1, target: 2, up: 4, height: 8, fov: 16, projection: 32 });
 export const Actions = Object.freeze({
@@ -272,6 +272,23 @@ export class Engine {
     const ask = this.#nextAsk++;
     const answer = new Promise((resolve) => this.#asks.set(ask, resolve));
     this.#module._geo_web_ask(ask, question, x, y);
+    return answer;
+  }
+
+  /**
+   * A geometry query (ADR 0023, X10; Docs/api/protocol-2.md, "Scene"): scene.box, scene.faces,
+   * scene.mesh, scene.distance or scene.at with its params. A promise of its result, or of
+   * { error: { code, message } }; what it needs of the cache file is read first.
+   */
+  query(method, params = {}) {
+    const ask = this.#nextAsk++;
+    const answer = new Promise((resolve) => this.#asks.set(ask, resolve));
+    const m = this.#module;
+    const bytes = new TextEncoder().encode(JSON.stringify(params));
+    const pointer = m._malloc(Math.max(bytes.length, 1));
+    m.HEAPU8.set(bytes, pointer);
+    this.#withString(method, (name) => m._geo_web_query(ask, name, pointer, bytes.length));
+    m._free(pointer);
     return answer;
   }
 
@@ -569,13 +586,13 @@ export class Engine {
     this.#module._geo_web_set_focus_context(Math.max(0, ["quiet", "glass", "hidden"].indexOf(context)));
   }
 
-  // One whole segment, for the import of `token`. False if the engine refused it or the import
-  // was cancelled.
-  importSegment(token, bytes) {
+  // One whole segment, for the import of `token`, and where it is in the cache file kept, if it
+  // is kept. False if the engine refused it or the import was cancelled.
+  importSegment(token, bytes, offset = -1) {
     const m = this.#module;
     const pointer = m._malloc(bytes.length);
     m.HEAPU8.set(bytes, pointer);
-    const taken = m._geo_web_import_segment(token, pointer, bytes.length);
+    const taken = m._geo_web_import_segment(token, pointer, bytes.length, offset ?? -1);
     m._free(pointer);
     return taken > 0;
   }

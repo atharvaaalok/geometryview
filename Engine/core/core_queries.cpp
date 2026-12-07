@@ -125,7 +125,9 @@ struct Core::Query {
                 return;
             }
         }
-        bodies.push_back({.document = inDocument, .definition = definition});
+        Body& body = bodies.emplace_back();
+        body.document = inDocument;
+        body.definition = definition;
     }
 
     const model::BodyMesh* meshOf(u32 inDocument, u32 definition) const {

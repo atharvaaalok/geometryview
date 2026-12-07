@@ -70,12 +70,12 @@ OnTriangle nearestOnTriangle(Vec3 p, Vec3 a, Vec3 b, Vec3 c) {
         OnTriangle best = onSegment(p, a, b);
         const OnTriangle bc = onSegment(p, b, c);
         const OnTriangle ca = onSegment(p, c, a);
-        double nearest = simd_distance_squared(p, best.point);
-        if (simd_distance_squared(p, bc.point) < nearest) {
-            nearest = simd_distance_squared(p, bc.point);
+        double nearest = simd_length_squared(p - best.point);
+        if (simd_length_squared(p - bc.point) < nearest) {
+            nearest = simd_length_squared(p - bc.point);
             best = {bc.point, simd_make_double3(0.0, bc.weights.x, bc.weights.y)};
         }
-        if (simd_distance_squared(p, ca.point) < nearest) {
+        if (simd_length_squared(p - ca.point) < nearest) {
             best = {ca.point, simd_make_double3(ca.weights.y, 0.0, ca.weights.x)};
         }
         return best;
@@ -202,8 +202,10 @@ struct Bvh {
             const u32 left = u32(nodes.size());
             const u32 depth = nodes[at.node].depth + 1;
             nodes[at.node].left = left;
-            nodes.push_back({.depth = depth});
-            nodes.push_back({.depth = depth});
+            Node child;
+            child.depth = depth;
+            nodes.push_back(child);
+            nodes.push_back(child);
             pending.push_back({left, at.first, half});
             pending.push_back({left + 1, at.first + half, at.count - half});
         }
@@ -332,7 +334,7 @@ std::optional<Vec3> normalAt(const PlacedBody& body, u32 face, Vec3 point) {
         const Vec3 b = place(body.transform, mesh.points[t[1]]);
         const Vec3 c = place(body.transform, mesh.points[t[2]]);
         const OnTriangle on = nearestOnTriangle(point, a, b, c);
-        const double gap = simd_distance_squared(point, on.point);
+        const double gap = simd_length_squared(point - on.point);
         if (gap < best) {
             best = gap;
             const Vec3 blended = vec(mesh.normals[t[0]]) * on.weights.x +

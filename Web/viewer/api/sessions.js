@@ -36,10 +36,14 @@ const kMethods = ["open", "describe", "structure", "layers.set", "layers.patch",
                   "layers.list", "focus", "focus.step", "focus.context", "camera.get", "camera.set",
                   "camera.frame", "section", "picture", "pick", "subscribe", "commands.set",
                   "commands.list", "commands.run", "panels.set", "panels.clear"];
+// The geometry queries (ADR 0023, X10), answered by the engine from the bodies as drawn, each
+// reading at most so many triangles (core_queries.cpp).
+const kSceneQueries = ["scene.box", "scene.faces", "scene.mesh", "scene.distance", "scene.at"];
+const kSceneTriangles = 4_000_000;
 // Version 2's own (ADR 0023): drawing on the model and the view, and showing its parts, each
 // drawing and appearance its session's.
 const kMethods2 = ["draw.set", "draw.clear", "appearance.set", "appearance.clear", "hooks.set",
-                   "html.show", "html.hide", "html.post"];
+                   "html.show", "html.hide", "html.post", ...kSceneQueries];
 // Hook points (ADR 0023, decision 3): what a program may answer in place of the viewer's default,
 // and how long its answer may take from outside. Late, the default shows; three late in a row, the
 // hook is the session's no longer. An answer not come in kHookWaitMs is not waited for.
@@ -139,6 +143,7 @@ export function welcome(version, surface = "browser", protocol = 1) {
     methods: two ? [...kMethods, ...kMethods2] : kMethods,
     events: [...kEvents, ...kOwnEvents, ...(two ? kOwnEvents2 : [])],
     ...(two ? {
+      scene: { queries: kSceneQueries, triangles: kSceneTriangles },
       appearance: {
         most: kAppearancesPerSession,
         parts: ["colour", "tone", "opacity", "hidden", "lit"],
@@ -629,6 +634,16 @@ export class Sessions {
 
       case "pick":
         return this.#ownIds(session, await this.#page("pick", { x: params.x, y: params.y }));
+
+      case "scene.box":
+      case "scene.faces":
+      case "scene.mesh":
+      case "scene.distance":
+      case "scene.at": {
+        if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, `${method} is protocol 2's: say hello with protocols [2, 1].`);
+        const answer = await this.#page("scene.query", { method, params });
+        return method === "scene.at" ? this.#ownIds(session, answer) : answer;
+      }
 
       case "commands.set": {
         if (!Array.isArray(params.commands)) throw new ProtocolError(Codes.InvalidParams, "commands is an array.");

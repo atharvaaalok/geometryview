@@ -695,6 +695,80 @@ test("protocol 2: a program draws on the model and the view, and hears of its it
   }
 });
 
+test("protocol 2: geometry queries measure the model as drawn, read on the page from its cache file", { skip: !enabled }, async () => {
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "measurer" }, protocols: [2, 1] });
+  const old = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "old" } });
+  const page = await devtools();
+  try {
+    const { min, max } = await client.request("open", { path: model });
+    await assert.rejects(old.request("scene.box", { nodes: [0] }), (error) => error.code === -32601);
+
+    // The whole model's box, from its points: within the box describe gives, and near it.
+    const { boxes } = await client.request("scene.box", { nodes: [0] });
+    assert.equal(boxes.length, 1);
+    assert.equal(boxes[0].exact, true, JSON.stringify(boxes));
+    for (let k = 0; k < 3; ++k) {
+      assert.ok(boxes[0].min[k] >= min[k] - 1e-3 && boxes[0].max[k] <= max[k] + 1e-3, JSON.stringify({ boxes, min, max }));
+      assert.ok(boxes[0].max[k] - boxes[0].min[k] > 0.9 * (max[k] - min[k]), JSON.stringify({ boxes, min, max }));
+    }
+
+    // The body in the middle of the view: its faces, named by the file's ids, and its mesh.
+    await page.key("f", "KeyF");
+    await new Promise((done) => setTimeout(done, 800));
+    const view = await client.request("camera.get");
+    const x = Math.round(view.clear.left + (view.viewport.width - view.clear.left - view.clear.right) / 2);
+    const y = Math.round(view.clear.top + (view.viewport.height - view.clear.top - view.clear.bottom) / 2);
+    const at = await client.request("scene.at", { x, y });
+    assert.ok(Number.isInteger(at.node), JSON.stringify(at));
+    assert.ok(Math.abs(Math.hypot(...at.normal) - 1) < 1e-6, JSON.stringify(at));
+    const picked = await client.request("pick", { x, y });
+    assert.deepEqual({ ...at, normal: undefined }, { ...picked, normal: undefined });
+
+    const { faces } = await client.request("scene.faces", { node: at.node });
+    assert.ok(faces.length > 0);
+    assert.ok(faces.every((face) => /^#\d+$/.test(face.face) && face.area > 0), JSON.stringify(faces.slice(0, 3)));
+    assert.ok(faces.some((face) => face.normal), "some face of a machined part is flat");
+
+    const mesh = await client.request("scene.mesh", { node: at.node, encoding: "base64" });
+    const triangles = Buffer.from(mesh.triangles, "base64").length / 12;
+    assert.equal(Buffer.from(mesh.faces, "base64").length / 4, triangles);
+    assert.equal(Buffer.from(mesh.positions, "base64").length % 12, 0);
+    assert.ok(triangles > 0);
+    const plain = await client.request("scene.mesh", { node: at.node });
+    assert.equal(plain.triangles.length, triangles * 3);
+    assert.equal(plain.faceIds.length, faces.length);
+
+    // The body and the whole model touch; the body and itself, moved nowhere, too.
+    const { rows } = await client.request("structure", {});
+    const part = rows.find((row) => row.node === at.part);
+    assert.ok(part, "the picked part is in the structure");
+    const distance = await client.request("scene.distance", { a: { occurrence: part.path }, b: { names: [] } });
+    assert.equal(distance.distance, 0);
+
+    // Two parts apart: the distance is the gap between their nearest points.
+    const others = rows.filter((row) => row.kind === "part" && row.node !== at.part).slice(0, 6);
+    let apart = null;
+    for (const other of others) {
+      const found = await client.request("scene.distance", { a: { occurrence: part.path }, b: { occurrence: other.path } });
+      if (found.distance > 0) {
+        apart = found;
+        break;
+      }
+    }
+    assert.ok(apart, "some part stands apart from the picked one");
+    assert.ok(Math.abs(Math.hypot(...apart.from.map((v, k) => v - apart.to[k])) - apart.distance) < 1e-6 * Math.max(1, apart.distance));
+
+    // Errors, as the protocol numbers them.
+    await assert.rejects(client.request("scene.faces", { node: 0 }), (error) => error.code === -32602);
+    await assert.rejects(client.request("scene.distance", { a: { names: ["nothing here"] }, b: { names: [] } }),
+                         (error) => error.code === -32602);
+  } finally {
+    page.close();
+    client.close();
+    old.close();
+  }
+});
+
 test("protocol 2: a program answers what hover lights and what a click selects", { skip: !enabled }, async () => {
   const hooker = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "hooker" }, protocols: [2] });
   const page = await devtools();

@@ -1383,7 +1383,7 @@ function importFile(file, add, original = file) {
     const result = await new Promise((resolve) => {
       worker.onmessage = ({ data }) => {
         if (data.type === "segment") {
-          if (token !== null && engine.importSegment(token, data.bytes) && !shown) {
+          if (token !== null && engine.importSegment(token, data.bytes, data.offset) && !shown) {
             shown = true; // something to look at: the progress moves to the masthead
             status.hide();
           }
@@ -2318,6 +2318,14 @@ function bridgeHandlers() {
       async pick({ x, y }) {
         if (!Number.isFinite(x) || !Number.isFinite(y)) throw invalid("A pick is at { x, y }, in points.");
         return pickWithPath(await engine.ask(Questions.Pick, x, y));
+      },
+
+      // The geometry queries (ADR 0023, X10): the engine answers each, reading what it needs.
+      async "scene.query"({ method, params }) {
+        if (!engine) throw notOpen();
+        const answer = await engine.query(method, params ?? {});
+        if (answer?.error) throw Object.assign(new Error(answer.error.message), { code: answer.error.code });
+        return method === "scene.at" ? pickWithPath(answer) : answer;
       },
     };
   }

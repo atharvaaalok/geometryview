@@ -364,6 +364,24 @@ test("a program drives the Mac app through the launcher, and hears what happens 
       await drawer.request("appearance.clear", {});
       assert.ok(await until(async () => (await program.request("pick", { x, y })).part === there.part, 2000));
 
+      // Geometry queries, which the app's engine answers from the bodies it maps: the model's
+      // box from its points, the part there with the surface's normal, its faces and its distance
+      // from the whole, which holds it.
+      await assert.rejects(program.request("scene.box", { nodes: [0] }), (error) => error.code === -32601);
+      const { boxes } = await drawer.request("scene.box", { nodes: [0] });
+      assert.equal(boxes[0].exact, true);
+      for (let k = 0; k < 3; ++k) {
+        assert.ok(boxes[0].min[k] >= described.min[k] - 1e-3 && boxes[0].max[k] <= described.max[k] + 1e-3,
+                  JSON.stringify({ boxes, described }));
+      }
+      const at = await drawer.request("scene.at", { x, y });
+      assert.equal(at.part, there.part);
+      assert.deepEqual(at.path, there.path);
+      assert.ok(Math.abs(Math.hypot(...at.normal) - 1) < 1e-6, JSON.stringify(at));
+      const { faces } = await drawer.request("scene.faces", { node: at.node });
+      assert.ok(faces.length > 0 && faces.every((face) => /^#\d+$/.test(face.face) && face.area > 0));
+      assert.equal((await drawer.request("scene.distance", { a: { occurrence: there.path }, b: { names: [] } })).distance, 0);
+
       // A mesh around the whole model, packed by the importer: what lies there, its own to it; in
       // gcli's pictures, too; cleared, the part again.
       assert.deepEqual(await drawer.request("draw.set", { id: "box", items: [

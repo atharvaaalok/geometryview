@@ -414,6 +414,42 @@ test("protocol 2: drawings are their session's own, heard of by it alone, and go
   }
 });
 
+test("protocol 2: geometry queries reach the viewer's engine as they were asked, and its errors come back", async () => {
+  const page = fakePage({
+    "scene.query": ({ method, params }) => {
+      if (method === "scene.faces" && params.node === 0) {
+        throw Object.assign(new Error("scene.faces measures one body."), { code: -32602 });
+      }
+      if (method === "scene.mesh") throw Object.assign(new Error("Past 4,000,000."), { code: -32002 });
+      if (method === "scene.at") return { owner: "nobody", drawing: "theirs", item: 0 };
+      return { method, params };
+    },
+  });
+  viewer.bridge.attach(page.connection);
+  const old = await connect({ home });
+  const two = await connect({ home, protocols: [2, 1] });
+  try {
+    assert.ok(!old.welcome.methods.includes("scene.box"));
+    assert.deepEqual(two.welcome.scene, { queries: ["scene.box", "scene.faces", "scene.mesh", "scene.distance", "scene.at"],
+                                          triangles: 4000000 });
+    assert.deepEqual(validate(welcomeSchema, two.welcome), []);
+    for (const method of two.welcome.scene.queries) assert.ok(two.welcome.methods.includes(method), method);
+    await assert.rejects(old.request("scene.box", { nodes: [0] }), (error) => error.code === -32601);
+
+    const a = { names: ["gear"] }, b = { document: 1, occurrence: ["#4"], faces: ["#9"] };
+    assert.deepEqual(await two.request("scene.distance", { a, b }), { method: "scene.distance", params: { a, b } });
+    assert.deepEqual(await two.request("scene.box", { nodes: [1, 2] }), { method: "scene.box", params: { nodes: [1, 2] } });
+    await assert.rejects(two.request("scene.faces", { node: 0 }), (error) => error.code === -32602 && /one body/.test(error.message));
+    await assert.rejects(two.request("scene.mesh", { node: 0 }), (error) => error.code === -32002);
+    // A pick of another session's drawing is nothing to this one.
+    assert.deepEqual(await two.request("scene.at", { x: 1, y: 2 }), {});
+  } finally {
+    old.close();
+    two.close();
+    page.detach();
+  }
+});
+
 test("protocol 2: appearances are their session's own, the last set wins, and they go with it", async () => {
   const page = fakePage({
     "appearance.set": ({ owner, params }) => (params.items.some((item) => item.bad)

@@ -335,6 +335,44 @@ export interface Drawing {
   items: DrawItem[];
 }
 
+/** (api/2) A face as layers name it: "#id", the file's id, where the file keeps them; else its
+ *  number in the body. */
+export type FaceName = string | number;
+
+/** (api/2) scene.box's: the box of each node's points as drawn, in millimetres in the files'
+ *  frame; `exact` false where it is the looser box of its parts, their geometry not arrived or
+ *  past an answer's 4,000,000 triangles. */
+export interface SceneBox {
+  document: number;
+  node: number;
+  min: Point | null;
+  max: Point | null;
+  exact: boolean;
+}
+
+/** (api/2) scene.faces': a face's area (mm²), its centre (by area) and, where it is flat, its
+ *  normal; its kind of surface where the file says. */
+export interface SceneFace {
+  face: FaceName;
+  area: number;
+  center: Point;
+  normal?: Point;
+  kind?: "plane" | "cylinder" | "cone" | "sphere" | "torus" | "spline" | "other";
+}
+
+/** (api/2) scene.mesh's: the node's triangles placed as drawn. Positions are x, y, z for each
+ *  point; triangles three points each; faces, each triangle's index into faceIds. With encoding
+ *  base64, each list is the base64 of little-endian float32s or uint32s. */
+export interface SceneMesh {
+  document: number;
+  node: number;
+  encoding?: "base64";
+  positions: number[] | string;
+  triangles: number[] | string;
+  faces: number[] | string;
+  faceIds: Array<{ node: number; face: FaceName }>;
+}
+
 /** (api/2) What a drawing came to. */
 export interface DrawingReport {
   drawing: string;
@@ -442,6 +480,19 @@ export interface Methods {
   "html.hide": [{ id?: string }, Record<string, never>];
   /** (api/2) A message to a panel's page: JSON, 1 MB at most. */
   "html.post": [{ id: string; message: unknown }, Record<string, never>];
+  /** (api/2) The box of each node's points, placed as drawn. */
+  "scene.box": [{ document?: number; nodes: number[] }, { boxes: SceneBox[] }];
+  /** (api/2) Each face of one body measured: a body's node, or a part's that has one body. */
+  "scene.faces": [{ document?: number; node: number }, { document: number; node: number; faces: SceneFace[] }];
+  /** (api/2) A node's triangles placed as drawn, to colour by values of its own. */
+  "scene.mesh": [{ document?: number; node: number; encoding?: "json" | "base64" }, SceneMesh];
+  /** (api/2) How far apart two targets are, and their nearest points; 0 where they touch. */
+  "scene.distance": [
+    { a: Target & { document?: number }; b: Target & { document?: number } },
+    { distance: number; from: Point; to: Point },
+  ];
+  /** (api/2) A pick, with the surface's normal at its point where it is on a part. */
+  "scene.at": [{ x: number; y: number }, PickResult & { normal?: Point }];
 }
 
 /** Each event's params. */

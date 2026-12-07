@@ -548,6 +548,24 @@ final class Programs {
             }
             return withPaths(await ask(GeoAskPick, x: x, y: y))
 
+        case "scene.query":
+            // The geometry queries (ADR 0023, X10): the engine answers, from the bodies as drawn.
+            guard let method = params["method"] as? String,
+                let data = try? JSONSerialization.data(
+                    withJSONObject: params["params"] as? [String: Any] ?? [:]
+                )
+            else {
+                throw Self.invalid("A query is sent with its method and params.")
+            }
+            let answer = await query(method, data)
+            if let error = answer["error"] as? [String: Any] {
+                throw Failure(
+                    code: error["code"] as? Int ?? -32603,
+                    message: error["message"] as? String ?? "The query failed."
+                )
+            }
+            return method == "scene.at" ? withPaths(answer) : answer
+
         default:
             throw Failure(code: -32601, message: "The viewer does not know \(request.method).")
         }
@@ -986,6 +1004,16 @@ final class Programs {
         let json: String = await withCheckedContinuation { continuation in
             asks[number] = { continuation.resume(returning: $0) }
             engine.ask(number, question, x: x, y: y)
+        }
+        return (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+    }
+
+    private func query(_ method: String, _ params: Data) async -> [String: Any] {
+        let number = nextAsk
+        nextAsk = nextAsk == UInt32.max ? 1 : nextAsk + 1
+        let json: String = await withCheckedContinuation { continuation in
+            asks[number] = { continuation.resume(returning: $0) }
+            engine.query(number, method: method, params: params)
         }
         return (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
     }
