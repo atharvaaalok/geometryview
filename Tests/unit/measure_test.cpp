@@ -52,7 +52,7 @@ struct MeshFile {
     }
 
     std::vector<u8> read(model::FileRange range) const {
-        std::vector<u8> bytes(range.length);
+        std::vector<u8> bytes(usize(range.length));
         if (range.length > 0) {
             REQUIRE(pread(fd, bytes.data(), bytes.size(), off_t(range.offset)) ==
                     ssize_t(range.length));

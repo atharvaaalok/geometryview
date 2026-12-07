@@ -1,6 +1,7 @@
 # The launcher's tests, on a Mac and on Linux: the tool server, the viewer's pure logic and the
-# file formats it shares. Tests that need a build or the test models skip. Then the engine's
-# portable unit tests, built as WebAssembly, and the formatting of the C++ a change touches.
+# file formats it shares, and the default catalogue against the examples. Tests that need a build
+# or the test models skip. Then the engine's portable unit tests, built as WebAssembly, and the
+# formatting of the C++ a change touches.
 name: Tests
 
 on:
@@ -24,10 +25,12 @@ jobs:
           node-version: 22
       - run: npm test
         working-directory: Launcher
+      - name: The default catalogue is in step with the examples
+        run: node Tools/catalogue.mjs --check
 
   # The portable unit tests (Tests/CMakeLists.txt's wasm list) built with Emscripten and run under
   # Node: the readers, layers and their layout (whose hash is held equal to the Mac's), the
-  # gallery, the cards and the import formats. They need no GPU and no OCCT. Metal, goldens and the
+  # gallery, the cards, measuring, styles' data and the import formats. They need no GPU and no OCCT. Metal, goldens and the
   # app's end-to-end tests need a Mac's GPU, so they stay local and run before every merge.
   wasm:
     runs-on: ubuntu-latest
