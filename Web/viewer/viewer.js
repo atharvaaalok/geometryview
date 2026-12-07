@@ -17,6 +17,7 @@ import { Gallery } from "./gallery.js";
 import { Navigation } from "./navigation.js";
 import { BesideLayers } from "./beside-layers.js";
 import { Flags as ItemFlags, Kinds, Targets } from "./gallery-core.js";
+import { fileKind } from "./api/kinds.js";
 import { GalleryToolbar } from "./gallery-toolbar.js";
 import { kContentInsets as kGalleryInsets } from "./gallery-view.js";
 import { evict as evictImports, forget as forgetKeptKey, forgetNamed, keptImport, keptSource as keptSourceOf,
@@ -1997,12 +1998,17 @@ function bridgeHandlers() {
                   normal: t.normal, area: t.area },
     });
     const sentTriangles = { hover: "null", selection: "0 null" };
+    // An open file, as programs hear of it: its document, name and kind, and its path where the
+    // page has one.
+    const fileEntry = (document, name) => {
+      const kind = fileKind(name);
+      return { document, name, ...(kind ? { kind } : {}), ...(paths[document] ? { path: paths[document] } : {}) };
+    };
     listeners.add((event) => {
       if (wanted.size === 0) return;
       switch (event.kind) {
         case Events.SceneReady:
-          emit("model", { files: names.map((name, d) => (name ? { name, ...(paths[d] ? { path: paths[d] } : {}) } : null))
-                                       .filter(Boolean) });
+          emit("model", { files: names.map((name, d) => (name ? fileEntry(d, name) : null)).filter(Boolean) });
           break;
         case Events.SelectionChanged:
           if (wanted.has("selection")) {
@@ -2123,8 +2129,7 @@ function bridgeHandlers() {
       async "api.describe"() {
         if (names.filter(Boolean).length === 0) throw notOpen();
         const { files } = await engine.ask(Questions.Files);
-        return { ...describe(), files: files.map(({ document, name, bytes, hash }) =>
-          ({ name, bytes, hash, ...(paths[document] ? { path: paths[document] } : {}) })) };
+        return { ...describe(), files: files.map(({ document, name, bytes, hash }) => ({ ...fileEntry(document, name), bytes, hash })) };
       },
 
       // Rows of the tree, each with its address; those whose names contain `filter`, up to `max`.

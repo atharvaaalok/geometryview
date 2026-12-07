@@ -495,7 +495,7 @@ uint32_t geo_tone_swatch(GeoStyle style, uint32_t tone);
 ///   mesh, {"layer", "item"}.
 /// - GeoAskSelection, the first x entries: {"count", "selected": [{"document", "node" (the body),
 ///   "face" (only where a face is selected on its own)}]}.
-/// - GeoAskFiles: {"files": [{"name", "path", "bytes", "hash" (32 hex digits, the cache's
+/// - GeoAskFiles: {"files": [{"document", "name", "path", "bytes", "hash" (32 hex digits, the cache's
 ///   XXH3-128 of the file's contents)}]}, each that has finished opening.
 /// - GeoAskScene: {"faces", "triangles", "min": [x, y, z], "max": [x, y, z]}, of everything open;
 ///   the box is all zeros while nothing is.

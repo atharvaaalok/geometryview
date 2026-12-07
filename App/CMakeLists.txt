@@ -68,7 +68,8 @@ set(extension_api_files "${CMAKE_SOURCE_DIR}/Web/viewer/api/inside.js"
     "${CMAKE_SOURCE_DIR}/Web/viewer/api/sessions.js" "${CMAKE_SOURCE_DIR}/Web/viewer/api/view.js"
     # The install sheet's words, and what they read (extensions-page.js).
     "${CMAKE_SOURCE_DIR}/Web/viewer/api/install.js" "${CMAKE_SOURCE_DIR}/Web/viewer/api/catalogue.js"
-    "${CMAKE_SOURCE_DIR}/Web/viewer/api/manifest.js" "${CMAKE_SOURCE_DIR}/Web/viewer/api/zip.js")
+    "${CMAKE_SOURCE_DIR}/Web/viewer/api/manifest.js" "${CMAKE_SOURCE_DIR}/Web/viewer/api/zip.js"
+    "${CMAKE_SOURCE_DIR}/Web/viewer/api/kinds.js")
 set_property(TARGET GeometryView APPEND PROPERTY LINK_DEPENDS ${extension_files} ${extension_api_files})
 set(bundle_resources "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/Resources")
 set(helper_folder "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/XPCServices/GeometryViewHelpers.xpc/Contents/MacOS")

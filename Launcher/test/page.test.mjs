@@ -456,6 +456,8 @@ test("a program drives the page over the protocol, and hears what the person doe
     assert.equal(described.files[0].name, basename(model));
     assert.match(described.files[0].hash, /^[0-9a-f]{32}$/);
     assert.equal(described.files[0].path, model); // the launcher opened it, so the page has its path
+    assert.equal(described.files[0].document, 0);
+    assert.equal(described.files[0].kind, "step");
     const found = await client.request("structure", { filter: "housing" });
     const housing = found.rows.find((row) => row.name === "housing");
     assert.ok(housing.path.length >= 2 && housing.path.every((id) => /^#\d+$/.test(id)), JSON.stringify(housing));

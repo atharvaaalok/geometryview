@@ -625,6 +625,16 @@ final class Programs {
         return resolved
     }
 
+    /// What kind of model a file is, by its name, as Web/viewer/api/kinds.js says it: "step" or
+    /// "stl"; nil for anything else.
+    static func fileKind(_ name: String) -> String? {
+        switch (name as NSString).pathExtension.lowercased() {
+        case "step", "stp": return "step"
+        case "stl": return "stl"
+        default: return nil
+        }
+    }
+
     private func describe() async throws -> [String: Any] {
         let names = (host?.openFiles ?? []).map(\.lastPathComponent)
         guard !names.isEmpty else {
@@ -650,7 +660,13 @@ final class Programs {
         }
         let scene = await ask(GeoAskScene)
         let files = ((await ask(GeoAskFiles))["files"] as? [[String: Any]] ?? []).map { file in
-            file.filter { ["name", "bytes", "hash", "path"].contains($0.key) }
+            var entry = file.filter {
+                ["document", "name", "bytes", "hash", "path"].contains($0.key)
+            }
+            if let kind = Self.fileKind(file["name"] as? String ?? "") {
+                entry["kind"] = kind
+            }
+            return entry
         }
         return [
             "names": names, "assemblies": assemblies, "parts": parts, "bodies": bodies,
@@ -1048,10 +1064,17 @@ final class Programs {
             emit(
                 "model",
                 [
-                    "files": (host?.openFiles ?? []).map { url in
-                        url.isFileURL
-                            ? ["name": url.lastPathComponent, "path": url.path]
-                            : ["name": url.lastPathComponent]
+                    "files": (host?.openFiles ?? []).enumerated().map { document, url in
+                        var file: [String: Any] = [
+                            "document": document, "name": url.lastPathComponent,
+                        ]
+                        if let kind = Self.fileKind(url.lastPathComponent) {
+                            file["kind"] = kind
+                        }
+                        if url.isFileURL {
+                            file["path"] = url.path
+                        }
+                        return file
                     }
                 ]
             )
