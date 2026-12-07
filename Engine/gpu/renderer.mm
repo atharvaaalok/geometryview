@@ -96,7 +96,7 @@ struct Renderer::State {
     id<MTLBuffer> occurrenceStates, faceStates;
     u64 stateVersion = ~u64(0);
     bool hasGhosts = false;
-    bool hasFaded = false; // a part faded by an opacity of its own (kStateFaded)
+    bool hasFaded = false;     // a part faded by an opacity of its own (kStateFaded)
     bool hasSelection = false; // a part or a face, whose edges a style without creases highlights
 
     // Each occurrence's look, and three palette texels per look.

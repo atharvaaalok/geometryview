@@ -411,7 +411,7 @@ struct Renderer::State {
     std::vector<u16> looks;
     u64 stateVersion = ~u64(0);
     bool hasGhosts = false, hasShells = false;
-    bool hasFaded = false; // a part faded by an opacity of its own (kStateFaded)
+    bool hasFaded = false;     // a part faded by an opacity of its own (kStateFaded)
     bool hasSelection = false; // a part or a face, whose edges a style without creases highlights
 
     // Natively, map callbacks run when the renderer processes events at each frame; in the
@@ -1111,11 +1111,10 @@ struct Renderer::State {
             } else if (key.kind == Kind::Classify) {
                 fragmentConstants = {constant("kPeel", key.peel)};
             } else {
-                fragmentConstants = {constant("kGhostPass", key.kind == Kind::Ghost),
-                                     constant("kFadedPass", key.faded),
-                                     constant("kPhysical", key.physical),
-                                     constant("kSection", key.section),
-                                     constant("kShellLayer", layer)};
+                fragmentConstants = {
+                    constant("kGhostPass", key.kind == Kind::Ghost),
+                    constant("kFadedPass", key.faded), constant("kPhysical", key.physical),
+                    constant("kSection", key.section), constant("kShellLayer", layer)};
             }
         }
 
@@ -1522,8 +1521,8 @@ struct Renderer::State {
             const u16 look = o < looks.size() ? looks[o] : 0;
             gpu[o] = {words[o].flags, words[o].facePage, look, 0};
             hasGhosts = hasGhosts || (words[o].flags & (kStateGhost | kStateFaceGhost)) != 0;
-            hasFaded = hasFaded ||
-                       ((words[o].flags & kStateFaded) != 0 && (words[o].flags & kStateHidden) == 0);
+            hasFaded = hasFaded || ((words[o].flags & kStateFaded) != 0 &&
+                                    (words[o].flags & kStateHidden) == 0);
             hasSelection =
                 hasSelection || (words[o].flags & (kStateSelected | kStateFaceSelected)) != 0;
             hasShells = hasShells || (look & kLookShell) != 0;
@@ -1803,8 +1802,8 @@ struct Renderer::State {
 
     bool drawsGhostLines() const {
         return surfaceInstances != 0 && (hasGhosts || hasFaded) &&
-               (style.ghostStyle & kGhostLines) != 0 &&
-               style.ghostLine > 0.0f && drawsEdges && !reducedDetail;
+               (style.ghostStyle & kGhostLines) != 0 && style.ghostLine > 0.0f && drawsEdges &&
+               !reducedDetail;
     }
 
     // The shadow's list fills in the same passes, when resetCounters said it is on.
