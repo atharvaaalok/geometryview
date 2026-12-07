@@ -317,7 +317,9 @@ test("events go only to those subscribed, and the page sends only what someone a
 
     page.emit("selection", { count: 1 });
     await listening.request("layers.set", { schema: "geometryview.annotations/1", id: "mine", title: "Mine", items: [] });
-    const viewerId = JSON.parse(page.asked.find((a) => a.method === "annotations").params.text).id;
+    // Its own: the page is shown others' layers too, any still connected as it attached.
+    const viewerId = page.asked.filter((a) => a.method === "annotations").map((a) => JSON.parse(a.params.text).id)
+      .find((id) => id.endsWith(":mine"));
     page.emit("focus", { layer: viewerId, item: "x" });
     page.emit("focus", { layer: "someone-elses", item: "y" });
     assert.ok(await until(() => heard.listening.length === 3));
@@ -1319,4 +1321,82 @@ test("measure_model names any part: by name, by path, the nth of a parent's part
   assert.equal(findPart(nodes, "ASM/PIN[2]"), 2);
   assert.equal(findPart(nodes, "pin[2]"), 2, "a step alone, as a name");
   assert.throws(() => findPart(nodes, "asm/pin[3]"), /Nothing's path is/);
+});
+
+test("a viewer that stops being the newest is cleared of what programs showed there; the newest is shown it all", async () => {
+  const handlers = {
+    annotations: ({ text }) => ({ layer: JSON.parse(text).id }),
+    "drawing.set": ({ owner, params }) => ({ owner, drawing: params.id, items: params.items.length, drawn: params.items.length }),
+    "appearance.set": ({ owner, params }) => ({ owner, appearance: params.id, items: params.items.length }),
+    html: () => ({}),
+  };
+  const first = fakePage(handlers);
+  viewer.bridge.attach(first.connection);
+  const program = await connect({ home, protocols: [2, 1], client: { name: "moves-along" } });
+  const line = { kind: "line", points: [[0, 0, 0], [1, 0, 0]] };
+  const methods = (page) => page.asked.map((a) => a.method);
+  let second, third;
+  try {
+    await program.subscribe(["selection"]);
+    await program.request("hooks.set", { points: ["hover"] });
+    await program.request("commands.set", { commands: [{ id: "check", title: "Check" }] });
+    await program.request("layers.set", { schema: "geometryview.annotations/1", id: "mine", title: "Mine", items: [] });
+    await program.request("draw.set", { id: "d", items: [line] });
+    await program.request("appearance.set", { id: "a", items: [{ target: { part: "#1" }, opacity: 0.5 }] });
+    await program.request("html.show", { id: "p", html: "<p>Hi</p>", title: "Panel" });
+    const before = first.asked.length;
+
+    // A second viewer connects: requests go there now. The first is told to drop it all, and to
+    // ask nothing more; the second is shown it all.
+    second = fakePage(handlers);
+    viewer.bridge.attach(second.connection);
+    const wanted = ["subscribe", "hooks.set", "programs", "annotations", "drawing.set", "appearance.set", "html.show"];
+    assert.ok(await until(() => wanted.every((m) => methods(second).includes(m))), JSON.stringify(methods(second)));
+    const cleared = () => first.asked.slice(before);
+    const clearing = ["subscribe", "hooks.set", "programs", "clients", "annotations.clear", "drawing.clear",
+                      "appearance.clear", "html.hide"];
+    assert.ok(await until(() => clearing.every((m) => cleared().some((a) => a.method === m))), JSON.stringify(cleared()));
+    const last = (page, method) => page.asked.findLast((a) => a.method === method).params;
+    assert.deepEqual(last(first, "subscribe"), { events: [] });
+    assert.deepEqual(last(first, "hooks.set"), { points: [] });
+    assert.deepEqual(last(first, "programs"), { programs: [] });
+    assert.deepEqual(last(second, "subscribe"), { events: ["selection"] });
+    assert.deepEqual(last(second, "hooks.set"), { points: ["hover"] });
+    assert.equal(last(second, "programs").programs[0].commands[0].id, "check");
+    assert.equal(JSON.parse(last(second, "annotations").text).title, "Mine");
+    assert.deepEqual(last(second, "drawing.set").params.items, [line]);
+    assert.equal(last(second, "appearance.set").params.id, "a");
+    assert.equal(last(second, "html.show").id, "p");
+    assert.ok(!cleared().some((a) => ["annotations", "drawing.set", "appearance.set", "html.show"].includes(a.method)));
+
+    // Events from a viewer no longer the newest are not heard; the newest's are.
+    const heard = [];
+    program.on("selection", (params) => heard.push(params));
+    first.emit("selection", { count: 1 });
+    second.emit("selection", { count: 2 });
+    assert.ok(await until(() => heard.length === 1));
+    assert.deepEqual(heard, [{ count: 2 }]);
+
+    // A hook asked by the newest is answered to it, even if another becomes the newest meanwhile.
+    program.handle("hook.hover", async () => {
+      await new Promise((done) => setTimeout(done, 20));
+      return { show: [] };
+    });
+    second.emit("hook.ask", { ask: 3, point: "hover", under: {} });
+    third = fakePage(handlers);
+    viewer.bridge.attach(third.connection);
+    assert.ok(await until(() => second.asked.some((a) => a.method === "hook.answer")));
+    assert.ok(!third.asked.some((a) => a.method === "hook.answer"));
+
+    // The newest closing, the one before it is the newest again, and is shown it all once more.
+    const known = second.asked.length;
+    third.detach();
+    assert.ok(await until(() => wanted.every((m) => second.asked.slice(known).some((a) => a.method === m))),
+              JSON.stringify(second.asked.slice(known).map((a) => a.method)));
+  } finally {
+    program.close();
+    third?.detach();
+    second?.detach();
+    first.detach();
+  }
 });

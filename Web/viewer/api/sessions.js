@@ -214,7 +214,9 @@ export class Sessions {
   #nextAsk = 1;
 
   /// `bridge` reaches the viewer: `request(method, params, {waitMs, timeoutMs})`, `connected`,
-  /// `kind` ("browser" or "mac"), and `onevent` and `onattach`, which the hub sets.
+  /// `kind` ("browser" or "mac"), and `onevent` and `onattach`, which the hub sets; where there may
+  /// be more than one viewer, `requestTo(viewer, method, params, {timeoutMs})` too, `onevent` is
+  /// told which viewer sent it, and `onattach` which one requests went to before.
   /// `order` keeps the person's order of programs: `ranks(names)` and `move(name, index)`.
   /// `authorise(token)` says whether a program outside may say hello with this token; none may
   /// without it. `open(params, page)` opens a file by path for a program outside; without it,
@@ -241,23 +243,45 @@ export class Sessions {
     this.#methods = methods;
     this.#watch = watch;
     this.#order = order;
-    bridge.onevent = (event, params) => this.#event(event, params);
+    bridge.onevent = (event, params, viewer) => this.#event(event, params, viewer);
     // A page that connects starts with no programs listed and no events asked for: it is told only
-    // of those there are.
-    bridge.onattach = () => {
+    // of those there are, and shown what programs show. The one requests went to before is cleared.
+    bridge.onattach = (previous = null) => {
+      if (previous) this.#leave(previous);
       this.#subscribed = "";
       this.#subscribe();
       this.#hooked = "";
       this.#hooksChanged({ declare: false }).catch(() => {}); // declared above, if anything is
       if (this.sessions.length > 0) this.#listSessions();
       if (this.#declaring().length > 0) this.#declare().catch(() => {});
-      // Its HTML panels, as they were: a page reloaded shows them again.
+      // Programs' layers, drawings, appearances and HTML panels, as they were: a page reloaded
+      // shows them again, and so does one that is the newest now.
+      const show = (method, params) => this.#bridge.request(method, params, { waitMs: 0, timeoutMs: 10_000 }).catch(() => {});
       for (const session of this.#sessions) {
-        for (const shown of session.html.values()) {
-          this.#bridge.request("html.show", shown, { waitMs: 0, timeoutMs: 10_000 }).catch(() => {});
+        for (const document of session.layers.values()) {
+          show("annotations", { text: JSON.stringify({ ...document, id: this.#layerId(session, document.id) }) });
         }
+        for (const params of session.drawings.values()) show("drawing.set", { owner: this.#owner(session), params });
+        for (const params of session.appearances.values()) show("appearance.set", { owner: this.#owner(session), params });
+        for (const shown of session.html.values()) show("html.show", shown);
       }
     };
+  }
+
+  // A viewer requests no longer go to: what programs showed there is cleared, and it is told to
+  // send and ask nothing more. What can't be told, it being on its way out, is let go.
+  #leave(viewer) {
+    const tell = (method, params) => this.#bridge.requestTo(viewer, method, params, { timeoutMs: 10_000 }).catch(() => {});
+    tell("subscribe", { events: [] });
+    tell("hooks.set", { points: [] });
+    tell("programs", { programs: [] });
+    tell("clients", { sessions: [] });
+    for (const session of this.#sessions) {
+      for (const id of session.layers.keys()) tell("annotations.clear", { id: this.#layerId(session, id) });
+      if (session.drawings.size > 0) tell("drawing.clear", { owner: this.#owner(session) });
+      if (session.appearances.size > 0) tell("appearance.clear", { owner: this.#owner(session) });
+      if (session.html.size > 0) tell("html.hide", { owner: this.#owner(session) });
+    }
   }
 
   /// The sessions connected, as the status card lists them.
@@ -1013,7 +1037,7 @@ export class Sessions {
 
   // The viewer asks what to do at a hook point: each program that answers it, in order, until one
   // answers other than `default`; its answer goes back, or `default` if all passed.
-  async #hookAsk({ ask, point, ...asked } = {}) {
+  async #hookAsk({ ask, point, ...asked } = {}, viewer = null) {
     if (!kHookPoints.includes(point) || !Number.isInteger(ask)) return;
     let answer = { default: true };
     let owner = "";
@@ -1025,7 +1049,10 @@ export class Sessions {
       break;
     }
     if (!this.#bridge.connected) return;
-    await this.#bridge.request("hook.answer", { ask, owner, answer }, { waitMs: 0, timeoutMs: 10_000 }).catch(() => {});
+    // To the viewer that asked, though another may be the newest by now.
+    const params = { ask, owner, answer };
+    await (viewer ? this.#bridge.requestTo(viewer, "hook.answer", params, { timeoutMs: 10_000 })
+                  : this.#bridge.request("hook.answer", params, { waitMs: 0, timeoutMs: 10_000 })).catch(() => {});
   }
 
   // What a hook point is asked with, as this session may hear it: what is under the pointer, or
@@ -1170,7 +1197,7 @@ export class Sessions {
   }
 
   // An event from the page, to each session that asked for it; or the person disconnecting one.
-  #event(event, params) {
+  #event(event, params, viewer = null) {
     this.#watch?.heard(event, params);
     if (event === "client.disconnect") {
       for (const session of this.#sessions) if (session.id === params?.id) session.connection.close(1000);
@@ -1187,7 +1214,7 @@ export class Sessions {
     }
     // The viewer asks programs what a hook point does.
     if (event === "hook.ask") {
-      this.#hookAsk(params ?? {}).catch(() => {});
+      this.#hookAsk(params ?? {}, viewer).catch(() => {});
       return;
     }
     // The person asked a program first for its hook points: it goes first in their order.

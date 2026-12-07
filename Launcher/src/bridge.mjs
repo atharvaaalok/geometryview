@@ -12,13 +12,16 @@
 export class Bridge {
   /// Answers a viewer's call: (method, params, viewer) to its result, or throws. Null for none.
   oncall = null;
-  /// Called with (event, params) for each event the newest viewer sends.
+  /// Called with (event, params, viewer) for each event the newest viewer sends.
   onevent = null;
-  /// Called once a viewer connects, with nothing: to tell it again what it should send.
+  /// Called when the viewer requests go to changes, a viewer connecting, preferred or the newest
+  /// closing: with the one they went to before, if it is still connected, to clear what was shown
+  /// there, else null. The newest is to be told again what it should send and show.
   onattach = null;
   /// Called when the viewer requests go to may have changed: one connected, went, or was preferred.
   onchange = null;
   #pages = [];
+  #current = null; // the newest, as onattach was last told
   #kinds = new WeakMap();
   #pending = new Map();
   #next = 1;
@@ -37,7 +40,7 @@ export class Bridge {
         return;
       }
       if (typeof message?.event === "string" && message.id === undefined) {
-        if (connection === this.#pages.at(-1)) this.onevent?.(message.event, message.params ?? {});
+        if (connection === this.#pages.at(-1)) this.onevent?.(message.event, message.params ?? {}, connection);
         return;
       }
       if (message?.call !== undefined && typeof message.method === "string") {
@@ -57,6 +60,7 @@ export class Bridge {
     };
     connection.onclose = () => {
       this.#pages = this.#pages.filter((page) => page !== connection);
+      this.#newestChanged();
       this.onchange?.();
       for (const [id, pending] of this.#pending) {
         if (pending.page === connection) {
@@ -67,8 +71,17 @@ export class Bridge {
       }
     };
     for (const waiting of this.#waiting.filter((w) => !w.kind || w.kind === kind)) waiting.done(connection);
-    this.onattach?.();
+    this.#newestChanged();
     this.onchange?.();
+  }
+
+  // Tells onattach if the viewer requests go to changed.
+  #newestChanged() {
+    const newest = this.#pages.at(-1) ?? null;
+    if (newest === this.#current) return;
+    const previous = this.#pages.includes(this.#current) ? this.#current : null;
+    this.#current = newest;
+    if (newest) this.onattach?.(previous);
   }
 
   async #answerCall(connection, { call, method, params }) {
@@ -109,7 +122,7 @@ export class Bridge {
   async prefer(kind, timeoutMs) {
     const page = await this.page(timeoutMs, kind);
     this.#pages = [...this.#pages.filter((p) => p !== page), page];
-    this.onattach?.();
+    this.#newestChanged();
     this.onchange?.();
   }
 
@@ -137,7 +150,12 @@ export class Bridge {
 
   /// Asks the newest page to do `method`, and returns its result.
   async request(method, params = {}, { timeoutMs = 120_000, waitMs = 30_000 } = {}) {
-    const page = await this.page(waitMs);
+    return this.requestTo(await this.page(waitMs), method, params, { timeoutMs });
+  }
+
+  /// Asks one viewer, connected, to do `method`, and returns its result.
+  async requestTo(page, method, params = {}, { timeoutMs = 120_000 } = {}) {
+    if (!this.#pages.includes(page)) throw new Error("That viewer is gone.");
     const id = this.#next++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
