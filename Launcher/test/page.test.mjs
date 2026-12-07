@@ -722,6 +722,18 @@ test("protocol 2: geometry queries measure the model as drawn, read on the page 
     const { min, max } = await client.request("open", { path: model });
     await assert.rejects(old.request("scene.box", { nodes: [0] }), (error) => error.code === -32601);
 
+    // The open file's bytes, in pieces, as the launcher serves the page them: as on disk.
+    const onDisk = readFileSync(model);
+    for (const [offset, length] of [[0, 64], [1000, 300], [onDisk.length - 10, 100]]) {
+      const read = await client.request("files.read", { document: 0, offset, length });
+      assert.equal(read.size, onDisk.length);
+      assert.deepEqual(Buffer.from(read.bytes, "base64"), onDisk.subarray(offset, offset + length), `${offset} ${length}`);
+    }
+    assert.equal((await client.request("files.read", { document: 0, offset: onDisk.length + 5, length: 10 })).bytes, "");
+    await assert.rejects(client.request("files.read", { document: 3 }), /no file 3 open/);
+    await assert.rejects(client.request("files.read", { length: 5 << 20 }), (error) => error.code === -32602);
+    await assert.rejects(old.request("files.read", {}), (error) => error.code === -32601);
+
     // The whole model's box, from its points: within the box describe gives, and near it.
     const { boxes } = await client.request("scene.box", { nodes: [0] });
     assert.equal(boxes.length, 1);

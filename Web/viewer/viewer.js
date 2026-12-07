@@ -1215,6 +1215,7 @@ function openKeys() {
 function forget() {
   names = [];
   paths = [];
+  openSources.clear();
   besideLayers.reset();
   progress.clear();
   structure.reset();
@@ -1313,6 +1314,9 @@ const importers = new Importers({ shared: phone });
 let importing = Promise.resolve(); // the latest file asked for, for the scripted checks
 let nextJob = 1;
 const stepSources = new Map(); // STEP files imported this visit, by name, for refinement
+// The files open, by name, where they can be read again: a file (on disk, or as the phone's shell
+// gave it), or the launcher's URL for one it served. For files.read.
+const openSources = new Map();
 const keys = new Map(); // names of files imported this visit, to their kept imports' keys
 const importWorkers = phone ? 2 : Math.max(2, Math.min(12, (navigator.hardwareConcurrency ?? 4) - 2));
 
@@ -1353,6 +1357,8 @@ const kPhoneImportBudget = 1.2 * 1024 ** 3;
 function importFile(file, add, original = file) {
   noteOpening(file.name, add, (again) => importFile(file, again, original));
   if (!/\.stl$/i.test(file.name)) stepSources.set(file.name, file);
+  if (!add) openSources.clear();
+  if (original) openSources.set(file.name, original);
   importing = importers.live(`open-${nextJob++}`, async (signal) => {
     const key = await keyFor(file);
     keys.set(file.name, key);
@@ -2195,6 +2201,25 @@ function bridgeHandlers() {
         const answer = await (await theExtensionsPage()).propose({ id, catalogue: typeof catalogue === "string" ? catalogue : null });
         if (answer.installed) holdHint.notice(`${answer.name} ${answer.version} is installed.`);
         return answer;
+      },
+      // An open file's bytes (api/2's files.read, for those the person let read them): `length`
+      // from `offset`, in base64, and the file's size. From the file the person gave, or the
+      // launcher's URL for one it served; a STEP file this page no longer holds, from what it kept.
+      async "files.read"({ document, offset, length }) {
+        const name = names[document];
+        if (!name) throw new Error(`There is no file ${document} open.`);
+        const source = openSources.get(name) ?? (fileKind(name) === "step" ? await sourceFor(name) : null);
+        if (!source) throw new Error(`The viewer no longer holds ${name}: open it again to read it.`);
+        if (typeof source !== "string") {
+          return { size: source.size, bytes: toBase64(new Uint8Array(await source.slice(offset, offset + length).arrayBuffer())) };
+        }
+        const response = await fetch(source, { headers: { Range: `bytes=${offset}-${offset + length - 1}` } });
+        const total = () => Number(/\/(\d+)$/.exec(response.headers.get("Content-Range") ?? "")?.[1]);
+        if (response.status === 416) return { size: total(), bytes: "" };
+        if (!response.ok) throw new Error(`The launcher could not serve ${name} again.`);
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        return response.status === 206 ? { size: total(), bytes: toBase64(bytes) }
+          : { size: bytes.length, bytes: toBase64(bytes.subarray(offset, offset + length)) };
       },
       // A line for the person from the launcher, such as why a program they started didn't take
       // a command: for `seconds`, 1 to 30.

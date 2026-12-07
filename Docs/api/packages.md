@@ -50,6 +50,8 @@ A folder with a manifest at its root, `geometryview-extension.json`
   enabled), `model` (once a model is open) or `asked` (when the person starts it).
 - **`permissions.network`:** the origins the extension may reach, https, or http on this
   computer. Nothing else is asked for: a program outside runs as the person's programs do.
+- **`permissions.files`:** `["open"]`, the files the person opens in the viewer, which
+  `files.read` gives its code (below; 0.12, so with `engines.geometryview` `>=0.12.0`).
 - **`contributes`:** what it adds.
   - `commands`, as `commands.set` gives them (protocol 2), each with `when: {files: ["step",
     "stl"]}` if it is only for files of those kinds (0.12, so with `engines.geometryview`
@@ -162,6 +164,14 @@ browser's own storage.
   keys and keys of 128 characters at most; writes land in order. For a package's program and an
   extension inside, through the launcher.
 - **`html.show {id}`** with no `html`: the panel the manifest names, its page read from the package.
+- **`files.read {document, offset, length}`** (0.12), with `permissions.files: ["open"]` in its
+  manifest, which the install sheet shows: the bytes of a file the person opened in the viewer,
+  wherever it came from (dropped on the page, from a folder they connected, the iPhone's files, or
+  one the launcher opened), as `{document, offset, size, bytes}`, `bytes` base64. `document` as
+  `describe` numbers files, 0 unless given; `offset` 0 unless given; `length` 1 to 4 MiB, 4 MiB
+  unless given; past the file's end, fewer bytes or none. So a parser, in a program or in
+  WebAssembly inside the viewer, reads the exact file the person sees. The person's own programs
+  (the launcher's token) are offered it too; a package's code without the permission isn't.
 
 ## Styles
 

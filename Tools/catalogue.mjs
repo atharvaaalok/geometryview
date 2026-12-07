@@ -126,7 +126,8 @@ export function build(at = root) {
       versions: versions.map((v) => ({
         version: v.manifest.version,
         engines: { geometryview: v.manifest.engines.geometryview },
-        permissions: { network: v.manifest.permissions?.network ?? [] },
+        permissions: { network: v.manifest.permissions?.network ?? [],
+                       ...(v.manifest.permissions?.files ? { files: v.manifest.permissions.files } : {}) },
         packages: { any: { url: `${kRaw}/catalogue/${v.file}`, size: v.bytes.length,
                            sha256: createHash("sha256").update(v.bytes).digest("hex") } },
       })),

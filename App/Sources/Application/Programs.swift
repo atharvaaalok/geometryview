@@ -334,6 +334,23 @@ final class Programs {
         case "api.describe":
             return try await describe()
 
+        case "files.read":
+            // An open file's bytes (api/2's files.read), from the file on disk: `length` from
+            // `offset`, in base64, and the file's size.
+            let document = params["document"] as? Int ?? 0
+            let files = (await ask(GeoAskFiles))["files"] as? [[String: Any]] ?? []
+            guard
+                let path = files.first(where: { $0["document"] as? Int == document })?["path"]
+                    as? String
+            else {
+                throw Failure(code: -32004, message: "There is no file \(document) open.")
+            }
+            return try Self.read(
+                URL(fileURLWithPath: path),
+                offset: params["offset"] as? Int ?? 0,
+                length: params["length"] as? Int ?? 0
+            )
+
         case "api.structure":
             return try structureRows(
                 filter: params["filter"] as? String ?? "",
@@ -636,6 +653,26 @@ final class Programs {
 
     /// What kind of model a file is, by its name, as Web/viewer/api/kinds.js says it: "step" or
     /// "stl"; nil for anything else.
+    /// `length` bytes of a file from `offset`, in base64, and its size: none past its end.
+    static func read(_ url: URL, offset: Int, length: Int) throws -> [String: Any] {
+        do {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let size = try handle.seekToEnd()
+            var bytes = Data()
+            if offset >= 0, length > 0, UInt64(offset) < size {
+                try handle.seek(toOffset: UInt64(offset))
+                bytes = try handle.read(upToCount: length) ?? Data()
+            }
+            return ["size": Int(size), "bytes": bytes.base64EncodedString()]
+        } catch {
+            throw Failure(
+                code: -32004,
+                message: "\(url.lastPathComponent) can't be read: \(error.localizedDescription)"
+            )
+        }
+    }
+
     static func fileKind(_ name: String) -> String? {
         switch (name as NSString).pathExtension.lowercased() {
         case "step", "stp": return "step"

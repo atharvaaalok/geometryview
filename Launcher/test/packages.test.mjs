@@ -66,7 +66,7 @@ test("a manifest is checked as its schema says, and a range as npm reads one", (
     description: "Checks a design.",
     inside: { module: "inside.mjs" },
     outside: { any: { command: "node", args: ["linter.mjs"], start: "model" } },
-    permissions: { network: ["https://api.example.com", "http://localhost:8080"] },
+    permissions: { network: ["https://api.example.com", "http://localhost:8080"], files: ["open"] },
     contributes: { hooks: ["hover"], panels: [{ id: "controls", title: "Controls", page: "panel.html" }],
                    commands: [{ id: "next", title: "Next finding", key: "n", toolbar: "alert", when: { files: ["step"] } }],
                    styles: ["styles/night.json"], settings: [{ id: "strict", label: "Strict", type: "toggle", default: false }] },
@@ -77,6 +77,9 @@ test("a manifest is checked as its schema says, and a range as npm reads one", (
   assert.equal(manifest.outside.any.start, "model");
   assert.deepEqual(manifest.contributes.panels, [{ id: "controls", title: "Controls", page: "panel.html", where: "side" }]);
   assert.deepEqual(manifest.contributes.commands[0].when, { files: ["step"] });
+  assert.deepEqual(manifest.permissions.files, ["open"]);
+  assert.equal(checkManifest(base("com.example.plain", { inside: { module: "m.mjs" } })).manifest.permissions.files, undefined,
+               "no files, unless asked for");
 
   const said = (json) => checkManifest(json, { version: "0.10.1" }).problems.join(" | ");
   assert.match(said({ ...good, id: "Linter" }), /reverse-DNS/);
@@ -84,6 +87,10 @@ test("a manifest is checked as its schema says, and a range as npm reads one", (
   assert.match(said({ ...good, outside: { any: { command: "/bin/sh" } } }), /no absolute path/);
   assert.match(said({ ...good, permissions: { network: ["http://example.com"] } }), /not an origin/);
   assert.match(said({ ...good, permissions: { clipboard: true } }), /permissions has clipboard/);
+  for (const files of [["all"], "open", ["open", "open"], [3]]) {
+    assert.ok(said({ ...good, permissions: { files } }).length > 0, JSON.stringify(files));
+    assert.ok(validate(manifestSchema, { ...good, permissions: { files } }).length > 0, JSON.stringify(files));
+  }
   assert.match(said({ ...good, engines: { geometryview: ">=99.0.0" } }), /It needs GeometryView >=99\.0\.0; this is 0\.10\.1/);
   assert.match(said(base("com.example.nothing")), /It adds nothing/);
   assert.deepEqual(checkManifest(base("com.example.look", { contributes: { styles: ["night.json"] } })).problems, [],
@@ -212,7 +219,7 @@ test("the launcher starts a package's program with a token of its own; the hub k
       import { connect } from ${JSON.stringify(client)};
       const viewer = await connect({ protocols: [2] });
       const results = { package: viewer.welcome.package, argument: process.argv[2], program: process.env.GEOMETRYVIEW_PROGRAM,
-                        methods: viewer.welcome.methods.filter((m) => /^(storage|package|programs)/.test(m)),
+                        methods: viewer.welcome.methods.filter((m) => /^(storage|package|programs|files)/.test(m)),
                         groups: viewer.welcome.groups, open: viewer.welcome.methods.includes("open") };
       const attempt = async (name, f) => { try { results[name] = await f(); } catch (e) { results[name] = { error: e.message }; } };
       await attempt("shown", () => viewer.request("html.show", { id: "controls" }));
@@ -327,11 +334,17 @@ test("a package's commands show before its program runs; pressed, it starts, and
   const commands = [{ id: "run", title: "Run the linter", toolbar: "alert", when: { files: ["step"] } }, { id: "about", title: "About" }];
   packages.add(writePackage(join(home, "lint"), base("com.example.lint", {
     outside: { any: { command: "node", args: ["lint.mjs"], start: "asked" } }, contributes: { commands },
+    permissions: { files: ["open"] },
   }), {
     "lint.mjs": `
       import { connect } from ${JSON.stringify(client)};
       const viewer = await connect({ protocols: [2] });
-      viewer.on("command", ({ command }) => viewer.request("storage.set", { values: { heard: command } }));
+      // Its command reads the file open, as its manifest lets it.
+      viewer.on("command", async ({ command }) => {
+        const read = await viewer.request("files.read", { document: 0, offset: 2, length: 4 }).catch((e) => ({ error: e.message }));
+        const bad = await viewer.request("files.read", { document: 0, length: 0 }).catch((e) => e.message);
+        await viewer.request("storage.set", { values: { heard: command, read, bad, offered: viewer.welcome.methods.includes("files.read") } });
+      });
       await viewer.request("commands.set", { commands: [{ id: "run", title: "Run the linter" }, { id: "about", title: "About" }] });
       setInterval(() => {}, 1000);
     `,
@@ -344,7 +357,7 @@ test("a package's commands show before its program runs; pressed, it starts, and
   const page = answeringPage({ "api.describe": () => {
     if (open.length === 0) throw new Error("No model is open.");
     return { files: open };
-  } });
+  }, "files.read": ({ offset, length }) => ({ size: 12, bytes: Buffer.from("ISO-10303-21".slice(offset, offset + length)).toString("base64") }) });
   // What the viewer was last told the programs are, and their commands, by name.
   const shown = () => {
     const told = page.asked.filter((a) => a.method === "programs").at(-1)?.params.programs ?? [];
@@ -383,6 +396,10 @@ test("a package's commands show before its program runs; pressed, it starts, and
       }
     };
     assert.ok(await until(() => heard() === "run", 10_000), "the command reached the program it started");
+    const kept = JSON.parse(readFileSync(stored, "utf8"));
+    assert.equal(kept.offered, true);
+    assert.deepEqual(kept.read, { document: 0, offset: 2, size: 12, bytes: Buffer.from("O-10").toString("base64") });
+    assert.match(kept.bad, /length 1 to 4194304/);
     assert.match(notices()[0], /^Starting Name of com\.example\.lint/);
     // Its own commands now, under its session's client.
     const running = shown()["Name of com.example.lint"];
@@ -412,8 +429,9 @@ test("a package's commands show before its program runs; pressed, it starts, and
     assert.ok(await until(() => shown()["Name of com.example.broken"]?.state === "Failed"));
     assert.match(shown()["Name of com.example.broken"].why, /not a file in the package/);
     assert.equal(shown()["Name of com.example.broken"].button, "start");
-    // A program's own panel can't take the viewer's id.
+    // A program's own panel can't take the viewer's id. The person's own programs read files.
     const person = await connect({ home, protocols: [2] });
+    assert.ok(person.welcome.methods.includes("files.read"));
     await assert.rejects(person.request("panels.set", { id: "geometryview.program", title: "Mine", rows: [] }), /viewer's own/);
     person.close();
   } finally {

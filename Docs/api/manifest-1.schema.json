@@ -71,6 +71,12 @@
           "type": "array",
           "maxItems": 16,
           "items": { "type": "string", "pattern": "^https://[a-z0-9.-]+(:[0-9]{1,5})?$|^http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]{1,5})?$" }
+        },
+        "files": {
+          "description": "\"open\": the files the person opens in the viewer, which files.read gives it, inside the viewer or out (0.12, so with engines.geometryview >=0.12.0). Shown as it is added.",
+          "type": "array",
+          "maxItems": 1,
+          "items": { "const": "open" }
         }
       }
     },

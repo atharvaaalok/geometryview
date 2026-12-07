@@ -41,6 +41,8 @@ const kMethods = ["open", "describe", "structure", "layers.set", "layers.patch",
 // reading at most so many triangles (core_queries.cpp).
 const kSceneQueries = ["scene.box", "scene.faces", "scene.mesh", "scene.distance", "scene.at"];
 const kSceneTriangles = 4_000_000;
+// files.read (0.12): an open file's bytes, at most this many a request.
+const kReadBytes = 4 << 20;
 // Version 2's own (ADR 0023): drawing on the model and the view, and showing its parts, each
 // drawing and appearance its session's.
 const kMethods2 = ["draw.set", "draw.clear", "appearance.set", "appearance.clear", "hooks.set",
@@ -494,6 +496,7 @@ export class Sessions {
       report.methods = [...report.methods,
                         ...(storage ? ["storage.get", "storage.set"] : []),
                         ...(session.package ? ["package.read"] : []),
+                        ...(this.#readsFiles(session) ? ["files.read"] : []),
                         ...(!session.inside && !session.program ? Object.keys(this.#methods) : [])];
       if (storage) report.groups = [...report.groups, "storage"];
       if (session.package) report.package = { id: session.package.id, version: session.package.manifest.version };
@@ -967,6 +970,22 @@ export class Sessions {
         return { bytes: base64Of(bytes), size: bytes.length };
       }
 
+      // An open file's bytes, as the viewer holds them, in base64: what a program or an extension
+      // reads the file itself from, wherever it came from (0.12).
+      case "files.read": {
+        if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, "files.read is protocol 2's: say hello with protocols [2, 1].");
+        if (!this.#readsFiles(session)) {
+          throw new ProtocolError(Codes.NotOffered, "files.read is for packages whose manifest asks for permissions.files [\"open\"].");
+        }
+        const { document = 0, offset = 0, length = kReadBytes } = params;
+        const whole = (n) => Number.isSafeInteger(n) && n >= 0;
+        if (!whole(document) || !whole(offset) || !whole(length) || length < 1 || length > kReadBytes) {
+          throw new ProtocolError(Codes.InvalidParams, `files.read is { document, offset, length }: whole numbers, length 1 to ${kReadBytes}.`);
+        }
+        const answer = await this.#page("files.read", { document, offset, length });
+        return { document, offset, size: answer.size, bytes: answer.bytes };
+      }
+
       // What an extension keeps from one run to the next, by its id: JSON values by key.
       case "storage.get": {
         const id = this.#storageOf(session);
@@ -1248,6 +1267,13 @@ export class Sessions {
                [`The first ${kMostDeclaring} programs' commands and panels are shown.`] };
     }
     return { shown: true, commands: own.commands ?? [], problems: own.problems ?? [] };
+  }
+
+  // Whether a session may read the open files' bytes: the person's own programs, as they could
+  // read them anyway, and a package's code whose manifest asks to.
+  #readsFiles(session) {
+    if (session.package) return session.package.manifest.permissions.files?.includes("open") === true;
+    return !session.inside && !session.program;
   }
 
   /// The owner's packages or their programs changed: what the viewer shows of them is said again.

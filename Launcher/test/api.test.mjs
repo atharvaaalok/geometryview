@@ -202,7 +202,8 @@ test("the client's types (client/index.d.mts) name what the schema and the proto
   const methods = [...types.slice(types.indexOf("export interface Methods"), types.indexOf("/** Each event's params. */"))
     .matchAll(/^  "?([a-z.]+)"?: \[/gm)].map((m) => m[1]);
   const report = welcome("0.8.0", "browser", 2); // version 2's, which has every method
-  assert.deepEqual(methods.toSorted(), report.methods.filter((m) => m !== "hello").toSorted());
+  // And files.read, offered to the person's programs and packages that ask for it.
+  assert.deepEqual(methods.toSorted(), [...report.methods.filter((m) => m !== "hello"), "files.read"].toSorted());
   const events = [...types.slice(types.indexOf("export interface Events"), types.indexOf("export type EventName"))
     .matchAll(/^  "?([a-z.]+)"?: /gm)].map((m) => m[1]);
   assert.deepEqual(events.toSorted(), report.events.toSorted());

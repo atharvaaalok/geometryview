@@ -24,8 +24,9 @@ Its groups land milestone by milestone. This page says what a viewer offers now,
 - **Extensions inside the viewer:** JavaScript the viewer runs in a sandbox of its own, speaking
   this protocol as a program does (below).
 - **Packages:** how the person adds an extension, and what its code may reach: `package.read`,
-  `storage.get` and `storage.set`, and the launcher's `programs.list`, `programs.start` and
-  `programs.stop`. [packages.md](packages.md) is their reference, and styles' as data.
+  `storage.get` and `storage.set`, `files.read` (the bytes of a file open in the viewer, 0.12), and
+  the launcher's `programs.list`, `programs.start` and `programs.stop`. [packages.md](packages.md)
+  is their reference, and styles' as data.
 - **Catalogues:** the launcher's `extensions.search`, `extensions.list`, `extensions.catalogues` and
   `extensions.propose`, which shows the person the install sheet in the viewer and answers what
   they chose. [catalogues.md](catalogues.md) is their reference, and the Extensions page's.

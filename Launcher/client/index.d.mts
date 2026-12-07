@@ -496,6 +496,11 @@ export interface Methods {
   ];
   /** (api/2) A pick, with the surface's normal at its point where it is on a part. */
   "scene.at": [{ x: number; y: number }, PickResult & { normal?: Point }];
+  /** (api/2, 0.12) An open file's bytes, base64: `length` (1 to 4 MiB) from `offset`, fewer or
+   *  none past its end. For the person's own programs, and packages whose manifest asks for
+   *  `permissions.files: ["open"]`. */
+  "files.read": [{ document?: number; offset?: number; length?: number },
+                 { document: number; offset: number; size: number; bytes: string }];
 }
 
 /** Each event's params. */

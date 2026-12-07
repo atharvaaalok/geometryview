@@ -139,8 +139,10 @@ export function sheetFacts(checked, { catalogue, platform = null, installed = nu
 export function sheetLines({ runs, permissions, contributes, changes = [] }) {
   const lines = [];
   const network = permissions?.network ?? [];
+  const reads = permissions?.files?.includes("open");
   if (runs?.inside) {
-    lines.push("Runs inside the viewer, sandboxed: it sees none of your files");
+    lines.push(reads ? "Runs inside the viewer, sandboxed: it reads the files you open in the viewer, and no others"
+                     : "Runs inside the viewer, sandboxed: it sees none of your files");
     lines.push(network.length > 0
       ? `Its code in the viewer may reach ${network.join(", ")}, and load more code from there`
       : "Its code in the viewer reaches nothing on the network");
@@ -149,6 +151,7 @@ export function sheetLines({ runs, permissions, contributes, changes = [] }) {
     const { command, args = [], start = "enabled" } = typeof runs.outside === "object" ? runs.outside : {};
     lines.push(command ? `Runs a program on this computer: ${[command, ...args].join(" ")}` : "Runs a program on this computer");
     lines.push("The program can read and change your files and reach the network, as your own programs can");
+    if (reads) lines.push("It is given the files you open in the viewer, wherever they came from");
     lines.push(start === "asked" ? "It starts when you start it" : start === "model" ? "It starts once a model is open"
                                                                      : "It starts while it is enabled");
   }

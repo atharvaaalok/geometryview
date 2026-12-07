@@ -223,9 +223,15 @@ export function checkManifest(json, { version = null } = {}) {
   const permissions = json.permissions;
   if (permissions !== undefined) {
     if (!permissions || typeof permissions !== "object" || Array.isArray(permissions)) {
-      say("permissions is an object: { network }.");
+      say("permissions is an object: { network, files }.");
     } else {
-      known(permissions, ["network"], "permissions");
+      known(permissions, ["network", "files"], "permissions");
+      // The files the person opens in the viewer, which files.read gives it (0.12).
+      if (permissions.files !== undefined) {
+        const files = list(permissions.files, "permissions.files", 1);
+        if (files.some((f) => f !== "open")) say("permissions.files is [\"open\"]: the files the person opens in the viewer.");
+        else if (files.length > 0) manifest.permissions.files = ["open"];
+      }
       const network = list(permissions.network, "permissions.network", 16);
       for (const origin of network) {
         if (typeof origin !== "string" || !kOrigin.test(origin)) {

@@ -349,6 +349,14 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     const drawer = await connect({ home, client: { name: "drawer", version: "1.0.0" }, protocols: [2, 1] });
     try {
       assert.equal(drawer.welcome.protocol, "2.0");
+      // The open file's bytes, as the app reads them from it.
+      const onDisk = readFileSync(inTemp);
+      for (const [offset, length] of [[0, 64], [onDisk.length - 10, 100]]) {
+        const read = await drawer.request("files.read", { document: 0, offset, length });
+        assert.equal(read.size, onDisk.length);
+        assert.deepEqual(Buffer.from(read.bytes, "base64"), onDisk.subarray(offset, offset + length));
+      }
+      await assert.rejects(drawer.request("files.read", { document: 4 }), /no file 4 open/);
       const report = await drawer.request("draw.set", { id: "probe", items: [
         { kind: "line", anchor: "view", points: [[x - 60, y], [x + 60, y]], colour: "#ff0000", width: 8 },
         { kind: "line", points: [described.min, described.max], colour: "#ff0000", width: 6, hidden: "over" }] });
