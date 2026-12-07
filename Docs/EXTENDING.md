@@ -2,7 +2,7 @@
 
 How to build on GeometryView without changing it: what you can build, the pieces to build it from,
 and how to check what you built. The decisions behind it are in
-[ADR 0020](adr/0020-extensions.md).
+[ADR 0020](adr/0020-extensions.md) and, for version 2, [ADR 0023](adr/0023-extensions-v2.md).
 
 **Status: preview.** The formats and the protocol may still change, until the first outside
 extension has been built on them.
@@ -14,16 +14,25 @@ extension has been built on them.
 | **An annotation layer** | A JSON document that says what to show on a model: parts and faces toned, shapes drawn, pins and labels, dimensions, and views to look from. Data, never code. | [api/annotations-1.md](api/annotations-1.md), [schema](api/annotations-1.schema.json) |
 | **A program** | A program on this computer that drives the viewer: opens models, shows layers, moves the camera, hears picks and selections, and takes pictures. The protocol calls it a client. | [api/protocol-1.md](api/protocol-1.md) |
 | **Commands and panels** | What a program gives the person to use: commands with keys, and panels of values, lists, toggles, choices and buttons. GeometryView draws them, in its own design. | [api/protocol-1.md](api/protocol-1.md#commands-and-panels) |
+| **More, with version 2** | Colours, materials and colour maps of your own; lines, points, text and meshes drawn in them; your own HTML panels; and what hover lights, what a click selects and what the detail card shows, answered by your code in place of the viewer's. | [api/protocol-2.md](api/protocol-2.md) |
+| **A package** | An extension the person adds from the Extensions page: JavaScript the viewer runs in a sandbox of its own, a program beside it, styles, or any of them. | [api/packages.md](api/packages.md), [schema](api/manifest-1.schema.json) |
+| **A catalogue** | A list of packages at an address, which the person adds to the Extensions page to find and install them. | [api/catalogues.md](api/catalogues.md), [schema](api/catalogue-1.schema.json) |
 
-GeometryView decides how everything looks, in every style, on every surface: the browser, the
-iPhone, the Mac app, `gcli` and the pictures AI apps get. A layer or a program says what, never how.
-There is no way to give colours, fonts or HTML, and no code of yours runs in the viewer.
+With nothing given, GeometryView decides how everything looks, in every style, on every surface:
+the browser, the iPhone, the Mac app, `gcli` and the pictures AI apps get. A layer says what, never
+how. A program or a package on version 2 may say how as well, where it asks to. Whatever it gives,
+the engine draws everything in 3D: no code of yours runs as a frame is drawn.
 
 ## A layer, the quickest way in
 
 Write a layer beside the model, under its name: `bracket.annotations.json` beside `bracket.step`.
-The Mac app shows it with the model, and again each time it changes. In the browser, open it or drop
-it over the model. AI apps can pass one to `render_view` and `open_in_viewer`.
+Where the model's folder is connected in the Library, the Mac app, the browser and the iPhone show
+it with the model, and again each time it changes. Elsewhere, open it or drop it over the model. AI
+apps can pass one to `render_view` and `open_in_viewer`.
+
+Others may sit beside it under the model's name, each a layer of its own:
+`bracket.lint.annotations.json`, `bracket.measure.annotations.json`. A program can write its layer
+there without touching the person's.
 
 ```json
 {

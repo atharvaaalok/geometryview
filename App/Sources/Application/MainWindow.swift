@@ -698,7 +698,7 @@ final class MainWindow: NSWindow {
         } else {
             engine.add(path: url.path)
         }
-        // The layer beside it, if there is one, shows once its model is in.
+        // The layers beside it, if there are any, show once its model is in.
         layers.showBeside(url)
         watchFiles()
         if !walking {
@@ -1053,13 +1053,17 @@ final class MainWindow: NSWindow {
     private func filesChanged(_ paths: [String]) {
         var folders = Set<String>()
         var reload = false
+        var appeared = false
         for path in paths {
             folders.insert((path as NSString).deletingLastPathComponent)
             folders.insert(path)
             reload = reload || openURLs.contains { $0.path == path }
-            if !reload {
-                _ = layers.changed(path)
+            if !reload, !layers.changed(path), layers.appeared(path, beside: openURLs) {
+                appeared = true
             }
+        }
+        if appeared {
+            watchFiles()
         }
         for folder in folders {
             for root in library.roots {
@@ -1072,7 +1076,7 @@ final class MainWindow: NSWindow {
             // An edited file has a new cache key, so opening it again imports what changed. The
             // layers shown on it show again.
             let urls = openURLs
-            let shownLayers = layers.urls
+            let shownLayers = layers.openedURLs
             if let first = urls.first {
                 open(first)
                 urls.dropFirst().forEach { add($0) }
