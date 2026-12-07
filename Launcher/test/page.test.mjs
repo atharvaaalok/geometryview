@@ -28,11 +28,13 @@ const fixtures = process.env.GEOMETRYVIEW_FIXTURES ??
 const model = join(fixtures, "models/ple120_gearbox.step");
 const enabled = process.env.GEOMETRYVIEW_E2E === "1" && existsSync(chromePath) && existsSync(model);
 
-let viewer, chrome, profile;
+let viewer, chrome, profile, launcherHome;
 
 before(async () => {
   if (!enabled) return;
-  viewer = await startViewer();
+  // A launcher of the person's, in a home of its own: it runs packages added to it.
+  launcherHome = mkdtempSync(join(tmpdir(), "geometry-e2e-home-"));
+  viewer = await startViewer({ home: launcherHome, runFile: true });
   profile = mkdtempSync(join(tmpdir(), "geometry-e2e-"));
   chrome = spawn(chromePath, ["--headless=new", "--enable-unsafe-webgpu", `--user-data-dir=${profile}`,
                               "--remote-debugging-port=0", "--window-size=1400,900", ...chromeFlags, viewer.url],
@@ -48,6 +50,7 @@ after(async () => {
   }
   await viewer?.close();
   if (profile) rmSync(profile, { recursive: true, force: true });
+  if (launcherHome) rmSync(launcherHome, { recursive: true, force: true });
 });
 
 test("the page opens a STEP file, lists it and pictures it", { skip: !enabled }, async () => {
@@ -1183,14 +1186,14 @@ test("an extension's HTML panel shows beside the view, reaches nothing but its e
   }
 });
 
-test("the simulation viewer example: a field on its own mesh, played and paused from its HTML panel", { skip: !enabled }, async () => {
+test("the simulation viewer example, a package: added, it runs in the page; its panel plays and pauses it", { skip: !enabled }, async () => {
   const page = await devtools();
   const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "watcher" } });
-  const module = readFileSync(fileURLToPath(new URL("../../Docs/api/examples/extensions/simulation.mjs", import.meta.url)), "utf8");
+  const id = "com.aalok.geometryview.simulation";
   try {
     await client.request("open", { path: model });
-    await page.evaluate(`geometryViewExtensions.start(${JSON.stringify({
-      id: "dev.geometryview.simulation", name: "Simulation", version: "1.0", module })})`);
+    // Added as the person adds it: the launcher sees, and the page runs it.
+    viewer.packages.add(fileURLToPath(new URL("../../Docs/api/examples/extensions/simulation", import.meta.url)));
     const frame = await page.until(`(() => {
       const card = document.querySelector(".html-panels .html-panel");
       if (!card || card.querySelector(".title").textContent !== "Heat in the base plate") return null;
@@ -1214,11 +1217,54 @@ test("the simulation viewer example: a field on its own mesh, played and paused 
     [a, b] = await pictures();
     assert.equal(a, b, "paused");
     if (process.env.GEOMETRYVIEW_SHOTS) writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "simulation-paused.png"), await page.screenshot());
-    // Stopped, its panel, drawing and button go.
-    await page.evaluate(`geometryViewExtensions.stop("dev.geometryview.simulation")`);
+    // Disabled, the page stops it: its panel, drawing and button go.
+    viewer.packages.enable(id, false);
     assert.ok(await page.until(`document.querySelector(".html-panels").hidden`));
+    assert.ok(!JSON.parse(await page.evaluate(`JSON.stringify(geometryViewExtensions.list())`)).some((e) => e.id === id));
   } finally {
-    await page.evaluate(`geometryViewExtensions.stop("dev.geometryview.simulation")`).catch(() => {});
+    viewer.packages.remove(id);
+    client.close();
+    page.close();
+  }
+});
+
+test("a package's styles show in the look card; one chosen, the view is drawn in it", { skip: !enabled }, async () => {
+  const page = await devtools();
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "watcher" } });
+  const id = "com.aalok.geometryview.styles";
+  const button = (title) => `[...document.querySelectorAll(".look .row button")].find((b) => b.textContent === ${JSON.stringify(title)})`;
+  try {
+    await client.request("open", { path: model });
+    const before = (await client.request("picture", { width: 480, height: 320 })).png;
+    viewer.packages.add(fileURLToPath(new URL("../../Docs/api/examples/extensions/styles", import.meta.url)));
+    const names = await page.until(`(() => {
+      const row = [...document.querySelectorAll(".look .row")].find((r) => !r.hidden && r.querySelector(".label")?.textContent === "Extensions");
+      return row ? [...row.querySelectorAll("button")].map((b) => b.textContent) : null;
+    })()`);
+    assert.deepEqual(names, ["Sepia print", "Night studio"]);
+    await page.evaluate(`${button("Night studio")}.click()`);
+    assert.ok(await page.until(`document.body.classList.contains("on-dark")`), "its sheet is dark, so the chrome turns light");
+    assert.equal(JSON.parse(await page.evaluate(`localStorage.getItem("look")`)).custom, `${id}/styles/night-studio.json`);
+    const night = (await client.request("picture", { width: 480, height: 320 })).png;
+    assert.notEqual(night, before);
+    await page.evaluate(`${button("Sepia print")}.click()`);
+    assert.ok(await page.until(`!document.body.classList.contains("on-dark")`));
+    const sepia = (await client.request("picture", { width: 480, height: 320 })).png;
+    if (process.env.GEOMETRYVIEW_SHOTS) {
+      writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "style-night.png"), Buffer.from(night, "base64"));
+      writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "style-sepia.png"), Buffer.from(sepia, "base64"));
+    }
+    // Its package gone, the view is drawn in the style's base, Illustration, as the card shows; a
+    // built-in chosen, in that.
+    viewer.packages.remove(id);
+    assert.ok(await page.until(`[...document.querySelectorAll(".look .row")].every((r) => r.hidden || r.querySelector(".label")?.textContent !== "Extensions")`));
+    assert.equal(await page.evaluate(`${button("Illustration")}.classList.contains("on")`), true);
+    await page.evaluate(`${button("Metal")}.click()`);
+    assert.equal(JSON.parse(await page.evaluate(`localStorage.getItem("look")`)).custom, undefined);
+    await page.evaluate(`${button("Illustration")}.click()`);
+    assert.equal((await client.request("picture", { width: 480, height: 320 })).png, before);
+  } finally {
+    viewer.packages.remove(id);
     client.close();
     page.close();
   }

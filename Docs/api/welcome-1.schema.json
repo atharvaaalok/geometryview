@@ -100,6 +100,12 @@
         }
       }
     },
+    "package": {
+      "description": "Protocol 2, to a package's program or extension: its id and version (packages.md). Its methods then include package.read, and storage.get and storage.set.",
+      "type": "object",
+      "required": ["id", "version"],
+      "properties": { "id": { "type": "string" }, "version": { "type": "string" } }
+    },
     "html": {
       "description": "Protocol 2: a session's HTML panels: how many, their pages' and messages' bytes, and where they show (protocol-2.md, \"HTML panels\").",
       "type": "object",

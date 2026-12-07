@@ -222,9 +222,14 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
                                   runner?.modelOpened();
                                 },
                                 home, packages, runner });
+  // Taken back as the launcher exits, as programs would otherwise find a launcher gone.
+  const onExit = () => {
+    removeRunFile();
+    runner?.close();
+  };
+  process.once("exit", onExit);
   if (home && runFile) {
     removeRunFile = writeRunFile(home, { port: server.address().port, token: clientToken, version: kVersion });
-    process.once("exit", () => removeRunFile());
   }
   // Extensions inside run in one viewer, the one requests go to: told which, it starts and stops
   // them to match, and one no longer it is told to stop them all.
@@ -238,10 +243,23 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
       return []; // its module went since: it runs once it is back
     }
   });
+  // Their styles, data alone, for the look card: `<id>/<file>` and the file's text.
+  const packageStyles = () => packages.list().filter((entry) => entry.enabled && entry.manifest).flatMap((entry) =>
+    entry.manifest.contributes.styles.flatMap((path) => {
+      try {
+        return [{ key: `${entry.id}/${path}`, json: packages.read(entry.id, path, 64 << 10).toString("utf8") }];
+      } catch {
+        return [];
+      }
+    }));
+  // Styles are data, which every viewer lists; code runs in the newest alone, and the others none.
   const tellViewer = () => {
-    if (runs && runs !== bridge.newest) bridge.tell(runs, "extensions.run", { packages: [] });
     runs = bridge.newest;
-    if (runs) bridge.tell(runs, "extensions.run", { packages: insidePackages() });
+    const styles = packageStyles();
+    const inside = runs ? insidePackages() : [];
+    for (const page of bridge.pages) {
+      bridge.tell(page, "extensions.run", { packages: page === runs ? inside : [], styles });
+    }
   };
   let watcher = null;
   let changing = null;
@@ -264,7 +282,6 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
       // no watching here: packages added while it runs wait for the next
     }
     runner.reconcile();
-    process.once("exit", () => runner.close());
   }
   return {
     url: `${address}/?token=${token}`,
@@ -279,6 +296,7 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
     /// Lets the page fetch `path`, and returns where: a URL on this server.
     grant,
     close() {
+      process.off("exit", onExit);
       removeRunFile();
       clearTimeout(changing);
       watcher?.close();

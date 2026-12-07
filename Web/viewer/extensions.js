@@ -68,11 +68,11 @@ export class ExtensionHost {
   /// those it said before and doesn't now. One already running as given runs on; one that changed
   /// starts again. Those started by hand are left as they are.
   run(packages) {
-    this.#runs = this.#runs.then(() => this.#run(Array.isArray(packages) ? packages : [])).catch(() => {});
+    this.#runs = this.#runs.then(() => this.#runPackages(Array.isArray(packages) ? packages : [])).catch(() => {});
     return this.#runs;
   }
 
-  async #run(packages) {
+  async #runPackages(packages) {
     const given = new Map(packages.filter((p) => typeof p?.id === "string").map((p) => [p.id, p]));
     const same = (entry, extension) => entry.extension.version === (extension.version ?? "") &&
       entry.extension.module === extension.module;

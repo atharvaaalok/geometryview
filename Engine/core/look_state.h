@@ -96,6 +96,21 @@ public:
 
     const render::LookSettings& settings() const { return settings_; }
 
+    /// A style from an extension, in place of the settings' own, or none (style_data.h).
+    void setCustom(std::optional<render::Style> custom) {
+        if (!custom && !custom_) {
+            return;
+        }
+        custom_ = std::move(custom);
+        paletteDirty_ = true;
+        swatchesDirty_ = true;
+        styleDirty_ = true;
+    }
+    /// The style frames are drawn in: an extension's, where one is set, else the settings'.
+    const render::Style& style() const {
+        return custom_ ? *custom_ : render::styleNamed(settings_.style);
+    }
+
     /// Whether the swatch colours changed since they were last taken.
     bool swatchesChanged() const { return swatchesDirty_; }
     /// Each occurrence's swatch colour, RGBA8 in global order, as of the last apply.
@@ -103,6 +118,7 @@ public:
 
 private:
     render::LookSettings settings_;
+    std::optional<render::Style> custom_;
     render::LookAssignment looks_;
     std::vector<u8> shells_;
     std::vector<u8> tones_;

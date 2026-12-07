@@ -42,7 +42,9 @@ function fakePage() {
     },
     close() {},
   };
-  return { connection, asked, runs: () => asked.filter((a) => a.method === "extensions.run").map((a) => a.params.packages) };
+  const told = () => asked.filter((a) => a.method === "extensions.run").map((a) => a.params);
+  return { connection, asked, runs: () => told().map((p) => p.packages),
+           styles: () => told().map((p) => p.styles.map((s) => s.key)) };
 }
 
 // A package's folder, written from `files`, its manifest from `manifest`.
@@ -82,7 +84,9 @@ test("a manifest is checked as its schema says, and a range as npm reads one", (
   assert.match(said({ ...good, permissions: { network: ["http://example.com"] } }), /not an origin/);
   assert.match(said({ ...good, permissions: { clipboard: true } }), /permissions has clipboard/);
   assert.match(said({ ...good, engines: { geometryview: ">=99.0.0" } }), /It needs GeometryView >=99\.0\.0; this is 0\.10\.1/);
-  assert.match(said(base("com.example.nothing")), /It runs nothing/);
+  assert.match(said(base("com.example.nothing")), /It adds nothing/);
+  assert.deepEqual(checkManifest(base("com.example.look", { contributes: { styles: ["night.json"] } })).problems, [],
+                   "a package of styles alone runs nothing, and needs nothing to");
   assert.match(said({ ...good, contributes: { hooks: ["paint"] } }), /the points are hover, click, card/);
   assert.equal(checkManifest(null).problems.length, 1);
 
@@ -274,6 +278,9 @@ test("extensions inside run in one viewer, the newest; it is told as packages ch
   packages.add(writePackage(join(home, "one"), base("com.example.one", { inside: { module: "main.mjs" },
                                                                         permissions: { network: ["https://one.example"] } }),
                             { "main.mjs": module }));
+  const style = { schema: "geometryview.style/1", name: "Dusk", base: "clay", sheet: { colour: "#202428" } };
+  packages.add(writePackage(join(home, "look"), base("com.example.look", { contributes: { styles: ["dusk.json"] } }),
+                            { "dusk.json": JSON.stringify(style) }));
   const viewer = await startViewer({ home, runFile: true });
   try {
     const first = fakePage();
@@ -284,11 +291,16 @@ test("extensions inside run in one viewer, the newest; it is told as packages ch
     packages.add(writePackage(join(home, "two"), base("com.example.two", { inside: { module: "main.mjs" } }),
                               { "main.mjs": "export function activate() {}" }));
     assert.ok(await until(() => first.runs().at(-1)?.length === 2));
-    // A second viewer: it runs them, and the first stops them.
+    // A second viewer: it runs them, and the first stops them. Styles, data, both list.
     const second = fakePage();
     viewer.bridge.attach(second.connection);
     assert.equal(second.runs().at(-1).length, 2);
     assert.deepEqual(first.runs().at(-1), []);
+    assert.deepEqual(first.styles().at(-1), ["com.example.look/dusk.json"]);
+    assert.deepEqual(second.styles().at(-1), ["com.example.look/dusk.json"]);
+    // Its package disabled, neither does.
+    packages.enable("com.example.look", false);
+    assert.ok(await until(() => first.styles().at(-1)?.length === 0 && second.styles().at(-1)?.length === 0));
     // It goes: the first runs them again.
     second.connection.onclose();
     assert.equal(first.runs().at(-1).length, 2);

@@ -100,16 +100,20 @@ requests, which the extension answers within the deadlines of ADR 0023, decision
 
 | Method | Params |
 |---|---|
-| `html.show` | `{id, title, html, where, height, width}`: the page as text (from X7, also one its manifest lists); beside the view or as a sheet |
+| `html.show` | `{id, title, html, where, height, width}`: the page as text, or `{id}` alone for one its manifest lists (built in X7); beside the view or as a sheet |
 | `html.hide` | `{id}`, or `{}` for all |
 | `html.post` | `{id, message}`; the panel's page receives it, and posts back as `html.message {id, message}` events; `html.closed {id}` when the person closes it |
 
-## Storage
+## Storage and packages
+
+Built in X7: [packages.md](../packages.md) is the reference.
 
 | Method | Params |
 |---|---|
 | `storage.get` | `{keys?}` |
 | `storage.set` | `{values}`: 1 MB an extension at most |
+| `package.read` | `{path}`: a file of its own package, `{bytes, size}` |
+| `programs.list`, `programs.start`, `programs.stop` | `{id}`: the launcher's, for its own token's clients |
 
 ## Extensions (the viewer's own, for the Extensions page and MCP)
 

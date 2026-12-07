@@ -5,7 +5,11 @@
   "description": "geometryview-extension.json, at the root of a package (Docs/api/packages.md): what the extension is, what it runs inside the viewer and outside it, what it may reach, and what it adds. The viewer checks a manifest as Web/viewer/api/manifest.js does, which this schema describes; one with a problem is refused whole.",
   "type": "object",
   "required": ["schema", "id", "name", "publisher", "version", "engines"],
-  "anyOf": [{ "required": ["inside"] }, { "required": ["outside"] }],
+  "anyOf": [
+    { "required": ["inside"] },
+    { "required": ["outside"] },
+    { "required": ["contributes"], "properties": { "contributes": { "required": ["styles"], "properties": { "styles": { "minItems": 1 } } } } }
+  ],
   "additionalProperties": false,
   "properties": {
     "schema": { "const": "geometryview.extension/1" },

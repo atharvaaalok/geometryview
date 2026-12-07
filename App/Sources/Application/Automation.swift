@@ -574,6 +574,26 @@ enum Automation {
     }
     private static var itemPassed = false
     private static var factsCopied = false
+    private static var styleChosen = false
+
+    /// With `--programs-check`, as the person's packages' styles change: reports those the look
+    /// card lists, and the first time it lists "Night studio", presses it, as a person would
+    /// (Launcher/test/app.test.mjs). Its look is remembered only until the run puts the settings
+    /// back.
+    static func useExtensionStyles(_ card: LookCard) {
+        guard checkingPrograms else {
+            return
+        }
+        report("styles listed: " + card.extensionStyles.map(\.name).joined(separator: "|"))
+        guard !styleChosen,
+            let index = card.extensionStyles.firstIndex(where: { $0.name == "Night studio" })
+        else {
+            return
+        }
+        styleChosen = true
+        card.pressExtensionStyle(at: index)
+        report("styles chose Night studio")
+    }
 
     /// Where the detail card's Copy puts an item's facts: during `--programs-check`, a pasteboard of
     /// the check's own, so a test run leaves the person's clipboard as it was.

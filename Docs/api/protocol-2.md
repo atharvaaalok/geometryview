@@ -19,9 +19,12 @@ Its groups land milestone by milestone. This page says what a viewer offers now,
   in a sheet, sandboxed, talking to its program (below).
 - **Extensions inside the viewer:** JavaScript the viewer runs in a sandbox of its own, speaking
   this protocol as a program does (below).
+- **Packages:** how the person adds an extension, and what its code may reach: `package.read`,
+  `storage.get` and `storage.set`, and the launcher's `programs.list`, `programs.start` and
+  `programs.stop`. [packages.md](packages.md) is their reference, and styles' as data.
 
-**Still to come,** in ADR 0023's milestones: storage, and packages: the way the person adds an
-extension.
+**Still to come,** in ADR 0023's milestones: catalogues, and the Extensions page to add packages
+from.
 
 ## The handshake
 
@@ -451,8 +454,8 @@ of the card's own, holding the same frame. A message to the page and back takes 
 
 **Limits:** 4 panels a session; a page of 2 MB; a message of 1 MB. Past them, `-32002`.
 
-An example: [a simulation viewer](examples/extensions/simulation.mjs), an extension inside the
-viewer whose controls are a panel.
+An example: [a simulation viewer](examples/extensions/simulation/), a package run inside the
+viewer whose controls are a panel, its page named in its manifest.
 
 ## Extensions inside the viewer
 
@@ -509,10 +512,10 @@ of its own, made with the first extension, about 60 MB in all; the first starts 
   hover. On the app's own hub, hover's answer takes about 2 ms there and back (90% within 6 ms),
   and the extension's part of it about 1 ms.
 
-**Until packages come** (ADR 0023, milestone X7), an extension is run for development from the
-page's console: `geometryViewExtensions.start({id, name, version, module, permissions: {network}})`,
-with `module` its text; `stop(id)` and `list()`. The Mac app has no console: there, until X7, only
-its own checks run one (`--extensions-check`, Launcher/test/app.test.mjs).
+**A package's module** is run by the newest viewer, the page or the Mac app, as the launcher tells
+it ([packages.md](packages.md), "Inside the viewer"). For development without one, the page's
+console runs an extension: `geometryViewExtensions.start({id, name, version, module, permissions:
+{network}})`, with `module` its text; `stop(id)` and `list()`.
 
 ## Versions
 

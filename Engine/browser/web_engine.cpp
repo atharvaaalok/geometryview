@@ -25,9 +25,11 @@
 // straight to GPU buffers as they arrive, and memory keeps only what the CPU reads.
 #include "base/about.h"
 #include "base/for_size.h"
+#include "base/json.h"
 #include "core/core.h"
 #include "core/offscreen_view.h"
 #include "render/style.h"
+#include "render/style_data.h"
 #include "scene/segment.h"
 #include "webgpu/renderer.h"
 
@@ -526,6 +528,29 @@ void requestAdapter() {
 
 } // namespace
 
+namespace {
+// A style from an extension's facts, for the chrome, or why it can't be read: JSON.
+std::string styleFacts(std::string_view text) {
+    std::string error;
+    const std::optional<render::StyleData> data = render::parseStyle(text, error);
+    json::Value answer = json::Value::object();
+    if (!data) {
+        answer.set("error", error);
+        return answer.write();
+    }
+    const render::Style& s = data->style;
+    answer.set("name", data->name);
+    answer.set("base", u32(s.name));
+    answer.set("onDark", s.dark);
+    answer.set("castsShadow", s.shadow.on);
+    answer.set("usesColour", s.colorModes);
+    answer.set("grain", s.sheet.grain);
+    answer.set("wobble", s.wobble);
+    return answer.write();
+}
+std::string styleAnswer;
+} // namespace
+
 extern "C" {
 
 /// Starts the engine on the canvas `selector`, `width` by `height` pixels at `scale` pixels per
@@ -667,6 +692,23 @@ EMSCRIPTEN_KEEPALIVE void geo_web_set_look(u32 style, u32 colorMode, u32 ghostSt
                                            float grain, float wobble) {
     web.core->setLook({GeoStyle(style), GeoColorMode(colorMode), GeoGhostStyle(ghostStyle),
                        castShadow != 0, grain, wobble});
+}
+
+// Reads a style from an extension (render/style_data.h): its facts, or {error}, as JSON.
+EMSCRIPTEN_KEEPALIVE const char* geo_web_read_style(const char* text, u32 length) {
+    styleAnswer = styleFacts({text, length});
+    return styleAnswer.c_str();
+}
+
+// Draws in a style from an extension, or the look's own with no text. Answers as
+// geo_web_read_style; one that can't be read leaves the style before.
+EMSCRIPTEN_KEEPALIVE const char* geo_web_set_style_data(const char* text, u32 length) {
+    const std::string_view given(text, length);
+    const std::string error = web.core->setStyleData(given);
+    styleAnswer = error.empty() && !given.empty() ? styleFacts(given)
+                  : error.empty() ? std::string("{}")
+                                  : json::Value::object().set("error", error).write();
+    return styleAnswer.c_str();
 }
 
 EMSCRIPTEN_KEEPALIVE void geo_web_set_triangles(int shown) {

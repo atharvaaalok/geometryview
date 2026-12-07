@@ -118,6 +118,11 @@ typedef struct GeoLook {
 /// Illustration, a colour per part, shell ghosts, a shadow.
 GeoLook geo_default_look(void);
 
+/// A style from an extension (Docs/api/style-1.schema.json), drawn in place of the look's own
+/// style, or none with NULL or empty text; the look's style should be its base. A style that can't
+/// be read leaves the one before: geo_style_read says why first.
+void geo_engine_set_style_data(GeoEngine* engine, const char* json, size_t length);
+
 /// Whether a style casts a shadow unless asked not to. Blueprint and Technical do not.
 bool geo_style_casts_shadow(GeoStyle style);
 
@@ -141,6 +146,23 @@ typedef struct GeoSheet {
     float ink[3]; // the style's lines
     bool on_dark;
 } GeoSheet;
+
+/// What the interface needs of a style from an extension, read without an engine: its base, and
+/// as geo_style_on_dark, geo_style_casts_shadow and geo_style_sheet say of a built-in one.
+typedef struct GeoStyleFacts {
+    GeoStyle base;
+    bool on_dark;
+    bool casts_shadow;
+    bool color_modes; // whether colour modes change anything
+    bool grain;       // whether paper grain changes anything
+    bool wobble;      // whether the hand-drawn setting does
+    GeoSheet sheet;
+} GeoStyleFacts;
+
+/// Reads a style from an extension. Returns false, with why in `error` (up to `error_length`
+/// bytes, ended with a zero), if it isn't one.
+bool geo_style_read(const char* json, size_t length, GeoStyleFacts* facts, char* error,
+                    size_t error_length);
 
 GeoSheet geo_style_sheet(GeoStyle style);
 

@@ -62,6 +62,9 @@ export class Bridge {
   }
 
   /// The viewer requests go to, or null with none connected.
+  /// Every viewer connected, oldest first.
+  get pages() { return [...this.#pages]; }
+
   get newest() {
     return this.#pages.at(-1) ?? null;
   }

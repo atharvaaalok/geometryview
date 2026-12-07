@@ -174,8 +174,9 @@ export function checkManifest(json, { version = null } = {}) {
     }
   }
 
-  if (json.inside === undefined && json.outside === undefined) {
-    say("It runs nothing: a manifest has inside, outside, or both.");
+  const styles = json.contributes?.styles;
+  if (json.inside === undefined && json.outside === undefined && !(Array.isArray(styles) && styles.length > 0)) {
+    say("It adds nothing: a manifest has inside, outside, or styles in contributes.");
   }
   if (json.inside !== undefined) {
     const inside = json.inside;

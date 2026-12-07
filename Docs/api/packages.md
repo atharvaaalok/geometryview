@@ -1,0 +1,185 @@
+# Packages
+
+How an extension is added to GeometryView, kept, and run: ADR 0023, decision 7. A package holds
+what an extension needs: code that runs inside the viewer, a program that runs beside it, styles,
+panels, or any of them.
+
+**Status: preview,** as [protocol-2.md](protocol-2.md) is. The Extensions page and catalogues, to
+find and add packages from, come in milestone X8; until then packages are added with the CLI.
+
+## A package
+
+A folder with a manifest at its root, `geometryview-extension.json`
+([manifest-1.schema.json](manifest-1.schema.json)):
+
+```json
+{
+  "schema": "geometryview.extension/1",
+  "id": "com.example.heat",
+  "name": "Heat viewer",
+  "publisher": "Example",
+  "version": "1.2.0",
+  "description": "Heat over the model, played from its own panel.",
+  "engines": { "geometryview": ">=0.11.0", "api": [2] },
+  "inside": { "module": "heat.mjs" },
+  "outside": {
+    "darwin-arm64": { "command": "bin/solver", "args": ["--serve"], "start": "model" },
+    "linux-x64": { "command": "node", "args": ["solver.mjs"] }
+  },
+  "permissions": { "network": ["https://data.example.com"] },
+  "contributes": {
+    "commands": [{ "id": "panel", "title": "Show the controls", "toolbar": "palette" }],
+    "hooks": ["hover"],
+    "panels": [{ "id": "controls", "title": "Heat", "page": "panel.html" }],
+    "styles": ["styles/heat.json"]
+  }
+}
+```
+
+- **`id`** is reverse-DNS, and the package's name everywhere: its folder, its storage, the
+  person's order of hooks.
+- **`version`** is semver. **`engines.geometryview`** is a range, as npm reads one (`>=0.11.0`,
+  `^0.11`, `0.11.x`, `>=0.11 <0.13`): a package for other versions isn't run, and says why.
+- **`inside.module`:** one ES module the viewer runs in its sandbox, on every surface
+  ([protocol-2.md](protocol-2.md), "Extensions inside the viewer").
+- **`outside`:** a program per platform (`darwin-arm64`, `darwin-x64`, `linux-x64`,
+  `linux-arm64`, `win32-x64`, or `any`), which the launcher starts (below). `command` is a file in the
+  package, or `node`, the launcher's own Node. `start` is `enabled` (the default: while the
+  package is enabled), `model` (once a model is open) or `asked` (when the person starts it).
+- **`permissions.network`:** the origins the extension may reach, https, or http on this
+  computer. Nothing else is asked for: a program outside runs as the person's programs do.
+- **`contributes`:** what it adds.
+  - `commands`, as `commands.set` gives them (protocol 2);
+  - `hooks`, the points it may answer (`hover`, `click`, `card`): `hooks.set` asks for no others;
+  - `panels`, its HTML pages, each shown by `html.show {id}` with no `html`;
+  - `styles`, files of [style-1.schema.json](style-1.schema.json) (below).
+
+A manifest needs `inside`, `outside` or a style: one that adds nothing is refused. **A manifest with
+any problem is refused whole,** saying each: the viewer runs nothing of a package it can't read
+all of. The launcher and the page check it with the same code (`Web/viewer/api/manifest.js`).
+
+Two examples, each a package:
+- [a simulation viewer](examples/extensions/simulation/), inside the viewer, its controls a panel;
+- [two styles](examples/extensions/styles/), a package of styles alone, which runs nothing.
+
+## Adding one
+
+```sh
+geometryview extensions add ./heat            # a copy, kept by GeometryView
+geometryview extensions add ./heat --link     # the folder where it is: changes show at once
+geometryview extensions list
+geometryview extensions disable com.example.heat
+geometryview extensions enable com.example.heat
+geometryview extensions remove com.example.heat
+```
+
+- **A copy** goes to `~/.geometryview/extensions/<id>/<version>/`. One with the same id is
+  replaced. Links in it are refused; so are more than 20,000 files, 512 MB, and a manifest naming a
+  file the package doesn't hold. `.git` and `.DS_Store` are left out.
+- **A link** is for developing one: the package is read where it is, each time.
+- **`~/.geometryview/extensions.json`** records what is added: each package's version, whether it
+  is enabled, and where a linked one is. A running launcher sees it change, and starts and stops
+  what it runs to match: nothing needs restarting.
+- **Removing one leaves what it kept** in `~/.geometryview/storage/<id>.json`, and says so.
+
+## Programs
+
+A program the person runs anyway, written in any language, is added from a description: a
+manifest with `outside` alone, kept where it is.
+
+```sh
+geometryview programs add ./linter.json
+geometryview programs list           # each with its state, as the running launcher has it
+geometryview programs start com.example.linter
+geometryview programs stop com.example.linter
+geometryview programs remove com.example.linter
+```
+
+**The launcher starts them:** each enabled package's program for this computer, as its `start`
+says.
+- **In its environment:** `GEOMETRYVIEW_PROGRAM` (its id), `GEOMETRYVIEW_TOKEN` (a token of its
+  own), `GEOMETRYVIEW_PORT` and `GEOMETRYVIEW_HOME`. The JavaScript and Python libraries' `connect`
+  read them first, so a program started this way needn't read `run.json`.
+- **The hub knows it by its token,** whatever name it says: its hooks, panels, storage and files
+  are its package's. `welcome.package` says `{id, version}`.
+- **Its output** goes to `~/.geometryview/logs/<id>.log`, 4 MB at most a run.
+- **It stays running:** one that crashes is started again after 2 seconds; after 3 crashes in 5
+  minutes it is left stopped, as `failed`, and the list says why. One that ends well is left
+  `exited`.
+- **It stops** when the launcher does, or the package is disabled or removed: asked to end
+  (SIGTERM), then made to after 3 seconds.
+- **States:** `running`, `restarting`, `stopped`, `exited`, `failed`, `waiting` (for a model to
+  open) and `disabled`.
+
+**From a program:** `programs.list`, `programs.start {id}` and `programs.stop {id}` are the
+launcher's, for clients holding its own token (the CLI's); each answers with the list.
+
+## Inside the viewer
+
+**A package's module runs in one viewer, the newest:** the page or the Mac app a person opened last
+is told by the launcher which packages to run (`extensions.run`), and the viewer before it to run
+none. Every viewer is told the packages' styles: they are data, and run nothing. A package added,
+enabled or removed changes what each runs and lists at once. Its sandbox and limits are
+[protocol-2.md](protocol-2.md)'s.
+
+**Without a launcher**, as on the hosted site, packages come with X8's Extensions page, kept in the
+browser's own storage.
+
+## What a package's code may reach
+
+- **`package.read {path}`:** a file of its own package, `{bytes, size}`, `bytes` base64; 12 MB at
+  most. Paths outside it are refused.
+- **`storage.get {keys?}` and `storage.set {values}`:** JSON values by key, kept from one run to
+  the next, its own: `~/.geometryview/storage/<id>.json`. `null` takes a key away. 1 MB, 1000
+  keys and keys of 128 characters at most; writes land in order. For a package's program and an
+  extension inside, through the launcher.
+- **`html.show {id}`** with no `html`: the panel the manifest names, its page read from the package.
+
+## Styles
+
+A style is data over a built-in style ([style-1.schema.json](style-1.schema.json)): it names one as
+its base and changes its settings. No shader code: it draws as the built-in styles do, on every
+surface.
+
+```json
+{
+  "schema": "geometryview.style/1",
+  "name": "Sepia print",
+  "base": "illustration",
+  "sheet": { "colour": "#EFE5CF" },
+  "ink": { "colour": "#3B2A1A" },
+  "parts": ["#D9A866", "#B9C9A4", "#E3B9A0", "#C7B08A"]
+}
+```
+
+- **What it may change:** the sheet behind the model (colours, vignette, grain, the drafting grid),
+  the ink (colour and widths), the shadow, the colours parts take in turn, hover, selection,
+  ambient occlusion, ghosts, and a physical style's studio lights. What it doesn't say is its
+  base's. A sheet's colour says whether it is dark, so the chrome over it turns light.
+- **Read strictly** by the engine (`Engine/render/style_data.cpp`): an unknown key, a colour not
+  `#rrggbb` or a number out of range is refused, saying where. A style that can't be read isn't
+  listed.
+- **The person chooses it** in the look card, where the package's styles show in a row of their
+  own after the built-in ones. The look remembers it by `<id>/<file>`; while its package is gone,
+  the view is drawn in its base, and the style comes back with it.
+- **Programs hear it** as the `style` event: `{style, colour, dark, extension}`, `style` its name
+  in lower case and `extension` its key.
+- **Pictures** of what the person sees are in it. Pictures of other views the launcher draws with
+  gcli are in its base for now.
+
+## The login item
+
+```sh
+geometryview service on       # keeps a launcher running from when the person logs in
+geometryview service status
+geometryview service off
+```
+
+So programs and the Mac app find a launcher without the person starting one:
+- **on the Mac,** a LaunchAgent, `~/Library/LaunchAgents/com.aalok.geometryview.launcher.plist`,
+  started again if it ends badly, its output in `~/.geometryview/logs/launcher.log`;
+- **on Linux,** a systemd user unit, `geometryview.service`.
+
+It runs `geometryview --service`, which waits while another launcher holds the port, then serves.
+It is off until the person turns it on, and is refused from npx's cache, which npm may clear: it
+needs GeometryView installed (`npm install -g geometryview`).

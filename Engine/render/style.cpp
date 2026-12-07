@@ -99,12 +99,19 @@ Bands bandsOf(Rgb light) {
     return {light, mix(light, Rgb{0, 0, 0}, 0.16f), mix(light, Rgb{0, 0, 0}, 0.42f)};
 }
 
-Bands illustrated(const Look& look) {
+// The colour a part takes in turn: the style's own, where it gives some, else the figure palette's.
+Rgb cycleLight(const Style* style, u32 index) {
+    return style != nullptr && style->cycleCount > 0 ? style->cycle[index % style->cycleCount]
+                                                     : kCycle[index % kCycle.size()].light;
+}
+
+Bands illustrated(const Look& look, const Style* style = nullptr) {
     switch (look.kind) {
     case Look::Kind::Material:
         return illustratedBands(look.material);
     case Look::Kind::Cycle:
-        return kCycle[look.index % kCycle.size()];
+        return style != nullptr && style->cycleCount > 0 ? bandsOf(cycleLight(style, look.index))
+                                                         : kCycle[look.index % kCycle.size()];
     case Look::Kind::Color:
         return bandsOf(fromRgba8(look.color));
     case Look::Kind::Neutral:
@@ -155,7 +162,7 @@ Finish metalOf(MaterialClass material) {
     return {hex(0xC6CACD), 1.0f, 0.55f};
 }
 
-Finish metalFinish(const Look& look) {
+Finish metalFinish(const Look& look, const Style* style = nullptr) {
     switch (look.kind) {
     case Look::Kind::Material:
         return metalOf(look.material);
@@ -167,7 +174,7 @@ Finish metalFinish(const Look& look) {
                 Finish{hex(0x7F8B99), 0.25f, 0.5f}, metalOf(MaterialClass::DarkSteel)};
             return metals[look.index % metals.size()];
         }
-        return {kCycle[look.index % kCycle.size()].light, 0.25f, 0.4f};
+        return {cycleLight(style, look.index), 0.25f, 0.4f};
     case Look::Kind::Color:
         return {fromRgba8(look.color), 0.15f, 0.4f}; // a painted part
     case Look::Kind::Neutral:
@@ -179,11 +186,11 @@ Finish metalFinish(const Look& look) {
 // Polished: a metal's roughness halved, as a part fresh from the lathe and lapped, though never
 // mirror-smooth, which no studio box could light without aliasing. Paints and plastics are as in
 // Metal.
-Finish studioFinish(const Look& look) {
+Finish studioFinish(const Look& look, const Style* style = nullptr) {
     if (look.kind == Look::Kind::Neutral) {
         return {hex(0xC8CBCE), 1.0f, 0.22f}; // stainless
     }
-    Finish f = metalFinish(look);
+    Finish f = metalFinish(look, style);
     if (f.metal >= 0.5f) {
         f.rough = std::max(0.15f, f.rough * 0.5f);
     }
@@ -192,7 +199,7 @@ Finish studioFinish(const Look& look) {
 
 constexpr Rgb kClay = hex(0xCFC5B7);
 
-Finish clayFinish(const Look& look) {
+Finish clayFinish(const Look& look, const Style* style = nullptr) {
     const auto tint = [](Rgb color, float t) { return Finish{mix(kClay, color, t), 0.0f, 0.85f}; };
     switch (look.kind) {
     case Look::Kind::Material:
@@ -214,7 +221,7 @@ Finish clayFinish(const Look& look) {
             return tint(kClay, 0.0f);
         }
     case Look::Kind::Cycle:
-        return tint(kCycle[look.index % kCycle.size()].light, 0.36f);
+        return tint(cycleLight(style, look.index), 0.36f);
     case Look::Kind::Color:
         return tint(fromRgba8(look.color), 0.45f);
     case Look::Kind::Neutral:
@@ -499,17 +506,17 @@ const Style& styleNamed(StyleName name) {
 std::array<u32, 3> bodyTexels(const Style& style, const Look& look) {
     switch (style.name) {
     case StyleName::Illustration:
-        return bandTexels(illustrated(look));
+        return bandTexels(illustrated(look, &style));
     case StyleName::Metal:
-        return finishTexels(metalFinish(look), 0.18f);
+        return finishTexels(metalFinish(look, &style), 0.18f);
     case StyleName::Clay:
-        return finishTexels(clayFinish(look), 0.22f);
+        return finishTexels(clayFinish(look, &style), 0.22f);
     case StyleName::Blueprint:
         return bandTexels(kBlueprintFace);
     case StyleName::Technical:
         return bandTexels(kTechnicalFace);
     case StyleName::Studio:
-        return finishTexels(studioFinish(look), 0.25f);
+        return finishTexels(studioFinish(look, &style), 0.25f);
     }
     return bandTexels(kCeramic);
 }
@@ -525,19 +532,23 @@ std::array<u32, 3> ownTexels(const Style& style, u32 rgb) {
 u32 swatch(const Style& style, const Look& look) {
     switch (style.name) {
     case StyleName::Illustration:
-        return texel(illustrated(look).light);
+        return texel(illustrated(look, &style).light);
     case StyleName::Metal:
-        return texel(metalFinish(look).base);
+        return texel(metalFinish(look, &style).base);
     case StyleName::Clay:
-        return texel(clayFinish(look).base);
+        return texel(clayFinish(look, &style).base);
     case StyleName::Blueprint:
         return texel(kBlueprintFace.light);
     case StyleName::Technical:
         return texel(kWhite);
     case StyleName::Studio:
-        return texel(studioFinish(look).base);
+        return texel(studioFinish(look, &style).base);
     }
     return texel(kCeramic.light);
+}
+
+std::array<u32, 3> selectionTexels(const Style& style, Rgb color) {
+    return style.physical ? finishTexels({color, 0.0f, 0.42f}, 0.18f) : bandTexels(bandsOf(color));
 }
 
 // ---- Annotation tones ------------------------------------------------------------------------

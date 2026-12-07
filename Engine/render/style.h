@@ -108,6 +108,10 @@ struct Style {
     Rgb hideTint;
     std::array<u32, 3> selection; // texels, as for a body
     Studio studio;
+    /// A style from an extension may give the colours parts take in turn, in place of the figure
+    /// palette: the first `cycleCount` of these (ADR 0023, decision 2; style_data.h).
+    std::array<Rgb, 12> cycle{};
+    u32 cycleCount = 0;
 };
 
 const Style& styleNamed(StyleName name);
@@ -122,6 +126,9 @@ std::array<u32, 3> ownTexels(const Style& style, u32 rgb);
 /// One colour that stands for a body under a style, for swatches in the interface: RGBA8, red in
 /// the low byte.
 u32 swatch(const Style& style, const Look& look);
+
+/// The selection's texels in a colour, as the style draws a body: its bands, or a painted finish.
+std::array<u32, 3> selectionTexels(const Style& style, Rgb color);
 
 /// Annotation tones (ADR 0020), strongest first, as annotate::Tone numbers them.
 inline constexpr usize kToneCount = 6;
