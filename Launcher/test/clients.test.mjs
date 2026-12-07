@@ -501,6 +501,23 @@ test("protocol 2: hooks are asked of their programs in the person's order; late 
     assert.deepEqual(page.asked.findLast((a) => a.method === "hooks.set").params, { points: ["hover", "click"] });
     assert.equal(JSON.parse(readFileSync(order, "utf8")).kept, true, "what else the file keeps is kept");
 
+    // The Programs view says who answers what, after whom; the person's Ask first puts a program
+    // first in their order.
+    const declared = async (after) => {
+      assert.ok(await until(() => {
+        const programs = page.asked.findLast((a) => a.method === "programs")?.params.programs ?? [];
+        return JSON.stringify(programs.map((p) => [p.name, p.hooks, p.after])) === JSON.stringify(after);
+      }), JSON.stringify(page.asked.findLast((a) => a.method === "programs")?.params));
+      return page.asked.findLast((a) => a.method === "programs").params.programs;
+    };
+    const programs = await declared([["hooks-second", ["hover"], { hover: "hooks-first" }],
+                                     ["hooks-first", ["hover", "click"], {}]]);
+    page.emit("command", { client: programs[0].client, command: "#first" });
+    await declared([["hooks-second", ["hover"], {}], ["hooks-first", ["hover", "click"], { hover: "hooks-second" }]]);
+    assert.deepEqual(JSON.parse(readFileSync(order, "utf8")).order.slice(0, 2), ["hooks-second", "hooks-first"]);
+    page.emit("command", { client: programs[1].client, command: "#first" });
+    await declared([["hooks-second", ["hover"], { hover: "hooks-first" }], ["hooks-first", ["hover", "click"], {}]]);
+
     // Asked first, the first program passes; the second answers. Each hears what is under the
     // pointer; a drawing's item is said only to its owner.
     const heard = { first: [], second: [] };

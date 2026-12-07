@@ -349,6 +349,11 @@ registers a hook. The first in the order that registers a point is asked first (
 `hooks.set`'s answer); the rest wait (`"waiting"`). One that answers `default` passes to the next,
 and the last to the viewer. The order, not which program started first, decides.
 
+**The person sees it and changes it** in the Programs view: each program that answers hook points
+says which, and after whom (`Answers card first; hover after sim`), with **Ask first** to put it
+first in their order. A point taken for answering late is said there too, until `hooks.set` takes
+it back.
+
 **Nothing is asked for nothing:** with no program registered, the viewer asks nothing and does
 what it does. Pictures never ask: they show what the viewer does.
 

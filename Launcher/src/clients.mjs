@@ -201,7 +201,7 @@ export class Clients {
       this.#subscribed = "";
       this.#subscribe();
       this.#hooked = "";
-      this.#hooksChanged().catch(() => {});
+      this.#hooksChanged({ declare: false }).catch(() => {}); // declared above, if anything is
       if (this.sessions.length > 0) this.#listSessions();
       if (this.#declaring().length > 0) this.#declare().catch(() => {});
     };
@@ -219,6 +219,7 @@ export class Clients {
                       appearances: new Map(), // the same
                       commands: [], panels: new Map(), declared: 0,
                       hooks: new Set(), late: new Map(), asks: new Map(), // hook points, late answers, asks out
+                      hooksOff: new Set(), // taken from it for answering late
                       window: [], outstanding: 0, waiting: [], pending: new Map() };
     this.#sessions.add(session);
     connection.onmessage = (text) => this.#message(session, text);
@@ -735,6 +736,8 @@ export class Clients {
         }
         session.hooks = new Set(params.points);
         session.late.clear();
+        for (const point of params.points) session.hooksOff.delete(point);
+        if (session.declared === 0) session.declared = this.#declarations++;
         await this.#hooksChanged();
         // Each point: this session's to answer, or another's first in the person's order.
         return { points: Object.fromEntries([...session.hooks].map((point) =>
@@ -771,10 +774,12 @@ export class Clients {
 
   // Which hook points programs answer changed: their places in the order are read, a program new
   // to it going last, and the viewer is told which points to ask. Nothing is asked for none.
-  async #hooksChanged() {
+  async #hooksChanged({ declare = true } = {}) {
     const hooked = [...this.#sessions].filter((s) => s.client && s.hooks.size > 0);
     this.#ranks = hooked.length > 0 ? this.#order.ranks(hooked.map((s) => s.client.name)) : new Map();
     const points = kHookPoints.filter((point) => hooked.some((s) => s.hooks.has(point)));
+    // The Programs view says who answers what, and in which order.
+    if (declare && this.#bridge.connected) this.#declare().catch(() => {});
     const key = points.join(" ");
     if (key === this.#hooked || !this.#bridge.connected) return;
     this.#hooked = key;
@@ -846,6 +851,7 @@ export class Clients {
     if (late < kLateInARow || !session.hooks.has(point)) return;
     session.hooks.delete(point);
     session.late.delete(point);
+    session.hooksOff.add(point);
     this.#deliver(session, "hooks.off", { method: "hooks.off", params: {
       point, why: `Three answers in a row came later than ${kHookBudgetMs[point]} ms.` } });
     this.#hooksChanged().catch(() => {});
@@ -861,8 +867,23 @@ export class Clients {
   // The sessions that declared commands or panels, in the order they first did: the first to ask
   // for a key has it.
   #declaring() {
-    return [...this.#sessions].filter((s) => s.client && s.declared > 0 && (s.commands.length > 0 || s.panels.size > 0))
+    return [...this.#sessions].filter((s) => s.client && s.declared > 0 &&
+                                             (s.commands.length > 0 || s.panels.size > 0 || s.hooks.size > 0 ||
+                                              s.hooksOff.size > 0))
       .sort((a, b) => a.declared - b.declared);
+  }
+
+  // The program asked before `session` at each of its hook points where one is: the person may ask
+  // it first instead.
+  #askedBefore(session) {
+    const before = {};
+    for (const point of kHookPoints) {
+      if (!session.hooks.has(point)) continue;
+      const owners = this.#hookOwners(point);
+      const at = owners.indexOf(session);
+      if (at > 0) before[point] = owners[at - 1].client.name;
+    }
+    return before;
   }
 
   // A session's declarations changed: within its limit, every program's go to the viewer, which
@@ -888,6 +909,8 @@ export class Clients {
     const programs = this.#declaring().map((s) => ({
       client: s.id, name: s.client.name, version: s.client.version ?? "",
       commands: s.commands, panels: [...s.panels.values()],
+      ...(s.hooks.size > 0 ? { hooks: kHookPoints.filter((p) => s.hooks.has(p)), after: this.#askedBefore(s) } : {}),
+      ...(s.hooksOff.size > 0 ? { off: kHookPoints.filter((p) => s.hooksOff.has(p)) } : {}),
     }));
     const report = await this.#bridge.request("programs", { programs }, { waitMs: 0, timeoutMs: 10_000 });
     this.#keys.clear();
@@ -932,6 +955,15 @@ export class Clients {
     // The viewer asks programs what a hook point does.
     if (event === "hook.ask") {
       this.#hookAsk(params ?? {}).catch(() => {});
+      return;
+    }
+    // The person asked a program first for its hook points: it goes first in their order.
+    if (event === "command" && params?.command === "#first") {
+      const session = [...this.#sessions].find((s) => s.id === params?.client && s.client);
+      if (session) {
+        this.#order.move(session.client.name, 0);
+        this.#hooksChanged().catch(() => {});
+      }
       return;
     }
     // The person used a program's command or control: that program alone is told.

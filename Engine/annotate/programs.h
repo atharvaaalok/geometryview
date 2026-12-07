@@ -58,6 +58,11 @@ struct Program {
     std::string name, version;
     std::vector<Command> commands;
     std::vector<Panel> panels;
+    // Its hook points (api/2), as the launcher says: those it answers, each with the program asked
+    // before it in the person's order, if any; and those taken from it for answering late.
+    std::vector<std::string> hooks;
+    std::vector<std::string> after; // one a hook, empty where it is asked first
+    std::vector<std::string> off;
     std::vector<std::string> problems; // what was left out, and why
 };
 
@@ -89,13 +94,17 @@ inline constexpr float kProgramsWidth = 258.0f;
 float layoutPrograms(std::span<const Program> programs, float width, gallery::Display& out,
                      u32 first = 0);
 
+/// What "Ask first", beside a program asked after another for its hook points, tells: no
+/// program's command could be it, as ids begin with a letter or digit.
+inline constexpr std::string_view kAskFirst = "#first";
+
 /// Where a card's targets begin (layoutPrograms' `first`): their top bit tells them from the
 /// Programs view's.
 inline constexpr u32 kCardPrograms = 0x80;
 
 /// The person used the control `target` names: a toggle flips, a choice takes the option. Returns
 /// what to tell its program, `{"client", "command", "panel", "value"}`, or nothing if the target
-/// names nothing.
+/// names nothing. A program's "Ask first" is told as kAskFirst, for the launcher to act on.
 std::optional<std::string> usePrograms(std::span<Program> programs, u32 target);
 
 /// The command a key was granted to, as `usePrograms` tells it, or nothing.

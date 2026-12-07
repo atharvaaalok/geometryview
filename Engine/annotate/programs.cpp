@@ -53,6 +53,8 @@ std::string refusal(const json::Value& value, std::string_view what, std::string
 
 // A target names a program, a command or a panel's row, and a choice's option.
 constexpr u32 kCommandBit = 1u << 23;
+constexpr u32 kAskFirstCommand = 0x7F; // past kMostCommands: "Ask first"
+constexpr u32 kMostHooks = 8;
 
 constexpr u32 targetOf(u32 program, bool command, u32 index, u32 row, u32 option) {
     return (program << 24) | (command ? kCommandBit : 0u) | (index << 16) | (row << 8) | option;
@@ -191,6 +193,23 @@ void readProgram(const json::Value& value, Program& program) {
             command.asked = c["key"].asString().substr(0, kMostLabel);
         }
         program.commands.push_back(std::move(command));
+    }
+
+    // Its hook points, as the launcher tells them: short names, a few.
+    const auto names = [&](const json::Value& list, std::vector<std::string>& out) {
+        for (usize i = 0; i < std::min<usize>(list.size(), kMostHooks); ++i) {
+            std::string name;
+            if (label(list[i], name)) {
+                out.push_back(std::move(name));
+            }
+        }
+    };
+    names(value["hooks"], program.hooks);
+    names(value["off"], program.off);
+    for (const std::string& hook : program.hooks) {
+        std::string before;
+        label(value["after"][hook], before, true);
+        program.after.push_back(std::move(before));
     }
 
     const json::Value& panels = value["panels"];
@@ -391,9 +410,20 @@ float layoutPrograms(std::span<const Program> programs, float width, gallery::Di
         panel.space(kControl);
     };
 
+    // "hover, click and card"
+    const auto listed = [](std::span<const std::string> names) {
+        std::string out;
+        for (usize i = 0; i < names.size(); ++i) {
+            out += i == 0 ? "" : i + 1 == names.size() ? " and " : ", ";
+            out += names[i];
+        }
+        return out;
+    };
+
     for (u32 p = 0; p < programs.size(); ++p) {
         const Program& program = programs[p];
-        if (program.commands.empty() && program.panels.empty()) {
+        if (program.commands.empty() && program.panels.empty() && program.hooks.empty() &&
+            program.off.empty()) {
             continue;
         }
         if (panel.height() > 0.0f) {
@@ -401,6 +431,48 @@ float layoutPrograms(std::span<const Program> programs, float width, gallery::Di
         }
         panel.block();
         panel.kind(program.name, program.version);
+        // What it answers in the viewer's place, and where it stands in the person's order:
+        // "Answers card, asked first; hover after sim".
+        if (!program.hooks.empty()) {
+            std::vector<std::string> said;
+            std::vector<std::string> firsts;
+            std::vector<std::string> befores;
+            for (usize h = 0; h < program.hooks.size(); ++h) {
+                if (program.after[h].empty()) {
+                    firsts.push_back(program.hooks[h]);
+                } else if (std::find(befores.begin(), befores.end(), program.after[h]) ==
+                           befores.end()) {
+                    befores.push_back(program.after[h]);
+                }
+            }
+            if (!firsts.empty()) {
+                said.push_back(listed(firsts) + (befores.empty() ? ", asked first" : " first"));
+            }
+            for (const std::string& before : befores) {
+                std::vector<std::string> after;
+                for (usize h = 0; h < program.hooks.size(); ++h) {
+                    if (program.after[h] == before) {
+                        after.push_back(program.hooks[h]);
+                    }
+                }
+                said.push_back(listed(after) + " after " + before);
+            }
+            std::string says = "Answers ";
+            for (usize s = 0; s < said.size(); ++s) {
+                says += (s == 0 ? "" : "; ") + said[s];
+            }
+            panel.space(kRowGap);
+            panel.text(says, kPanelSmall, chrome::kMuted, 3);
+            if (!befores.empty()) {
+                panel.space(kRowGap);
+                button("Ask first", "", targetOf(p + first, true, kAskFirstCommand, 0, 0));
+            }
+        }
+        if (!program.off.empty()) {
+            panel.space(kRowGap);
+            panel.text("Off for answering late: " + listed(program.off), kPanelSmall,
+                       chrome::kMuted, 3);
+        }
         for (u32 c = 0; c < program.commands.size(); ++c) {
             panel.space(kRowGap);
             const Command& command = program.commands[c];
@@ -506,6 +578,12 @@ std::optional<std::string> usePrograms(std::span<Program> programs, u32 target) 
         return std::nullopt;
     }
     Program& program = programs[p];
+    if ((target & kCommandBit) != 0 && index == kAskFirstCommand) {
+        const bool after = std::any_of(program.after.begin(), program.after.end(),
+                                       [](const std::string& before) { return !before.empty(); });
+        return after ? std::optional(useJson(program, kAskFirst, nullptr, nullptr, std::nullopt))
+                     : std::nullopt;
+    }
     if ((target & kCommandBit) != 0) {
         return index < program.commands.size()
                    ? std::optional(useJson(program, program.commands[index].id, nullptr, nullptr,

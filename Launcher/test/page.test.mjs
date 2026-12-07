@@ -668,6 +668,9 @@ test("protocol 2: a program answers what hover lights and what a click selects",
     await hooker.subscribe(["selection"]);
     assert.deepEqual(await hooker.request("hooks.set", { points: ["hover", "click"] }),
                      { points: { hover: "owner", click: "owner" } });
+    // The Programs view says what it answers, and that it is asked first.
+    assert.ok(await page.until(`document.querySelector(".structure .programs-view").textContent
+                                  .includes("Answers hover and click, asked first")`), "the Programs view says so");
 
     // Over the part: it is asked, as a pick names it, and its answer lights the part in red.
     await page.move(10, 10);
