@@ -2,9 +2,9 @@
 
 import { readFile, stat } from "node:fs/promises";
 import { basename, relative, resolve } from "node:path";
-import { contactSheet, importModel, listModels, nativeAvailable, openInViewer, readFacts, readStats,
-         readTree, render, viewerApplication } from "./native.mjs";
-import { linkToPage, openInPage, pageRender, pageTree, showInPage, viewerServer } from "./page.mjs";
+import { contactSheet, importModel, listModels, measureBlob, nativeAvailable, openInViewer, readFacts,
+         readStats, readTree, render, viewerApplication } from "./native.mjs";
+import { linkToPage, openInPage, pageMeasure, pageRender, pageTree, showInPage, viewerServer } from "./page.mjs";
 import { COLOURS, STYLES, VIEWS, viewOf } from "./view.mjs";
 import { connect } from "../client/index.mjs";
 import { Catalogues } from "./catalogues.mjs";
@@ -24,7 +24,9 @@ export const instructions =
   "get_structure lists the assemblies and parts; render_view returns a picture you can look " +
   "at, in any view and drawing style (illustration, metal, clay, blueprint, technical, " +
   "studio). To study a part, pass names from get_structure as isolate, and use section to cut " +
-  "through the model. open_in_viewer shows the model to the user, live: in the GeometryView app, " +
+  "through the model. measure_model measures it as drawn, in millimetres: a part's size, each " +
+  "face's area and kind of surface, and how far apart two parts are. open_in_viewer shows the " +
+  "model to the user, live: in the GeometryView app, " +
   "in their browser, or, when they want to see it inside this chat app, as a link to open in " +
   "the app's own browser (where: link). view_folder pictures a whole folder of models on one " +
 "contact sheet with a numbered index, to survey a library or find a part by eye. " +
@@ -200,6 +202,63 @@ function counts(nodes) {
 
 const round = (value) => +value.toPrecision(4);
 
+// ---- Measures (measure_model) -------------------------------------------------------------------
+
+/// A part as an AI app names it: a name as get_structure lists it, or the names from the top down
+/// to it joined by "/", for one whose name others share. Its node, or a throw that says what to
+/// name instead.
+export function findPart(nodes, part) {
+  const label = (index) => pathOf(nodes, index).join("/");
+  const unique = (found, why) => {
+    if (found.length === 1) return found[0];
+    if (found.length === 0) throw new Error(why);
+    const shown = found.slice(0, 5).map((index) => `"${label(index)}"`).join(", ");
+    throw new Error(`${found.length} parts are named "${part}": name one by its path, as ${shown}` +
+                    `${found.length > 5 ? ", …" : ""}.`);
+  };
+  const candidates = nodes.map((_, index) => index).filter((index) => nodes[index].kind !== "body" ||
+                                                                       nodes[nodes[index].parent]?.kind !== "part");
+  if (part.includes("/")) {
+    const steps = part.split("/");
+    const found = candidates.filter((index) => {
+      const path = pathOf(nodes, index);
+      return path.length === steps.length && path.every((name, k) => name.toLowerCase() === steps[k].toLowerCase());
+    });
+    return unique(found, `Nothing's path is "${part}": get_structure lists the parts.`);
+  }
+  const needle = part.toLowerCase();
+  const named = candidates.filter((index) => nodes[index].name.toLowerCase() === needle);
+  if (named.length > 0) return unique(named);
+  return unique(candidates.filter((index) => nodes[index].name.toLowerCase().includes(needle)),
+                `No part's name is or contains "${part}": get_structure lists them.`);
+}
+
+/// A node's names from the top down.
+function pathOf(nodes, index) {
+  const names = [];
+  for (let at = index; at >= 0; at = nodes[at].parent) names.push(nodes[at].name);
+  return names.reverse();
+}
+
+/// A node as a layer's target names it, by names: where siblings share a name, which of them,
+/// counting from 0.
+function namesTarget(nodes, index) {
+  const steps = [];
+  for (let at = index; at >= 0; at = nodes[at].parent) {
+    const { parent, name } = nodes[at];
+    const same = [];
+    for (let i = 0; i < nodes.length; ++i) {
+      if (nodes[i].parent === parent && nodes[i].name === name) same.push(i);
+    }
+    steps.push(same.length > 1 ? [name, same.indexOf(at)] : name);
+  }
+  return { names: steps.reverse() };
+}
+
+// Millimetres to five figures; under 50 nm, the noise of placing a float, 0.
+const mm = (value) => (Math.abs(value) < 5e-5 ? "0" : `${+value.toPrecision(5)}`);
+const point = (p) => `[${p.map(mm).join(", ")}]`;
+
 // ---- Tools -------------------------------------------------------------------------------------
 
 export const tools = [
@@ -259,6 +318,80 @@ export const tools = [
                                       : await pageTree(file);
       const text = outline(nodes, { filter, maxLines, addresses });
       return [{ type: "text", text: text || `No part's name contains "${filter}".` }];
+    },
+  },
+  {
+    name: "measure_model",
+    description: "Measures a CAD model's geometry as it is drawn, in millimetres: a part's size " +
+                 "(the box of its own points, so tighter than an estimate), its faces (each one's " +
+                 "area, centre, kind of surface such as plane or cylinder, and normal where flat), " +
+                 "or the distance between two parts (their nearest points; 0 where they touch). " +
+                 "Name parts as get_structure lists them; where parts share a name, give its path " +
+                 "of names from the top, joined by /. As exact as the triangles drawn: a curved " +
+                 "face's area is a little under the true surface's.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path,
+        measure: { type: "string", enum: ["size", "faces", "distance"], default: "size" },
+        part: { type: "string", description: "The part, or assembly for size: the whole model if left out." },
+        to: { type: "string", description: "For distance: the other part." },
+        max_faces: { type: "integer", minimum: 1, maximum: 2000, default: 40,
+                     description: "For faces: how many to list, the largest first." },
+      },
+      required: ["path"],
+    },
+    async call({ path: file, measure = "size", part, to, max_faces: maxFaces = 40 }) {
+      const native = nativeAvailable();
+      const blob = native ? (await importModel(file)).blob : null;
+      const nodes = native ? await readTree(blob) : await pageTree(file);
+      const ask = (method, params) => (native ? measureBlob(blob, method, params) : pageMeasure(file, method, params));
+      const roots = nodes.map((_, index) => index).filter((index) => nodes[index].parent < 0);
+      const nameOf = (index) => nodes[index].name || `(unnamed ${nodes[index].kind})`;
+      if (measure === "size") {
+        const asked = part === undefined ? roots : [findPart(nodes, part)];
+        const { boxes } = await ask("scene.box", { nodes: asked });
+        const lines = boxes.map((box) => {
+          if (!box.min) return `${nameOf(box.node)}: nothing to measure.`;
+          const size = box.max.map((v, k) => mm(v - box.min[k]));
+          return `${nameOf(box.node)}: ${size.join(" × ")} mm, from ${point(box.min)} to ${point(box.max)}` +
+                 `${box.exact ? "" : " (estimated: its geometry is past what one answer reads)"}.`;
+        });
+        return [{ type: "text", text: lines.join("\n") }];
+      }
+      if (measure === "faces") {
+        if (part === undefined) throw new Error("faces measures one part: say which, as part.");
+        const index = findPart(nodes, part);
+        const bodies = nodes[index].bodies[1] - nodes[index].bodies[0];
+        if (bodies !== 1) {
+          throw new Error(`${nameOf(index)} has ${bodies} bodies; faces measures a part of one body.`);
+        }
+        const { faces } = await ask("scene.faces", { node: index });
+        const total = faces.reduce((sum, face) => sum + face.area, 0);
+        // Their kinds, where the file says: a file imported before kinds were kept says none.
+        const kinds = {};
+        for (const face of faces) if (face.kind) kinds[face.kind] = (kinds[face.kind] ?? 0) + 1;
+        const counted = Object.entries(kinds).map(([kind, count]) => `${count} ${kind}`).join(", ");
+        const largest = [...faces].sort((a, b) => b.area - a.area).slice(0, maxFaces);
+        const lines = [
+          `${nameOf(index)}: ${faces.length} faces, ${mm(total)} mm² in all${counted ? ` (${counted})` : ""}.`,
+          `The ${largest.length === faces.length ? "faces" : `${largest.length} largest`}, by the file's ids:`,
+          ...largest.map((face) => `${face.face}${face.kind ? ` ${face.kind}` : ""}: ${mm(face.area)} mm², ` +
+                                   `centre ${point(face.center)}${face.normal ? `, normal ${point(face.normal)}` : ""}`),
+        ];
+        return [{ type: "text", text: lines.join("\n") }];
+      }
+      if (measure === "distance") {
+        if (part === undefined || to === undefined) throw new Error("distance measures between two parts: give part and to.");
+        const a = findPart(nodes, part), b = findPart(nodes, to);
+        const found = await ask("scene.distance", { a: namesTarget(nodes, a), b: namesTarget(nodes, b) });
+        const text = found.distance === 0
+          ? `${nameOf(a)} and ${nameOf(b)} touch (0 mm apart), at ${point(found.from)}.`
+          : `${nameOf(a)} and ${nameOf(b)} are ${mm(found.distance)} mm apart: nearest at ${point(found.from)} ` +
+            `on ${nameOf(a)} and ${point(found.to)} on ${nameOf(b)}.`;
+        return [{ type: "text", text }];
+      }
+      throw new Error("measure is size, faces or distance.");
     },
   },
   {

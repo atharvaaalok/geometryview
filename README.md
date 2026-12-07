@@ -135,6 +135,7 @@ you zoom into are meshed again more finely once the view settles.
 
 GeometryView gives AI apps these tools: **open_model**, **get_structure**, **render_view** (any
 view, style, section or part alone, with an [annotation layer](#build-on-it) if given),
+**measure_model**, a part's size, its faces' areas and surfaces, or how far apart two parts are,
 **open_in_viewer**, which shows you the model live, **view_folder**, a whole folder on one contact
 sheet with an index, and **run_command**, which runs the commands your own programs add to the
 viewer. **search_extensions** and **install_extension** find extensions and propose one, which you

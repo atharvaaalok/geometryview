@@ -35,6 +35,8 @@ installs it in one click from the `.mcpb` in the
 
 - `open_model` opens a file and sums it up.
 - `get_structure` lists its assemblies and parts.
+- `measure_model` measures it as drawn, in millimetres: a part's size, each of its faces (area,
+  centre, kind of surface and, where flat, normal), and how far apart two parts are.
 - `render_view` returns a picture: any view, any of six styles, sections at any angle, parts alone,
   and the triangles a model is tessellated into. With an
   [annotation layer](https://github.com/atharvaaalok/geometryview/blob/main/Docs/api/annotations-1.md) it tones the parts and faces the layer names,

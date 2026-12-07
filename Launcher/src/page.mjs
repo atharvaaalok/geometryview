@@ -163,6 +163,12 @@ export async function pageTree(path) {
   return (await viewerServer()).bridge.request("structure", {});
 }
 
+/// A geometry query of the model, opened in the page, which its engine answers.
+export async function pageMeasure(path, method, params) {
+  await openInPage(path);
+  return (await viewerServer()).bridge.request("scene.query", { method, params });
+}
+
 /// A picture of the open model, as PNG bytes.
 export async function pageRender(path, view) {
   await openInPage(path);

@@ -224,6 +224,26 @@ normal; there is no spatial index on the CPU.
   measure` for pictures' callers, and an MCP tool, `measure_model`, for AI apps: a part's size, a
   face's area, the distance between two parts.
 
+*Built (X10):* as planned, with these differences.
+- **Where the code is.** The reader and the measures are in the model layer (`model/body_mesh`,
+  `model/measure`). Reading a query's params and writing its answer is `core/scene_queries`, over a
+  `scene::Scene`: the core uses it for programs, adding the page's reads and `scene.at`'s pick, and
+  `gcli measure` uses it for its command line.
+- **Distance.** A bounding volume hierarchy over each side's triangles, split at the median, four
+  triangles a leaf, is built for the question and dropped with it. The nearest pairs of boxes are
+  searched first, and exact triangle-to-triangle distances are taken in double. Meshlets' spheres
+  were looser than the triangles' own boxes.
+- **The page's reads.** A fresh import's segments now carry their place in the cache file kept, as
+  a streamed one's did, so a body the GPU alone holds is read back from it.
+- **Surface kinds** come from the STEP index when the model is written: the last reference of each
+  face is its surface, and a trimmed surface counts as its basis. The names are `plane`,
+  `cylinder`, `cone`, `sphere`, `torus`, `revolution`, `extrusion`, `bspline`, `offset` and
+  `other`. A file that only OCCT's whole-file reader can read leaves them out, since its worker
+  reports no kinds.
+- **Numbers** are written as floats, the precision the records hold.
+- **`measure_model`** names parts as `get_structure` lists them, or by a path of names where they
+  share one. It answers in text: a size, the largest faces, or a distance with its nearest points.
+
 ### 3. Hooks replace a default, within limits
 
 A hook point has a default, which the kit or the core gives. An extension that registers for it
@@ -669,7 +689,7 @@ pin looks if they want them.
 | X7 | Packages, styles as data, programs started from the viewer, the login item | Built: the CLI, the runner, storage, packages inside the newest viewer, styles on the page and the Mac; the login item tested in a scratch home |
 | X8 | Catalogues, the Extensions page (the hosted site's included), MCP | Built: the page on every surface, the install sheet, signatures, the browser's own packages, the CLI and MCP |
 | X9 | The default catalogue: GeometryView's examples; the linter once it publishes | Built: the examples, made by `Tools/catalogue.mjs`, live once pushed; the linter when it publishes |
-| X10 | The geometry queries: `scene.box`, `scene.faces`, `scene.at`, `scene.distance`, `scene.mesh`; surface kinds recorded at import; `gcli measure` and MCP's `measure_model` | Planned (decision 2, "Planned (X10)") |
+| X10 | The geometry queries: `scene.box`, `scene.faces`, `scene.at`, `scene.distance`, `scene.mesh`; surface kinds recorded at import; `gcli measure` and MCP's `measure_model` | Built (decision 2, "Built (X10)") |
 
 Each lands on Metal and WebGPU, the Mac app and the page (and with it the iPhone), `gcli` and MCP
 together, as ADR 0020's milestones did.
