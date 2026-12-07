@@ -153,8 +153,19 @@ const server = createServer(async (request, response) => {
   const file = join(directory, name);
   try {
     const info = await stat(file);
-    response.writeHead(200, { ...headers, "Content-Length": info.size,
-                              "Content-Type": types[extname(name)] ?? "application/octet-stream" });
+    const type = types[extname(name)] ?? "application/octet-stream";
+    // A range, as "bytes=first-last" or "bytes=first-", as the page reads a body of a cache file
+    // again for a geometry query, and as the iOS shell's server sends one.
+    const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? "");
+    if (range && Number(range[1]) < info.size) {
+      const first = Number(range[1]);
+      const last = Math.min(range[2] ? Number(range[2]) : info.size - 1, info.size - 1);
+      response.writeHead(206, { ...headers, "Content-Length": last - first + 1, "Content-Type": type,
+                                "Content-Range": `bytes ${first}-${last}/${info.size}`, "Accept-Ranges": "bytes" });
+      createReadStream(file, { start: first, end: last }).pipe(response);
+      return;
+    }
+    response.writeHead(200, { ...headers, "Content-Length": info.size, "Content-Type": type, "Accept-Ranges": "bytes" });
     createReadStream(file).pipe(response);
   } catch {
     response.writeHead(404, headers).end();
