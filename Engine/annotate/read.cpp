@@ -10,9 +10,9 @@ namespace {
 
 using Kind = json::Reader::Kind;
 
+// A step's name: empty names a node that has none, as an STL's only node.
 bool nameText(const std::string& name) {
-    const usize count = characters(name);
-    return count >= 1 && count <= 1024;
+    return characters(name) <= 1024;
 }
 
 } // namespace
@@ -180,7 +180,7 @@ bool nameSteps(json::Reader& r, std::vector<NameStep>& out) {
             ok = false;
         }
     }
-    return ok && !out.empty();
+    return ok; // none names the root
 }
 
 bool target(json::Reader& r, Target& out, std::string& why, u32* document) {
@@ -206,7 +206,7 @@ bool target(json::Reader& r, Target& out, std::string& why, u32* document) {
             out.form = Target::Form::Names;
             if (!nameSteps(r, out.names)) {
                 ok = false;
-                why = "its names are not 1 to 256 names, or [name, number]";
+                why = "its names are not up to 256 names, or [name, number]";
             }
         } else if (name == "part") {
             ++forms;

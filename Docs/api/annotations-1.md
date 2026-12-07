@@ -187,7 +187,8 @@ A target names exactly one of `occurrence`, `names` or `part`. It may add `faces
 | Form | Names |
 |---|---|
 | `{"occurrence": ["#16", "#412"]}` | One placed part or body, by the source ids along its path from the root |
-| `{"names": ["Gearbox", ["Cover", 1]]}` | The same, by names. `["Cover", 1]` is the second sibling called Cover, counting from 0. A bare name must be unique among its siblings. |
+| `{"names": ["Gearbox", ["Cover", 1]]}` | The same, by names. `["Cover", 1]` is the second sibling called Cover, counting from 0. A bare name must be unique among its siblings. `""` names a node that has none. |
+| `{"names": []}` | The root: the whole model, where the file has one root. An STL file's only node is its root. |
 | `{"part": "#55"}` | Every placement of a part (a definition) |
 | `… "faces": ["#8812", "#8813"]` | Those faces of what the rest names |
 
@@ -210,7 +211,7 @@ A target names exactly one of `occurrence`, `names` or `part`. It may add `faces
 |---|---|
 | `ok` | Resolved |
 | `missing` | No such id or name. The report gives the step where the path failed. |
-| `ambiguous` | A bare name matched several siblings, or a solid one that a part maps several times. The report gives how many. |
+| `ambiguous` | A bare name matched several siblings, a solid one that a part maps several times, or `"names": []` a file of several roots. The report gives how many. |
 | `stale` | The layer was made for another version of the file, and this target didn't resolve in this one |
 | `unsupported` | The file keeps no ids of that kind. An STL file, or a STEP file read whole by the importer's fallback, keeps none, so only `names` work there. |
 
