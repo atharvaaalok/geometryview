@@ -188,7 +188,7 @@ everything else in the chat.
 ## Build on it
 
 GeometryView can show what your own tools know about a model, such as review notes, lint findings,
-simulation results or measurements, without a fork and without code of yours running in it:
+simulation results or measurements, without a fork:
 
 - **Annotation layers** are JSON files of what to show: parts and faces toned, pins and labels,
   dimensions, and a view to look at each item from. Save `bracket.annotations.json` beside
@@ -199,13 +199,25 @@ simulation results or measurements, without a fork and without code of yours run
   `npx geometryview` runs. They open models, show layers, move the camera, hear what you click, and
   give you commands and panels, which GeometryView draws in its own style. The clients, for Node,
   with TypeScript types, and for Python, have no dependencies.
+- **Extensions** change the viewer itself, as you choose. One can run JavaScript inside the viewer,
+  in a sandbox that sees none of your files and reaches no network but what it lists; start a
+  program beside it; or add styles. It may draw in colours and colour maps of its own, show its own
+  panels, measure the model as drawn, and answer what hover lights and what a click selects. With
+  nothing given, everything looks as your style says.
+
+Extensions come from the **Extensions** page: the browser's toolbar, or **Extensions…** (⇧⌘X) in
+the Mac app. It searches catalogues, lists anyone can publish at an address. GeometryView's own
+has two examples to try, a simulation viewer and two styles, and anyone else's is marked "Not
+checked by GeometryView". Nothing installs without you: the page shows what an extension does and
+may reach first, and an AI app can only propose one. `geometryview extensions` does the same from
+a terminal, and adds a folder of your own.
 
 A layer looks the same on every surface, in every style, and in the pictures AI apps get.
 `geometryview annotate-check` checks one in every view, style and size its users might see it in.
 
 **Start with [Docs/EXTENDING.md](Docs/EXTENDING.md):** the guide, the examples, and the references
-for layers and the protocol. Both are previews, and may change until the first outside tool has
-been built on them.
+for layers, the protocol, packages and catalogues. They are previews, and may change until the
+first outside tool has been built on them.
 
 ## Mac app
 
