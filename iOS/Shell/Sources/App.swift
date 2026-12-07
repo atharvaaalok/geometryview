@@ -54,7 +54,11 @@ final class Host: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         Run(transport: .loopback, page: "viewer", label: "", query: "", name: "viewer"),
     ]
     private let opened = OpenedFiles()
-    private lazy var library = ShellLibrary(opened: opened)
+    private lazy var library: ShellLibrary = {
+        let library = ShellLibrary(opened: opened)
+        library.isViewer = { [weak self] message in self?.fromViewer(message) ?? false }
+        return library
+    }()
     private var pageReady = false
     private var pending: String?    // a document to hand the page once it is ready
     private var lastOpened: String? // the last document handed over, to reopen after a restart
@@ -131,7 +135,10 @@ final class Host: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
 
         let configuration = WKWebViewConfiguration()
         configuration.setURLSchemeHandler(SchemeHandler(files: files), forURLScheme: SchemeHandler.scheme)
-        configuration.userContentController.add(self, name: "census")
+        // The census's reports are written only while measuring.
+        if measuring {
+            configuration.userContentController.add(self, name: "census")
+        }
         configuration.userContentController.add(self, name: "shell")
         configuration.userContentController.addScriptMessageHandler(library, contentWorld: .page, name: "library")
         let view = WKWebView(frame: .zero, configuration: configuration)
@@ -199,8 +206,37 @@ final class Host: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 waitingForPort = true
                 return
             }
-            webView?.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(path)")!))
+            let request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(path)")!)
+            // The cookie the person's files are served with, in this web view's store first.
+            guard let webView, let server,
+                let cookie = HTTPCookie(properties: [
+                    .name: LoopbackServer.cookieName, .value: server.secret, .domain: "127.0.0.1",
+                    .path: "/", .sameSitePolicy: HTTPCookieStringPolicy.sameSiteStrict,
+                    HTTPCookiePropertyKey("HttpOnly"): "TRUE",
+                ])
+            else {
+                webView?.load(request)
+                return
+            }
+            let cookies = webView.configuration.websiteDataStore.httpCookieStore
+            cookies.setCookie(cookie) { [weak webView] in
+                webView?.load(request)
+            }
         }
+    }
+
+    /// Whether a message came from the viewer itself: the web view's top frame, on the shell's own
+    /// origin. A frame in it, an extension's or a panel's page, never speaks to the shell.
+    func fromViewer(_ message: WKScriptMessage) -> Bool {
+        guard message.frameInfo.isMainFrame else {
+            return false
+        }
+        let origin = message.frameInfo.securityOrigin
+        if origin.protocol == SchemeHandler.scheme {
+            return true
+        }
+        return origin.protocol == "http" && origin.host == "127.0.0.1"
+            && port.map { origin.port == Int($0) } == true
     }
 
     private func next() {
@@ -249,6 +285,9 @@ final class Host: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     // says, on the shell's own channel, when it is ready.
     func userContentController(_ controller: WKUserContentController,
                                didReceive message: WKScriptMessage) {
+        guard fromViewer(message) else {
+            return
+        }
         if message.name == "shell" {
             let body = message.body as? [String: Any]
             if body?["ready"] as? Bool == true {
@@ -259,11 +298,17 @@ final class Host: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             }
             return
         }
-        guard let text = message.body as? String,
+        // A report's name is its label, made a file name: no folders, nothing hidden.
+        guard measuring, let text = message.body as? String,
             let received = text.data(using: .utf8),
             var report = try? JSONSerialization.jsonObject(with: received) as? [String: Any],
-            let name = report["label"] as? String
+            let label = report["label"] as? String
         else {
+            return
+        }
+        let name = String(
+            label.filter { $0.isLetter || $0.isNumber || "-_.".contains($0) }.prefix(120))
+        guard !name.isEmpty, !name.hasPrefix(".") else {
             return
         }
         // How hot the phone ran, since iOS slows the GPU as it heats.
