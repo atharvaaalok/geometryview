@@ -447,3 +447,44 @@ test("any bytes unzip to safe paths or are refused with a reason; any JSON is a 
     }
   }
 });
+
+test("GeometryView's own catalogue is in step with its examples, and installs each of them", async () => {
+  const repository = new URL("../../", import.meta.url);
+  const { build } = await import(new URL("Tools/catalogue.mjs", repository));
+  const { json, zips, problems } = build();
+  assert.deepEqual(problems, []);
+  assert.deepEqual(zips.filter((z) => z.fresh).map((z) => z.file), [], "every example's version is packed: node Tools/catalogue.mjs");
+  const listed = readFileSync(new URL("geometryview-catalogue.json", repository), "utf8");
+  assert.equal(listed, json, "geometryview-catalogue.json is in step: node Tools/catalogue.mjs");
+  const read = checkCatalogue(JSON.parse(listed));
+  assert.deepEqual(read.problems, []);
+
+  // Its raw files, as GitHub serves them once pushed, answered from this repository.
+  const raw = "https://raw.githubusercontent.com/atharvaaalok/geometryview/main/";
+  const fetch = async (url) => {
+    if (!url.startsWith(raw)) return new Response(null, { status: 404 });
+    const bytes = readFileSync(new URL(url.slice(raw.length), repository));
+    return new Response(bytes, { headers: { "content-length": String(bytes.length) } });
+  };
+  const home = mkdtempSync(join(tmpdir(), "geometryview-default-"));
+  const packages = new Packages(home, { version: kVersion });
+  const catalogues = new Catalogues({ home, packages, version: kVersion, platform: "darwin-arm64", fetch,
+                                      defaultCatalogue: `${raw}geometryview-catalogue.json` });
+  try {
+    const found = await catalogues.search("");
+    assert.deepEqual(found.map((r) => [r.id, r.catalogue.checked, r.runs]).sort(),
+                     [["com.aalok.geometryview.simulation", true, true], ["com.aalok.geometryview.styles", true, true]]);
+    for (const { id } of found) {
+      const sheet = await catalogues.prepare({ id });
+      assert.equal(sheet.catalogue.name, "GeometryView");
+      catalogues.install(sheet.ticket);
+      assert.deepEqual(packages.get(id).problems, []);
+      assert.equal(packages.get(id).catalogue, `${raw}geometryview-catalogue.json`);
+    }
+    assert.ok(packages.get("com.aalok.geometryview.simulation").manifest.inside);
+    assert.equal(packages.get("com.aalok.geometryview.styles").manifest.contributes.styles.length, 2);
+  } finally {
+    catalogues.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});

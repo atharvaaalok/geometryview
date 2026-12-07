@@ -1,0 +1,69 @@
+{
+  "schema": "geometryview.catalogue/1",
+  "name": "GeometryView",
+  "owner": "GeometryView",
+  "homepage": "https://github.com/atharvaaalok/geometryview",
+  "extensions": [
+    {
+      "id": "com.aalok.geometryview.styles",
+      "name": "Two styles",
+      "publisher": "GeometryView",
+      "description": "Two styles, as data over built-in ones: a sepia print and a night studio. An example of a package that adds styles and runs nothing.",
+      "keywords": [
+        "style",
+        "theme",
+        "example"
+      ],
+      "homepage": "https://github.com/atharvaaalok/geometryview/tree/main/Docs/api/examples/extensions/styles",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "engines": {
+            "geometryview": ">=0.10.1"
+          },
+          "permissions": {
+            "network": []
+          },
+          "packages": {
+            "any": {
+              "url": "https://raw.githubusercontent.com/atharvaaalok/geometryview/main/catalogue/com.aalok.geometryview.styles-1.0.0.zip",
+              "size": 1717,
+              "sha256": "dd180120b25b93d044c736e2af6e8fc7c333d24cabd3fd317fda520e05f1c541"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "com.aalok.geometryview.simulation",
+      "name": "Simulation viewer",
+      "publisher": "GeometryView",
+      "description": "Heat spreading over a plate under the model, played, stepped and recoloured from its own panel: an example of a simulation viewer built as an extension.",
+      "keywords": [
+        "simulation",
+        "colour map",
+        "heat",
+        "example"
+      ],
+      "homepage": "https://github.com/atharvaaalok/geometryview/tree/main/Docs/api/examples/extensions/simulation",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "engines": {
+            "geometryview": ">=0.10.1"
+          },
+          "permissions": {
+            "network": []
+          },
+          "packages": {
+            "any": {
+              "url": "https://raw.githubusercontent.com/atharvaaalok/geometryview/main/catalogue/com.aalok.geometryview.simulation-1.0.0.zip",
+              "size": 12305,
+              "sha256": "7d2597de54b6bf68233af18cdf28e8f71cb6728c9d26317cf1fe08ae35e1e865"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
