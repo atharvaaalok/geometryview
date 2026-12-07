@@ -79,7 +79,7 @@ async function askInTerminal(question) {
   }
 }
 
-const usage = {
+export const usage = {
   extensions: "usage: geometryview extensions add <folder> [--link] | list | enable <id> | disable <id> | remove <id>\n" +
               "       geometryview extensions search [words] | install <id> [<version>] [--catalogue <url>] [--yes] | update [<id>]\n" +
               "       geometryview extensions catalogues | catalogue add <url> | catalogue remove <url>",
