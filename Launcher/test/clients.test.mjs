@@ -1078,11 +1078,13 @@ test("an extension inside a page the launcher opened: its session at /inside, wi
   const socket = new WebSocket(`ws://127.0.0.1:${viewer.port}/inside?token=${viewer.token}`, { headers: { Origin: own } });
   const answers = new Map();
   const offs = [];
+  let took; // what its library says the answer took it, as api/inside.js does
   socket.onmessage = ({ data }) => {
     const message = JSON.parse(data);
     // The viewer asks what hover lights: answered 10 ms on, later than an extension inside may.
     if (message.method === "hook.hover") {
-      setTimeout(() => socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { show: [] } })), 10);
+      setTimeout(() => socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { show: [] },
+                                                    ...(took === undefined ? {} : { tookMs: took }) })), 10);
     } else if (message.method === "hooks.off") {
       offs.push(message.params);
     } else {
@@ -1112,11 +1114,23 @@ test("an extension inside a page the launcher opened: its session at /inside, wi
     assert.equal((await ask(5, "hello", { protocols: [2] })).error.code, -32600, "hello was said");
 
     // Its hooks' answers have less time than a program's outside: three later than 4 ms take it.
+    // What counts is the time it says it took, from hearing the ask to answering, and not the
+    // viewer's wait on either side, as an iPhone's while it draws a frame: 10 ms there and back,
+    // but half a millisecond its own, are in time.
     assert.deepEqual(hello.result.hooks.budgetMs, { hover: 4, click: 16, card: 16 });
     assert.deepEqual((await ask(6, "hooks.set", { points: ["hover"] })).result, { points: { hover: "owner" } });
-    for (let n = 1; n <= 3; ++n) {
+    const answered = () => page.asked.filter((a) => a.method === "hook.answer").length;
+    took = 0.5;
+    for (let n = 1; n <= 4; ++n) {
       page.emit("hook.ask", { ask: 100 + n, point: "hover", under: {} });
-      assert.ok(await until(() => page.asked.filter((a) => a.method === "hook.answer").length === n));
+      assert.ok(await until(() => answered() === n));
+    }
+    assert.equal(offs.length, 0, "in time by its own count");
+    // Saying it took 9 ms, or saying nothing, is late: the third in a row takes the point.
+    for (const [n, said] of [[5, 9], [6, undefined], [7, 9]]) {
+      took = said;
+      page.emit("hook.ask", { ask: 100 + n, point: "hover", under: {} });
+      assert.ok(await until(() => answered() === n));
     }
     assert.ok(await until(() => offs.length === 1));
     assert.deepEqual(offs[0], { point: "hover", why: "Three answers in a row came later than 4 ms." });

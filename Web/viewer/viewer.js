@@ -1175,7 +1175,8 @@ async function reopenRecent(entry, add) {
 // Puts what opened at the top of Recent. Kept imports of files that fall off are deleted, unless
 // they are open, so what this browser keeps stays as Recent names.
 async function rememberOpened(name) {
-  if (!name) return;
+  // A check of extensions on a person's own phone leaves their Recent as it was.
+  if (!name || params.get("test") === "extensions") return;
   const source = sources.get(name) ?? {};
   const entry = { key: name, name, where: source.where ?? "Kept in this browser", openedAt: Date.now() };
   if (keys.has(name)) entry.cacheKey = keys.get(name);
@@ -1714,6 +1715,7 @@ else if (params.get("test") === "thumbs") runThumbsTest().catch((error) => post(
 else if (params.get("test") === "worker") runWorkerTest().catch((error) => post({ error: error.message }));
 else if (params.get("test") === "gallery") runGalleryTest().catch((error) => post({ error: error.message, stack: error.stack }));
 else if (params.get("test") === "labels") runLabelsTest().catch((error) => post({ error: error.message, stack: error.stack }));
+else if (params.get("test") === "extensions") runExtensionsTest().catch((error) => post({ error: error.message, stack: error.stack }));
 else if (params.has("test")) runTest().catch((error) => post({ error: error.message }));
 
 // ---- The launcher's bridge ---------------------------------------------------------------------
@@ -3178,6 +3180,242 @@ async function runLabelsTest() {
   const labelled = await turn();
   await post({ pins: count, steps, canvas: [canvas.width, canvas.height], targets: report.targets ?? null,
                none, labelled, ...(params.has("again") ? { again: await turn() } : {}) });
+}
+
+// What extensions inside the viewer do on this device, for the iOS shell's
+// `loopback:viewer:model=ple120-kinds&test=extensions`, with no launcher: their sandbox, the
+// geometry queries asked from inside, the hooks' answers timed and split, an HTML panel, and one
+// stopped when busy. Each extension says what it found in a panel of its own; one report is posted.
+// `steps` moves the pointer fewer times, where a hidden view (a WebKit harness) is slow to.
+async function runExtensionsTest() {
+  const ready = await waitFor(Events.SceneReady);
+  if (ready.kind === Events.Failed) throw new Error(ready.message);
+  await sleep(1500);
+  const extensions = window.geometryViewExtensions;
+  const round = (ms) => Math.round(ms * 100) / 100;
+  // Each extension says what it found in a panel, its JSON split over text rows, as the programs
+  // the page is given to show.
+  const said = new Map(), clients = new Map();
+  // The first starts the host: its hub, frame and Worker.
+  let started = performance.now();
+  await extensions.start({ id: "dev.first", name: "first", version: "1", module: "export function activate() {}" });
+  const firstMs = round(performance.now() - started);
+  await extensions.stop("dev.first");
+  const programs = handlers.programs;
+  handlers.programs = async (params) => {
+    for (const program of params?.programs ?? []) {
+      clients.set(program.name, program.client);
+      for (const panel of program.panels ?? []) {
+        const text = (panel.rows ?? []).map((row) => row.text ?? "").join("");
+        const found = /^@([a-z]+)(\{.*\})@$/s.exec(text);
+        if (found) said.set(found[1], JSON.parse(found[2]));
+      }
+    }
+    return programs(params);
+  };
+  // What extension `id` said, once it has, or that it timed out; `stop` stops it then.
+  const found = async (id, { ms = 30000, stop = true } = {}) => {
+    for (const end = performance.now() + ms; performance.now() < end && !said.has(id);) await sleep(50);
+    if (stop) await extensions.stop(`dev.${id}`);
+    return said.get(id) ?? { timedOut: true };
+  };
+  const tell = (id) => `{
+    const text = "@${id}" + JSON.stringify(r) + "@";
+    const rows = [];
+    for (let at = 0; at < text.length; at += 900) rows.push({ kind: "text", text: text.slice(at, at + 900) });
+    await viewer.request("panels.set", { id: "r", title: "R", rows });
+  }`;
+  const report = { firstMs };
+
+  // Its sandbox: an origin of its own, none of the page's storage, no network but what it lists,
+  // nothing a program outside alone may do, and WebAssembly.
+  const sandbox = `export async function activate(viewer) {
+    const r = { protocol: viewer.welcome.protocol, origin: self.origin, budgetMs: viewer.welcome.hooks?.budgetMs };
+    try { indexedDB.open("library"); r.idb = "opened"; } catch (e) { r.idb = e.name; }
+    try { await navigator.storage.getDirectory(); r.opfs = "opened"; } catch (e) { r.opfs = e.name; }
+    try { await fetch(${JSON.stringify(location.origin + "/viewer/index.html")}, { mode: "no-cors" }); r.page = "reached"; }
+    catch (e) { r.page = "refused"; }
+    try { await viewer.request("open", { path: "/etc/hosts" }); r.open = "opened"; } catch (e) { r.open = e.code; }
+    try { await WebAssembly.instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])); r.wasm = "ran"; } catch (e) { r.wasm = e.name; }
+    ${tell("sandbox")}
+  }`;
+  started = performance.now();
+  await extensions.start({ id: "dev.sandbox", name: "sandbox", version: "1", module: sandbox });
+  report.startMs = round(performance.now() - started);
+  report.sandbox = await found("sandbox");
+
+  // The geometry queries, asked from inside, of the gearbox: as gcli measure answers them on a Mac.
+  const queries = `export function activate(viewer) { setTimeout(() => measure(viewer), 0); }
+  async function measure(viewer) {
+    const r = {};
+    const timed = async (method, params) => {
+      const started = performance.now();
+      try {
+        const answer = await Promise.race([viewer.request(method, params),
+          new Promise((_, no) => setTimeout(() => no(new Error("no answer in 15 s")), 15000))]);
+        return { ms: performance.now() - started, answer };
+      } catch (e) { return { ms: performance.now() - started, error: { code: e.code, message: e.message } }; }
+    };
+    const root = "planetary_neugart_ple_3stage";
+    const box = await timed("scene.box", { nodes: [0] });
+    r.box = box.error ?? { ms: box.ms, ...box.answer.boxes[0] };
+    const faces = await timed("scene.faces", { node: 2 });
+    r.faces = faces.error ?? { ms: faces.ms, count: faces.answer.faces.length,
+      area: faces.answer.faces.reduce((sum, f) => sum + f.area, 0),
+      kinds: faces.answer.faces.reduce((k, f) => ({ ...k, [f.kind ?? "none"]: (k[f.kind ?? "none"] ?? 0) + 1 }), {}) };
+    const mesh = await timed("scene.mesh", { node: 2 });
+    r.mesh = mesh.error ?? { ms: mesh.ms, positions: mesh.answer.positions.length, triangles: mesh.answer.triangles.length,
+                             faceIds: mesh.answer.faceIds.length };
+    const packed = await timed("scene.mesh", { node: 2, encoding: "base64" });
+    r.packed = packed.error ?? { ms: packed.ms, positions: atob(packed.answer.positions).length / 4 };
+    const apart = await timed("scene.distance", { a: { names: [root, "stage1"] }, b: { names: [root, "stage3"] } });
+    r.distance = apart.error ?? { ms: apart.ms, distance: apart.answer.distance };
+    const whole = await timed("scene.distance", { a: { names: [root, "housing"] }, b: { names: [root, "stage2"] } });
+    r.housing = whole.error ?? { ms: whole.ms, distance: whole.answer.distance };
+    const view = await viewer.request("camera.get");
+    const x = Math.round(view.clear.left + (view.viewport.width - view.clear.left - view.clear.right) / 2);
+    const y = Math.round(view.clear.top + (view.viewport.height - view.clear.top - view.clear.bottom) / 2);
+    const at = await timed("scene.at", { x, y });
+    r.at = at.error ?? { ms: at.ms, part: at.answer.part, normal: at.answer.normal, path: Boolean(at.answer.path) };
+    ${tell("queries")}
+  }`;
+  await extensions.start({ id: "dev.queries", name: "queries", version: "1", module: queries });
+  report.queries = await found("queries", { ms: 60000 });
+
+  // The hooks, answered inside: hover's as the pointer crosses the model, then click's. Each is
+  // timed from the page's ask to the answer reaching it, and split where it was heard inside (the
+  // clocks of page and Worker agree, both counting from 1970). And the way there and back with
+  // nothing drawing: a request of the extension's, answered by the page while the view is still.
+  const now = () => performance.timeOrigin + performance.now();
+  const asks = new Map(), answers = new Map(), frames = [];
+  const send = sendProtocolEvent;
+  sendProtocolEvent = (event, params) => {
+    if (event === "hook.ask") asks.set(params.ask, { point: params.point, at: now() });
+    send(event, params);
+  };
+  const answer = handlers["hook.answer"];
+  handlers["hook.answer"] = async (params) => {
+    answers.set(params?.ask, now());
+    return answer(params);
+  };
+  const hooks = `export function activate(viewer) {
+    const heard = { hover: [], click: [] };
+    const off = [];
+    viewer.on("hooks.off", ({ point, why }) => off.push({ point, why, at: performance.timeOrigin + performance.now() }));
+    viewer.handle("hook.hover", ({ under }) => {
+      heard.hover.push(performance.timeOrigin + performance.now());
+      return under.path ? { show: [{ target: { occurrence: under.path }, colour: "#ff0000", lit: true }] } : {};
+    });
+    viewer.handle("hook.click", () => { heard.click.push(performance.timeOrigin + performance.now()); return { default: true }; });
+    viewer.on("command", async ({ command }) => {
+      if (command !== "report") return;
+      const still = [];
+      for (let i = 0; i < 40; ++i) {
+        const started = performance.now();
+        await viewer.request("camera.get");
+        still.push(Math.round((performance.now() - started) * 100) / 100);
+      }
+      const r = { heard, off, still };
+      ${tell("hooks")}
+    });
+    viewer.request("commands.set", { commands: [{ id: "report", title: "Report" }] });
+    viewer.request("hooks.set", { points: ["hover", "click"] });
+  }`;
+  await extensions.start({ id: "dev.hooks", name: "hooks", version: "1", module: hooks });
+  await sleep(500);
+  const { Pointer, Buttons } = await import("./engine.js");
+  const steps = Number(params.get("steps") ?? 240);
+  let last = performance.now();
+  for (let i = 0; i < steps; ++i) {
+    engine.pointer(Pointer.Move, Buttons.None, canvas.width * (0.2 + 0.6 * i / steps),
+                   canvas.height * (0.35 + 0.3 * Math.abs(Math.sin(i / 20))));
+    // A frame's move, or 20 ms's where the view is hidden and draws none.
+    await Promise.race([new Promise(requestAnimationFrame), sleep(20)]);
+    frames.push(performance.now() - last);
+    last = performance.now();
+  }
+  engine.pointer(Pointer.Leave, Buttons.None, 0, 0);
+  await sleep(500);
+  for (let i = 0; i < 10; ++i) {
+    const x = canvas.width * (0.45 + 0.01 * i), y = canvas.height / 2;
+    engine.pointer(Pointer.Down, Buttons.Left, x, y);
+    await sleep(30);
+    engine.pointer(Pointer.Up, Buttons.Left, x, y);
+    await sleep(400);
+  }
+  // The extension's report, asked for as a command is.
+  sendProtocolEvent("command", { client: clients.get("hooks"), command: "report" });
+  const heard = await found("hooks", { ms: 20000 });
+  sendProtocolEvent = send;
+  handlers["hook.answer"] = answer;
+  const ms = (list) => {
+    const sorted = list.filter(Number.isFinite).sort((a, b) => a - b);
+    const at = (q) => round(sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? NaN);
+    return { n: sorted.length, p50: at(0.5), p90: at(0.9), max: round(sorted.at(-1) ?? NaN) };
+  };
+  const split = (point) => {
+    const asked = [...asks].filter(([, a]) => a.point === point);
+    const inside = heard[point] ?? heard.heard?.[point] ?? [];
+    const there = [], back = [], whole = [];
+    asked.forEach(([id, a], i) => {
+      const done = answers.get(id);
+      if (done !== undefined) whole.push(done - a.at);
+      if (inside[i] !== undefined) {
+        there.push(inside[i] - a.at);
+        if (done !== undefined) back.push(done - inside[i]);
+      }
+    });
+    return { asked: asked.length, answered: whole.length, whole: ms(whole), there: ms(there), back: ms(back),
+             late: whole.filter((t) => t > (point === "hover" ? 4 : 16)).length };
+  };
+  report.hooks = { hover: split("hover"), click: split("click"), off: heard.off ?? null, still: ms(heard.still ?? []),
+                   frames: ms(frames) };
+
+  // An HTML panel: beside the view, sandboxed, off the network, with the viewer's fonts.
+  const page = `<script>
+    const found = { origin: self.origin };
+    try { parent.document; found.parent = "reached"; } catch (e) { found.parent = e.name; }
+    fetch(${JSON.stringify(location.origin + "/viewer/index.html")}, { mode: "no-cors" })
+      .then(() => { found.fetch = "reached"; }, () => { found.fetch = "refused"; });
+    geometryView.onmessage = async (message) => {
+      await document.fonts.ready;
+      await new Promise((d) => setTimeout(d, 200));
+      found.fonts = document.fonts.check("12px 'Plex Mono'");
+      geometryView.post({ pong: message.ping, found });
+    };
+  </script><p>Controls</p>`;
+  const panel = `export function activate(viewer) { setTimeout(() => show(viewer), 0); }
+  async function show(viewer) {
+    let r = null;
+    viewer.on("html.message", ({ message }) => { r = message; });
+    await viewer.request("html.show", { id: "controls", title: "Controls", html: ${JSON.stringify(page)}, height: 150 });
+    await viewer.request("html.post", { id: "controls", message: { ping: 3 } });
+    for (let i = 0; i < 200 && !r; ++i) await new Promise((d) => setTimeout(d, 50));
+    ${tell("panel")}
+  }`;
+  await extensions.start({ id: "dev.panel", name: "panel", version: "1", module: panel });
+  await sleep(500);
+  const card = document.querySelector(".html-panels .html-panel");
+  const frame = card?.querySelector("iframe");
+  const rect = card?.getBoundingClientRect();
+  const shown = { title: card?.querySelector(".title")?.textContent ?? null, sandbox: frame?.getAttribute("sandbox") ?? null,
+                  height: frame ? Math.round(frame.getBoundingClientRect().height) : null,
+                  card: rect ? [rect.left, rect.top, rect.width, rect.height].map(Math.round) : null,
+                  window: [innerWidth, innerHeight] };
+  report.panel = { said: await found("panel"), ...shown };
+
+  // Busy for 5 seconds on end: stopped, and said why.
+  started = performance.now();
+  await extensions.start({ id: "dev.busy", name: "busy", version: "1",
+                           module: "export function activate() { setTimeout(() => { for (;;) {} }, 100); }" });
+  let busy = null;
+  while (performance.now() - started < 12000 && busy?.state !== "stopped") {
+    busy = extensions.list().find((e) => e.id === "dev.busy");
+    await sleep(100);
+  }
+  report.busy = { state: busy?.state ?? null, why: busy?.why ?? null, seconds: round((performance.now() - started) / 1000) };
+  handlers.programs = programs;
+  await post(report);
 }
 
 // The page's calls into the engine while a test watches, each named with its time in ms since

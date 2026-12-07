@@ -572,9 +572,12 @@ it; `welcome.inside` says what it is: `{"id", "permissions": {"network": [origin
   it has no folder to import others from.
 - **What a program outside may and it may not:** `open` a file by its path, and `commands.list`
   and `commands.run`, which are the AI app's: `-32005`.
-- **Its hooks' answers have less time:** 4 ms for hover, 16 ms for a click and the card, counted
-  as a program's are (three late in a row take the point); `welcome.hooks.budgetMs` says so. With
-  no socket between, an answer takes well under a millisecond.
+- **Its hooks' answers have less time:** 4 ms for hover, 16 ms for a click and the card;
+  `welcome.hooks.budgetMs` says so. Three late in a row take the point, as a program's do, but
+  what counts is its own time, from hearing the question to answering it, which its library adds
+  to each answer: not the viewer's wait on either side, as on an iPhone, where a hover's question
+  can wait 5–13 ms while the viewer draws a frame. With no socket between, an answer takes well
+  under a millisecond there and back while nothing draws.
 - **Busy for 5 seconds on end, it is stopped,** and the person told: five pings a second apart
   went unanswered. Its session ends, and with it what it showed. A ping late in going, as when the
   computer is too busy to run the page, starts the count again: the extension is not stopped for
