@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import GeometryViewEngine
+import XPC
 
 /// A run that checks or pictures the app (`--snapshot`, `--chrome-check` and the like) leaves the
 /// person's settings as it found them: their Recent files, their Library, their look and their
@@ -15,7 +16,7 @@ enum Automation {
         let flags: Set<String> = [
             "--snapshot", "--chrome-check", "--chrome-layout", "--exercise", "--gallery-check",
             "--gallery-layout", "--gallery-walk", "--gallery-settle", "--gallery-poster",
-            "--gallery-watch", "--network-probe", "--programs-check",
+            "--gallery-watch", "--network-probe", "--programs-check", "--extensions-check",
         ]
         return CommandLine.arguments.contains(where: flags.contains)
     }()
@@ -120,10 +121,11 @@ enum Automation {
         }
     }
 
-    /// `--network-probe <port>`: whether the app, and a helper spawned as the importer is, can
-    /// reach 127.0.0.1:<port>. Neither may: only the network service has the network (ADR 0020,
-    /// decision 11). The helper is a probe bundled into test copies alone, signed as the helpers are,
-    /// so it runs in the sandbox they inherit. Returns whether it was asked for.
+    /// `--network-probe <port>`: whether the app, and a helper started as the importer is, can
+    /// reach 127.0.0.1:<port>. The app may, for WebKit (ADR 0023, X5); the helper may not: it is the
+    /// helper service's child, in its sandbox, which has no network (ADR 0020, decision 11's rule).
+    /// The helper is a probe bundled into test copies alone, beside the importer and signed as it
+    /// is. Returns whether it was asked for.
     static func probeNetwork() -> Bool {
         let arguments = CommandLine.arguments
         guard let at = arguments.firstIndex(of: "--network-probe"),
@@ -132,27 +134,61 @@ enum Automation {
             return false
         }
         report("network app: \(connecting(to: port))")
-        guard let probe = Bundle.main.path(forAuxiliaryExecutable: "geometryview-netprobe") else {
-            report("network helper: no probe")
+        let connection = xpc_connection_create(HelperService.name, nil)
+        xpc_connection_set_event_handler(connection) { _ in }
+        xpc_connection_resume(connection)
+        defer { xpc_connection_cancel(connection) }
+        let output = Pipe()
+        let started = startProbe(connection, port: port, output: output.fileHandleForWriting)
+        // Its write end closed here, the probe's is the last: reading ends as it does.
+        try? output.fileHandleForWriting.close()
+        guard case .success(let id) = started else {
+            if case .failure(let error) = started {
+                report("network helper: could not start: \(error.message)")
+            }
             return true
         }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: probe)
-        process.arguments = [String(port)]
-        let output = Pipe()
-        process.standardOutput = output
-        do {
-            try process.run()
-            process.waitUntilExit()
-            let said = String(
-                decoding: output.fileHandleForReading.readDataToEndOfFile(),
-                as: UTF8.self
-            )
-            report("network helper: \(said.trimmingCharacters(in: .whitespacesAndNewlines))")
-        } catch {
-            report("network helper: \(error.localizedDescription)")
-        }
+        let said = String(
+            decoding: output.fileHandleForReading.readDataToEndOfFile(),
+            as: UTF8.self
+        )
+        let wait = xpc_dictionary_create(nil, nil, 0)
+        xpc_dictionary_set_string(wait, "op", "wait")
+        xpc_dictionary_set_uint64(wait, "id", id)
+        _ = xpc_connection_send_message_with_reply_sync(connection, wait)
+        report("network helper: \(said.trimmingCharacters(in: .whitespacesAndNewlines))")
         return true
+    }
+
+    private struct ProbeFailure: Error {
+        var message: String
+    }
+
+    // Asks the helper service to start the probe, its output to `output`: its id. The message, and
+    // the copy of `output` it holds, are gone when this returns.
+    private static func startProbe(_ connection: xpc_connection_t, port: UInt16, output: FileHandle)
+        -> Result<UInt64, ProbeFailure>
+    {
+        let start = xpc_dictionary_create(nil, nil, 0)
+        xpc_dictionary_set_string(start, "op", "start")
+        xpc_dictionary_set_string(start, "name", "geometryview-netprobe")
+        let list = xpc_array_create(nil, 0)
+        xpc_array_append_value(list, xpc_string_create(String(port)))
+        xpc_dictionary_set_value(start, "arguments", list)
+        let given = xpc_dictionary_create(nil, nil, 0)
+        xpc_dictionary_set_fd(given, "fd", output.fileDescriptor)
+        xpc_dictionary_set_int64(given, "number", Int64(STDOUT_FILENO))
+        let descriptors = xpc_array_create(nil, 0)
+        xpc_array_append_value(descriptors, given)
+        xpc_dictionary_set_value(start, "descriptors", descriptors)
+        let reply = xpc_connection_send_message_with_reply_sync(connection, start)
+        guard xpc_get_type(reply) == XPC_TYPE_DICTIONARY else {
+            return .failure(ProbeFailure(message: "the service did not answer"))
+        }
+        if let error = xpc_dictionary_get_string(reply, "error") {
+            return .failure(ProbeFailure(message: String(cString: error)))
+        }
+        return .success(xpc_dictionary_get_uint64(reply, "id"))
     }
 
     private static var programsUsed = false
@@ -207,6 +243,200 @@ enum Automation {
             }
             report("programs pressed the toolbar's \(first.title)")
         }
+    }
+
+    // MARK: Extensions inside the app
+
+    static var checkingExtensions: Bool { CommandLine.arguments.contains("--extensions-check") }
+    private static var busyStarted: Double?
+
+    /// An extension stopped, in a check's run: with how long after the busy one started.
+    static func extensionStopped(_ name: String, _ why: String) {
+        let after = busyStarted.map {
+            String(format: " (%.1f s after it started)", ProcessInfo.processInfo.systemUptime - $0)
+        }
+        report("extensions stopped: \(name): \(why)\(after ?? "")")
+    }
+
+    /// `--extensions-check <listed origin> <other origin>`, with a model opened: runs extensions
+    /// inside the app as the page runs them (Launcher/test/app.test.mjs), and reports what each
+    /// found its sandbox allows, how long they took to start, how long hover's answers took while
+    /// the pointer swept the model, and a busy one stopped. Then it joins the launcher, if one
+    /// runs, and reports hover's answers again, the extension moved to the launcher's hub; and
+    /// leaves it, the extension moved back.
+    static func checkExtensions(_ window: MainWindow) {
+        let arguments = CommandLine.arguments
+        guard let at = arguments.firstIndex(of: "--extensions-check"), arguments.count > at + 2
+        else {
+            return
+        }
+        let listed = arguments[at + 1]
+        let other = arguments[at + 2]
+        Task {
+            // The model, in.
+            for _ in 0..<200 {
+                let described = await window.programs.ownRequest("describe", [:])
+                if !described.contains("\"error\"") {
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            report("extensions: the model is in")
+            let started = ProcessInfo.processInfo.systemUptime
+            do {
+                try await window.extensions.start([
+                    "id": "dev.geometryview.checks", "name": "checks", "version": "1.0",
+                    "module": checksModule(listed: listed, other: other),
+                    "permissions": ["network": [listed]],
+                ])
+            } catch {
+                report("extensions failed: \(error.localizedDescription)")
+                return
+            }
+            let ms = (ProcessInfo.processInfo.systemUptime - started) * 1000
+            report(
+                String(
+                    format: "extensions started: %.0f ms, the web view %.0f ms",
+                    ms,
+                    window.extensions.startMs
+                )
+            )
+            for _ in 0..<100 {
+                let panel = window.programs.declaredPrograms.flatMap {
+                    $0["panels"] as? [[String: Any]] ?? []
+                }
+                .first { $0["id"] as? String == "checks" }
+                if let text = (panel?["rows"] as? [[String: Any]])?.first?["text"] as? String {
+                    report("extensions checks: \(text)")
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            // Hover answered by an extension, the pointer sweeping the model where nothing covers it.
+            window.extensions.stop("dev.geometryview.checks")
+            try? await window.extensions.start([
+                "id": "dev.geometryview.hover", "name": "hover", "version": "1.0",
+                "module": """
+                export async function activate(viewer) {
+                  viewer.handle("hook.hover", ({ under }) => under.partPath
+                    ? { show: [{ target: { occurrence: under.partPath }, colour: "#2060d0", lit: true }] } : {});
+                  await viewer.request("hooks.set", { points: ["hover"] });
+                }
+                """,
+            ])
+            await sweep(window)
+            reportHover("extensions hover", window.programs.hookAnswerMs)
+            // A busy one: stopped in its sixth second.
+            try? await window.extensions.start([
+                "id": "dev.busy", "name": "busy", "version": "1.0",
+                "module": "export function activate() { setTimeout(() => { for (;;) {} }, 100); }",
+            ])
+            busyStarted = ProcessInfo.processInfo.systemUptime
+            report("extensions busy: started")
+            try? await Task.sleep(for: .seconds(7))
+            // Through the launcher's hub: hover moves there as the app joins it.
+            window.programs.join()
+            for _ in 0..<200
+            where !window.programs.hookPoints.contains("hover") || !window.programs.joined {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard window.programs.joined, window.programs.hookPoints.contains("hover") else {
+                report("extensions moved: no launcher's hub answered")
+                return
+            }
+            report("extensions moved to the launcher's hub")
+            window.programs.hookAnswerMs = []
+            await sweep(window)
+            reportHover("extensions hover through the launcher", window.programs.hookAnswerMs)
+            // And back, as the app leaves it.
+            window.programs.leave("the check left")
+            for _ in 0..<200 where !window.programs.hookPoints.contains("hover") {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            report(
+                window.programs.hookPoints.contains("hover")
+                    ? "extensions moved back to the app's own hub"
+                    : "extensions moved back: none answered"
+            )
+        }
+    }
+
+    private static func reportHover(_ what: String, _ answers: [Double]) {
+        let times = answers.sorted()
+        guard let most = times.last else {
+            report("\(what): none asked")
+            return
+        }
+        let at = { (q: Double) in times[min(times.count - 1, Int(Double(times.count) * q))] }
+        report(
+            String(
+                format: "%@: %d asked, median %.2f ms, 90%% %.2f ms, most %.2f ms, %d over 4 ms",
+                what,
+                times.count,
+                at(0.5),
+                at(0.9),
+                most,
+                times.filter { $0 > 4 }.count
+            )
+        )
+    }
+
+    // The pointer across the view's clear area, row by row, a move every 16 ms, as a person's would
+    // come: over the model, which fits there, and so across many of its parts.
+    private static func sweep(_ window: MainWindow) async {
+        guard let view = window.contentView,
+            let clear = await window.programs.camera()["clear"] as? [String: Any]
+        else {
+            report("extensions sweep: no camera")
+            return
+        }
+        let inset = { (side: String) in clear[side] as? Double ?? 0 }
+        let left = inset("left")
+        let width = view.bounds.width - left - inset("right")
+        let bottom = inset("bottom")
+        let height = view.bounds.height - bottom - inset("top")
+        for step in 0..<360 {
+            let row = step / 40
+            let t = Double(step % 40) / 39
+            let x = left + width * (0.2 + 0.6 * (row % 2 == 0 ? t : 1 - t))
+            let y = bottom + height * (0.2 + 0.6 * Double(row) / 8)
+            let event = NSEvent.mouseEvent(
+                with: .mouseMoved,
+                location: NSPoint(x: x, y: y),
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 0,
+                clickCount: 0,
+                pressure: 0
+            )
+            if let event {
+                window.sendEvent(event)
+            }
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+    }
+
+    // An extension that says what its sandbox allows, in a panel of its own.
+    private static func checksModule(listed: String, other: String) -> String {
+        """
+        export async function activate(viewer) {
+          const r = { protocol: viewer.welcome.protocol, surface: viewer.welcome.host.surface, origin: self.origin };
+          try { indexedDB.open("library"); r.idb = "opened"; } catch (e) { r.idb = e.name; }
+          try { await navigator.storage.getDirectory(); r.opfs = "opened"; } catch (e) { r.opfs = e.name; }
+          try { await fetch("\(other)/no"); r.other = "reached"; } catch (e) { r.other = "refused"; }
+          try { r.listed = await (await fetch("\(listed)/yes")).text(); } catch (e) { r.listed = e.message; }
+          try { await viewer.request("open", { path: "/etc/hosts" }); r.open = "opened"; } catch (e) { r.open = e.code; }
+          try { await WebAssembly.instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])); r.wasm = "ran"; } catch (e) { r.wasm = e.name; }
+          try { r.parts = (await viewer.request("describe")).parts; } catch (e) { r.parts = e.message; }
+          const trips = [];
+          for (let i = 0; i < 21; ++i) { const t = performance.now(); await viewer.request("layers.list"); trips.push(performance.now() - t); }
+          r.trip = Number(trips.sort((a, b) => a - b)[10].toFixed(2));
+          await viewer.request("panels.set", { id: "checks", title: "Checks", rows: [{ kind: "text", text: JSON.stringify(r) }] });
+        }
+        """
     }
 
     /// Whether this run is `--programs-check`'s.

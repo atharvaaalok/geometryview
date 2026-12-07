@@ -303,6 +303,55 @@ inside the viewer", is the reference.
 - **Starting one:** until packages (X7), `geometryViewExtensions.start({…})` from the page's
   console, for development. Safe mode is `?safe`.
 
+**As built (X5, the Mac app):** protocol-2.md, "In the Mac app", is the reference.
+- **The spike's answer: WebKit, with the network in the app.** The hidden WKWebView runs the page's
+  host as planned, but WebKit won't start in a sandboxed app without
+  `com.apple.security.network.client` ("Application does not have permission to communicate with
+  network resources", from its networking process): the draft's "it needs no network entitlement
+  while it loads nothing remote" was wrong. ADR 0020 kept the app offline because the import
+  helpers inherit its sandbox, and a sandboxed process's children can't take one of their own
+  (tried: `forbidden-sandbox-reinit`). So, the person's choice (2026-12-06): **the app holds the
+  network, and the helpers that parse files are started by an XPC service of their own,
+  `GeometryViewHelpers.xpc`, whose sandbox has nothing**; they inherit that. The rule of ADR 0020,
+  decision 11, holds where it matters: no process that parses a STEP or STL file can reach the
+  network (`--network-probe`, `Launcher/test/app.test.mjs`). The app reads only what the helpers
+  make of a file. HTML panels (decision 5) need WebKit in the window, and so the same entitlement.
+- **The helper service** (`App/HelperService/main.c`) starts only the helpers in its own bundle, by
+  name, with the descriptors the app passes in the message, and kills a connection's helpers when
+  it goes. The engine names it `xpc:<service>/<name>` as the importer's path
+  (`Engine/ipc/helper_process.h`); gcli and the tests still start the importer as a child.
+- **Measured** (the release build, ple120, the pointer swept over it 16 ms a move, a computer
+  otherwise busy): the first extension starts in 0.3 s (the web view 0.15–0.25 s); WebKit's three
+  processes take about 60 MB. Hover's answer, from the app's ask to its answer back: median about
+  2 ms, 90% within 6 ms. Of that, the extension's part, in the page, about 1 ms, and a bare round
+  trip between the app and WebKit 0.3 ms (90% within 0.65 ms); the rest is the app's main thread,
+  busy as hover changes, which the same bare trip shows too (up to 7 ms). The hub's 4 ms budget is
+  counted in the page, so it holds; trimming the main thread's work at a hover change is left.
+- **A page no one sees runs late:** WebKit gives a hidden web view's processes a background's
+  priority, and on a busy computer the frame's watchdog fell seconds behind and stopped a
+  well-behaved extension with the busy one. The web view is a point beneath everything in the
+  window, so its processes have the app's priority while the window is seen, and it doesn't
+  throttle its timers (`inactiveSchedulingPolicy = .none`). The watchdog, on every surface, now
+  counts pings that went on time: a late one starts the count again.
+- **One hub a viewer, on the Mac too.** While the app has joined no launcher, the page's hub runs
+  in the web view, its bridge the app's handlers (`Programs.swift`). Once joined, each extension is
+  started again on the launcher's hub, its session relayed by the app and its network service,
+  which gives its hello the launcher's token (the app never has it); a session with the token that
+  says it is an extension's is trusted as one. Leaving, they come back to a fresh hub of the
+  app's: the network service drops their sessions unsaid as the link goes, and one whose session
+  closed under it as a launcher died, its sockets failing together, moves back all the same. Each
+  change of hub clears what the last one set, its hooks included: before, hooks a gone launcher
+  had set held hover back 50 ms each time.
+- **Through the launcher, an extension's answers have a program's time** (50 ms for hover): they
+  cross the network service and the launcher's socket both ways; medians of 2 to 7 ms measured,
+  the slowest 14 ms. The person's
+  order is the launcher's while joined, and the app's own (its settings) while not: the
+  Extensions page (X8) makes them one.
+- **`fetch` goes through the network service,** which checks the origin again and asks for no
+  CORS header, as URLSession doesn't.
+- **Not done yet:** no console to start one on the Mac until packages (X7); the app's own checks
+  run them (`--extensions-check`).
+
 **One program, either runtime.** The client libraries (Node, Python) and the inside runtime's
 library offer the same calls. A program that uses only the API, and the network as its manifest
 allows, runs in either; one that reads files or starts processes runs outside.
@@ -485,7 +534,7 @@ pin looks if they want them.
 | X2 | `api/2` Appearance and Drawing with explicit looks; colour maps and a legend; the cost of replacing a large mesh each time step | The linter's asks, outside |
 | X3 | Hooks, from outside; the person's order | Built: hover, click, card, toolbar; the order in the Programs view |
 | X4 | The inside runtime on the page and the iPhone: a frame with an opaque origin per extension, its Worker inside; permissions | Built: the sandbox, one hub a viewer, network origins, budgets, safe mode |
-| X5 | The Mac runtime: the spike (a hover's round trip within 4 ms, start cost, memory), then the hidden WKWebView, or JavaScriptCore if it doesn't fit | |
+| X5 | The Mac runtime: the spike (a hover's round trip within 4 ms, start cost, memory), then the hidden WKWebView, or JavaScriptCore if it doesn't fit | Built: WebKit, the app with the network and the helpers behind an offline service; both hubs |
 | X6 | HTML panels; the simulation viewer example, in JavaScript on `api/2` | Proves the API |
 | X7 | Packages, styles as data, programs started from the viewer, the login item | |
 | X8 | Catalogues, the Extensions page (the hosted site's included), MCP | The VS Code-like experience |

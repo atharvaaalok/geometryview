@@ -258,6 +258,7 @@ typedef void (*GeoEventCallback)(void* context, const GeoEvent* event);
 
 typedef struct GeoEngineDescriptor {
     const char* shader_library_path;
+    // The importer's path, or `xpc:<service>/<name>` for one an XPC service starts.
     const char* import_helper_path;
     const char* cache_directory;
     GeoEventCallback event_callback;

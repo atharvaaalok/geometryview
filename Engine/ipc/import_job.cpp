@@ -1,6 +1,7 @@
 #include "ipc/import_job.h"
 
 #include "ipc/cache_eviction.h"
+#include "ipc/helper_process.h"
 #include "ipc/volume.h"
 
 #include "base/types.h"
@@ -26,21 +27,17 @@
 #include <optional>
 #include <poll.h>
 #include <signal.h>
-#include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
 
-extern char** environ;
-
 namespace geo::ipc {
 namespace {
 
 constexpr int kSourceFd = 3;
 constexpr int kOutputFd = 4;
-constexpr int kFirstHighFd = 10; // above every number the helper's descriptors take
 
 // Closes a file descriptor when it goes out of scope.
 class ScopedFd {
@@ -77,51 +74,6 @@ bool readExactly(int fd, void* data, usize size) {
         } else if (count == 0 || errno != EINTR) {
             return false;
         }
-    }
-    return true;
-}
-
-// Starts the helper with exactly three inherited descriptors beyond stderr.
-// POSIX_SPAWN_CLOEXEC_DEFAULT closes everything else, so it cannot reach any other file this
-// process has open.
-bool spawnHelper(const std::string& helper, const std::vector<std::string>& options, int sourceFd,
-                 int outputFd, int resultFd, pid_t& pid, std::string& error) {
-    // The descriptors are duplicated above the numbers they become first: if one were already 3
-    // or 4, an earlier dup2 would overwrite it before it was moved, and the helper would write its
-    // cache file into the source.
-    const ScopedFd highSource(fcntl(sourceFd, F_DUPFD_CLOEXEC, kFirstHighFd));
-    const ScopedFd highOutput(fcntl(outputFd, F_DUPFD_CLOEXEC, kFirstHighFd));
-    const ScopedFd highResult(fcntl(resultFd, F_DUPFD_CLOEXEC, kFirstHighFd));
-    if (highSource.get() < 0 || highOutput.get() < 0 || highResult.get() < 0) {
-        error = std::format("The import helper could not start: {}.", std::strerror(errno));
-        return false;
-    }
-    posix_spawn_file_actions_t actions;
-    posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_adddup2(&actions, highSource.get(), kSourceFd);
-    posix_spawn_file_actions_adddup2(&actions, highOutput.get(), kOutputFd);
-    posix_spawn_file_actions_adddup2(&actions, highResult.get(), STDOUT_FILENO);
-    posix_spawn_file_actions_addinherit_np(&actions, STDERR_FILENO);
-
-    posix_spawnattr_t attributes;
-    posix_spawnattr_init(&attributes);
-    posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT);
-
-    const std::string source = std::to_string(kSourceFd), output = std::to_string(kOutputFd);
-    std::vector<char*> arguments = {const_cast<char*>(helper.c_str()),
-                                    const_cast<char*>(source.c_str()),
-                                    const_cast<char*>(output.c_str())};
-    for (const std::string& option : options) {
-        arguments.push_back(const_cast<char*>(option.c_str()));
-    }
-    arguments.push_back(nullptr);
-    const int status =
-        posix_spawn(&pid, helper.c_str(), &actions, &attributes, arguments.data(), environ);
-    posix_spawn_file_actions_destroy(&actions);
-    posix_spawnattr_destroy(&attributes);
-    if (status != 0) {
-        error = std::format("The import helper could not start: {}.", std::strerror(status));
-        return false;
     }
     return true;
 }
@@ -323,15 +275,19 @@ ImportOutcome runHelper(const std::string& sourcePath, const std::string& blobPa
     }
     ScopedFd readEnd(pipeEnds[0]), writeEnd(pipeEnds[1]);
 
-    pid_t pid = 0;
-    if (!spawnHelper(paths.helper, options, source.get(), output.get(), writeEnd.get(), pid,
-                     outcome.message)) {
+    std::vector<std::string> arguments = {std::to_string(kSourceFd), std::to_string(kOutputFd)};
+    arguments.insert(arguments.end(), options.begin(), options.end());
+    const std::array<std::pair<int, int>, 3> descriptors = {
+        {{source.get(), kSourceFd}, {output.get(), kOutputFd}, {writeEnd.get(), STDOUT_FILENO}}};
+    const std::shared_ptr<HelperProcess> helper =
+        startHelper(paths.helper, arguments, descriptors, outcome.message);
+    if (!helper) {
         unlink(temporary.c_str());
         return outcome;
     }
     writeEnd.reset(); // otherwise reading would never see end of file
     if (cancel != nullptr) {
-        cancel->setHelper(pid);
+        cancel->setHelper(helper);
     }
     bool done = false, failed = false, silent = false;
     std::string failure;
@@ -394,14 +350,12 @@ ImportOutcome runHelper(const std::string& sourcePath, const std::string& blobPa
         failure = "The import helper sent something unexpected.";
     }
     if (failed || silent) {
-        kill(pid, SIGKILL);
+        helper->signal(SIGKILL);
     }
 
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-    }
+    const int status = helper->wait();
     if (cancel != nullptr) {
-        cancel->setHelper(0);
+        cancel->setHelper(nullptr);
     }
     if (cancel != nullptr && cancel->cancelled()) {
         outcome.message = "The import was cancelled.";
@@ -621,7 +575,7 @@ ImportOutcome refineFile(const std::string& sourcePath, const ImportPaths& paths
 
 struct ImportCancel::State {
     std::mutex mutex;
-    pid_t helper = 0;
+    std::shared_ptr<HelperProcess> helper;
     bool cancelled = false;
 };
 
@@ -630,16 +584,16 @@ ImportCancel::ImportCancel() : state_(std::make_shared<State>()) {}
 void ImportCancel::cancel() {
     std::lock_guard lock(state_->mutex);
     state_->cancelled = true;
-    if (state_->helper != 0) {
-        kill(state_->helper, SIGTERM);
+    if (state_->helper) {
+        state_->helper->signal(SIGTERM);
     }
 }
 
-void ImportCancel::setHelper(int pid) {
+void ImportCancel::setHelper(std::shared_ptr<HelperProcess> helper) {
     std::lock_guard lock(state_->mutex);
-    state_->helper = pid;
-    if (pid != 0 && state_->cancelled) {
-        kill(pid, SIGTERM);
+    state_->helper = std::move(helper);
+    if (state_->helper && state_->cancelled) {
+        state_->helper->signal(SIGTERM);
     }
 }
 

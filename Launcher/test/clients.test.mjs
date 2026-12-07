@@ -1089,3 +1089,51 @@ test("an extension inside a page the launcher opened: its session at /inside, wi
   }
   assert.ok(await until(() => !viewer.clients.sessions.some((s) => s.name === "checks")));
 });
+
+test("an extension inside the Mac app, through its network service: a program's session that says it is an extension's", async () => {
+  const page = fakePage();
+  viewer.bridge.attach(page.connection);
+  const socket = new WebSocket(`ws://127.0.0.1:${viewer.port}/client`);
+  const answers = new Map();
+  socket.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    // Answered 10 ms on: in a program's time, which a relayed extension's answers have.
+    if (message.method === "hook.hover") {
+      setTimeout(() => socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { show: [] } })), 10);
+    } else {
+      answers.set(message.id, message);
+    }
+  };
+  await new Promise((done, fail) => {
+    socket.onopen = done;
+    socket.onerror = fail;
+  });
+  const ask = async (id, method, params = {}) => {
+    socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+    assert.ok(await until(() => answers.has(id)), method);
+    return answers.get(id);
+  };
+  try {
+    // The network service gives its hello the launcher's token.
+    const hello = await ask(1, "hello", { token: viewer.clientToken, protocols: [2, 1],
+                                          client: { name: "relayed", version: "1.0" },
+                                          inside: { id: "dev.relayed", permissions: { network: [] } } });
+    assert.deepEqual(hello.result.inside, { id: "dev.relayed", permissions: { network: [] } });
+    // Trusted as an extension: no file by path, none of the others' commands.
+    assert.equal((await ask(2, "open", { path: "/etc/hosts" })).error.code, -32005);
+    assert.equal((await ask(3, "commands.list")).error.code, -32005);
+    // Timed as a program: three answers 10 ms on keep the hook.
+    assert.deepEqual(hello.result.hooks.budgetMs, { hover: 50, click: 200, card: 200 });
+    assert.deepEqual((await ask(4, "hooks.set", { points: ["hover"] })).result, { points: { hover: "owner" } });
+    for (let n = 1; n <= 3; ++n) {
+      page.emit("hook.ask", { ask: 200 + n, point: "hover", under: {} });
+      assert.ok(await until(() => page.asked.filter((a) => a.method === "hook.answer").length === n));
+    }
+    assert.ok(page.asked.filter((a) => a.method === "hook.answer").every((a) => a.params.owner !== ""),
+              "it answered each");
+    assert.equal([...answers.values()].filter((m) => m.method === "hooks.off").length, 0);
+  } finally {
+    socket.close();
+    page.detach();
+  }
+});

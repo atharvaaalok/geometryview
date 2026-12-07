@@ -528,7 +528,9 @@ It also shows what goes wrong when the work lives in one front end:
   outside.
 - **The app never holds a network entitlement.** The import helpers inherit its sandbox
   (`com.apple.security.inherit`), so the processes that parse untrusted STEP and STL files would
-  gain it too.
+  gain it too. *Changed by ADR 0023, X5 (2026-12-06):* WebKit, for extensions and their panels,
+  starts only in an app that holds it; the helpers are now started by an XPC service whose sandbox
+  has nothing, and inherit that, so no process that parses a file can reach the network still.
 - **One network service inside the app bundle** is the only GeometryView process on the Mac that
   holds `com.apple.security.network.client`. It is an XPC service, signed with entitlements of its
   own.

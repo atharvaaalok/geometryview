@@ -8,5 +8,10 @@
     <true/>
     <key>com.apple.security.files.bookmarks.app-scope</key>
     <true/>
+    <!-- WebKit, for extensions and their HTML panels, starts only in an app that may reach the
+         network (ADR 0023, X5). The processes that parse files are the helper service's, which
+         has none (HelperService/Helpers.entitlements). -->
+    <key>com.apple.security.network.client</key>
+    <true/>
 </dict>
 </plist>

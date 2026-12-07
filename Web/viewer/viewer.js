@@ -1593,13 +1593,14 @@ if (params.has("token")) {
   let host = null;
   const hostOf = async () => {
     if (host) return host;
-    const { ExtensionHost, launcherConnection, pageHub } = await import("./extensions.js");
+    const { ExtensionHost, handlersRequest, launcherConnection, pageHub } = await import("./extensions.js");
     let connect;
     if (params.has("token")) {
       connect = launcherConnection(params.get("token"));
     } else {
       handlers ??= bridgeHandlers();
-      connect = await pageHub({ handlers, version: engine.version, events: (send) => { sendProtocolEvent = send; } });
+      connect = await pageHub({ request: handlersRequest(handlers), version: engine.version,
+                                events: (send) => { sendProtocolEvent = send; } });
     }
     host = new ExtensionHost({ connect, safe: params.has("safe"),
                                onStopped: (name, why) => status.showExtensionStopped(name, why) });

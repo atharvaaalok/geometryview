@@ -1,4 +1,5 @@
 add_subdirectory(NetworkService)
+add_subdirectory(HelperService)
 
 file(GLOB_RECURSE app_sources CONFIGURE_DEPENDS Sources/*.swift)
 add_executable(GeometryView MACOSX_BUNDLE ${app_sources} Shared/NetworkLink.swift)
@@ -15,16 +16,17 @@ target_compile_options(GeometryView PRIVATE
     "$<$<COMPILE_LANGUAGE:Swift>:-warnings-as-errors>"
     "$<$<AND:$<COMPILE_LANGUAGE:Swift>,$<CONFIG:Release>>:-O>"
 )
-target_link_libraries(GeometryView PRIVATE engine "-framework AppKit")
+target_link_libraries(GeometryView PRIVATE engine "-framework AppKit" "-framework WebKit")
 target_link_options(GeometryView PRIVATE
     "$<$<CONFIG:Release>:SHELL:-Xlinker -dead_strip>"
 )
-add_dependencies(GeometryView engine_shaders geometryview-import geometryview-occt-worker GeometryViewNetwork)
+add_dependencies(GeometryView engine_shaders geometryview-import geometryview-occt-worker GeometryViewNetwork
+    GeometryViewHelpers)
 # The bundle gets the shaders, the helpers and the network service below, after it links: a change
 # to any of them alone relinks the app too, or the bundle would keep the old ones.
 set_property(TARGET GeometryView APPEND PROPERTY LINK_DEPENDS "${GEO_METALLIB}"
     "$<TARGET_FILE:geometryview-import>" "$<TARGET_FILE:geometryview-occt-worker>"
-    "$<TARGET_FILE:GeometryViewNetwork>")
+    "$<TARGET_FILE:GeometryViewNetwork>" "$<TARGET_FILE:GeometryViewHelpers>")
 
 # The icon, made from its 1024 px master.
 set(app_icon "${CMAKE_CURRENT_BINARY_DIR}/AppIcon.icns")
@@ -49,7 +51,16 @@ file(GLOB font_files CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/ThirdParty/ibm-plex-
 # change to them relinks the app, so the bundle is copied and signed again.
 set(chrome_icons "${CMAKE_SOURCE_DIR}/Web/viewer/icons.js")
 set_property(TARGET GeometryView APPEND PROPERTY LINK_DEPENDS "${chrome_icons}")
+# Extensions inside the app (ADR 0023, X5): the page's host of them, frame, library and hub, and
+# the Mac's host page, which a web view no one sees runs (App/Sources/Application/Extensions.swift).
+set(extension_files "${CMAKE_SOURCE_DIR}/Web/viewer/extensions.js"
+    "${CMAKE_SOURCE_DIR}/Web/viewer/extension-frame.html"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Resources/extension-host.html")
+set(extension_api_files "${CMAKE_SOURCE_DIR}/Web/viewer/api/inside.js"
+    "${CMAKE_SOURCE_DIR}/Web/viewer/api/sessions.js" "${CMAKE_SOURCE_DIR}/Web/viewer/api/view.js")
+set_property(TARGET GeometryView APPEND PROPERTY LINK_DEPENDS ${extension_files} ${extension_api_files})
 set(bundle_resources "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/Resources")
+set(helper_folder "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/XPCServices/GeometryViewHelpers.xpc/Contents/MacOS")
 add_custom_command(TARGET GeometryView POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${bundle_resources}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${GEO_METALLIB}" "${bundle_resources}/default.metallib"
@@ -57,16 +68,27 @@ add_custom_command(TARGET GeometryView POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${bundle_resources}/Fonts"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${font_files} "${bundle_resources}/Fonts/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${chrome_icons}" "${bundle_resources}/icons.js"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:geometryview-import>"
-            "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/MacOS/geometryview-import"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:geometryview-occt-worker>"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${bundle_resources}/extensions/api"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${extension_files} "${bundle_resources}/extensions/"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${extension_api_files} "${bundle_resources}/extensions/api/"
+    # The helper service, offline, and inside it the helpers that parse files, its children, which
+    # inherit its sandbox (ADR 0023, X5). None is left in the app's own folder from older builds.
+    COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/MacOS/geometryview-import"
             "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/MacOS/geometryview-occt-worker"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/XPCServices"
+    COMMAND rsync -a --delete "$<TARGET_BUNDLE_DIR:GeometryViewHelpers>"
+            "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/XPCServices/"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:geometryview-import>"
+            "${helper_folder}/geometryview-import"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:geometryview-occt-worker>"
+            "${helper_folder}/geometryview-occt-worker"
     COMMAND codesign --force --sign - --options runtime
             --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Helper.entitlements"
-            "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/MacOS/geometryview-import"
-            "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/MacOS/geometryview-occt-worker"
+            "${helper_folder}/geometryview-import" "${helper_folder}/geometryview-occt-worker"
+    COMMAND codesign --force --sign - --options runtime
+            --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/HelperService/Helpers.entitlements"
+            "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/XPCServices/GeometryViewHelpers.xpc"
     # The network service, with entitlements of its own: the network, and reading ~/.geometryview.
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/XPCServices"
     COMMAND rsync -a --delete "$<TARGET_BUNDLE_DIR:GeometryViewNetwork>"
             "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/XPCServices/"
     COMMAND codesign --force --sign - --options runtime

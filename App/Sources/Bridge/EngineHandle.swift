@@ -110,9 +110,8 @@ final class EngineHandle {
     }
 
     init?() {
-        guard let library = Bundle.main.path(forResource: "default", ofType: "metallib"),
-            let helper = Bundle.main.path(forAuxiliaryExecutable: "geometryview-import")
-        else {
+        let helper = HelperService.importer
+        guard let library = Bundle.main.path(forResource: "default", ofType: "metallib") else {
             return nil
         }
         guard let caches = Self.cacheDirectory() else {

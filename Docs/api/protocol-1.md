@@ -51,9 +51,9 @@ difference, except where this section says.
     `geometryview://connect` with it.
   - The app's network service then connects to `ws://127.0.0.1:<port>/viewer` with run.json's token,
     and says `hello` with `viewer: {surface: "mac"}`.
-  - The service is the only GeometryView process on the Mac that may make network connections, and
-    it reads nothing but `~/.geometryview` (ADR 0020, decision 11). The app, its importer and the
-    OCCT workers stay offline.
+  - The service reads nothing but `~/.geometryview` (ADR 0020, decision 11). The importer and the
+    OCCT workers, which parse files, stay offline: the app's helper service starts them, in a
+    sandbox with no network (ADR 0023, X5, which gave the app the network for WebKit).
 - **Files reach the app as the person's do.** The launcher tells the app to expect the file, opens
   it with the app, which grants the app's sandbox the file, and answers `open` once the file is in.
 - **Pictures:**

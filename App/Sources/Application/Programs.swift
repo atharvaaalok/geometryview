@@ -55,6 +55,23 @@ final class Programs {
     private let engine: EngineHandle
     private var connection: NSXPCConnection?
     private(set) var joined = false
+    /// The app's own hub, in the extensions' web view (Extensions.swift), while no launcher's is:
+    /// what its events are sent through. Programs' sessions are one hub's at a time.
+    var ownHub: ((String) -> Void)?
+    /// Whether a hub hears the app: the launcher's, or the app's own.
+    private var linked: Bool { joined || ownHub != nil }
+    /// Told when the app joins the launcher (true) or leaves it: the extensions inside move to
+    /// that hub (Extensions.swift).
+    var onHubChanged: ((Bool) -> Void)?
+    /// What the launcher's hub says to an extension's session, or nil as it closes.
+    var onSession: ((Int, String?) -> Void)?
+    /// In a check's run: when each hook ask went, and how long its answers took, in milliseconds.
+    private var hooksAsked: [Int: Double] = [:]
+    var hookAnswerMs: [Double] = []
+    /// The hook points the hub last said it answers.
+    private(set) var hookPoints: [String] = []
+    /// The programs' declarations, as the hub last sent them: for a check's run to read.
+    var declaredPrograms: [[String: Any]] { declared }
     private var wanted: Set<String> = []
     private var nextAsk: UInt32 = 1
     private var asks: [UInt32: (String) -> Void] = [:]
@@ -110,7 +127,10 @@ final class Programs {
         connection.exportedInterface = NetworkLink.viewerInterface()
         connection.exportedObject = ViewerEndpoint(
             received: { [weak self] text in Task { @MainActor [self] in self?.received(text) } },
-            left: { [weak self] reason in Task { @MainActor [self] in self?.left(reason) } }
+            left: { [weak self] reason in Task { @MainActor [self] in self?.left(reason) } },
+            session: { [weak self] session, text in
+                Task { @MainActor [self] in self?.onSession?(session, text) }
+            }
         )
         connection.invalidationHandler = { [weak self] in
             Task { @MainActor [self] in
@@ -123,20 +143,40 @@ final class Programs {
         return connection
     }
 
+    /// Leaves the launcher, as if it had gone.
+    func leave(_ reason: String) {
+        guard joined else {
+            return
+        }
+        (connection?.remoteObjectProxy as? NetworkService)?.leave()
+        left(reason)
+    }
+
     /// The launcher went, or could not be reached: the programs went with it, and what they asked.
     private func left(_ reason: String) {
         let wasJoined = joined
+        guard wasJoined else {
+            Automation.report("programs could not join: \(reason)")
+            return  // what the app's own hub keeps stays
+        }
         joined = false
+        hubChanged()
+        Automation.report("programs left: \(reason)")
+        onHubChanged?(false)
+    }
+
+    /// The hub that hears the app changed: what the last one set goes with it, and the new one sets
+    /// its own as it attaches. Hooks no one is left to answer would hold hover back.
+    private func hubChanged() {
         wanted = []
         engine.setReports(0)
+        engine.setHooks(0)
+        hookPoints = []
         host?.showPrograms([], disconnect: { _ in })
         if !declared.isEmpty {
             declared = []
             engine.setPrograms("[]")
         }
-        Automation.report(
-            wasJoined ? "programs left: \(reason)" : "programs could not join: \(reason)"
-        )
     }
 
     // MARK: Requests
@@ -161,7 +201,9 @@ final class Programs {
                 left(error["message"] as? String ?? "refused")
             } else {
                 joined = true
+                hubChanged()
                 Automation.report("programs joined")
+                onHubChanged?(true)
             }
             return
         }
@@ -286,6 +328,7 @@ final class Programs {
         case "hooks.set":
             // The hook points programs answer; each is asked with a hook.ask event.
             let points = params["points"] as? [String] ?? []
+            hookPoints = points
             engine.setHooks(
                 (points.contains("hover") ? GeoHookHover.rawValue : 0)
                     | (points.contains("click") ? GeoHookClick.rawValue : 0)
@@ -303,6 +346,9 @@ final class Programs {
                 let text = try? JSONSerialization.data(withJSONObject: answer)
             else {
                 throw Self.invalid("An answer is sent with its ask and answer.")
+            }
+            if let asked = hooksAsked.removeValue(forKey: ask) {
+                hookAnswerMs.append((ProcessInfo.processInfo.systemUptime - asked) * 1000)
             }
             engine.answerHook(
                 owner: params["owner"] as? String ?? "",
@@ -876,7 +922,7 @@ final class Programs {
                 }
             }
         case .selectionChanged:
-            guard joined, wanted.contains("selection") else {
+            guard linked, wanted.contains("selection") else {
                 break
             }
             Task {
@@ -898,7 +944,7 @@ final class Programs {
         case .drawing(let request, let report):
             if request == 0 {
                 // Every drawing went, as everything closed: the launcher lets its copies go.
-                if joined {
+                if linked {
                     send(["event": "drawings.cleared", "params": [String: Any]()])
                 }
             } else {
@@ -949,7 +995,7 @@ final class Programs {
             }
         case .programCommand(let json):
             // Its program is told, asked or not: the launcher sends it to that program alone.
-            guard joined,
+            guard linked,
                 let use = (try? JSONSerialization.jsonObject(with: Data(json.utf8)))
                     as? [String: Any]
             else {
@@ -964,7 +1010,7 @@ final class Programs {
             trianglesChanged(count: count)
         case .hookAsk(let ask, let hook, let json):
             // The launcher asks the programs that answer it, in the person's order.
-            guard joined,
+            guard linked,
                 var under = (try? JSONSerialization.jsonObject(with: Data(json.utf8)))
                     as? [String: Any]
             else {
@@ -986,6 +1032,9 @@ final class Programs {
                     "selection": ["count": selection["count"] ?? 0, "selected": selected],
                 ]
                 params["focus"] = under["focus"]
+                if Automation.isRunning {
+                    hooksAsked[Int(ask)] = ProcessInfo.processInfo.systemUptime
+                }
                 send(["event": "hook.ask", "params": params])
                 break
             }
@@ -996,6 +1045,9 @@ final class Programs {
             ]
             if shift {
                 params["shift"] = true
+            }
+            if Automation.isRunning {
+                hooksAsked[Int(ask)] = ProcessInfo.processInfo.systemUptime
             }
             send(["event": "hook.ask", "params": params])
         default:
@@ -1010,7 +1062,7 @@ final class Programs {
     /// In triangle mode: the triangle under the pointer, as `hover` with `triangle`, and what is
     /// selected, as `selection` with `triangles`.
     private func trianglesChanged(count: UInt32) {
-        guard joined else {
+        guard linked else {
             return
         }
         let hovered = engine.hoveredTriangle()
@@ -1063,19 +1115,91 @@ final class Programs {
     }
 
     private func emit(_ event: String, _ params: Any) {
-        guard joined, wanted.contains(event) else {
+        guard linked, wanted.contains(event) else {
             return
         }
         send(["event": event, "params": params])
     }
 
     private func send(_ message: [String: Any]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: message),
-            let service = connection?.remoteObjectProxy as? NetworkService
-        else {
+        guard let data = try? JSONSerialization.data(withJSONObject: message) else {
             return
         }
-        service.send(String(decoding: data, as: UTF8.self))
+        let text = String(decoding: data, as: UTF8.self)
+        if joined {
+            (connection?.remoteObjectProxy as? NetworkService)?.send(text)
+        } else {
+            ownHub?(text)
+        }
+    }
+
+    // MARK: The app's own hub
+
+    /// A request of the app's own hub, answered as JSON text: `{result}` or `{error, code}`. While
+    /// the launcher's hub is the app's, the own hub's are refused.
+    func ownRequest(_ method: String, _ params: [String: Any]) async -> String {
+        guard !joined else {
+            return Extensions.reply(
+                error: "The launcher keeps programs' sessions now.",
+                code: -32004
+            )
+        }
+        do {
+            return Extensions.reply(
+                result: try await handle(Request(method: method, params: params))
+            )
+        } catch let failure as Failure {
+            return Extensions.reply(error: failure.message, code: failure.code)
+        } catch {
+            return Extensions.reply(error: error.localizedDescription)
+        }
+    }
+
+    /// The camera, as camera.get answers it, whichever hub hears the app: for a check's run.
+    func camera() async -> [String: Any] {
+        await ask(GeoAskCamera)
+    }
+
+    /// An extension's session to the launcher's hub, through the network service, while joined.
+    func openSession(_ session: Int) {
+        guard joined else {
+            onSession?(session, nil)
+            return
+        }
+        (connection?.remoteObjectProxy as? NetworkService)?.openSession(session)
+    }
+
+    func sendSession(_ session: Int, _ text: String) {
+        (connection?.remoteObjectProxy as? NetworkService)?.sendSession(session, text)
+    }
+
+    func closeSession(_ session: Int) {
+        (connection?.remoteObjectProxy as? NetworkService)?.closeSession(session)
+    }
+
+    /// An extension's fetch, through the network service: JSON text, as ownRequest answers.
+    func fetch(_ request: [String: Any]) async -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: request),
+            let service = (connection ?? connect()).remoteObjectProxyWithErrorHandler({ _ in })
+                as? NetworkService
+        else {
+            return Extensions.reply(error: "fetch: the network service is not there.")
+        }
+        let answer: String = await withCheckedContinuation { continuation in
+            service.fetch(String(decoding: data, as: UTF8.self)) {
+                continuation.resume(returning: $0)
+            }
+        }
+        guard
+            let object = try? JSONSerialization.jsonObject(with: Data(answer.utf8))
+                as? [String: Any]
+        else {
+            return Extensions.reply(error: "fetch: no answer.")
+        }
+        if let error = object["error"] as? String {
+            return Extensions.reply(error: error)
+        }
+        return Extensions.reply(result: object)
     }
 }
 
@@ -1083,11 +1207,16 @@ final class Programs {
 private final class ViewerEndpoint: NSObject, NetworkViewer, Sendable {
     private let onReceived: @Sendable (String) -> Void
     private let onLeft: @Sendable (String) -> Void
+    private let onSession: @Sendable (Int, String?) -> Void
 
-    init(received: @escaping @Sendable (String) -> Void, left: @escaping @Sendable (String) -> Void)
-    {
+    init(
+        received: @escaping @Sendable (String) -> Void,
+        left: @escaping @Sendable (String) -> Void,
+        session: @escaping @Sendable (Int, String?) -> Void
+    ) {
         onReceived = received
         onLeft = left
+        onSession = session
     }
 
     func received(_ text: String) {
@@ -1096,5 +1225,13 @@ private final class ViewerEndpoint: NSObject, NetworkViewer, Sendable {
 
     func left(_ reason: String) {
         onLeft(reason)
+    }
+
+    func sessionReceived(_ session: Int, _ text: String) {
+        onSession(session, text)
+    }
+
+    func sessionClosed(_ session: Int) {
+        onSession(session, nil)
     }
 }

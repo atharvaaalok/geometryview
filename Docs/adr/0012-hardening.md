@@ -69,10 +69,11 @@ Each new target's runs are written up with the milestone that added it, in
 
 | Binary | Entitlements | What it reaches |
 |---|---|---|
-| GeometryView.app | sandbox, user-selected files read-write (since 8e20fa5, to save pictures where the person chooses), app-scoped bookmarks | Files and folders the user chose, through security-scoped URLs. Connected folders through bookmarks. Its own container, which holds the cache |
-| geometryview-import | sandbox, inherit | Nothing by path. The source file arrives as an open descriptor and the cache file is written to a descriptor, so the helper that parses untrusted files names no file itself |
-| geometryview-occt-worker | sandbox, inherit | Requests and slices over fixed descriptors 3, 4 and 5, so OCCT writing to stdout cannot corrupt the protocol |
-| GeometryViewNetwork.xpc (0.8 and later) | sandbox, network client, `~/.geometryview` read-only (a temporary exception) | The launcher on 127.0.0.1 alone, with the token in its `run.json`; it relays the protocol to the app over XPC. It is the only GeometryView process on the Mac with network access, and it parses no model file, so the app and the helpers that do stay offline (ADR 0020, decision 11) |
+| GeometryView.app | sandbox, user-selected files read-write (since 8e20fa5, to save pictures where the person chooses), app-scoped bookmarks, network client (ADR 0023, X5) | Files and folders the user chose, through security-scoped URLs. Connected folders through bookmarks. Its own container, which holds the cache. The network, which WebKit needs to start, for extensions and their panels; it parses no model file itself |
+| GeometryViewHelpers.xpc (ADR 0023, X5) | sandbox | Nothing: it starts the helpers in its bundle, by name, with descriptors the app passes, so they inherit a sandbox with no network |
+| geometryview-import | sandbox, inherit (the helper service's) | Nothing by path. The source file arrives as an open descriptor and the cache file is written to a descriptor, so the helper that parses untrusted files names no file itself |
+| geometryview-occt-worker | sandbox, inherit (the helper service's) | Requests and slices over fixed descriptors 3, 4 and 5, so OCCT writing to stdout cannot corrupt the protocol |
+| GeometryViewNetwork.xpc (0.8 and later) | sandbox, network client, `~/.geometryview` read-only (a temporary exception) | The launcher on 127.0.0.1 alone, with the token in its `run.json`; it relays the protocol to the app over XPC, and fetches for extensions. It parses no model file. Until ADR 0023's X5 it was the only GeometryView process on the Mac with network access; the helpers that parse files stay offline (ADR 0020, decision 11) |
 
 The viewer treats every cache file as untrusted, since a compromised helper could write one:
 - sections are validated on read;

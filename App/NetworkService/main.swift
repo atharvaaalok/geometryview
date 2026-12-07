@@ -1,8 +1,9 @@
 import Foundation
 
-/// GeometryView's network service: the only GeometryView process on a Mac that may make network
-/// connections (ADR 0020, decision 11). It holds com.apple.security.network.client and may read
-/// ~/.geometryview, nothing else; the app, the importer and the OCCT workers stay offline.
+/// GeometryView's network service (ADR 0020, decision 11). It holds
+/// com.apple.security.network.client and may read ~/.geometryview, nothing else. The importer and
+/// the OCCT workers stay offline: the helper service starts them (ADR 0023, X5, which gave the app
+/// the network, for WebKit).
 ///
 /// It joins the launcher on this computer (127.0.0.1 only) as a viewer, with the token in the
 /// launcher's run.json, and relays text between the launcher and the app. It reads nothing it
@@ -12,6 +13,10 @@ final class Link: NSObject, NetworkService, URLSessionWebSocketDelegate, @unchec
     private let queue = DispatchQueue(label: "geo.network")
     private var session: URLSession?
     private var task: URLSessionWebSocketTask?
+    /// The launcher joined, while joined: its port and token.
+    private var joinedAt: (port: Int, token: String)?
+    /// Extensions' sessions to the launcher's hub, and whether each has said its hello.
+    private var sessions: [Int: (task: URLSessionWebSocketTask, greeted: Bool)] = [:]
 
     init(_ connection: NSXPCConnection) {
         self.connection = connection
@@ -50,6 +55,7 @@ final class Link: NSObject, NetworkService, URLSessionWebSocketDelegate, @unchec
             task.maximumMessageSize = 64 << 20
             self.session = session
             self.task = task
+            joinedAt = (port, token)
             task.resume()
             let hello: [String: Any] = [
                 "jsonrpc": "2.0", "id": 0, "method": "hello",
@@ -77,10 +83,91 @@ final class Link: NSObject, NetworkService, URLSessionWebSocketDelegate, @unchec
     }
 
     private func leaveNow() {
+        // Extensions' sessions go with the link, unsaid: the app, told it left, starts them again
+        // on its own hub, which it couldn't if each were said to have closed first.
+        for open in sessions.values {
+            open.task.cancel(with: .normalClosure, reason: nil)
+        }
+        sessions = [:]
+        joinedAt = nil
         task?.cancel(with: .normalClosure, reason: nil)
         task = nil
         session?.invalidateAndCancel()
         session = nil
+    }
+
+    // MARK: Extensions' sessions
+
+    func openSession(_ id: Int) {
+        queue.async { [self] in
+            guard let joinedAt, let session, sessions[id] == nil else {
+                viewer?.sessionClosed(id)
+                return
+            }
+            let task = session.webSocketTask(
+                with: URL(string: "ws://127.0.0.1:\(joinedAt.port)/client")!
+            )
+            task.maximumMessageSize = 64 << 20
+            sessions[id] = (task, false)
+            task.resume()
+            receive(task, session: id)
+        }
+    }
+
+    func sendSession(_ id: Int, _ text: String) {
+        queue.async { [self] in
+            guard let open = sessions[id], let joinedAt else {
+                return
+            }
+            var text = text
+            if !open.greeted {
+                // Its hello, which the launcher takes with its token: the one message read here.
+                guard
+                    var hello = (try? JSONSerialization.jsonObject(with: Data(text.utf8)))
+                        as? [String: Any],
+                    hello["method"] as? String == "hello"
+                else {
+                    closeNow(id)
+                    return
+                }
+                var params = hello["params"] as? [String: Any] ?? [:]
+                params["token"] = joinedAt.token
+                hello["params"] = params
+                guard let data = try? JSONSerialization.data(withJSONObject: hello) else {
+                    closeNow(id)
+                    return
+                }
+                text = String(decoding: data, as: UTF8.self)
+                sessions[id]?.greeted = true
+            }
+            open.task.send(.string(text)) { _ in }
+        }
+    }
+
+    func closeSession(_ id: Int) {
+        queue.async { [self] in
+            sessions.removeValue(forKey: id)?.task.cancel(with: .normalClosure, reason: nil)
+        }
+    }
+
+    private func closeNow(_ id: Int) {
+        sessions.removeValue(forKey: id)?.task.cancel(with: .normalClosure, reason: nil)
+        viewer?.sessionClosed(id)
+    }
+
+    private func receive(_ task: URLSessionWebSocketTask, session id: Int) {
+        task.receive { [self] result in
+            guard sessions[id]?.task === task else { return }
+            switch result {
+            case .success(.string(let text)):
+                viewer?.sessionReceived(id, text)
+                receive(task, session: id)
+            case .success:
+                receive(task, session: id)
+            case .failure:
+                closeNow(id)
+            }
+        }
     }
 
     private func receive(_ task: URLSessionWebSocketTask) {
@@ -99,6 +186,84 @@ final class Link: NSObject, NetworkService, URLSessionWebSocketDelegate, @unchec
         }
     }
 
+    // MARK: Extensions' fetches
+
+    private static let mostFetchBytes = 64 << 20
+    private lazy var fetches: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 60
+        return URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+    }()
+
+    func fetch(_ request: String, reply: @escaping @Sendable (String) -> Void) {
+        let answer = { @Sendable (object: [String: Any]) in
+            let data =
+                (try? JSONSerialization.data(withJSONObject: object))
+                ?? Data(#"{"error": "failed"}"#.utf8)
+            reply(String(decoding: data, as: UTF8.self))
+        }
+        guard
+            let object = try? JSONSerialization.jsonObject(with: Data(request.utf8))
+                as? [String: Any],
+            let text = object["url"] as? String, let url = URL(string: text),
+            let origin = Self.origin(of: url),
+            (object["origins"] as? [String] ?? []).contains(origin)
+        else {
+            answer(["error": "fetch: not an origin this extension may reach."])
+            return
+        }
+        var asked = URLRequest(url: url)
+        asked.httpMethod = object["method"] as? String ?? "GET"
+        asked.httpShouldHandleCookies = false
+        for pair in object["headers"] as? [[String]] ?? [] where pair.count == 2 {
+            asked.addValue(pair[1], forHTTPHeaderField: pair[0])
+        }
+        if let body = object["body"] as? String {
+            asked.httpBody = Data(base64Encoded: body)
+        }
+        fetches.dataTask(with: asked) { data, response, error in
+            guard let response = response as? HTTPURLResponse, let data, error == nil else {
+                answer(["error": "fetch: \(error?.localizedDescription ?? "no answer")"])
+                return
+            }
+            if (300..<400).contains(response.statusCode) {
+                answer([
+                    "error": "fetch: it was redirected, which an extension's fetch doesn't follow."
+                ])
+                return
+            }
+            if data.count > Self.mostFetchBytes {
+                answer(["error": "fetch: an answer is 64 MB at most."])
+                return
+            }
+            let headers = response.allHeaderFields.compactMap { key, value -> [String]? in
+                guard let key = key as? String else { return nil }
+                return [key, "\(value)"]
+            }
+            answer([
+                "status": response.statusCode,
+                "statusText": HTTPURLResponse.localizedString(forStatusCode: response.statusCode),
+                "headers": headers, "body": data.base64EncodedString(),
+            ])
+        }.resume()
+    }
+
+    // An origin an extension may name: https, or http on this computer.
+    private static func origin(of url: URL) -> String? {
+        guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else {
+            return nil
+        }
+        let local = ["localhost", "127.0.0.1", "::1"].contains(host)
+        guard scheme == "https" || (scheme == "http" && local) else {
+            return nil
+        }
+        let shown = host.contains(":") ? "[\(host)]" : host
+        return url.port.map { "\(scheme)://\(shown):\($0)" } ?? "\(scheme)://\(shown)"
+    }
+
     // The person's own home, which the sandbox lets this read the run folder of, not the
     // container's.
     private static func home() -> URL {
@@ -108,6 +273,19 @@ final class Link: NSObject, NetworkService, URLSessionWebSocketDelegate, @unchec
         return URL(fileURLWithPath: String(cString: directory)).appendingPathComponent(
             ".geometryview"
         )
+    }
+}
+
+/// Hands back a redirect's own answer, which fetch then refuses.
+final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
     }
 }
 

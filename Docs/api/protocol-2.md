@@ -389,9 +389,9 @@ does, with a `command` event, `{"command": "next"}`.
 ## Extensions inside the viewer
 
 An extension may run inside the viewer instead of beside it: one ES module, in a sandbox of its
-own, on every surface with a page (the browser, the hosted site, the iPhone; the Mac app's comes
-with ADR 0023's milestone X5). It speaks this protocol as a program outside does, to the same
-viewer: its commands, panels, drawings, appearances and hooks are a program's, in the same order.
+own, on every surface (the browser, the hosted site, the iPhone and the Mac app). It speaks this
+protocol as a program outside does, to the same viewer: its commands, panels, drawings,
+appearances and hooks are a program's, in the same order.
 
 ```js
 // The module: one file, which exports activate(viewer).
@@ -419,15 +419,32 @@ it; `welcome.inside` says what it is: `{"id", "permissions": {"network": [origin
 - **Its hooks' answers have less time:** 4 ms for hover, 16 ms for a click and the card, counted
   as a program's are (three late in a row take the point); `welcome.hooks.budgetMs` says so. With
   no socket between, an answer takes well under a millisecond.
-- **Busy for 5 seconds on end, it is stopped,** and the person told. Its session ends, and with it
-  what it showed.
+- **Busy for 5 seconds on end, it is stopped,** and the person told: five pings a second apart
+  went unanswered. Its session ends, and with it what it showed. A ping late in going, as when the
+  computer is too busy to run the page, starts the count again: the extension is not stopped for
+  the viewer's own wait.
 - **Safe mode,** `?safe` on the page, runs none.
 
 **Limits:** a module of 8 MB; a message of 16 MB; 64 origins; an answer to `fetch` of 64 MB.
 
+**In the Mac app,** the page's host runs in a web view no one sees, so an extension finds there
+what it finds on the page: the same frame, Worker, library and limits. WebKit runs it in processes
+of its own, made with the first extension, about 60 MB in all; the first starts in about 0.3 s.
+- **`fetch` goes through the app's network service,** which checks the origin again. No CORS
+  header is asked for there, as it is of a server the page reaches; one that answers the page
+  answers the Mac too.
+- **Its hub is the viewer's,** as on the page: the app's own while it has joined no launcher, the
+  launcher's once it has. Each extension is started again as the app joins or leaves, its session
+  the new hub's, and what it showed with the old one gone.
+- **Through the launcher, its answers come as a program's do,** through the app's network service
+  and the launcher's socket, and have a program's time: `welcome.hooks.budgetMs` says 50 ms for
+  hover. On the app's own hub, hover's answer takes about 2 ms there and back (90% within 6 ms),
+  and the extension's part of it about 1 ms.
+
 **Until packages come** (ADR 0023, milestone X7), an extension is run for development from the
 page's console: `geometryViewExtensions.start({id, name, version, module, permissions: {network}})`,
-with `module` its text; `stop(id)` and `list()`.
+with `module` its text; `stop(id)` and `list()`. The Mac app has no console: there, until X7, only
+its own checks run one (`--extensions-check`, Launcher/test/app.test.mjs).
 
 ## Versions
 

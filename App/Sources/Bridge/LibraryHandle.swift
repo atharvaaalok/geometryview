@@ -39,8 +39,8 @@ final class LibraryHandle {
         // shows a folder as the first time it is opened (the gallery's settle check, cold).
         let elsewhere = ProcessInfo.processInfo.environment["GEOMETRYVIEW_GALLERY_CACHES"]
             .map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let helper = HelperService.importer
         guard let shaders = Bundle.main.path(forResource: "default", ofType: "metallib"),
-            let helper = Bundle.main.path(forAuxiliaryExecutable: "geometryview-import"),
             let caches = elsewhere
                 ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
                 .appendingPathComponent("GeometryView", isDirectory: true)

@@ -47,10 +47,14 @@
     if (!start || started) return;
     started = true;
     const control = new MessageChannel();
-    let answered = performance.now();
+    // Pings sent on time and not answered since. A ping late in going shows this frame was held up,
+    // as a page no one sees is when the computer is busy: not the extension's doing, so the count
+    // starts again rather than stop an extension that would have answered.
+    let unanswered = 0;
+    let ticked = performance.now();
     let pinged = 0;
     control.port1.onmessage = ({ data }) => {
-      if (data?.pong !== undefined) answered = performance.now();
+      if (data?.pong !== undefined) unanswered = 0;
       else if (data?.failed !== undefined) stop({ failed: String(data.failed) });
       else if (data?.ready) tell({ ready: true });
     };
@@ -63,11 +67,17 @@
                                   welcome: start.welcome } },
                        [start.port, control.port2]);
     watch = setInterval(() => {
-      if (performance.now() - answered > kBusyMs) {
+      const now = performance.now();
+      const late = now - ticked > 2 * kPingMs;
+      ticked = now;
+      if (late) {
+        unanswered = 0;
+      } else if (unanswered >= kBusyMs / kPingMs) {
         stop({ stopped: `It was busy for ${kBusyMs / 1000} seconds on end.` });
         return;
       }
       control.port1.postMessage({ ping: ++pinged });
+      unanswered += 1;
     }, kPingMs);
   });
 }
