@@ -1026,3 +1026,66 @@ test("programs' commands and panels: shown in the order declared, used by the pe
     page.detach();
   }
 });
+
+test("an extension inside a page the launcher opened: its session at /inside, with the page's token and origin", async () => {
+  const own = `http://127.0.0.1:${viewer.port}`;
+  // Only the page's own origin with its token: not a program's request, not another site's, not
+  // another token.
+  assert.equal(await upgrade({}, `/inside?token=${viewer.token}`), 403);
+  assert.equal(await upgrade({ Origin: "https://example.com" }, `/inside?token=${viewer.token}`), 403);
+  assert.equal(await upgrade({ Origin: own }, `/inside?token=${viewer.clientToken}`), 403);
+  assert.equal(await upgrade({ Origin: own }, "/inside"), 403);
+
+  const page = fakePage();
+  viewer.bridge.attach(page.connection);
+  const socket = new WebSocket(`ws://127.0.0.1:${viewer.port}/inside?token=${viewer.token}`, { headers: { Origin: own } });
+  const answers = new Map();
+  const offs = [];
+  socket.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    // The viewer asks what hover lights: answered 10 ms on, later than an extension inside may.
+    if (message.method === "hook.hover") {
+      setTimeout(() => socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { show: [] } })), 10);
+    } else if (message.method === "hooks.off") {
+      offs.push(message.params);
+    } else {
+      answers.set(message.id, message);
+    }
+  };
+  await new Promise((done, fail) => {
+    socket.onopen = done;
+    socket.onerror = fail;
+  });
+  const ask = async (id, method, params = {}) => {
+    socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+    assert.ok(await until(() => answers.has(id)), method);
+    return answers.get(id);
+  };
+  try {
+    // Hello says what it is: no token, since the page vouched for it.
+    const hello = await ask(1, "hello", { protocols: [2, 1], client: { name: "checks", version: "1.0" },
+                                          inside: { id: "dev.checks", permissions: { network: ["https://a.example", 7] } } });
+    assert.equal(hello.result.protocol, "2.0");
+    assert.deepEqual(hello.result.inside, { id: "dev.checks", permissions: { network: ["https://a.example"] } });
+    assert.ok(await until(() => viewer.clients.sessions.some((s) => s.name === "checks")), "listed as connected");
+    // No file by path, and none of the others' commands, which are the AI app's to list and run.
+    assert.equal((await ask(2, "open", { path: "/etc/hosts" })).error.code, -32005);
+    assert.equal((await ask(3, "commands.list")).error.code, -32005);
+    assert.equal((await ask(4, "commands.run", { client: 1, command: "x" })).error.code, -32005);
+    assert.equal((await ask(5, "hello", { protocols: [2] })).error.code, -32600, "hello was said");
+
+    // Its hooks' answers have less time than a program's outside: three later than 4 ms take it.
+    assert.deepEqual(hello.result.hooks.budgetMs, { hover: 4, click: 16, card: 16 });
+    assert.deepEqual((await ask(6, "hooks.set", { points: ["hover"] })).result, { points: { hover: "owner" } });
+    for (let n = 1; n <= 3; ++n) {
+      page.emit("hook.ask", { ask: 100 + n, point: "hover", under: {} });
+      assert.ok(await until(() => page.asked.filter((a) => a.method === "hook.answer").length === n));
+    }
+    assert.ok(await until(() => offs.length === 1));
+    assert.deepEqual(offs[0], { point: "hover", why: "Three answers in a row came later than 4 ms." });
+  } finally {
+    socket.close();
+    page.detach();
+  }
+  assert.ok(await until(() => !viewer.clients.sessions.some((s) => s.name === "checks")));
+});

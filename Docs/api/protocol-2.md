@@ -15,8 +15,11 @@ Its groups land milestone by milestone. This page says what a viewer offers now,
 - **Hooks:** `hooks.set`. What hover lights, what a click selects and what the detail card shows,
   answered by a program in place of the viewer's own, in the person's order (below).
 - **Toolbar buttons:** a command's `toolbar`, a button in the viewer's toolbar (below).
+- **Extensions inside the viewer:** JavaScript the viewer runs in a sandbox of its own, speaking
+  this protocol as a program does (below).
 
-**Still to come,** in ADR 0023's milestones: HTML panels, and storage.
+**Still to come,** in ADR 0023's milestones: HTML panels, storage, and packages: the way the
+person adds an extension.
 
 ## The handshake
 
@@ -382,6 +385,49 @@ does, with a `command` event, `{"command": "next"}`.
   none, and says so in `problems`. A narrow window folds programs' buttons into More first, before
   any of the viewer's tools; there, each is a row with its icon and title.
 - **Gone** with the program, or when it declares its commands again without them.
+
+## Extensions inside the viewer
+
+An extension may run inside the viewer instead of beside it: one ES module, in a sandbox of its
+own, on every surface with a page (the browser, the hosted site, the iPhone; the Mac app's comes
+with ADR 0023's milestone X5). It speaks this protocol as a program outside does, to the same
+viewer: its commands, panels, drawings, appearances and hooks are a program's, in the same order.
+
+```js
+// The module: one file, which exports activate(viewer).
+export async function activate(viewer) {
+  await viewer.request("commands.set", { commands: [{ id: "next", title: "Next finding", toolbar: "alert" }] });
+  viewer.on("command", ({ command }) => { /* … */ });
+  viewer.handle("hook.hover", ({ under }) => ({ show: [] }));
+}
+```
+
+**`viewer`** is the client a program gets from the JavaScript library's `connect()`: `welcome`,
+`request`, `on`, `off`, `subscribe`, `handle`, `close` and `onclose`. The viewer said `hello` for
+it; `welcome.inside` says what it is: `{"id", "permissions": {"network": [origins]}}`.
+
+**Its sandbox:**
+- **A frame with an origin of its own** (an opaque one), and a Worker in it: none of the page's
+  storage, where the person's models and library are, and none of its document.
+- **No network but what its manifest lists:** `fetch` is the viewer's, to those origins alone
+  (https, or http on this computer), without the person's cookies, following no redirect. Nothing
+  else reaches the network: no WebSocket, no script from elsewhere.
+- **WebAssembly** runs; its bytes come from the module or through `fetch`. The module is one file:
+  it has no folder to import others from.
+- **What a program outside may and it may not:** `open` a file by its path, and `commands.list`
+  and `commands.run`, which are the AI app's: `-32005`.
+- **Its hooks' answers have less time:** 4 ms for hover, 16 ms for a click and the card, counted
+  as a program's are (three late in a row take the point); `welcome.hooks.budgetMs` says so. With
+  no socket between, an answer takes well under a millisecond.
+- **Busy for 5 seconds on end, it is stopped,** and the person told. Its session ends, and with it
+  what it showed.
+- **Safe mode,** `?safe` on the page, runs none.
+
+**Limits:** a module of 8 MB; a message of 16 MB; 64 origins; an answer to `fetch` of 64 MB.
+
+**Until packages come** (ADR 0023, milestone X7), an extension is run for development from the
+page's console: `geometryViewExtensions.start({id, name, version, module, permissions: {network}})`,
+with `module` its text; `stop(id)` and `list()`.
 
 ## Versions
 

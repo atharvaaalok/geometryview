@@ -267,6 +267,42 @@ need WebKit in the Mac app anyway, which has none today.
   process, shared by every extension, made only while one is enabled). If the round trip doesn't
   fit, the Mac uses (a).
 
+**As built (X4, the page and the iPhone):** [protocol-2.md](../api/protocol-2.md), "Extensions
+inside the viewer", is the reference.
+- **The sandbox, as the spike found it:** a frame loaded from its own file
+  (`Web/viewer/extension-frame.html`, `sandbox="allow-scripts"`, a CSP of `connect-src 'none'` and
+  scripts from `data:` alone), a classic Worker from a `data:` URL running the library
+  (`api/inside.js`), and the module from another `data:` URL. Other arrangements fail somewhere: a
+  module Worker from a `blob:` URL doesn't start in an opaque origin (Chrome, WebKit); under COEP,
+  WebKit starts no Worker in a `srcdoc` frame, nor a `blob:` one, nor imports a `blob:` module.
+  Checked in Chrome and in WebKit (a WKWebView on the Mac, `Launcher/test/webkit.test.mjs`), with
+  the page's headers cross-origin isolated, as the launcher, the hosted site's service worker and
+  the iPhone's loopback server give them, and not, as its `geo:` scheme gives them: an opaque
+  origin, IndexedDB and the private file storage refused, no request reaching a server but through
+  `fetch` (counted at the server), WebAssembly running. Not checked yet: the iPhone itself, the
+  hosted site itself, and Firefox (not installed here). A Worker can't start Workers of its own in
+  WebKit this way.
+- **The sandbox, not the stand-ins, keeps the network out:** the CSP blocks the frame's and the
+  Worker's own requests (without it, the spike's Worker reached another origin); `fetch` is
+  replaced by the page's, which checks the manifest's origins, sends no cookies and follows no
+  redirect.
+- **One hub a viewer.** The sessions code moved from the launcher to `Web/viewer/api/sessions.js`,
+  shared: the launcher's `clients.mjs` adds what only it does (tokens, files by path, the Mac app,
+  gcli pictures). On a page the launcher opened, an extension's session is the launcher's, over
+  `/inside` (the page's token and origin, as `/bridge`); elsewhere, the page runs the hub itself,
+  with its handlers as the bridge and the person's order in its storage. Either way, programs and
+  extensions share one order, one hook chain, one set of keys.
+- **Inside, an extension is not trusted as the person is:** no `open` by path, no `commands.list`
+  or `commands.run`; the page says its hello, with its id and permissions.
+- **Budgets:** the hook deadlines of decision 3, counted per session: an inside hover's answer
+  measured 0.4 to 1.1 ms through the launcher's hub while the page drew (median 0.5 ms), so 4 ms
+  holds; the engine still waits as long for any answer as for a program's. A Worker that misses
+  the frame's pings for 5 s is stopped, and the person told; Workers it starts itself (Chrome
+  allows them) aren't watched, and go when it is stopped. Memory is not limited yet: no browser
+  measures a Worker's. A message over 16 MB stops it, as the launcher's sockets refuse one.
+- **Starting one:** until packages (X7), `geometryViewExtensions.start({…})` from the page's
+  console, for development. Safe mode is `?safe`.
+
 **One program, either runtime.** The client libraries (Node, Python) and the inside runtime's
 library offer the same calls. A program that uses only the API, and the network as its manifest
 allows, runs in either; one that reads files or starts processes runs outside.
@@ -448,7 +484,7 @@ pin looks if they want them.
 | X1 | The kit split: the annotate code onto a capability layer and hook points, no visible change; the layer check keeps the kit to them | Proves the split |
 | X2 | `api/2` Appearance and Drawing with explicit looks; colour maps and a legend; the cost of replacing a large mesh each time step | The linter's asks, outside |
 | X3 | Hooks, from outside; the person's order | Built: hover, click, card, toolbar; the order in the Programs view |
-| X4 | The inside runtime on the page and the iPhone: a frame with an opaque origin per extension, its Worker inside; permissions | |
+| X4 | The inside runtime on the page and the iPhone: a frame with an opaque origin per extension, its Worker inside; permissions | Built: the sandbox, one hub a viewer, network origins, budgets, safe mode |
 | X5 | The Mac runtime: the spike (a hover's round trip within 4 ms, start cost, memory), then the hidden WKWebView, or JavaScriptCore if it doesn't fit | |
 | X6 | HTML panels; the simulation viewer example, in JavaScript on `api/2` | Proves the API |
 | X7 | Packages, styles as data, programs started from the viewer, the login item | |

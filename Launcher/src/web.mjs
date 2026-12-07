@@ -175,6 +175,14 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
       if (connection) clients.attach(connection);
       return;
     }
+    // An extension inside a page this launcher opened: the page connects it, from its own origin
+    // with its token, as it connects the bridge, and says hello for it.
+    if (ours(request) && url.pathname === "/inside" && url.searchParams.get("token") === token &&
+        request.headers.origin === address) {
+      const connection = acceptWebSocket(request, socket);
+      if (connection) clients.attach(connection, { inside: true });
+      return;
+    }
     // The Mac app, through its network service: no browser's request either, and the same token.
     // Its answers carry pictures, so a message may be larger.
     if (ours(request) && url.pathname === "/viewer" && request.headers.origin === undefined) {

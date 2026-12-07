@@ -746,6 +746,7 @@ export class StatusCard {
   showFailure(message) { this.#show("That did not open", message, true); }
   // An annotation layer that did not show, over a model that did.
   showLayerFailure(message) { this.#show("That layer did not show", message); }
+  showExtensionStopped(name, why) { this.#show(`${name} was stopped`, why); }
   hide() { this.element.hidden = true; }
 
   #show(heading, body, offerOpen = false) {

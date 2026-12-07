@@ -1577,11 +1577,39 @@ window.geometryViewShell = {
 window.webkit?.messageHandlers?.shell?.postMessage({ ready: true });
 
 // Opened by the launcher: take the AI app's requests.
+let handlers = null;
 if (params.has("token")) {
   const { connectBridge } = await import("./bridge.js");
-  const handlers = bridgeHandlers();
+  handlers = bridgeHandlers();
   const bridge = connectBridge(params.get("token"), handlers);
   sendProtocolEvent = (event, params) => bridge.emit(event, params);
+}
+
+// Extensions inside the viewer (extensions.js): their sessions are the launcher's, on a page it
+// opened, else the page's own hub's, made with the first. Nothing is loaded until one runs, and
+// in safe mode (`?safe`) none does. Their ways in (packages, the Extensions page) come with ADR
+// 0023's milestones X7 and X8; until then the host is reached as `geometryViewExtensions`.
+{
+  let host = null;
+  const hostOf = async () => {
+    if (host) return host;
+    const { ExtensionHost, launcherConnection, pageHub } = await import("./extensions.js");
+    let connect;
+    if (params.has("token")) {
+      connect = launcherConnection(params.get("token"));
+    } else {
+      handlers ??= bridgeHandlers();
+      connect = await pageHub({ handlers, version: engine.version, events: (send) => { sendProtocolEvent = send; } });
+    }
+    host = new ExtensionHost({ connect, safe: params.has("safe"),
+                               onStopped: (name, why) => status.showExtensionStopped(name, why) });
+    return host;
+  };
+  window.geometryViewExtensions = {
+    start: async (extension) => (await hostOf()).start(extension),
+    stop: async (id) => (await hostOf()).stop(id),
+    list: () => host?.list() ?? [],
+  };
 }
 
 if (params.get("test") === "import") runImportTest().catch((error) => post({ error: error.message }));
