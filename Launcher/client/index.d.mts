@@ -160,10 +160,19 @@ export interface LayerReport {
 /** A key asked for: a letter or a digit, or `shift+` and a letter. */
 export type Key = string;
 
+/** Protocol 2: an icon of the viewer's, for a command's toolbar button. The welcome's
+ *  `toolbar.icons` lists those a viewer offers. */
+export type ToolbarIcon =
+  | "alert" | "assembly" | "atlas" | "camera" | "catalogue" | "check" | "cube" | "eye" | "eyeSlash"
+  | "file" | "fit" | "folder" | "ghost" | "layer" | "palette" | "parts" | "plates" | "plus" | "poster"
+  | "redo" | "scissors" | "scope" | "search" | "seeThrough" | "sheet" | "ladders" | "triangles" | "undo";
+
 export interface Command {
   id: string;
   title: string;
   key?: Key;
+  /** Protocol 2: a button in the toolbar, with this icon and the title as its tip. */
+  toolbar?: ToolbarIcon;
 }
 
 export type Row =
@@ -184,7 +193,9 @@ export interface Panel {
 export interface Declared {
   /** False past the first 16 programs, whose are shown. */
   shown: boolean;
-  commands: Array<{ id: string; key: Key } | { id: string; key?: undefined; refused: string }>;
+  /** `toolbar`: the icon of the command's button, when it has one. */
+  commands: Array<({ id: string; key: Key } | { id: string; key?: undefined; refused?: string }) &
+                  { toolbar?: ToolbarIcon }>;
   problems: string[];
 }
 
@@ -406,6 +417,9 @@ export interface Methods {
   "draw.clear": [{ id?: string }, Record<string, never>];
   "appearance.set": [Appearance, AppearanceReport];
   "appearance.clear": [{ id?: string }, Record<string, never>];
+  /** (api/2) The hook points this session answers, in place of those before; each is this
+   *  session's (`owner`) or another's that comes first in the person's order (`waiting`). */
+  "hooks.set": [{ points: HookPoint[] }, { points: Partial<Record<HookPoint, "owner" | "waiting">> }];
 }
 
 /** Each event's params. */
@@ -420,9 +434,33 @@ export interface Events {
   focus: Focus;
   /** One of this program's commands or controls used: sent whether subscribed to or not. */
   command: { command: string; panel?: string; value?: boolean | string };
+  /** (api/2) A hook point is this session's no longer: three answers in a row were late. Sent
+   *  whether subscribed to or not. */
+  "hooks.off": { point: HookPoint; why: string };
 }
 
 export type EventName = keyof Events;
+
+/** (api/2) A hook point a program may answer (Docs/api/protocol-2.md, "Hooks"). */
+export type HookPoint = "hover" | "click" | "card";
+
+/** (api/2) What is under the pointer, as a hook is asked it: as a pick says it, less the point. */
+export type HookUnder = Omit<Extract<PickResult, { node: number }>, "point"> | Exclude<PickResult, { node: number }>;
+
+/** (api/2) The viewer's questions a program answers with `handle`, each with its answer. */
+export interface Hooks {
+  /** What hover lights: appearance items, shown while the pointer stays; `default`: the viewer's
+   *  own (or the next program's in order); `{}`: nothing. 50 ms from outside. */
+  "hook.hover": [{ under: HookUnder }, { show: AppearanceItem[] } | { default: true } | Record<string, never>];
+  /** What a click selects, in place of the selection; `default`, or `{}` for nothing. 200 ms. */
+  "hook.click": [{ under: HookUnder; shift: boolean }, { select: Target[] } | { default: true } | Record<string, never>];
+  /** The detail card: rows, as a panel's, under a title, in place of the viewer's card; `{}`: no
+   *  card. Asked as the selection (its first 16) or the focus changes. 200 ms. */
+  "hook.card": [
+    { selection: Events["selection"]; focus?: { layer: string; item: string } },
+    { title?: string; rows: Row[] } | { default: true } | Record<string, never>,
+  ];
+}
 
 /** An error the viewer answered with: its JSON-RPC code, and data where it gives some. */
 export class ViewerError extends Error {
@@ -440,6 +478,9 @@ export class Viewer {
   off<E extends EventName>(event: E, listener: (params: Events[E]) => void): this;
   /** Asks for these events, in place of any asked for before. */
   subscribe(events: EventName[]): Promise<{ events: EventName[] }>;
+  /** (api/2) Answers the viewer's `method` with what `handler` returns, or resolves to; `null`
+   *  stops answering it. Register the hook point with `hooks.set` too. */
+  handle<H extends keyof Hooks>(method: H, handler: ((params: Hooks[H][0]) => Hooks[H][1] | Promise<Hooks[H][1]>) | null): this;
   close(): void;
 }
 

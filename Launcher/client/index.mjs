@@ -96,6 +96,7 @@ export class Viewer {
   #socket;
   #pending = new Map();
   #listeners = new Map();
+  #handlers = new Map(); // the viewer's questions this program answers, by method
   #next = 1;
   #open = true;
 
@@ -166,7 +167,9 @@ export class Viewer {
     } catch {
       return;
     }
-    if (message.id !== undefined && message.id !== null && this.#pending.has(message.id)) {
+    if (typeof message.method === "string" && message.id !== undefined && message.id !== null) {
+      this.#answer(message);
+    } else if (message.id !== undefined && message.id !== null && this.#pending.has(message.id)) {
       const { resolve, reject } = this.#pending.get(message.id);
       this.#pending.delete(message.id);
       if (message.error) reject(new ViewerError(message.error));
@@ -174,6 +177,28 @@ export class Viewer {
     } else if (typeof message.method === "string") {
       for (const listener of this.#listeners.get(message.method) ?? []) listener(message.params);
     }
+  }
+
+  // The viewer asks: a hook's question (api/2). Its handler's answer goes back, or an error.
+  async #answer({ id, method, params }) {
+    const handler = this.#handlers.get(method);
+    let reply;
+    try {
+      if (!handler) throw Object.assign(new Error(`This program doesn't answer ${method}.`), { code: -32601 });
+      reply = { jsonrpc: "2.0", id, result: (await handler(params)) ?? {} };
+    } catch (error) {
+      reply = { jsonrpc: "2.0", id, error: { code: Number.isInteger(error?.code) ? error.code : -32603,
+                                             message: String(error?.message ?? error) } };
+    }
+    if (this.#open) this.#socket.write(frame(0x1, Buffer.from(JSON.stringify(reply), "utf8")));
+  }
+
+  /// Answers the viewer's `method` (a hook's question, as `hook.hover`) with `handler(params)`,
+  /// or its promise; none to stop answering.
+  handle(method, handler) {
+    if (handler) this.#handlers.set(method, handler);
+    else this.#handlers.delete(method);
+    return this;
   }
 
   #closed() {

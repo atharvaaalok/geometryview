@@ -9,11 +9,14 @@ Its groups land milestone by milestone. This page says what a viewer offers now,
 - everything version 1 has: the same methods, events, limits and errors;
 - **Appearance:** `appearance.set` and `appearance.clear`. The model's own parts and faces in a
   colour or a tone, fainter, hidden or lit, over the person's state (below).
-- **Drawing:** `draw.set` and `draw.clear`. Lines, points and text on the model or on the view,
-  each in its own colour, width, pattern, opacity and hidden look, or the style's (below).
+- **Drawing:** `draw.set` and `draw.clear`. Lines, points, text and meshes on the model or on the
+  view, each in its own colour, width, pattern, opacity and hidden look, or the style's; meshes
+  coloured by a field through a colour map, with a legend (below).
+- **Hooks:** `hooks.set`. What hover lights, what a click selects and what the detail card shows,
+  answered by a program in place of the viewer's own, in the person's order (below).
+- **Toolbar buttons:** a command's `toolbar`, a button in the viewer's toolbar (below).
 
-**Still to come,** in ADR 0023's milestones: colour maps and their legends, meshes and images in
-drawings, hooks, HTML panels, and storage.
+**Still to come,** in ADR 0023's milestones: HTML panels, and storage.
 
 ## The handshake
 
@@ -32,7 +35,12 @@ adds:
   may each be given;
 - `drawing`: what drawings may be: `most` drawings a session, the item kinds, point shapes, hidden
   looks, named patterns, anchors and text layouts;
-- `methods`: version 1's, `appearance.set`, `appearance.clear`, `draw.set` and `draw.clear`.
+- `hooks`: the hook points a program may answer, and the time each answer has from outside, in
+  milliseconds: `{"points": ["hover", "click", "card"], "budgetMs": {"hover": 50, "click": 200,
+  "card": 200}}`;
+- `methods`: version 1's, `appearance.set`, `appearance.clear`, `draw.set`, `draw.clear` and
+  `hooks.set`;
+- `events`: version 1's, and `hooks.off`.
 
 A client that offers only `[1]` speaks version 1, and can't call version 2's methods (`-32601`).
 
@@ -284,6 +292,96 @@ quality.
 | A drawing | 16 MB, 100,000 items, 1,000,000 points, 10,000 texts, 2,000,000 triangles, 16 legends | `-32602` |
 | A text | 1,000 characters | The item is skipped |
 | A coordinate | 1,000 km, as 10⁹ model units | The item is skipped |
+
+## Hooks
+
+A hook point is something the viewer does that a program may do instead: what hover lights, what
+a click selects, and what the detail card shows. `hooks.set {points}` says which this session answers, in place of those it
+answered before; `hooks.set {"points": []}` none.
+
+```json
+{ "jsonrpc": "2.0", "id": 4, "method": "hooks.set", "params": { "points": ["hover", "click"] } }
+→ { "points": { "hover": "owner", "click": "waiting" } }
+```
+
+**The viewer asks, and the program answers.** At each point, the launcher sends the program a
+request of its own, with an id, and the program answers it as the viewer answers the program's:
+
+```json
+{ "jsonrpc": "2.0", "id": "hook-12", "method": "hook.hover",
+  "params": { "under": { "document": 0, "node": 7, "name": "bolt", "path": ["#41", "#57"],
+                         "part": 9, "partPath": ["#57"], "face": 2 } } }
+← { "jsonrpc": "2.0", "id": "hook-12",
+    "result": { "show": [{ "target": { "part": "#57" }, "colour": "#2060d0", "opacity": 0.3, "lit": true }] } }
+```
+
+| Point | Asked with | Answers | Without an answer |
+|---|---|---|---|
+| `hook.hover` | `under`: what is under the pointer, as a `pick` says it without its point, each time it changes | `{"show": [items]}`: appearance items (above), shown while the pointer stays; `{}`: nothing lit | The viewer's hover: the part lit, a layer's item previewed |
+| `hook.click` | `under`, and `shift`: whether the click adds to the selection | `{"select": [targets]}`: what is selected, in place of the selection; `{}`: nothing changes | The viewer's click: the part selected, a layer's item focused |
+| `hook.card` | `selection`, as the `selection` event gives it, its first 16; `focus`, `{layer, item}`, if an item is focused; each time either changes | `{"title", "rows": [rows]}`: the detail card, its rows as a panel's ([protocol-1.md](protocol-1.md), "Commands and panels"), under the program's name; `{}`: no card | The viewer's card: a focused item's facts and steps, or none |
+
+`under` names a part as `pick` does, an item of a layer as `{layer, item}`, an item of this
+session's drawing as `{drawing, item}`, and anything else, or nothing, as `{}`. Any point may be
+answered `{"default": true}`: what the viewer does without the hook.
+
+**A card's controls** (toggles, choices and buttons) tell the program as a panel's do: a `command`
+event, `{"command": "thin", "panel": "card", "value": true}`.
+
+**In time or not at all.** An answer has 50 ms for hover and 200 ms for a click, from the moment
+the viewer asks:
+- **Hover:** nothing is lit while the answer is awaited. Past its time, the viewer's own hover
+  shows, and the answer, when it comes, replaces it if the pointer is still over the same thing.
+- **Click:** nothing is selected while the answer is awaited. Past its time, the viewer's own
+  click is done, and the answer is not used.
+- **Card:** the card shown stays while the answer is awaited. Past its time, the viewer's card
+  shows, and the answer, when it comes, replaces it if the selection and focus are still the same.
+- **Three late answers in a row** take the point from the session: it hears
+  `hooks.off {point, why}`, whether subscribed or not, and the next program in order answers, or
+  the viewer. `hooks.set` again takes it back. An answer not come in 2 seconds is not waited for.
+
+A program that doesn't answer a point it registered (`-32601`), or fails (any error), passes it on
+as `default` does. The JavaScript client answers with `viewer.handle("hook.hover", handler)`, the
+Python client with `viewer.handle("hook.hover", handler)`; a handler returns the answer.
+
+**One owner a point, in the person's order.** `~/.geometryview/extensions.json` keeps the order of
+programs, by name, as `{"order": ["linter", "sim"]}`; a program goes last the first time it
+registers a hook. The first in the order that registers a point is asked first (`"owner"` in
+`hooks.set`'s answer); the rest wait (`"waiting"`). One that answers `default` passes to the next,
+and the last to the viewer. The order, not which program started first, decides.
+
+**The person sees it and changes it** in the Programs view: each program that answers hook points
+says which, and after whom (`Answers card first; hover after sim`), with **Ask first** to put it
+first in their order. A point taken for answering late is said there too, until `hooks.set` takes
+it back.
+
+**Nothing is asked for nothing:** with no program registered, the viewer asks nothing and does
+what it does. Pictures never ask: they show what the viewer does.
+
+**No context menu yet:** the viewer has none to hook. A program's commands, keys and toolbar
+buttons do what a menu item would.
+
+## Toolbar buttons
+
+A command declared with `toolbar`, one of the viewer's icons, has a button in the toolbar: the
+icon, with the command's title as its tip. Pressed, it tells the program as the command's key
+does, with a `command` event, `{"command": "next"}`.
+
+```json
+{ "jsonrpc": "2.0", "id": 5, "method": "commands.set", "params": { "commands": [
+  { "id": "next", "title": "Next finding", "key": "n", "toolbar": "alert" } ] } }
+→ { "shown": true, "commands": [{ "id": "next", "key": "n", "toolbar": "alert" }], "problems": [] }
+```
+
+- **The icons** are the viewer's own, so a program's buttons look as its tools do. The welcome
+  lists them, as `toolbar.icons`: `alert`, `check`, `search`, `layer`, `eye` and others. An icon
+  not among them gives the command no button, and says so in `problems`.
+- **Where:** every program's buttons are a group of their own, after the viewer's tools and before
+  More, in the order programs declared them.
+- **Room:** the toolbar has 8 buttons for every program's (`toolbar.most`); a command past them has
+  none, and says so in `problems`. A narrow window folds programs' buttons into More first, before
+  any of the viewer's tools; there, each is a row with its icon and title.
+- **Gone** with the program, or when it declares its commands again without them.
 
 ## Versions
 

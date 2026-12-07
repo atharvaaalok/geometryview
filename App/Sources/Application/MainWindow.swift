@@ -403,6 +403,8 @@ final class MainWindow: NSWindow {
         libraryCard.onConnect = { [weak self] in self?.connectFolder(nil) }
         libraryCard.onHide = { [weak self] in self?.setSidebarHidden(true) }
         structure.onHide = { [weak self] in self?.setSidebarHidden(true) }
+        // A control of a card a program answered: its program is told.
+        detail.onProgram = { [weak self] target in self?.engine.useProgram(target) }
         // The detail card's Copy: the focused item's facts, a line each, tab-separated.
         detail.onCopy = { [weak self] in
             guard let facts = self?.engine.detailFacts(), !facts.isEmpty else {
@@ -1778,7 +1780,7 @@ final class MainWindow: NSWindow {
                 refreshSelection()
             }
             showHover()
-        case .answer, .cameraMoved, .picked, .programs, .programCommand, .drawing:
+        case .answer, .cameraMoved, .picked, .programs, .programCommand, .drawing, .hookAsk:
             break  // for programs, above
         }
     }
@@ -1787,6 +1789,7 @@ final class MainWindow: NSWindow {
     private func showDetail() {
         let panel = inGallery ? nil : engine.detail()
         detail.show(panel)
+        Automation.sayDetail(panel)
         Automation.copyFacts(detail, panel: panel)
         selectionAtTop?.isActive = panel == nil
         selectionBelowDetail?.isActive = panel != nil
@@ -2070,6 +2073,15 @@ extension MainWindow: ProgramsHost {
         refreshMasthead()
         Automation.report("programs listed: \(list.map(\.name).joined(separator: ", "))")
         Automation.pressDisconnect(of: list, in: self, at: masthead.disconnectPoint)
+    }
+
+    func programButtons(_ buttons: [Toolbar.ProgramButton]) {
+        toolBar.setPrograms(buttons)
+        Automation.pressProgramButton(buttons, in: self, toolbar: toolBar)
+    }
+
+    func hooksSet(_ points: [String], camera: [String: Any]) {
+        Automation.useHooks(points, camera: camera, in: self, viewport: viewport)
     }
 
     func programKeys(_ list: [ProgramKeys]) {

@@ -11,7 +11,10 @@ export const Events = Object.freeze({
   HoverChanged: 6, LooksChanged: 7, VisibilityChanged: 8, Annotations: 9, FocusChanged: 10,
   AnnotationLayers: 11, DetailChanged: 12, Answer: 13, CameraMoved: 14, Picked: 15,
   Programs: 16, ProgramsChanged: 17, ProgramCommand: 18, TrianglesChanged: 19, Drawing: 20,
+  HookAsk: 21,
 });
+// The hook points programs answer (engine.h's GeoHook), as `setHooks` takes them.
+export const Hooks = Object.freeze({ Hover: 1, Click: 2, Card: 4 });
 // How the pointer picks: what a click selects (engine.h's GeoSelectionMode).
 export const SelectionModes = Object.freeze({ Faces: 0, Bodies: 1, Parts: 2, Triangles: 3 });
 const kHoveredTriangle = 0xFFFFFFFF;
@@ -390,6 +393,19 @@ export class Engine {
   // params, as text, `owner`'s, in place of its own with the same id. Resolves with its report.
   setAppearance(owner, text) {
     return this.#owned((...args) => this.#module._geo_web_set_appearance(...args), owner, text);
+  }
+
+  // Which hook points programs answer, as Hooks bits: each is asked with a HookAsk event.
+  setHooks(hooks) { this.#module._geo_web_set_hooks(hooks); }
+
+  // `owner`'s answer, as text, to the hook ask `ask` (Docs/api/protocol-2.md, "Hooks").
+  answerHook(owner, ask, text) {
+    const m = this.#module;
+    const bytes = new TextEncoder().encode(text);
+    const pointer = m._malloc(Math.max(bytes.length, 1));
+    m.HEAPU8.set(bytes, pointer);
+    this.#withString(owner, (o) => m._geo_web_answer_hook(o, ask, pointer, bytes.length));
+    m._free(pointer);
   }
 
   // Takes away `owner`'s appearance `id`, or all of its own if none is given.

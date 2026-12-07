@@ -51,6 +51,9 @@ enum EngineEvent: Sendable {
     case trianglesChanged(selected: UInt32, hovered: Bool)
     /// An extension's drawing's report, as JSON, for the request it was set with (GeoEventDrawing).
     case drawing(request: UInt32, report: String)
+    /// A hook point programs answer asks what to do (GeoEventHookAsk): the ask's number, the
+    /// GeoHook, and what is under the pointer, as JSON.
+    case hookAsk(ask: UInt32, hook: UInt32, under: String)
 }
 
 /// A triangle of a mesh file, picked in triangle mode (GeoTriangleInfo).
@@ -260,6 +263,19 @@ final class EngineHandle {
     /// Takes away `owner`'s appearance `id`, or all of its own.
     func clearAppearances(owner: String, id: String? = nil) {
         geo_engine_clear_appearances(engine, owner, id)
+    }
+
+    /// Which hook points programs answer, as GeoHook bits.
+    func setHooks(_ hooks: UInt32) {
+        geo_engine_set_hooks(engine, hooks)
+    }
+
+    /// `owner`'s answer to the hook ask `ask`, as JSON ("" for the default's).
+    func answerHook(owner: String, ask: UInt32, answer: Data) {
+        answer.withUnsafeBytes { bytes in
+            let text = bytes.baseAddress?.assumingMemoryBound(to: CChar.self)
+            geo_engine_answer_hook(engine, owner, ask, text, bytes.count)
+        }
     }
 
     /// Focuses item `item` of layer `layer`; an empty item leaves the focus.
@@ -606,6 +622,7 @@ private func receiveEngineEvent(context: UnsafeMutableRawPointer?, event: Unsafe
     case GeoEventTrianglesChanged:
         translated = .trianglesChanged(selected: event.done, hovered: event.total != 0)
     case GeoEventDrawing: translated = .drawing(request: event.done, report: message)
+    case GeoEventHookAsk: translated = .hookAsk(ask: event.done, hook: event.total, under: message)
     default: translated = nil
     }
     if let translated {

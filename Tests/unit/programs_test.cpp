@@ -228,3 +228,77 @@ TEST_CASE("a long version is cut short, inside the width, and leaves the name ro
     CHECK(name);
     CHECK(version);
 }
+
+TEST_CASE("a program's hook points are said, and Ask first is offered while another comes first") {
+    std::vector<Program> programs;
+    std::string error;
+    REQUIRE(readPrograms(R"([
+      {"client": 3, "name": "sim", "hooks": ["hover"]},
+      {"client": 5, "name": "linter", "hooks": ["hover", "click", "card"], "after": {"hover": "sim"}},
+      {"client": 8, "name": "third", "hooks": ["hover", "click"],
+       "after": {"hover": "linter", "click": "linter"}},
+      {"client": 6, "name": "slow", "off": ["hover"]},
+      {"client": 7, "name": "nothing"}])",
+                         programs, error));
+    REQUIRE(programs.size() == 5);
+    CHECK(programs[1].hooks == std::vector<std::string>{"hover", "click", "card"});
+    CHECK(programs[1].after == std::vector<std::string>{"sim", "", ""});
+    CHECK(programs[3].off == std::vector<std::string>{"hover"});
+    gallery::Display display;
+    const float height = layoutPrograms(programs, kProgramsWidth, display);
+    CHECK(height > 0.0f);
+    std::vector<std::string> texts;
+    for (const GeoGalleryItem& item : display.items()) {
+        if (item.kind == GeoItemText) {
+            texts.push_back(display.textBuffer().substr(item.text, item.text_length));
+        }
+    }
+    // As read: a line wrapped goes on in the next.
+    std::string read;
+    for (const std::string& text : texts) {
+        read += text + "|";
+    }
+    const auto has = [&](std::string_view text) { return read.find(text) != std::string::npos; };
+    CHECK(has("|Answers hover, asked first|"));
+    CHECK(has("|Answers click and card first; hover|after sim|"));
+    CHECK(has("|Answers hover and click after linter|"));
+    CHECK(has("|Ask first|"));
+    CHECK(has("|Off for answering late: hover|"));
+    CHECK_FALSE(has("NOTHING")); // nothing to show: left out
+    // Its one control, Ask first: the launcher is told, as a command of the program's.
+    const std::vector<u32> targets = targetsOf(display);
+    REQUIRE(targets.size() == 2); // the linter's and the third's
+    CHECK(usePrograms(programs, targets[0]) == R"({"client": 5, "command": "#first"})");
+}
+
+TEST_CASE("a command's toolbar button shows one of the viewer's icons, eight in all") {
+    std::string declared = R"([{"client": 3, "name": "linter", "commands": [
+        {"id": "next", "title": "Next finding", "toolbar": "alert"},
+        {"id": "odd", "title": "An icon of its own", "toolbar": "rocket"},
+        {"id": "back", "title": "The chrome's navigation", "toolbar": "chevron"}]},
+      {"client": 4, "name": "many", "commands": [)";
+    for (int c = 0; c < 9; ++c) {
+        declared += std::string(c > 0 ? ", " : "") + R"({"id": "c)" + std::to_string(c) +
+                    R"(", "title": "C", "toolbar": "check"})";
+    }
+    declared += "]}]";
+    std::vector<Program> programs;
+    std::string error;
+    REQUIRE(readPrograms(declared, programs, error));
+    CHECK(programs[0].commands[0].toolbar == "alert");
+    CHECK(programs[0].commands[1].toolbar.empty());
+    CHECK(programs[0].commands[2].toolbar.empty());
+    CHECK(programs[0].problems ==
+          std::vector<std::string>{
+              "odd's toolbar icon is not one of the viewer's: it has no button",
+              "back's toolbar icon is not one of the viewer's: it has no button"});
+    // The first eight have buttons: the linter's one, and seven of the other's.
+    CHECK(programs[1].commands[6].toolbar == "check");
+    CHECK(programs[1].commands[7].toolbar.empty());
+    CHECK(programs[1].problems.size() == 2);
+    CHECK(programs[1].problems[0] ==
+          "c7 has no toolbar button: the toolbar has 8 for every program's");
+    const std::string report = programsReport(programs);
+    CHECK(report.find(R"({"id": "next", "toolbar": "alert"})") != std::string::npos);
+    CHECK(report.find(R"({"id": "c7"})") != std::string::npos);
+}

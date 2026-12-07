@@ -77,6 +77,31 @@
         "layouts": { "$ref": "#/$defs/names" },
         "maps": { "$ref": "#/$defs/names" }
       }
+    },
+    "toolbar": {
+      "description": "Protocol 2: the toolbar buttons programs' commands may have, every program's, and their icons (protocol-2.md, \"Toolbar buttons\").",
+      "type": "object",
+      "required": ["most", "icons"],
+      "properties": {
+        "most": { "type": "integer", "minimum": 0 },
+        "icons": { "$ref": "#/$defs/names" }
+      }
+    },
+    "hooks": {
+      "description": "Protocol 2: the hook points programs may answer, and the time each answer has from outside, in milliseconds (protocol-2.md, \"Hooks\").",
+      "type": "object",
+      "required": ["points", "budgetMs"],
+      "properties": {
+        "points": { "$ref": "#/$defs/names" },
+        "budgetMs": {
+          "type": "object",
+          "properties": {
+            "hover": { "type": "integer", "minimum": 1 },
+            "click": { "type": "integer", "minimum": 1 },
+            "card": { "type": "integer", "minimum": 1 }
+          }
+        }
+      }
     }
   },
   "$defs": {

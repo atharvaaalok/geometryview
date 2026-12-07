@@ -5,7 +5,7 @@
 // viewer/?sample=<id>            opens a sample from samples/index.json, where the copy has them
 // viewer/?test=idle&label=...    runs a scripted check and posts its report (see runTest)
 
-import { Actions, Engine, Events, NodeKinds, Questions, Reports, SelectionModes, Tools } from "./engine.js";
+import { Actions, Engine, Events, Hooks, NodeKinds, Questions, Reports, SelectionModes, Tools } from "./engine.js";
 import { takenKeys, ViewportInput } from "./input.js";
 import { StructureCard } from "./structure.js";
 import { LibraryCard, cachedImport, forgetKept, keptFile, keptSource, libraryEntries,
@@ -244,6 +244,7 @@ const detail = new DetailCard({
     const facts = engine.detailFacts();
     if (facts) navigator.clipboard?.writeText(facts).catch(() => status.showFailure("The facts could not be copied."));
   },
+  onProgram: (target) => engine.useProgram(target),
 });
 const lookCard = new LookCard(look, (next) => applyLook(next));
 const sectionCard = new SectionCard((cuts) => engine.setSection(cuts));
@@ -1923,6 +1924,19 @@ function bridgeHandlers() {
     let declared = [];
     listeners.add((event) => {
       if (event.kind === Events.ProgramCommand) sendProtocolEvent("command", JSON.parse(event.message));
+      // A hook point programs answer asks what to do: the launcher asks them, in the person's order.
+      if (event.kind === Events.HookAsk && event.total === Hooks.Card) {
+        // The card is about the selection, each placed, and the focus.
+        const { selection, focus } = JSON.parse(event.message);
+        sendProtocolEvent("hook.ask", { ask: event.done, point: "card", selection: {
+          count: selection.count,
+          selected: selection.selected.map((s) => ({ ...placed(s.document, s.node), ...(s.face !== undefined ? { face: s.face } : {}) })),
+        }, ...(focus ? { focus } : {}) });
+      } else if (event.kind === Events.HookAsk) {
+        const { shift, ...under } = JSON.parse(event.message);
+        sendProtocolEvent("hook.ask", { ask: event.done, point: event.total === Hooks.Hover ? "hover" : "click",
+                                        under: pickWithPath(under), ...(shift ? { shift: true } : {}) });
+      }
       // Every drawing went, as everything closed: the launcher lets its copies go.
       if (event.kind === Events.Drawing) sendProtocolEvent("drawings.cleared", {});
     });
@@ -1943,6 +1957,16 @@ function bridgeHandlers() {
         });
         engine.setPrograms(JSON.stringify(programs));
         const report = await answered;
+        // Their commands' toolbar buttons: pressed, the program is told, as by its key.
+        const buttons = (report.programs ?? []).flatMap((entry) => {
+          const program = declared.find((p) => p.client === entry.client);
+          return entry.commands.filter((c) => c.toolbar).map((c) => ({
+            key: `program:${entry.client}:${c.id}`, icon: c.toolbar,
+            title: program?.commands.find((d) => d?.id === c.id)?.title ?? c.id,
+            onPress: () => sendProtocolEvent("command", { client: entry.client, command: c.id }),
+          }));
+        });
+        if (!report.error && toolbar.setPrograms(buttons)) fitToolbar();
         shortcuts.setPrograms((report.programs ?? []).map((entry) => {
           const program = declared.find((p) => p.client === entry.client);
           return {
@@ -2018,6 +2042,19 @@ function bridgeHandlers() {
       // `owner`'s appearance `id`, or all of its own without one.
       async "appearance.clear"({ owner, id = "" }) {
         engine.clearAppearances(String(owner), String(id));
+        return {};
+      },
+
+      // The hook points programs answer; each is asked with a hook.ask event.
+      async "hooks.set"({ points = [] }) {
+        engine.setHooks((points.includes("hover") ? Hooks.Hover : 0) | (points.includes("click") ? Hooks.Click : 0) |
+                        (points.includes("card") ? Hooks.Card : 0));
+        return {};
+      },
+
+      // A program's answer to a hook ask, `owner`'s, or the default's with no owner.
+      async "hook.answer"({ ask, owner = "", answer = {} }) {
+        engine.answerHook(String(owner), Number(ask) >>> 0, JSON.stringify(answer ?? {}));
         return {};
       },
 

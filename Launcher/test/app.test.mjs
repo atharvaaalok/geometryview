@@ -296,10 +296,11 @@ test("a program drives the Mac app through the launcher, and hears what happens 
   checker.on("command", (params) => used.push(params));
   try {
     const commands = await checker.request("commands.set", { commands: [
-      { id: "next", title: "Next finding", key: "n" },
+      { id: "next", title: "Next finding", key: "n", toolbar: "alert" },
       { id: "fit", title: "Fit the finding", key: "f" },
     ] });
-    assert.deepEqual(commands.commands, [{ id: "next", key: "n" }, { id: "fit", refused: "GeometryView uses this key" }]);
+    assert.deepEqual(commands.commands, [{ id: "next", key: "n", toolbar: "alert" },
+                                         { id: "fit", refused: "GeometryView uses this key" }]);
     const panel = await checker.request("panels.set", { id: "checks", title: "Checks", rows: [
       { kind: "heading", text: "Thin walls" },
       { kind: "value", key: "Findings", value: 3 },
@@ -309,8 +310,11 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     ] });
     assert.equal(panel.shown, true);
     assert.ok(await until(() => said().includes("programs view: 6 controls"), 5000), said().slice(-400));
-    assert.ok(await until(() => used.length === 2, 5000), JSON.stringify(used) + said().slice(-400));
-    assert.deepEqual(used, [{ command: "thin", panel: "checks", value: true }, { command: "next" }]);
+    // The toggle and the key, and the toolbar's button the check pressed as it showed.
+    assert.ok(await until(() => used.length === 3, 5000), JSON.stringify(used) + said().slice(-400));
+    assert.match(said(), /programs pressed the toolbar's Next finding/);
+    assert.deepEqual(used.filter((u) => u.panel), [{ command: "thin", panel: "checks", value: true }]);
+    assert.deepEqual(used.filter((u) => !u.panel), [{ command: "next" }, { command: "next" }]);
     assert.match(said(), /programs' keys: checker n/);
     const waited = /programs control in place after (\d+) ms/.exec(said());
     assert.ok(waited && Number(waited[1]) < 2000, said().slice(-400));
@@ -318,6 +322,46 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     console.log(`# app: the panel's control was in place after ${waited[1]} ms`);
   } finally {
     checker.close();
+  }
+
+  // A program that answers hover and clicks (api/2's hooks): the check moves the pointer to the
+  // middle of the view and clicks there. The program is asked both, with the part there, and what
+  // its answer to the click names is selected.
+  const hooker = await connect({ home, client: { name: "hooker" }, protocols: [2] });
+  const asked = { hover: [], click: [], card: [] };
+  const selections = [];
+  hooker.on("selection", (params) => selections.push(params.count));
+  hooker.handle("hook.hover", ({ under }) => {
+    asked.hover.push(under);
+    return {};
+  });
+  hooker.handle("hook.click", ({ under, shift }) => {
+    asked.click.push({ under, shift });
+    return under.path ? { select: [{ occurrence: under.path }] } : {};
+  });
+  hooker.handle("hook.card", (params) => {
+    asked.card.push(params);
+    return { title: "Checked", rows: [{ kind: "value", key: "Wall", value: "2.5 mm" }] };
+  });
+  try {
+    const { min, max } = await hooker.request("describe");
+    await hooker.request("camera.frame", { box: { min, max } });
+    await hooker.subscribe(["selection"]);
+    assert.deepEqual(await hooker.request("hooks.set", { points: ["hover", "click", "card"] }),
+                     { points: { hover: "owner", click: "owner", card: "owner" } });
+    assert.ok(await until(() => said().includes("programs hooked: clicked the view"), 5000), said().slice(-400));
+    assert.ok(await until(() => asked.click.length === 1, 5000), JSON.stringify(asked));
+    const { under, shift } = asked.click[0];
+    assert.ok(Number.isInteger(under.part) && under.path.length > 0, JSON.stringify(under));
+    assert.equal(shift, false);
+    assert.ok(asked.hover.some((u) => u.part === under.part), JSON.stringify(asked.hover));
+    assert.ok(await until(() => selections.at(-1) >= 1, 5000), JSON.stringify(selections));
+    // The card is asked about what that selected, each placed.
+    assert.ok(await until(() => asked.card.some((c) => c.selection.selected[0]?.path?.length > 0), 5000),
+              JSON.stringify(asked.card));
+    assert.ok(await until(() => said().includes("detail card: HOOKER|Checked|Wall|2.5 mm"), 5000), said().slice(-400));
+  } finally {
+    hooker.close();
   }
 
   // The person presses Disconnect beside a program in the masthead: the launcher lets it go.

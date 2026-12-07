@@ -203,7 +203,7 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
   };
   const clients = new Clients({ bridge, token: clientToken, version: kVersion, grant,
                                 launch: async () => launch?.(`${address}/?token=${token}`), launchApp, renderNative,
-                                opened });
+                                opened, home });
   if (home && runFile) {
     removeRunFile = writeRunFile(home, { port: server.address().port, token: clientToken, version: kVersion });
     process.once("exit", () => removeRunFile());

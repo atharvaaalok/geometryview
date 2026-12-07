@@ -184,18 +184,33 @@ std::optional<nav::SurfaceHit> Core::surfaceOf(const render::PixelHit& pixel, do
                            pixel.viewDepth};
 }
 
-// What hover lights up: a tree row the pointer is over, or else the surface under the pointer.
+// What hover lights up: a tree row the pointer is over, or else the surface under the pointer;
+// while a program answers hover, what it says, the default held back until it does.
 void Core::refreshHover() {
-    const std::pair<u32, u32> range =
-        hoveredNode_ ? interaction_.nodeRange(*hoveredNode_) : interaction_.hoverRange(hoveredId_);
+    const bool hooked = (hooked_ & GeoHookHover) != 0;
+    if (hooked && !hoveredNode_) {
+        std::string under = "{}";
+        if (markHover_ != 0) {
+            under = describeMark(markHover_ - 1);
+        } else {
+            under = partUnder(hoveredId_);
+        }
+        if (!hoverAsk_ || hoverAsk_->under != under) {
+            askHover(std::move(under));
+        }
+    }
+    const std::pair<u32, u32> range = hoveredNode_ ? interaction_.nodeRange(*hoveredNode_)
+                                      : hooked && hoverHeld() ? std::pair<u32, u32>{0, 0}
+                                                              : interaction_.hoverRange(hoveredId_);
     if (range != hover_) {
         hover_ = range;
         requestFrame();
     }
     // The app labels what is under the pointer, so it hears when that changes, not per frame:
-    // an item, a part, or nothing.
+    // an item, a part, or nothing. The kit's item is said as a pick says it while hover is a
+    // program's, so holding back the kit's preview changes nothing said.
     std::optional<std::pair<model::NodeRef, u32>> part;
-    std::string item = hooks_->hovered();
+    std::string item = hooked && markHover_ != 0 ? describeMark(markHover_ - 1) : hooks_->hovered();
     if (item.empty() && markHover_ != 0 && drawnMark(markHover_ - 1)) {
         item = describeMark(markHover_ - 1); // a drawing's item
     }
@@ -261,8 +276,11 @@ void Core::updateHover() {
             (mark != 0 && drawnMark(mark - 1)) || (markHover_ != 0 && drawnMark(markHover_ - 1));
         markHover_ = mark;
         requestFrame();
-        // The kit hears of its own items only.
-        changed = hooks_->hover(mark != 0 && drawnMark(mark - 1) ? 0 : mark) || drawn || changed;
+        // The kit hears of its own items only, and while hover is a program's, only once the
+        // default is taken (hoverFalls): what is under is asked again whatever it is.
+        const u32 kitMark = mark != 0 && drawnMark(mark - 1) ? 0 : mark;
+        const bool hooked = (hooked_ & GeoHookHover) != 0;
+        changed = hooks_->hover(hooked ? 0 : kitMark) || drawn || hooked || changed;
     }
     if (changed) {
         refreshHover();
@@ -331,6 +349,9 @@ void Core::stateChanged() {
     }
     seenSelection_ = interaction_.state().selectionVersion();
     seenFocus_ = focus;
+    if ((hooked_ & GeoHookCard) != 0) {
+        publishDetail(); // the card is about the selection: asked again
+    }
     if (focus) {
         emit(GeoEventSelectionChanged, "", focus->document, focus->node);
     } else {
@@ -488,23 +509,38 @@ void Core::pointer(const GeoPointerEvent& event) {
         const std::optional<std::string> picked = pickJson(event.x, event.y, 0);
         emit(GeoEventPicked, picked ? picked->c_str() : "{}");
     }
+    const bool extend = (event.modifiers & (nav::kModifierShift | nav::kModifierCommand)) != 0;
     if (response.clicked && cubePressed_ != 0) {
         flyTo(nav::StandardView(cubePressed_ - 1));
-    } else if (response.clicked && labelPressed_) {
-        clickLabel(*labelPressed_);
-    } else if (response.clicked && markPressed_ != 0) {
-        clickMark(markPressed_ - 1);
-    } else if (response.clicked && triangleMode()) {
-        clickTriangle(event.x, event.y,
-                      (event.modifiers & (nav::kModifierShift | nav::kModifierCommand)) != 0);
+    } else if (response.clicked && triangleMode() && !labelPressed_ && markPressed_ == 0) {
+        clickTriangle(event.x, event.y, extend);
     } else if (response.clicked) {
-        const bool extend = (event.modifiers & (nav::kModifierShift | nav::kModifierCommand)) != 0;
-        interaction_.click(response.clickedId.value_or(0), toTool(tool_), extend);
-        stateChanged();
+        // A label's, an item's or the surface's: asked of the program that answers clicks, if
+        // one does, else done now.
+        ClickAsk click;
+        click.label = labelPressed_;
+        click.mark = labelPressed_ ? 0 : markPressed_;
+        click.clickedId = response.clickedId.value_or(0);
+        click.extend = extend;
+        if (!askClick(click, event.x, event.y, extend)) {
+            clickDefault(click);
+        }
     }
     if (event.kind == GeoPointerUp) {
         cubePressed_ = 0;
         markPressed_ = 0;
+    }
+}
+
+// What a click does without a program that answers clicks: a label's, an item's or the surface's.
+void Core::clickDefault(const ClickAsk& click) {
+    if (click.label) {
+        clickLabel(*click.label);
+    } else if (click.mark != 0) {
+        clickMark(click.mark - 1);
+    } else {
+        interaction_.click(click.clickedId, toTool(tool_), click.extend);
+        stateChanged();
     }
 }
 
@@ -777,6 +813,9 @@ void Core::publishDetail() {
     if (detailWidth_ <= 0.0f) {
         return;
     }
+    if (cardHeld()) {
+        return; // the card shown stays until a program answers what it shows, or its time passes
+    }
     float height = 0.0f;
     const gallery::Display* d = detail(detailWidth_, height);
     std::optional<std::pair<std::string, float>> now;
@@ -791,7 +830,8 @@ void Core::publishDetail() {
         return;
     }
     publishedDetail_ = std::move(now);
-    host_.publishDetail(d, height, d != nullptr ? hooks_->cardText() : std::string());
+    const bool programs = (hooked_ & GeoHookCard) != 0 && cardAnswered_;
+    host_.publishDetail(d, height, d != nullptr && !programs ? hooks_->cardText() : std::string());
     emit(GeoEventDetailChanged);
 }
 
@@ -2043,6 +2083,7 @@ std::optional<Frame> Core::frame() {
         needsFrame_ = true;
         lastActivity_ = now;
     }
+    hookDeadlines(now);
     if (flight_.active()) {
         camera_ = flight_.at(now);
         orbit_.navigated();

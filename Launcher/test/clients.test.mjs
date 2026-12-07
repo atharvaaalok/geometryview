@@ -476,6 +476,125 @@ test("protocol 2: appearances are their session's own, the last set wins, and th
   }
 });
 
+test("protocol 2: hooks are asked of their programs in the person's order; late three times, a hook is off", async () => {
+  const page = fakePage();
+  viewer.bridge.attach(page.connection);
+  const first = await connect({ home, protocols: [2], client: { name: "hooks-first" } });
+  const second = await connect({ home, protocols: [2], client: { name: "hooks-second" } });
+  const answers = () => page.asked.filter((a) => a.method === "hook.answer").map((a) => a.params);
+  try {
+    assert.deepEqual(first.welcome.hooks, { points: ["hover", "click", "card"],
+                                            budgetMs: { hover: 50, click: 200, card: 200 } });
+    assert.ok(first.welcome.events.includes("hooks.off"));
+    await assert.rejects(first.request("hooks.set", { points: ["contextMenu"] }), (error) => error.code === -32005);
+    await assert.rejects(first.request("hooks.set", { points: "hover" }), (error) => error.code === -32602);
+
+    // The person's order is kept in their folder: whoever registers first goes first in it, and
+    // after that the order decides, not who registers first. Here the second program is put first.
+    assert.deepEqual(await second.request("hooks.set", { points: ["hover"] }), { points: { hover: "owner" } });
+    assert.deepEqual(page.asked.findLast((a) => a.method === "hooks.set").params, { points: ["hover"] });
+    const order = join(home, "extensions.json");
+    assert.deepEqual(JSON.parse(readFileSync(order, "utf8")).order.slice(-1), ["hooks-second"]);
+    writeFileSync(order, JSON.stringify({ order: ["hooks-first", "hooks-second"], kept: true }));
+    assert.deepEqual(await first.request("hooks.set", { points: ["hover", "click"] }),
+                     { points: { hover: "owner", click: "owner" } });
+    assert.deepEqual(page.asked.findLast((a) => a.method === "hooks.set").params, { points: ["hover", "click"] });
+    assert.equal(JSON.parse(readFileSync(order, "utf8")).kept, true, "what else the file keeps is kept");
+
+    // The Programs view says who answers what, after whom; the person's Ask first puts a program
+    // first in their order.
+    const declared = async (after) => {
+      assert.ok(await until(() => {
+        const programs = page.asked.findLast((a) => a.method === "programs")?.params.programs ?? [];
+        return JSON.stringify(programs.map((p) => [p.name, p.hooks, p.after])) === JSON.stringify(after);
+      }), JSON.stringify(page.asked.findLast((a) => a.method === "programs")?.params));
+      return page.asked.findLast((a) => a.method === "programs").params.programs;
+    };
+    const programs = await declared([["hooks-second", ["hover"], { hover: "hooks-first" }],
+                                     ["hooks-first", ["hover", "click"], {}]]);
+    page.emit("command", { client: programs[0].client, command: "#first" });
+    await declared([["hooks-second", ["hover"], {}], ["hooks-first", ["hover", "click"], { hover: "hooks-second" }]]);
+    assert.deepEqual(JSON.parse(readFileSync(order, "utf8")).order.slice(0, 2), ["hooks-second", "hooks-first"]);
+    page.emit("command", { client: programs[1].client, command: "#first" });
+    await declared([["hooks-second", ["hover"], { hover: "hooks-first" }], ["hooks-first", ["hover", "click"], {}]]);
+
+    // Asked first, the first program passes; the second answers. Each hears what is under the
+    // pointer; a drawing's item is said only to its owner.
+    const heard = { first: [], second: [] };
+    first.handle("hook.hover", (params) => { heard.first.push(params); return { default: true }; });
+    second.handle("hook.hover", (params) => {
+      heard.second.push(params);
+      return { show: [{ target: { part: "#5" }, lit: true }] };
+    });
+    page.emit("hook.ask", { ask: 7, point: "hover", under: { owner: "c999", drawing: "d", item: 0 } });
+    assert.ok(await until(() => answers().length === 1));
+    assert.deepEqual(heard.first, [{ under: {} }]);
+    const { owner, ...answered } = answers()[0];
+    assert.match(owner, /^c\d+$/);
+    assert.deepEqual(answered, { ask: 7, answer: { show: [{ target: { part: "#5" }, lit: true }] } });
+
+    // A click: with shift, as the viewer said; nobody answers but `default`, so the default.
+    first.handle("hook.click", ({ shift }) => (shift ? { default: true } : { select: [{ part: "#5" }] }));
+    page.emit("hook.ask", { ask: 8, point: "click", under: { document: 0, node: 3 }, shift: true });
+    assert.ok(await until(() => answers().length === 2));
+    assert.deepEqual(answers()[1], { ask: 8, owner: "", answer: { default: true } });
+    page.emit("hook.ask", { ask: 9, point: "click", under: { document: 0, node: 3 } });
+    assert.ok(await until(() => answers().length === 3));
+    assert.deepEqual(answers()[2].answer, { select: [{ part: "#5" }] });
+
+    // A program that doesn't answer clicks at all passes them on.
+    const offs = [];
+    first.on("hooks.off", (params) => offs.push(params));
+    first.handle("hook.click", null);
+    page.emit("hook.ask", { ask: 10, point: "click", under: {} });
+    assert.ok(await until(() => answers().length === 4));
+    assert.deepEqual(answers()[3].answer, { default: true });
+
+    // Three hover answers in a row after 50 ms: the hook is off, it is told why, and the next in
+    // order answers.
+    first.handle("hook.hover", async () => {
+      await new Promise((done) => setTimeout(done, 80));
+      return { show: [] };
+    });
+    for (let ask = 11; ask <= 13; ++ask) {
+      page.emit("hook.ask", { ask, point: "hover", under: {} });
+      assert.ok(await until(() => answers().length === ask - 6));
+      assert.equal(answers().at(-1).answer.show.length, 0, "a late answer still goes, for the viewer to show if it can");
+    }
+    assert.ok(await until(() => offs.length === 1));
+    assert.deepEqual(offs[0], { point: "hover", why: "Three answers in a row came later than 50 ms." });
+    page.emit("hook.ask", { ask: 14, point: "hover", under: {} });
+    assert.ok(await until(() => answers().length === 8));
+    assert.equal(answers().at(-1).answer.show.length, 1, "the second program's");
+    assert.deepEqual(page.asked.findLast((a) => a.method === "hooks.set").params, { points: ["hover", "click"] });
+
+    // The card: asked about the selection and the focus; its rows go to the viewer with the
+    // program's name, to say whose they are.
+    await second.request("hooks.set", { points: ["hover", "card"] });
+    assert.deepEqual(page.asked.findLast((a) => a.method === "hooks.set").params, { points: ["hover", "click", "card"] });
+    const cards = [];
+    second.handle("hook.card", (params) => {
+      cards.push(params);
+      return { title: "Bolt", rows: [{ kind: "value", key: "Mass", value: "12 g" }] };
+    });
+    const selection = { count: 1, selected: [{ document: 0, node: 3, name: "bolt", path: ["#5"] }] };
+    page.emit("hook.ask", { ask: 15, point: "card", selection, focus: { layer: "review", item: "a" } });
+    assert.ok(await until(() => answers().length === 9));
+    assert.deepEqual(cards, [{ selection, focus: { layer: "review", item: "a" } }]);
+    assert.deepEqual(answers()[8], { ask: 15, owner: answers()[8].owner, answer: {
+      rows: [{ kind: "value", key: "Mass", value: "12 g" }], title: "Bolt", program: "hooks-second" } });
+
+    // When its programs go, the viewer is told no hook is answered, and asks none.
+    second.close();
+    first.close();
+    assert.ok(await until(() => page.asked.findLast((a) => a.method === "hooks.set").params.points.length === 0));
+  } finally {
+    first.close();
+    second.close();
+    page.detach();
+  }
+});
+
 test("limits: too many requests at once are refused, not queued", async () => {
   let release;
   const held = new Promise((done) => { release = done; });
@@ -594,6 +713,48 @@ viewer.close()
   assert.equal(code, 0);
   assert.deepEqual(output.trim().split("\n"), ["rotor.stl", "-32003", "subscribed", "selection 3"]);
   page.detach();
+});
+
+test("the Python client answers the viewer's hook questions as they come", { skip: !pythonAvailable() }, async () => {
+  const page = fakePage();
+  viewer.bridge.attach(page.connection);
+  const script = `
+import sys
+sys.path.insert(0, ${JSON.stringify(new URL("../client/python", import.meta.url).pathname)})
+from geometryview_client import connect
+viewer = connect(home=${JSON.stringify(home)}, client={"name": "py-hooks"}, protocols=(2,))
+def click(params):
+    if params["under"].get("node") == 3:
+        return {"select": [{"part": "#5"}]}
+    raise ValueError("not a part")
+viewer.handle("hook.click", click)
+print(viewer.request("hooks.set", {"points": ["click"]})["points"]["click"])
+viewer.subscribe(["selection"])
+print("hooked", flush=True)
+for event, params in viewer.events():
+    print(event, params["count"])
+    break
+viewer.close()
+`;
+  const { spawn } = await import("node:child_process");
+  const python = spawn("python3", ["-I", "-c", script], { stdio: ["ignore", "pipe", "inherit"] });
+  let output = "";
+  python.stdout.on("data", (chunk) => { output += chunk; });
+  try {
+    assert.ok(await until(() => output.includes("hooked"), 10_000), output);
+    const answers = () => page.asked.filter((a) => a.method === "hook.answer").map((a) => a.params.answer);
+    page.emit("hook.ask", { ask: 1, point: "click", under: { document: 0, node: 3 } });
+    page.emit("hook.ask", { ask: 2, point: "click", under: {} });
+    assert.ok(await until(() => answers().length === 2, 5000));
+    // Its answer, and where it failed, the default: the viewer goes on.
+    assert.deepEqual(answers(), [{ select: [{ part: "#5" }] }, { default: true }]);
+    page.emit("selection", { count: 1 });
+    assert.equal(await new Promise((done) => python.once("exit", done)), 0);
+    assert.deepEqual(output.trim().split("\n"), ["owner", "hooked", "selection 1"]);
+  } finally {
+    python.kill();
+    page.detach();
+  }
 });
 
 function pythonAvailable() {

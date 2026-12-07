@@ -13,6 +13,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { basename, resolve } from "node:path";
+import { ProgramOrder } from "./order.mjs";
 import { viewOf } from "./view.mjs";
 
 export const kProtocol = "1.0";
@@ -36,7 +37,21 @@ const kMethods = ["open", "describe", "structure", "layers.set", "layers.patch",
                   "commands.list", "commands.run", "panels.set", "panels.clear"];
 // Version 2's own (ADR 0023): drawing on the model and the view, and showing its parts, each
 // drawing and appearance its session's.
-const kMethods2 = ["draw.set", "draw.clear", "appearance.set", "appearance.clear"];
+const kMethods2 = ["draw.set", "draw.clear", "appearance.set", "appearance.clear", "hooks.set"];
+// Hook points (ADR 0023, decision 3): what a program may answer in place of the viewer's default,
+// and how long its answer may take from outside. Late, the default shows; three late in a row, the
+// hook is the session's no longer. An answer not come in kHookWaitMs is not waited for.
+const kHookPoints = ["hover", "click", "card"];
+const kHookBudgetMs = { hover: 50, click: 200, card: 200 };
+const kLateInARow = 3;
+const kHookWaitMs = 2000;
+const kOwnEvents2 = ["hooks.off"];
+// The icons a command's toolbar button may show, as the engine takes them (annotate/programs.h's
+// kToolbarIcons), and how many buttons the toolbar has room for, every program's.
+const kToolbarIcons = ["alert", "assembly", "atlas", "camera", "catalogue", "check", "cube", "eye", "eyeSlash",
+                       "file", "fit", "folder", "ghost", "layer", "palette", "parts", "plates", "plus", "poster",
+                       "redo", "scissors", "scope", "search", "seeThrough", "sheet", "ladders", "triangles", "undo"];
+const kMostToolbar = 8;
 
 // A drawing as the viewer keeps it, for pictures drawn elsewhere: a mesh given by its id alone has
 // the positions and triangles it had in the drawing's `last` version, as the engine gives it them.
@@ -56,7 +71,7 @@ function withKeptMeshes(params, last) {
   };
 }
 // The groups version 2 offers so far (Docs/api/protocol-2.md): version 1's, appearance and drawing.
-const kGroups = ["scene", "appearance", "drawing", "views", "events", "ui", "pictures"];
+const kGroups = ["scene", "appearance", "drawing", "views", "events", "hooks", "ui", "pictures"];
 const kDrawingIdLength = 64;
 const kDrawingsPerSession = 64;
 const kAppearancesPerSession = 64;
@@ -99,7 +114,7 @@ export function welcome(version, surface = "browser", protocol = 1) {
       features: ["places", "show", "hover", "facts", "group", "detail"],
     },
     methods: two ? [...kMethods, ...kMethods2] : kMethods,
-    events: [...kEvents, ...kOwnEvents],
+    events: [...kEvents, ...kOwnEvents, ...(two ? kOwnEvents2 : [])],
     ...(two ? {
       appearance: {
         most: kAppearancesPerSession,
@@ -116,6 +131,8 @@ export function welcome(version, surface = "browser", protocol = 1) {
         anchors: ["model", "view"],
         layouts: ["fixed", "service"],
       },
+      hooks: { points: kHookPoints, budgetMs: kHookBudgetMs },
+      toolbar: { most: kMostToolbar, icons: kToolbarIcons },
     } : {}),
     limits: { messageBytes: kMessageBytes, documentBytes: kMessageBytes, items: 100000,
               vertices: 1000000, labels: 10000, sectionPlanes: 6 },
@@ -163,6 +180,10 @@ export class Clients {
   #keys = new Map(); // "<session> <command>" to the key the viewer granted
   #next = 1;
   #subscribed = ""; // the events the page was last asked to send, joined
+  #order;
+  #ranks = new Map(); // each hooked program's place in the person's order
+  #hooked = ""; // the hook points the viewer was last told programs answer, joined
+  #nextAsk = 1;
 
   /// `bridge` reaches the viewers; `token` is what clients and the Mac app must present;
   /// `grant(path)` lets a page fetch a file; `launch()` opens a page when none is connected;
@@ -170,7 +191,7 @@ export class Clients {
   /// sandbox the file; `renderNative(path, view)` pictures a file with gcli, where it is built;
   /// `opened(path, add)` hears of each file a client opened.
   constructor({ bridge, token, version, grant, launch = async () => {}, launchApp = null, renderNative = null,
-                opened = () => {} }) {
+                opened = () => {}, home = null }) {
     this.#bridge = bridge;
     this.#token = token;
     this.#version = version;
@@ -179,12 +200,15 @@ export class Clients {
     this.#launchApp = launchApp;
     this.#renderNative = renderNative;
     this.#opened = opened;
+    this.#order = new ProgramOrder(home);
     bridge.onevent = (event, params) => this.#event(event, params);
     // A page that connects starts with no programs listed and no events asked for: it is told only
     // of those there are.
     bridge.onattach = () => {
       this.#subscribed = "";
       this.#subscribe();
+      this.#hooked = "";
+      this.#hooksChanged({ declare: false }).catch(() => {}); // declared above, if anything is
       if (this.sessions.length > 0) this.#listSessions();
       if (this.#declaring().length > 0) this.#declare().catch(() => {});
     };
@@ -201,6 +225,8 @@ export class Clients {
                       drawings: new Map(), // id to its params, for pictures gcli draws
                       appearances: new Map(), // the same
                       commands: [], panels: new Map(), declared: 0,
+                      hooks: new Set(), late: new Map(), asks: new Map(), // hook points, late answers, asks out
+                      hooksOff: new Set(), // taken from it for answering late
                       window: [], outstanding: 0, waiting: [], pending: new Map() };
     this.#sessions.add(session);
     connection.onmessage = (text) => this.#message(session, text);
@@ -212,6 +238,12 @@ export class Clients {
       // Its commands and panels go with it: nothing would answer them. So do its drawings and
       // appearances, a presentation nobody is left to clear.
       if (session.declared > 0) this.#declare().catch(() => {});
+      // Its hook points pass to the next in order, or back to the viewer; what it was asked, too.
+      for (const finish of [...session.asks.values()]) finish(null, false);
+      if (session.hooks.size > 0) {
+        session.hooks.clear();
+        this.#hooksChanged().catch(() => {});
+      }
       for (const [kept, method] of [[session.drawings, "drawing.clear"], [session.appearances, "appearance.clear"]]) {
         if (kept.size > 0 && this.#bridge.connected) {
           this.#bridge.request(method, { owner: this.#owner(session) }, { waitMs: 0, timeoutMs: 10_000 })
@@ -273,6 +305,12 @@ export class Clients {
       return;
     }
     const id = message?.id;
+    // An answer to what the launcher asked it: a hook's.
+    if (session.client && message && typeof message === "object" && message.method === undefined &&
+        typeof id === "string" && session.asks.has(id)) {
+      session.asks.get(id)(message.error !== undefined ? null : message.result);
+      return;
+    }
     const wellFormed = message && typeof message === "object" && !Array.isArray(message) &&
                        message.jsonrpc === "2.0" && typeof message.method === "string" &&
                        (id === undefined || typeof id === "string" || Number.isFinite(id)) &&
@@ -620,7 +658,8 @@ export class Clients {
       }
 
       case "subscribe": {
-        const events = (Array.isArray(params.events) ? params.events : []).filter((e) => !kOwnEvents.includes(e));
+        const events = (Array.isArray(params.events) ? params.events : [])
+          .filter((e) => !kOwnEvents.includes(e) && !kOwnEvents2.includes(e));
         const unknown = events.filter((event) => !kEvents.includes(event));
         if (unknown.length > 0) {
           throw new ProtocolError(Codes.NotOffered, `Not offered: ${unknown.join(", ")}.`, { events: kEvents });
@@ -692,6 +731,26 @@ export class Clients {
         return {};
       }
 
+      // The hook points this session answers, in place of those it answered before.
+      case "hooks.set": {
+        if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, "hooks.set is protocol 2's: say hello with protocols [2, 1].");
+        if (!Array.isArray(params.points) || params.points.some((point) => typeof point !== "string")) {
+          throw new ProtocolError(Codes.InvalidParams, `A hook's points are a list: ${kHookPoints.join(", ")}.`);
+        }
+        const unknown = params.points.filter((point) => !kHookPoints.includes(point));
+        if (unknown.length > 0) {
+          throw new ProtocolError(Codes.NotOffered, `Not offered: ${unknown.join(", ")}.`, { points: kHookPoints });
+        }
+        session.hooks = new Set(params.points);
+        session.late.clear();
+        for (const point of params.points) session.hooksOff.delete(point);
+        if (session.declared === 0) session.declared = this.#declarations++;
+        await this.#hooksChanged();
+        // Each point: this session's to answer, or another's first in the person's order.
+        return { points: Object.fromEntries([...session.hooks].map((point) =>
+          [point, this.#hookOwners(point)[0] === session ? "owner" : "waiting"])) };
+      }
+
       default:
         throw new ProtocolError(kMethods.includes(method) ? Codes.NotOffered : Codes.NoMethod,
                                 `This viewer offers no ${method}.`);
@@ -711,6 +770,100 @@ export class Clients {
     }
   }
 
+  // ---- Hooks (ADR 0023, decision 3; Docs/api/protocol-2.md, "Hooks")
+
+  // The sessions that answer `point`, in the person's order: the first owns it.
+  #hookOwners(point) {
+    return [...this.#sessions].filter((s) => s.client && s.hooks.has(point))
+      .sort((a, b) => (this.#ranks.get(a.client.name) ?? Infinity) - (this.#ranks.get(b.client.name) ?? Infinity) ||
+                      a.id - b.id);
+  }
+
+  // Which hook points programs answer changed: their places in the order are read, a program new
+  // to it going last, and the viewer is told which points to ask. Nothing is asked for none.
+  async #hooksChanged({ declare = true } = {}) {
+    const hooked = [...this.#sessions].filter((s) => s.client && s.hooks.size > 0);
+    this.#ranks = hooked.length > 0 ? this.#order.ranks(hooked.map((s) => s.client.name)) : new Map();
+    const points = kHookPoints.filter((point) => hooked.some((s) => s.hooks.has(point)));
+    // The Programs view says who answers what, and in which order.
+    if (declare && this.#bridge.connected) this.#declare().catch(() => {});
+    const key = points.join(" ");
+    if (key === this.#hooked || !this.#bridge.connected) return;
+    this.#hooked = key;
+    try {
+      await this.#bridge.request("hooks.set", { points }, { waitMs: 0, timeoutMs: 10_000 });
+    } catch {
+      this.#hooked = null; // told again at the next change
+    }
+  }
+
+  // The viewer asks what to do at a hook point: each program that answers it, in order, until one
+  // answers other than `default`; its answer goes back, or `default` if all passed.
+  async #hookAsk({ ask, point, ...asked } = {}) {
+    if (!kHookPoints.includes(point) || !Number.isInteger(ask)) return;
+    let answer = { default: true };
+    let owner = "";
+    for (const session of this.#hookOwners(point)) {
+      const reply = await this.#askHook(session, point, asked);
+      if (!reply || reply.default === true) continue;
+      answer = this.#hookAnswer(session, point, reply);
+      owner = this.#owner(session);
+      break;
+    }
+    if (!this.#bridge.connected) return;
+    await this.#bridge.request("hook.answer", { ask, owner, answer }, { waitMs: 0, timeoutMs: 10_000 }).catch(() => {});
+  }
+
+  // What a hook point is asked with, as this session may hear it: what is under the pointer, or
+  // what the card is about.
+  #hookParams(session, point, { under = {}, shift = false, selection = { count: 0, selected: [] }, focus } = {}) {
+    if (point === "card") return { selection, ...(focus ? { focus: this.#ownIds(session, focus) } : {}) };
+    return { under: this.#ownIds(session, under), ...(point === "click" ? { shift: shift === true } : {}) };
+  }
+
+  // A program's answer, as the viewer takes it: what it shows, selects, or puts in the card.
+  #hookAnswer(session, point, reply) {
+    if (point === "hover") return Array.isArray(reply.show) ? { show: reply.show } : {};
+    if (point === "click") return Array.isArray(reply.select) ? { select: reply.select } : {};
+    if (!Array.isArray(reply.rows)) return {};
+    return { rows: reply.rows, ...(typeof reply.title === "string" ? { title: reply.title } : {}),
+             program: session.client.name };
+  }
+
+  // One program's answer, or null for none: an error, or nothing in kHookWaitMs.
+  #askHook(session, point, asked) {
+    const id = `hook-${this.#nextAsk++}`;
+    const started = performance.now();
+    return new Promise((resolve) => {
+      const finish = (reply, counted = true) => {
+        if (!session.asks.delete(id)) return;
+        clearTimeout(timer);
+        if (counted) this.#timed(session, point, performance.now() - started);
+        resolve(reply && typeof reply === "object" && !Array.isArray(reply) ? reply : null);
+      };
+      const timer = setTimeout(() => finish(null), kHookWaitMs);
+      session.asks.set(id, finish);
+      this.#send(session, { id, method: `hook.${point}`, params: this.#hookParams(session, point, asked) });
+    });
+  }
+
+  // An answer came in its time, or late: the third late in a row takes the hook point from it.
+  #timed(session, point, ms) {
+    if (ms <= kHookBudgetMs[point]) {
+      session.late.set(point, 0);
+      return;
+    }
+    const late = (session.late.get(point) ?? 0) + 1;
+    session.late.set(point, late);
+    if (late < kLateInARow || !session.hooks.has(point)) return;
+    session.hooks.delete(point);
+    session.late.delete(point);
+    session.hooksOff.add(point);
+    this.#deliver(session, "hooks.off", { method: "hooks.off", params: {
+      point, why: `Three answers in a row came later than ${kHookBudgetMs[point]} ms.` } });
+    this.#hooksChanged().catch(() => {});
+  }
+
   // A program's commands and panels must fit their limit, or none of the change is kept.
   #fits(commands, panels) {
     if (Buffer.byteLength(JSON.stringify({ commands, panels: [...panels.values()] })) > kDeclaredBytes) {
@@ -721,8 +874,23 @@ export class Clients {
   // The sessions that declared commands or panels, in the order they first did: the first to ask
   // for a key has it.
   #declaring() {
-    return [...this.#sessions].filter((s) => s.client && s.declared > 0 && (s.commands.length > 0 || s.panels.size > 0))
+    return [...this.#sessions].filter((s) => s.client && s.declared > 0 &&
+                                             (s.commands.length > 0 || s.panels.size > 0 || s.hooks.size > 0 ||
+                                              s.hooksOff.size > 0))
       .sort((a, b) => a.declared - b.declared);
+  }
+
+  // The program asked before `session` at each of its hook points where one is: the person may ask
+  // it first instead.
+  #askedBefore(session) {
+    const before = {};
+    for (const point of kHookPoints) {
+      if (!session.hooks.has(point)) continue;
+      const owners = this.#hookOwners(point);
+      const at = owners.indexOf(session);
+      if (at > 0) before[point] = owners[at - 1].client.name;
+    }
+    return before;
   }
 
   // A session's declarations changed: within its limit, every program's go to the viewer, which
@@ -748,6 +916,8 @@ export class Clients {
     const programs = this.#declaring().map((s) => ({
       client: s.id, name: s.client.name, version: s.client.version ?? "",
       commands: s.commands, panels: [...s.panels.values()],
+      ...(s.hooks.size > 0 ? { hooks: kHookPoints.filter((p) => s.hooks.has(p)), after: this.#askedBefore(s) } : {}),
+      ...(s.hooksOff.size > 0 ? { off: kHookPoints.filter((p) => s.hooksOff.has(p)) } : {}),
     }));
     const report = await this.#bridge.request("programs", { programs }, { waitMs: 0, timeoutMs: 10_000 });
     this.#keys.clear();
@@ -786,6 +956,20 @@ export class Clients {
       for (const session of this.#sessions) {
         session.drawings.clear();
         session.appearances.clear();
+      }
+      return;
+    }
+    // The viewer asks programs what a hook point does.
+    if (event === "hook.ask") {
+      this.#hookAsk(params ?? {}).catch(() => {});
+      return;
+    }
+    // The person asked a program first for its hook points: it goes first in their order.
+    if (event === "command" && params?.command === "#first") {
+      const session = [...this.#sessions].find((s) => s.id === params?.client && s.client);
+      if (session) {
+        this.#order.move(session.client.name, 0);
+        this.#hooksChanged().catch(() => {});
       }
       return;
     }

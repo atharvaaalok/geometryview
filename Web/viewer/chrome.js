@@ -5,7 +5,7 @@
 import { ascentOf, placeText, setBox } from "./display-list.js";
 import { Actions, Tools } from "./engine.js";
 import { iconNode, icons } from "./icons.js";
-import { foldPlan, ruleShows } from "./toolbar-fold.js";
+import { foldPlan, kProgramRank, ruleShows } from "./toolbar-fold.js";
 import { el, formatNumber, keyCap, pill, segmented, slider } from "./ui.js";
 
 // ---- The look ---------------------------------------------------------------------------------
@@ -315,16 +315,22 @@ const cssOf = (rgba) => `rgba(${rgba & 255}, ${(rgba >>> 8) & 255}, ${(rgba >>> 
 // (annotate/detail.h), painted as the gallery paints its display list, so the Mac and the page set
 // the same lines in the same places. As tall as its content, unless the room is shorter: then it
 // scrolls.
+const kTargetProgram = 7; // engine.h's GeoTargetProgram
+
 export class DetailCard {
   static contentWidth = 258; // the card's 286 less its border and padding
   #content = el("div.detail-content");
   #ascents = new Map();
 
-  // `onCopy`: its one control, the facts' Copy (GeoTargetDetail 0), pressed.
-  constructor({ onCopy } = {}) {
+  // `onCopy`: the facts' Copy (GeoTargetDetail 0), pressed; `onProgram`: a control of a card a
+  // program answered (GeoTargetProgram), with its target.
+  constructor({ onCopy, onProgram } = {}) {
     this.element = el("section.card.detail", { hidden: true, "aria-label": "Detail" }, [this.#content]);
     this.#content.addEventListener("click", (e) => {
-      if (e.target.closest?.("[data-target]")) onCopy?.();
+      const control = e.target.closest?.("[data-target]");
+      if (!control) return;
+      if (control.dataset.kind === String(kTargetProgram)) onProgram?.(Number(control.dataset.target));
+      else onCopy?.();
     });
   }
 
@@ -359,7 +365,10 @@ export function paintPanel(content, ascents, panel) {
     } else {
       continue; // a panel has no pictures or lines
     }
-    if (item.targetKind !== 0) node.dataset.target = String(item.target);
+    if (item.targetKind !== 0) {
+      node.dataset.target = String(item.target);
+      node.dataset.kind = String(item.targetKind);
+    }
     nodes.push([node, item]);
   }
   content.replaceChildren(...nodes.map(([node]) => node));
@@ -378,8 +387,10 @@ const onPhoneToolbar = () => document.body.classList.contains("phone");
 export class Toolbar {
   #needSelection = [];
   #needModel = [];
-  #tools = [];   // { key, element, group }, in order
+  #tools = [];   // { key, element, group }, in order; a program's button also { rank, icon, title, onPress }
   #rules = [];   // the rule after each group but the last
+  #viewerRules = 0; // the viewer's own: the programs' group's rule follows
+  #programs = ""; // the programs' buttons shown, as a key
   #folded = new Set();
   #handlers;
   #more;
@@ -468,15 +479,41 @@ export class Toolbar {
       }
     });
     children.push(this.#more);
+    this.#viewerRules = this.#rules.length;
     this.element = el("nav.card.toolbar", { "aria-label": "Tools" }, children);
     this.update({ hasSelection: false, hasModel: false });
+  }
+
+  // Programs' buttons (api/2's toolbar buttons): { key, icon, title, onPress } each, in a group of
+  // their own before More, folding before any of the viewer's tools. Returns whether they changed,
+  // so the toolbar is fitted again.
+  setPrograms(buttons) {
+    const key = JSON.stringify(buttons.map((b) => [b.key, b.icon, b.title]));
+    if (key === this.#programs) return false;
+    this.#programs = key;
+    for (const tool of this.#tools) if (tool.rank !== undefined) tool.element.remove();
+    this.#tools = this.#tools.filter((tool) => tool.rank === undefined);
+    for (const rule of this.#rules.splice(this.#viewerRules)) rule.remove();
+    if (buttons.length === 0) return true;
+    const group = this.#viewerRules + 1;
+    const rule = el("span.rule");
+    this.#rules.push(rule);
+    this.element.insertBefore(rule, this.#more);
+    for (const { key: tool, icon, title, onPress } of buttons) {
+      const element = pill({ icon: icons[icon], help: title, onPress });
+      element.dataset.tool = tool;
+      element.classList.add("program");
+      this.#tools.push({ key: tool, element, group, rank: kProgramRank, icon, title, onPress });
+      this.element.insertBefore(element, this.#more);
+    }
+    return true;
   }
 
   // Folds the least used tools into More until the toolbar fits `available` pixels, by the rule in
   // toolbar-fold.js. Measures each tool as shown, so it runs only when the space changes.
   fit(available) {
     for (const tool of this.#tools) tool.element.classList.remove("folded");
-    const items = this.#tools.map(({ key, element, group }) => ({ key, group, width: element.offsetWidth }));
+    const items = this.#tools.map(({ key, element, group, rank }) => ({ key, group, rank, width: element.offsetWidth }));
     this.#folded = foldPlan(items, available);
     for (const tool of this.#tools) tool.element.classList.toggle("folded", this.#folded.has(tool.key));
     this.#rules.forEach((rule, group) => rule.classList.toggle("folded", !ruleShows(items, this.#folded, group)));
@@ -529,7 +566,8 @@ export class Toolbar {
                       row(null, "Save picture", h.onSavePicture, { disabled: tool("picture").disabled })],
       shortcuts: () => [row(null, "Shortcuts", h.onShortcuts)],
     };
-    const items = this.#tools.filter((t) => this.#folded.has(t.key)).flatMap((t) => rows[t.key]?.() ?? []);
+    const items = this.#tools.filter((t) => this.#folded.has(t.key))
+      .flatMap((t) => (t.rank !== undefined ? [row(t.icon, t.title, t.onPress)] : rows[t.key]?.() ?? []));
     menu.replaceChildren(...items);
     menu.hidden = false;
     this.#place(menu, this.#more);

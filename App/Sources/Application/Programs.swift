@@ -18,6 +18,10 @@ protocol ProgramsHost: AnyObject {
     /// The keys programs' commands were given, under each program's name, for the shortcuts sheet
     /// and the view's keys.
     func programKeys(_ programs: [ProgramKeys])
+    /// Programs' commands' toolbar buttons, as the engine granted them.
+    func programButtons(_ buttons: [Toolbar.ProgramButton])
+    /// Programs answer these hook points now; `camera` is the view as camera.get answers it.
+    func hooksSet(_ points: [String], camera: [String: Any])
 }
 
 /// A program's commands that have keys, as the shortcuts sheet lists them.
@@ -278,6 +282,34 @@ final class Programs {
                 }
             }
             return (try? JSONSerialization.jsonObject(with: Data(report.utf8))) ?? [String: Any]()
+
+        case "hooks.set":
+            // The hook points programs answer; each is asked with a hook.ask event.
+            let points = params["points"] as? [String] ?? []
+            engine.setHooks(
+                (points.contains("hover") ? GeoHookHover.rawValue : 0)
+                    | (points.contains("click") ? GeoHookClick.rawValue : 0)
+                    | (points.contains("card") ? GeoHookCard.rawValue : 0)
+            )
+            if Automation.checkingPrograms {
+                let camera = await ask(GeoAskCamera)
+                host?.hooksSet(points, camera: camera)
+            }
+            return [String: Any]()
+
+        case "hook.answer":
+            // A program's answer to a hook ask, its owner's, or the default's with none.
+            guard let ask = params["ask"] as? Int, let answer = params["answer"] as? [String: Any],
+                let text = try? JSONSerialization.data(withJSONObject: answer)
+            else {
+                throw Self.invalid("An answer is sent with its ask and answer.")
+            }
+            engine.answerHook(
+                owner: params["owner"] as? String ?? "",
+                ask: UInt32(truncatingIfNeeded: ask),
+                answer: text
+            )
+            return [String: Any]()
 
         case "drawing.clear", "appearance.clear":
             guard let owner = params["owner"] as? String else {
@@ -570,6 +602,33 @@ final class Programs {
                         return (key, title as? String ?? id ?? "")
                     }
                 )
+            }
+        )
+        // Their commands' toolbar buttons: pressed, the program is told, as by its key.
+        host?.programButtons(
+            entries.flatMap { entry -> [Toolbar.ProgramButton] in
+                let client = entry["client"] as? Int ?? 0
+                let program = declared.first { $0["client"] as? Int == client }
+                let commands = program?["commands"] as? [[String: Any]] ?? []
+                return (entry["commands"] as? [[String: Any]] ?? []).compactMap { granted in
+                    guard let id = granted["id"] as? String,
+                        let icon = (granted["toolbar"] as? String).flatMap(
+                            Icons.Name.init(rawValue:)
+                        )
+                    else {
+                        return nil
+                    }
+                    let title = commands.first { $0["id"] as? String == id }?["title"] as? String
+                    return Toolbar.ProgramButton(
+                        key: "program:\(client):\(id)",
+                        icon: icon,
+                        title: title ?? id
+                    ) { [weak self] in
+                        self?.send([
+                            "event": "command", "params": ["client": client, "command": id],
+                        ])
+                    }
+                }
             }
         )
     }
@@ -903,6 +962,42 @@ final class Programs {
                 ?? layersList
         case .trianglesChanged(let count, _):
             trianglesChanged(count: count)
+        case .hookAsk(let ask, let hook, let json):
+            // The launcher asks the programs that answer it, in the person's order.
+            guard joined,
+                var under = (try? JSONSerialization.jsonObject(with: Data(json.utf8)))
+                    as? [String: Any]
+            else {
+                break
+            }
+            if hook == GeoHookCard.rawValue {
+                // The card is about the selection, each placed, and the focus.
+                let selection = under["selection"] as? [String: Any] ?? [:]
+                let selected = (selection["selected"] as? [[String: Any]] ?? []).map { entry in
+                    var row = placed(
+                        document: entry["document"] as? Int ?? 0,
+                        node: entry["node"] as? Int ?? 0
+                    )
+                    row["face"] = entry["face"]
+                    return row
+                }
+                var params: [String: Any] = [
+                    "ask": Int(ask), "point": "card",
+                    "selection": ["count": selection["count"] ?? 0, "selected": selected],
+                ]
+                params["focus"] = under["focus"]
+                send(["event": "hook.ask", "params": params])
+                break
+            }
+            let shift = under.removeValue(forKey: "shift") as? Bool ?? false
+            var params: [String: Any] = [
+                "ask": Int(ask), "point": hook == GeoHookHover.rawValue ? "hover" : "click",
+                "under": withPaths(under),
+            ]
+            if shift {
+                params["shift"] = true
+            }
+            send(["event": "hook.ask", "params": params])
         default:
             break
         }

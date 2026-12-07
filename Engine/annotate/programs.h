@@ -28,6 +28,17 @@ inline constexpr u32 kMostListed = 16;   // a list's lines
 inline constexpr usize kMostLabel = 120; // a title, label, key or value, in characters
 inline constexpr usize kMostText = 1024; // a text row, in bytes
 inline constexpr usize kMostId = 64;
+inline constexpr u32 kMostToolbar = 8; // toolbar buttons, every program's
+
+/// The icons a command's toolbar button may show: the chrome's own (Web/viewer/icons.js), less
+/// those that mean the chrome's navigation. As the capability report lists them
+/// (Launcher/src/clients.mjs).
+inline constexpr std::string_view kToolbarIcons[] = {
+    "alert",   "assembly", "atlas",      "camera", "catalogue", "check",     "cube",
+    "eye",     "eyeSlash", "file",       "fit",    "folder",    "ghost",     "layer",
+    "palette", "parts",    "plates",     "plus",   "poster",    "redo",      "scissors",
+    "scope",   "search",   "seeThrough", "sheet",  "ladders",   "triangles", "undo",
+};
 
 enum class RowKind : u8 { Heading, Text, Value, List, Toggle, Button, Choice };
 
@@ -51,6 +62,7 @@ struct Command {
     std::string asked;   // the key asked for, as written
     std::string key;     // the key granted, or empty
     std::string refused; // why the key asked for was not granted
+    std::string toolbar; // the icon of its button in the toolbar, or empty for none
 };
 
 struct Program {
@@ -58,6 +70,11 @@ struct Program {
     std::string name, version;
     std::vector<Command> commands;
     std::vector<Panel> panels;
+    // Its hook points (api/2), as the launcher says: those it answers, each with the program asked
+    // before it in the person's order, if any; and those taken from it for answering late.
+    std::vector<std::string> hooks;
+    std::vector<std::string> after; // one a hook, empty where it is asked first
+    std::vector<std::string> off;
     std::vector<std::string> problems; // what was left out, and why
 };
 
@@ -84,12 +101,22 @@ inline constexpr float kProgramsWidth = 258.0f;
 
 /// Lays every program's commands and panels out from the top down, `width` points wide, onto
 /// `out`, each control a target (GeoTargetProgram) to hand back to `usePrograms`. Returns the
-/// height.
-float layoutPrograms(std::span<const Program> programs, float width, gallery::Display& out);
+/// height. `first` is added to each program's place in its targets: a card a program answers is
+/// laid out apart, as kCardPrograms.
+float layoutPrograms(std::span<const Program> programs, float width, gallery::Display& out,
+                     u32 first = 0);
+
+/// What "Ask first", beside a program asked after another for its hook points, tells: no
+/// program's command could be it, as ids begin with a letter or digit.
+inline constexpr std::string_view kAskFirst = "#first";
+
+/// Where a card's targets begin (layoutPrograms' `first`): their top bit tells them from the
+/// Programs view's.
+inline constexpr u32 kCardPrograms = 0x80;
 
 /// The person used the control `target` names: a toggle flips, a choice takes the option. Returns
 /// what to tell its program, `{"client", "command", "panel", "value"}`, or nothing if the target
-/// names nothing.
+/// names nothing. A program's "Ask first" is told as kAskFirst, for the launcher to act on.
 std::optional<std::string> usePrograms(std::span<Program> programs, u32 target);
 
 /// The command a key was granted to, as `usePrograms` tells it, or nothing.

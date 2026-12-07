@@ -156,6 +156,107 @@ enum Automation {
     }
 
     private static var programsUsed = false
+    private static var hooksUsed = false
+
+    /// With `--programs-check`, the detail card's texts as it shows them, joined by `|`: a
+    /// program's card is headed by its name (Launcher/test/app.test.mjs).
+    static func sayDetail(_ panel: DisplayPanel?) {
+        guard checkingPrograms, let panel else {
+            return
+        }
+        let texts = panel.items.filter { $0.kind == GeoItemText.rawValue }.map {
+            panel.text(of: $0)
+        }
+        report("detail card: " + texts.joined(separator: "|"))
+    }
+
+    /// With `--programs-check`, once a program's command has a toolbar button: presses it, with
+    /// the mouse events a click makes (Launcher/test/app.test.mjs).
+    private static var buttonPressed = false
+    static func pressProgramButton(
+        _ buttons: [Toolbar.ProgramButton],
+        in window: NSWindow,
+        toolbar: Toolbar
+    ) {
+        guard checkingPrograms, !buttonPressed, let first = buttons.first else {
+            return
+        }
+        buttonPressed = true
+        Task {
+            window.contentView?.layoutSubtreeIfNeeded()
+            guard let pill = toolbar.view(for: first.key), !pill.isHidden else {
+                report("programs toolbar: no button for \(first.key)")
+                return
+            }
+            let location = pill.convert(NSPoint(x: pill.bounds.midX, y: pill.bounds.midY), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = NSEvent.mouseEvent(
+                    with: type,
+                    location: location,
+                    modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber,
+                    context: nil,
+                    eventNumber: 0,
+                    clickCount: 1,
+                    pressure: type == .leftMouseDown ? 1 : 0
+                )
+                if let event {
+                    window.sendEvent(event)
+                }
+            }
+            report("programs pressed the toolbar's \(first.title)")
+        }
+    }
+
+    /// Whether this run is `--programs-check`'s.
+    static var checkingPrograms: Bool { CommandLine.arguments.contains("--programs-check") }
+
+    /// With `--programs-check`, once a program answers hover and clicks: moves the pointer to the
+    /// middle of the clear area and clicks there, as a person would, so the program is asked both
+    /// (Launcher/test/app.test.mjs). `camera` is camera.get's answer, in points.
+    static func useHooks(
+        _ points: [String],
+        camera: [String: Any],
+        in window: NSWindow,
+        viewport: ViewportView
+    ) {
+        guard checkingPrograms, !hooksUsed, points.contains("hover"), points.contains("click"),
+            let size = camera["viewport"] as? [String: Any],
+            let clear = camera["clear"] as? [String: Any],
+            let width = size["width"] as? Double, let height = size["height"] as? Double
+        else {
+            return
+        }
+        hooksUsed = true
+        let inset = { (side: String) in clear[side] as? Double ?? 0 }
+        let x = inset("left") + (width - inset("left") - inset("right")) / 2
+        let y = inset("top") + (height - inset("top") - inset("bottom")) / 2
+        let location = viewport.convert(
+            NSPoint(x: x, y: viewport.bounds.height - y),
+            to: nil
+        )
+        Task {
+            for type in [NSEvent.EventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+                let event = NSEvent.mouseEvent(
+                    with: type,
+                    location: location,
+                    modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber,
+                    context: nil,
+                    eventNumber: 0,
+                    clickCount: type == .mouseMoved ? 0 : 1,
+                    pressure: type == .leftMouseDown ? 1 : 0
+                )
+                if let event {
+                    window.sendEvent(event)
+                }
+                try? await Task.sleep(for: .milliseconds(type == .mouseMoved ? 300 : 20))
+            }
+            report("programs hooked: clicked the view")
+        }
+    }
     private static var itemPassed = false
     private static var factsCopied = false
 

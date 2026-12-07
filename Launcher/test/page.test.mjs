@@ -634,6 +634,102 @@ test("protocol 2: a program draws on the model and the view, and hears of its it
   }
 });
 
+test("protocol 2: a program answers what hover lights and what a click selects", { skip: !enabled }, async () => {
+  const hooker = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "hooker" }, protocols: [2] });
+  const page = await devtools();
+  const waitFor = async (check, ms = 5000) => {
+    for (const end = Date.now() + ms; Date.now() < end;) {
+      if (check()) return true;
+      await new Promise((done) => setTimeout(done, 5));
+    }
+    return check();
+  };
+  const asked = { hover: [], click: [] };
+  const selections = [];
+  let select = [];
+  hooker.on("selection", (params) => selections.push(params.count));
+  hooker.handle("hook.hover", ({ under }) => {
+    asked.hover.push(under);
+    return under.path ? { show: [{ target: { occurrence: under.path }, colour: "#ff0000", lit: true }] } : {};
+  });
+  hooker.handle("hook.click", ({ under, shift }) => {
+    asked.click.push({ under, shift });
+    return select === null ? { default: true } : { select };
+  });
+  try {
+    await hooker.request("open", { path: model });
+    await page.key("f", "KeyF");
+    await new Promise((done) => setTimeout(done, 800));
+    const view = await hooker.request("camera.get");
+    const x = Math.round(view.clear.left + (view.viewport.width - view.clear.left - view.clear.right) / 2);
+    const y = Math.round(view.clear.top + (view.viewport.height - view.clear.top - view.clear.bottom) / 2);
+    const part = await hooker.request("pick", { x, y });
+    assert.ok(Number.isInteger(part.part), JSON.stringify(part));
+    await hooker.subscribe(["selection"]);
+    assert.deepEqual(await hooker.request("hooks.set", { points: ["hover", "click"] }),
+                     { points: { hover: "owner", click: "owner" } });
+    // The Programs view says what it answers, and that it is asked first.
+    assert.ok(await page.until(`document.querySelector(".structure .programs-view").textContent
+                                  .includes("Answers hover and click, asked first")`), "the Programs view says so");
+
+    // Over the part: it is asked, as a pick names it, and its answer lights the part in red.
+    await page.move(10, 10);
+    const plain = (await hooker.request("picture")).png;
+    await page.move(x, y);
+    assert.ok(await waitFor(() => asked.hover.some((under) => under.part === part.part)), JSON.stringify(asked.hover));
+    const under = asked.hover.find((u) => u.part === part.part);
+    assert.deepEqual(under.path, part.path);
+    let lit = plain;
+    for (const end = Date.now() + 5000; Date.now() < end && lit === plain;) {
+      await new Promise((done) => setTimeout(done, 50));
+      lit = (await hooker.request("picture")).png;
+    }
+    assert.notEqual(lit, plain, "the part is lit as the program said");
+
+    // A click selects what the program says: nothing, then, answered `default`, the part.
+    await page.click(x, y);
+    assert.ok(await waitFor(() => asked.click.length === 1));
+    assert.equal(asked.click[0].under.part, part.part);
+    assert.equal(asked.click[0].shift, false);
+    await new Promise((done) => setTimeout(done, 400));
+    assert.ok(!selections.some((count) => count > 0), JSON.stringify(selections));
+    select = null;
+    await page.click(x, y);
+    assert.ok(await waitFor(() => selections.at(-1) === 1), JSON.stringify(selections));
+
+    // The card: asked about the selection, a part now; its rows show in the detail card, under its
+    // name, and its toggle tells it.
+    const used = [];
+    hooker.on("command", (params) => used.push(params));
+    hooker.handle("hook.card", ({ selection }) => (selection.count > 0
+      ? { title: "Checked", rows: [{ kind: "value", key: "Wall", value: "2.5 mm" },
+                                   { kind: "toggle", id: "thin", label: "Thin walls", on: false }] }
+      : { default: true }));
+    await hooker.request("hooks.set", { points: ["hover", "click", "card"] });
+    assert.ok(await page.until(`(() => { const card = document.querySelector(".card.detail");
+                                         return !card.hidden && card.textContent.includes("Wall") &&
+                                                card.textContent.includes("HOOKER"); })()`));
+    const toggle = await page.evaluate(`(() => {
+      const r = document.querySelector('.card.detail [data-kind="7"]').getBoundingClientRect();
+      return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]; })()`);
+    await page.click(toggle[0], toggle[1]);
+    assert.ok(await waitFor(() => used.some((u) => u.command === "thin" && u.panel === "card" && u.value === true)),
+              JSON.stringify(used));
+
+    // No longer answered, the viewer's own: nothing more is asked.
+    await hooker.request("hooks.set", { points: [] });
+    const count = asked.hover.length + asked.click.length;
+    await page.move(10, 10);
+    await page.move(x, y);
+    await page.click(x, y);
+    await new Promise((done) => setTimeout(done, 300));
+    assert.equal(asked.hover.length + asked.click.length, count);
+  } finally {
+    page.close();
+    hooker.close();
+  }
+});
+
 test("a program's commands and panel show in the Structure card; the person's clicks and keys reach it alone", { skip: !enabled }, async () => {
   const checker = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "checker", version: "1.0" } });
   const page = await devtools();
@@ -704,10 +800,33 @@ test("a program's commands and panel show in the Structure card; the person's cl
     const sheet = await page.evaluate(`document.querySelector(".sheet .grid").textContent`);
     assert.match(sheet, /This sheetcheckerNNext finding$/);
 
+    // A command with a toolbar button: an icon of the viewer's, the title its tip, in a group of
+    // its own before More; pressed, the program is told, as by its key.
+    const again = await checker.request("commands.set", { commands: [
+      { id: "next", title: "Next finding", key: "n", toolbar: "alert" },
+      { id: "odd", title: "Its own icon", toolbar: "rocket" },
+    ] });
+    assert.deepEqual(again.commands, [{ id: "next", key: "n", toolbar: "alert" }, { id: "odd" }]);
+    assert.deepEqual(again.problems, ["odd's toolbar icon is not one of the viewer's: it has no button"]);
+    const pill = await page.until(`(() => {
+      const b = [...document.querySelectorAll(".toolbar .program")].find((e) => !e.classList.contains("folded"));
+      if (!b) return null;
+      const r = b.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2, tip: b.title || b.getAttribute("aria-label"),
+               before: b.nextElementSibling?.dataset.tool };
+    })()`);
+    assert.ok(pill, "the button shows");
+    assert.match(pill.tip, /Next finding/);
+    assert.equal(pill.before, "more");
+    await page.click(pill.x, pill.y);
+    assert.ok(await waitFor(() => heard.length === 3));
+    assert.deepEqual(heard[2], { command: "next" });
+
     // Gone with its program: the card is the parts' again, and the sheet lists none.
     checker.close();
     assert.ok(await page.until(`document.querySelector(".structure .programs-view").hidden`), "the Programs view goes");
     assert.equal(await page.evaluate(`document.querySelectorAll(".sheet .grid .program").length`), 0);
+    assert.ok(await page.until(`document.querySelectorAll(".toolbar .program").length === 0`), "its button goes");
     process.stdout.write(`# programs: panel shown ${shownMs.toFixed(0)} ms after panels.set; ` +
                          `${submits} GPU submits after a toggle\n`);
     assert.equal(submits, 0, "a panel's change draws no frame");

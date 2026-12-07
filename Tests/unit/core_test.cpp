@@ -189,6 +189,7 @@ public:
         messages.push_back(event.message);
         nodes.push_back(event.node);
         dones.push_back(event.done);
+        totals.push_back(event.total);
         if (event.kind == GeoEventAnswer) {
             answers.push_back({event.done, GeoQuestion(event.total), event.message});
         }
@@ -212,6 +213,7 @@ public:
         detailShown = detail != nullptr;
         detailHeight = height;
         detailTexts.clear();
+        detailItems = detail != nullptr ? detail->items() : std::vector<GeoGalleryItem>{};
         for (const GeoGalleryItem& item :
              detail != nullptr ? detail->items() : std::vector<GeoGalleryItem>{}) {
             if (item.kind == GeoItemText) {
@@ -271,6 +273,7 @@ public:
     std::vector<std::string> messages;
     std::vector<u32> nodes;
     std::vector<u32> dones;
+    std::vector<u32> totals;
     struct Answer {
         u32 ask;
         GeoQuestion question;
@@ -285,6 +288,7 @@ public:
     bool detailShown = false;
     float detailHeight = 0.0f;
     std::vector<std::string> detailTexts;
+    std::vector<GeoGalleryItem> detailItems;
     std::string detailFacts;
 };
 
@@ -2308,6 +2312,213 @@ TEST_CASE("appearances: over the person's state and the kit's tones, their owner
     CHECK((rig.renderer.words[0].flags & kStateHidden) != 0);
     rig.core.close();
     CHECK(report() == std::pair(0u, std::string(R"({"cleared": true})")));
+    unlink(blob.c_str());
+}
+
+TEST_CASE("hooks: hover and a click asked of a program, answered in time, or done as without it") {
+    Rig rig;
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    rig.core.resize(800, 600, 2.0f);
+    REQUIRE(rig.core.frame().has_value());
+    const std::vector<u16> plain = rig.renderer.looks;
+    REQUIRE(plain.size() == 4); // three bolts, then the plate
+    // The pick ids of the first bolt's and the plate's first faces.
+    scene::Scene opened;
+    {
+        const int in = open(blob.c_str(), O_RDONLY);
+        REQUIRE(in >= 0);
+        std::vector<std::shared_ptr<scene::Segment>> segments;
+        std::string error;
+        REQUIRE_MESSAGE(scene::openCacheFile(in, segments, error), error);
+        close(in);
+        scene::Document& added = opened.document(opened.addDocument());
+        for (std::shared_ptr<scene::Segment>& segment : segments) {
+            REQUIRE_MESSAGE(added.add(std::move(segment), error), error);
+        }
+    }
+    const u32 boltId = opened.document(0).idBase(0) + 1;
+    const u32 plateId = opened.document(0).idBase(3) + 1;
+    struct Asked {
+        u32 ask;
+        u32 hook;
+        std::string under;
+    };
+    const auto asked = [&] {
+        std::vector<Asked> out;
+        for (usize e = 0; e < rig.host.events.size(); ++e) {
+            if (rig.host.events[e] == GeoEventHookAsk) {
+                out.push_back({rig.host.dones[e], rig.host.totals[e], rig.host.messages[e]});
+            }
+        }
+        return out;
+    };
+    bool shownLit = false; // as the last frame drew it: no frame is drawn while nothing changes
+    const auto lit = [&] {
+        if (const std::optional<engine::Frame> frame = rig.core.frame()) {
+            shownLit = frame->view.uniforms.hoverEnd != frame->view.uniforms.hoverFirst;
+        }
+        return shownLit;
+    };
+    const auto move = [&](u32 id, double at) {
+        rig.renderer.pixel = render::PixelHit{id, 10.0};
+        rig.core.pointer({GeoPointerMove, GeoButtonNone, 100, 100, 0, 0, at});
+    };
+    const auto click = [&](u32 id, double at, u32 modifiers = 0) {
+        rig.renderer.pixel = render::PixelHit{id, 10.0};
+        rig.core.pointer({GeoPointerDown, GeoButtonLeft, 100, 100, 0, modifiers, at});
+        rig.core.pointer({GeoPointerUp, GeoButtonLeft, 100, 100, 0, modifiers, at + 0.05});
+    };
+
+    rig.core.setHooks(GeoHookHover | GeoHookClick);
+    // Over the first bolt: what is under is asked, and nothing is lit until the answer.
+    move(boltId, 1.0);
+    CHECK_FALSE(lit());
+    REQUIRE(asked().size() == 1);
+    CHECK(asked()[0].hook == GeoHookHover);
+    CHECK(asked()[0].under.starts_with(R"({"document": 0, "node": )"));
+    CHECK(asked()[0].under.ends_with(R"(, "face": 0})"));
+    // Its answer lights the plate in red, as an appearance of its own; the bolt stays unlit.
+    rig.core.answerHook("c1", asked()[0].ask,
+                        R"({"show": [{"target": {"names": ["row", "plate"]}, "colour": "#ff0000",
+                                      "lit": true}]})");
+    CHECK_FALSE(lit());
+    CHECK((rig.renderer.words[3].flags & kStateLit) != 0);
+    CHECK(rig.renderer.looks[3] != plain[3]);
+    rig.host.time += 1.0; // answered, it is never past its time
+    CHECK_FALSE(lit());
+
+    // Over the plate: asked again, and the answer before goes. Unanswered in 50 ms, the default.
+    move(plateId, 2.0);
+    CHECK_FALSE(lit());
+    REQUIRE(asked().size() == 2);
+    CHECK((rig.renderer.words[3].flags & kStateLit) == 0);
+    CHECK(rig.renderer.looks[3] == plain[3]);
+    rig.host.time += 0.06;
+    CHECK(lit());
+    // Late, an answer still shows, the pointer being where it was asked: here, nothing.
+    rig.core.answerHook("c1", asked()[1].ask, "{}");
+    CHECK_FALSE(lit());
+    // One for an ask gone by is nothing.
+    rig.core.answerHook("c1", asked()[0].ask,
+                        R"({"show": [{"target": {"part": "#)" + std::to_string(bolt) +
+                            R"("}, "lit": true}]})");
+    CHECK_FALSE(lit());
+    CHECK((rig.renderer.words[0].flags & kStateLit) == 0);
+
+    // A click is asked, and selects nothing until the answer: here, every bolt.
+    click(plateId, 3.0);
+    REQUIRE(asked().size() == 3);
+    CHECK(asked()[2].hook == GeoHookClick);
+    CHECK(rig.host.summary.selection.occurrences == 0);
+    rig.core.answerHook("c1", asked()[2].ask,
+                        std::format(R"({{"select": [{{"part": "#{}"}}]}})", bolt));
+    rig.core.frame();
+    CHECK(rig.host.summary.selection.occurrences == 3);
+    // Answered with the default, it selects what is under, as without the hook.
+    click(plateId, 4.0);
+    rig.core.answerHook("c1", asked().back().ask, R"({"default": true})");
+    rig.core.frame();
+    CHECK(rig.host.summary.selection.occurrences == 1);
+    // Unanswered in 200 ms, the same; shift is said, and extends.
+    click(boltId, 5.0, GeoModifierShift);
+    CHECK(asked().back().under.ends_with(R"(, "shift": true})"));
+    rig.host.time += 0.25;
+    rig.core.frame();
+    CHECK(rig.host.summary.selection.occurrences == 2);
+
+    // Answered by nobody, a click acts at once and nothing is asked.
+    rig.core.setHooks(0);
+    const usize asks = asked().size();
+    click(plateId, 6.0);
+    rig.core.frame();
+    CHECK(rig.host.summary.selection.occurrences == 1);
+    move(boltId, 7.0);
+    CHECK(lit());
+    CHECK(asked().size() == asks);
+    unlink(blob.c_str());
+}
+
+TEST_CASE("hooks: the card, a program's rows, asked as the selection changes") {
+    Rig rig;
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    rig.core.resize(800, 600, 2.0f);
+    rig.core.setDetail(kit::kDetailWidth, {0, 0, 100, 0});
+    REQUIRE(rig.core.frame().has_value());
+    CHECK_FALSE(rig.host.detailShown); // nothing focused: no card of the viewer's
+    const auto asked = [&] {
+        std::vector<std::pair<u32, std::string>> out;
+        for (usize e = 0; e < rig.host.events.size(); ++e) {
+            if (rig.host.events[e] == GeoEventHookAsk && rig.host.totals[e] == GeoHookCard) {
+                out.emplace_back(rig.host.dones[e], rig.host.messages[e]);
+            }
+        }
+        return out;
+    };
+    const auto has = [&](std::string_view text) {
+        return std::find(rig.host.detailTexts.begin(), rig.host.detailTexts.end(), text) !=
+               rig.host.detailTexts.end();
+    };
+    const std::string card = R"({"title": "The row", "program": "linter", "rows": [
+        {"kind": "value", "key": "Bolts", "value": "3"},
+        {"kind": "toggle", "id": "thin", "label": "Thin walls", "on": false}]})";
+
+    // Registered, the card is asked at once, about the selection and the focus: none.
+    rig.core.setHooks(GeoHookCard);
+    REQUIRE(asked().size() == 1);
+    CHECK(asked()[0].second == R"({"selection": {"count": 0, "selected": []}})");
+    rig.core.answerHook("c4", asked()[0].first, card);
+    CHECK(rig.host.detailShown);
+    CHECK(has("LINTER")); // who says so, as the Programs view names it
+    CHECK(has("The row"));
+    CHECK(has("Bolts"));
+    CHECK(rig.host.detailFacts.empty()); // no facts of the kit's to copy
+
+    // Its toggle, used: its program is told, the card's panel named.
+    u32 toggle = 0;
+    for (const GeoGalleryItem& item : rig.host.detailItems) {
+        if (item.target_kind == GeoTargetProgram) {
+            toggle = item.target;
+        }
+    }
+    REQUIRE(toggle != 0);
+    rig.core.useProgram(toggle);
+    CHECK(rig.host.last(GeoEventProgramCommand) ==
+          R"({"client": 4, "command": "thin", "panel": "card", "value": true})");
+
+    // The selection changes: asked again, and the card stays as it was until the answer, or its
+    // time; then the viewer's, here none. Late, an answer still shows.
+    rig.renderer.pixel = render::PixelHit{1, 10.0};
+    rig.core.pointer({GeoPointerDown, GeoButtonLeft, 100, 100, 0, 0, 1.0});
+    rig.core.pointer({GeoPointerUp, GeoButtonLeft, 100, 100, 0, 0, 1.05});
+    REQUIRE(asked().size() == 2);
+    CHECK(asked()[1].second.starts_with(
+        R"({"selection": {"count": 1, "selected": [{"document": 0, "node": )"));
+    CHECK(rig.host.detailShown);
+    rig.host.time += 0.25;
+    rig.core.frame();
+    CHECK_FALSE(rig.host.detailShown);
+    rig.core.answerHook("c4", asked()[1].first, card);
+    CHECK(rig.host.detailShown);
+    // Answered `default`, the viewer's; `{}`, none.
+    rig.core.answerHook("c4", asked()[1].first, R"({"default": true})");
+    CHECK_FALSE(rig.host.detailShown);
+    rig.core.answerHook("c4", asked()[1].first, card);
+    CHECK(rig.host.detailShown);
+    rig.core.answerHook("c4", asked()[1].first, "{}");
+    CHECK_FALSE(rig.host.detailShown);
+
+    // No longer answered: the viewer's card, and nothing asked.
+    rig.core.answerHook("c4", asked()[1].first, card);
+    rig.core.setHooks(0);
+    CHECK_FALSE(rig.host.detailShown);
+    const usize asks = asked().size();
+    rig.core.perform(GeoActionClearSelection);
+    rig.core.frame();
+    CHECK(asked().size() == asks);
     unlink(blob.c_str());
 }
 
