@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/atharvaaalok/geometryview/blob/main/Docs/api/style-1.schema.json",
+  "title": "A GeometryView style from an extension, version 1",
+  "description": "A style a package adds to the person's list (its manifest's contributes.styles; ADR 0023, decision 2): a built-in style, its base, with its settings changed. No shader code: it draws as the built-in styles do, on every surface and in pictures. What it doesn't say is its base's. The engine reads it as Engine/render/style_data.cpp does, strictly: one with a problem is refused, saying where.",
+  "type": "object",
+  "required": ["schema", "name", "base"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "geometryview.style/1" },
+    "name": { "description": "As the person's list shows it.", "type": "string", "minLength": 1, "maxLength": 64 },
+    "base": { "enum": ["illustration", "metal", "clay", "blueprint", "technical", "studio"] },
+    "dark": { "description": "Whether the sheet is dark, so the viewer's ink over it is light. Unsaid, it is read from the sheet, or else the base's.", "type": "boolean" },
+    "sheet": {
+      "description": "Behind the model: a wash from top to bottom, darkened toward the corners, with paper grain and a drafting grid where asked.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "colour": { "description": "Top and bottom alike.", "$ref": "#/$defs/colour" },
+        "top": { "$ref": "#/$defs/colour" },
+        "bottom": { "$ref": "#/$defs/colour" },
+        "vignette": { "$ref": "#/$defs/share" },
+        "grain": { "type": "boolean" },
+        "grid": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "colour": { "$ref": "#/$defs/colour" },
+            "alpha": { "$ref": "#/$defs/share" },
+            "pitch": { "description": "Points between lines, heavier every fifth; 0 for none, else 4 or more.", "type": "number", "minimum": 0, "maximum": 200 }
+          }
+        }
+      }
+    },
+    "ink": {
+      "description": "The lines: their colour, and widths in points.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "colour": { "$ref": "#/$defs/colour" },
+        "alpha": { "$ref": "#/$defs/share" },
+        "silhouette": { "$ref": "#/$defs/width" },
+        "part": { "description": "Where one part meets another.", "$ref": "#/$defs/width" },
+        "crease": { "description": "A part's sharp edges.", "$ref": "#/$defs/width" },
+        "highlight": { "$ref": "#/$defs/width" },
+        "fold": { "description": "How strongly a body folding in front of itself is drawn.", "$ref": "#/$defs/share" },
+        "ghost": { "description": "A ghost's dashed lines.", "$ref": "#/$defs/width" }
+      }
+    },
+    "shadow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "colour": { "$ref": "#/$defs/colour" },
+        "alpha": { "$ref": "#/$defs/share" },
+        "soft": { "description": "Blur, in points.", "type": "number", "minimum": 0, "maximum": 40 },
+        "cast": { "description": "Cast unless the person turns it off.", "type": "boolean" }
+      }
+    },
+    "parts": {
+      "description": "The colours parts take in turn, a colour per part, in place of the figure palette. Not in the bases that draw every part alike: blueprint and technical.",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 12,
+      "items": { "$ref": "#/$defs/colour" }
+    },
+    "hover": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "colour": { "$ref": "#/$defs/colour" },
+        "amount": { "description": "How far a part under the pointer turns to it.", "$ref": "#/$defs/share" }
+      }
+    },
+    "selection": { "$ref": "#/$defs/colour" },
+    "occlusion": { "description": "Ambient occlusion's strength.", "$ref": "#/$defs/share" },
+    "ghost": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "alpha": { "description": "A ghost's skin.", "$ref": "#/$defs/share" },
+        "lines": { "description": "A ghost's lines.", "$ref": "#/$defs/share" }
+      }
+    },
+    "studio": {
+      "description": "The lights of a physical style (base metal, clay or studio), fixed to the camera, in linear radiance.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sky": { "$ref": "#/$defs/light" },
+        "floor": { "$ref": "#/$defs/light" },
+        "key": { "description": "A large box above and to the right.", "$ref": "#/$defs/light" },
+        "band": { "description": "A bright horizon strip: what makes metal read as metal.", "$ref": "#/$defs/light" },
+        "fill": { "description": "A weaker box to the left.", "$ref": "#/$defs/light" },
+        "sharpness": { "description": "0 soft-edged boxes, 1 crisp.", "$ref": "#/$defs/share" },
+        "strips": { "description": "Tall strip lights, right and left.", "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number", "minimum": 0, "maximum": 2 } },
+        "exposure": { "type": "number", "minimum": 0.2, "maximum": 4 },
+        "contrast": { "description": "0 a gentle shoulder, 1 a filmic curve.", "$ref": "#/$defs/share" },
+        "metalDiffuse": { "description": "The share of diffuse light a metal keeps.", "$ref": "#/$defs/share" }
+      }
+    }
+  },
+  "$defs": {
+    "colour": { "description": "sRGB, as #rrggbb.", "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+    "share": { "type": "number", "minimum": 0, "maximum": 1 },
+    "width": { "description": "Points.", "type": "number", "minimum": 0, "maximum": 8 },
+    "light": { "description": "Red, green and blue, in linear radiance.", "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number", "minimum": 0, "maximum": 4 } }
+  }
+}

@@ -1,0 +1,380 @@
+// Packages, the programs the launcher starts, and the login item (ADR 0023, decision 7): manifests
+// checked, packages added safely, programs started with tokens of their own and known by their
+// package, extensions inside sent to the one viewer that runs them, and the service's files. The
+// viewer here is a fake one, as in clients.test.mjs; page.test.mjs and app.test.mjs drive the real
+// ones.
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { connect } from "../client/index.mjs";
+import { command } from "../src/commands.mjs";
+import { Packages, readKept } from "../src/packages.mjs";
+import { Runner } from "../src/runner.mjs";
+import { launchAgent, serviceOff, serviceOn, serviceStatus, systemdUnit } from "../src/service.mjs";
+import { shared } from "../src/shared.mjs";
+import { kVersion, startViewer } from "../src/web.mjs";
+import { validate } from "./json-schema.mjs";
+
+const { checkManifest, satisfies } = await import(shared("api/manifest.js"));
+const manifestSchema = JSON.parse(readFileSync(new URL("../../Docs/api/manifest-1.schema.json", import.meta.url)));
+const client = new URL("../client/index.mjs", import.meta.url).href;
+
+const until = async (check, ms = 5000) => {
+  for (const end = Date.now() + ms; Date.now() < end;) {
+    if (await check()) return true;
+    await new Promise((done) => setTimeout(done, 10));
+  }
+  return check();
+};
+
+// A viewer as the bridge sees one, as clients.test.mjs's: it answers each request, and keeps what
+// it was asked or told.
+function fakePage() {
+  const asked = [];
+  const connection = {
+    send(text) {
+      const { id, method, params } = JSON.parse(text);
+      asked.push({ method, params });
+      if (id !== undefined) setImmediate(() => connection.onmessage(JSON.stringify({ id, result: {} })));
+    },
+    close() {},
+  };
+  const told = () => asked.filter((a) => a.method === "extensions.run").map((a) => a.params);
+  return { connection, asked, runs: () => told().map((p) => p.packages),
+           styles: () => told().map((p) => p.styles.map((s) => s.key)) };
+}
+
+// A package's folder, written from `files`, its manifest from `manifest`.
+function writePackage(folder, manifest, files = {}) {
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "geometryview-extension.json"), JSON.stringify(manifest, null, 2));
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(folder, path, ".."), { recursive: true });
+    writeFileSync(join(folder, path), text);
+  }
+  return folder;
+}
+
+const base = (id, more = {}) => ({ schema: "geometryview.extension/1", id, name: `Name of ${id}`, publisher: "Tests",
+                                   version: "1.0.0", engines: { geometryview: `>=${kVersion}`, api: [2] }, ...more });
+
+test("a manifest is checked as its schema says, and a range as npm reads one", () => {
+  const good = base("com.example.linter", {
+    description: "Checks a design.",
+    inside: { module: "inside.mjs" },
+    outside: { any: { command: "node", args: ["linter.mjs"], start: "model" } },
+    permissions: { network: ["https://api.example.com", "http://localhost:8080"] },
+    contributes: { hooks: ["hover"], panels: [{ id: "controls", title: "Controls", page: "panel.html" }],
+                   commands: [{ id: "next", title: "Next finding", key: "n", toolbar: "alert" }],
+                   styles: ["styles/night.json"], settings: [{ id: "strict", label: "Strict", type: "toggle", default: false }] },
+  });
+  const { manifest, problems } = checkManifest(good, { version: kVersion });
+  assert.deepEqual(problems, []);
+  assert.deepEqual(validate(manifestSchema, good), [], "the schema takes what the check takes");
+  assert.equal(manifest.outside.any.start, "model");
+  assert.deepEqual(manifest.contributes.panels, [{ id: "controls", title: "Controls", page: "panel.html", where: "side" }]);
+
+  const said = (json) => checkManifest(json, { version: "0.10.1" }).problems.join(" | ");
+  assert.match(said({ ...good, id: "Linter" }), /reverse-DNS/);
+  assert.match(said({ ...good, inside: { module: "../escape.mjs" } }), /inside\.module is a path inside the package/);
+  assert.match(said({ ...good, outside: { any: { command: "/bin/sh" } } }), /no absolute path/);
+  assert.match(said({ ...good, permissions: { network: ["http://example.com"] } }), /not an origin/);
+  assert.match(said({ ...good, permissions: { clipboard: true } }), /permissions has clipboard/);
+  assert.match(said({ ...good, engines: { geometryview: ">=99.0.0" } }), /It needs GeometryView >=99\.0\.0; this is 0\.10\.1/);
+  assert.match(said(base("com.example.nothing")), /It adds nothing/);
+  assert.deepEqual(checkManifest(base("com.example.look", { contributes: { styles: ["night.json"] } })).problems, [],
+                   "a package of styles alone runs nothing, and needs nothing to");
+  assert.match(said({ ...good, contributes: { hooks: ["paint"] } }), /the points are hover, click, card/);
+  assert.equal(checkManifest(null).problems.length, 1);
+
+  for (const [version, range, holds] of [["0.11.0", ">=0.11.0", true], ["0.11.0-dev", ">=0.11.0", false],
+                                         ["0.12.3", "^0.12.0", true], ["0.13.0", "^0.12.0", false],
+                                         ["1.4.0", "^1.2", true], ["2.0.0", "^1.2", false], ["1.2.9", "~1.2.3", true],
+                                         ["1.3.0", "~1.2.3", false], ["1.2.7", "1.2.x", true], ["0.9.0", "0.10 || 0.9", true],
+                                         ["0.11.0", ">=0.10.0 <0.11.0", false], ["3.0.0", "*", true], ["1.0.0", "nonsense", false]]) {
+    assert.equal(satisfies(version, range), holds, `${version} in ${range}`);
+  }
+});
+
+test("a package is added as a copy, or linked; links, gaps and other packages' paths are refused", () => {
+  const home = mkdtempSync(join(tmpdir(), "geometryview-packages-"));
+  const packages = new Packages(home, { version: kVersion });
+  const folder = writePackage(join(home, "source"), base("com.example.tool", { inside: { module: "main.mjs" } }),
+                              { "main.mjs": "export function activate() {}", "data/table.bin": "1234" });
+  const added = packages.add(folder);
+  assert.equal(added.id, "com.example.tool");
+  assert.equal(added.folder, join(home, "extensions/com.example.tool/1.0.0"));
+  assert.equal(readFileSync(join(added.folder, "data/table.bin"), "utf8"), "1234");
+  assert.deepEqual(readKept(home).installed, { "com.example.tool": { version: "1.0.0", enabled: true } });
+  assert.equal(statSync(join(home, "extensions.json")).mode & 0o777, 0o600);
+  assert.equal(packages.read("com.example.tool", "data/table.bin").toString(), "1234");
+  assert.throws(() => packages.read("com.example.tool", "../../extensions.json"), /relative/);
+  assert.throws(() => packages.read("com.example.tool", "missing.bin"), /ENOENT/);
+
+  // A new version replaces the old, whose copy goes.
+  writePackage(folder, base("com.example.tool", { version: "1.1.0", inside: { module: "main.mjs" } }));
+  packages.add(folder);
+  assert.equal(statSync(join(home, "extensions/com.example.tool/1.0.0"), { throwIfNoEntry: false }), undefined);
+  assert.equal(packages.get("com.example.tool").version, "1.1.0");
+
+  // Linked: used where it is, so an edit shows at its next start.
+  const linked = packages.add(writePackage(join(home, "dev"), base("dev.me.tool", { inside: { module: "main.mjs" } }),
+                                           { "main.mjs": "export function activate() {}" }), { link: true });
+  assert.equal(linked.linked, true);
+  assert.equal(linked.folder, realpathSync(join(home, "dev")));
+
+  const refused = (folderOrFile, pattern) => assert.throws(() => packages.add(folderOrFile), pattern);
+  const linkedOut = writePackage(join(home, "linked-out"), base("com.example.out", { inside: { module: "main.mjs" } }),
+                                 { "main.mjs": "" });
+  symlinkSync("/etc/hosts", join(linkedOut, "hosts"));
+  refused(linkedOut, /hosts is a link/);
+  refused(writePackage(join(home, "gap"), base("com.example.gap", { inside: { module: "main.mjs" } })), /names main\.mjs, which it doesn't have/);
+  refused(writePackage(join(home, "bad"), base("com.example.bad", { inside: { module: "main.mjs" }, version: "one" }),
+                       { "main.mjs": "" }), /version is a semantic version/);
+  assert.equal(packages.list().length, 2, "nothing refused was added");
+
+  assert.equal(packages.enable("dev.me.tool", false), true);
+  assert.equal(packages.get("dev.me.tool").enabled, false);
+  assert.equal(packages.remove("com.example.tool"), true);
+  assert.equal(statSync(join(home, "extensions/com.example.tool"), { throwIfNoEntry: false }), undefined);
+  assert.equal(packages.remove("dev.me.tool"), true);
+  assert.equal(statSync(join(home, "dev/main.mjs")).isFile(), true, "a linked package's own folder stays");
+  rmSync(home, { recursive: true, force: true });
+});
+
+test("the CLI adds, lists, disables and removes; a program's description is linked where it is", async () => {
+  const home = mkdtempSync(join(tmpdir(), "geometryview-cli-"));
+  const run = async (...args) => {
+    let out = "";
+    let err = "";
+    const code = await command(args[0], args.slice(1), { home, out: { write: (t) => { out += t; } },
+                                                          err: { write: (t) => { err += t; } } });
+    return { code, out, err };
+  };
+  const folder = writePackage(join(home, "viewer-tool"), base("com.example.viewer", {
+    description: "Shows things.", inside: { module: "main.mjs" }, permissions: { network: ["https://api.example.com"] },
+    contributes: { hooks: ["hover"] } }), { "main.mjs": "" });
+  let said = await run("extensions", "add", folder);
+  assert.equal(said.code, 0, said.err);
+  assert.match(said.out, /Added Name of com\.example\.viewer 1\.0\.0 \(com\.example\.viewer\), by Tests/);
+  assert.match(said.out, /Runs inside the viewer, sandboxed: main\.mjs/);
+  assert.match(said.out, /may reach: https:\/\/api\.example\.com/);
+  assert.match(said.out, /May answer, in place of the viewer: hover/);
+  assert.match(said.out, /It runs once GeometryView's launcher does/);
+
+  writeFileSync(join(home, "linter.json"), JSON.stringify(base("com.example.linter", {
+    outside: { any: { command: "node", args: ["linter.mjs"], start: "asked" } } })));
+  writeFileSync(join(home, "linter.mjs"), "");
+  said = await run("programs", "add", join(home, "linter.json"));
+  assert.equal(said.code, 0, said.err);
+  assert.match(said.out, /linked from .*, when asked: node linter\.mjs/s);
+  said = await run("programs", "add", folder);
+  assert.equal(said.code, 1);
+  assert.match(said.err, /runs inside the viewer too: add it with geometryview extensions add/);
+
+  said = await run("extensions", "list");
+  assert.match(said.out, /com\.example\.viewer {2}1\.0\.0 {2}enabled {2}inside/);
+  assert.match(said.out, /com\.example\.linter {2}1\.0\.0 {2}enabled {2}program {2}linked from/);
+  said = await run("programs", "list");
+  assert.doesNotMatch(said.out, /com\.example\.viewer/, "programs are those with one");
+  assert.match(said.out, /No launcher is running/);
+  said = await run("programs", "start", "com.example.linter");
+  assert.equal(said.code, 1);
+  assert.match(said.err, /No launcher is running/);
+
+  assert.equal((await run("extensions", "disable", "com.example.viewer")).code, 0);
+  assert.match((await run("extensions", "list")).out, /com\.example\.viewer {2}1\.0\.0 {2}disabled/);
+  assert.equal((await run("extensions", "remove", "com.example.viewer")).code, 0);
+  assert.equal((await run("extensions", "remove", "com.example.viewer")).code, 1);
+  assert.match((await run("extensions", "bogus")).err, /^usage: geometryview extensions/);
+  rmSync(home, { recursive: true, force: true });
+});
+
+test("the launcher starts a package's program with a token of its own; the hub knows it by its package", async () => {
+  const home = mkdtempSync(join(tmpdir(), "geometryview-runner-"));
+  const folder = writePackage(join(home, "source"), base("com.example.both", {
+    inside: { module: "inside.mjs" },
+    outside: { any: { command: "node", args: ["program.mjs", "an argument"] } },
+    contributes: { hooks: ["hover"], panels: [{ id: "controls", title: "Its controls", page: "panel.html", where: "sheet" }] },
+  }), {
+    "inside.mjs": "export function activate() {}",
+    "panel.html": "<p>From the package</p>",
+    "data/numbers.txt": "1 2 3",
+    "program.mjs": `
+      import { connect } from ${JSON.stringify(client)};
+      const viewer = await connect({ protocols: [2] });
+      const results = { package: viewer.welcome.package, argument: process.argv[2], program: process.env.GEOMETRYVIEW_PROGRAM,
+                        methods: viewer.welcome.methods.filter((m) => /^(storage|package|programs)/.test(m)) };
+      const attempt = async (name, f) => { try { results[name] = await f(); } catch (e) { results[name] = { error: e.message }; } };
+      await attempt("shown", () => viewer.request("html.show", { id: "controls" }));
+      await attempt("unlisted", () => viewer.request("html.show", { id: "other" }));
+      await attempt("hooks", () => viewer.request("hooks.set", { points: ["hover", "click"] }));
+      await attempt("read", async () => Buffer.from((await viewer.request("package.read", { path: "data/numbers.txt" })).bytes, "base64").toString());
+      await attempt("escape", () => viewer.request("package.read", { path: "../x" }));
+      await attempt("programs", () => viewer.request("programs.list"));
+      await viewer.request("storage.set", { values: { results, count: 1 } });
+      await viewer.request("storage.set", { values: { count: null, more: [1, 2] } });
+      setInterval(() => {}, 1000);
+    `,
+  });
+  const packages = new Packages(home, { version: kVersion });
+  packages.add(folder);
+  const viewer = await startViewer({ home, runFile: true });
+  try {
+    const page = fakePage();
+    viewer.bridge.attach(page.connection);
+    const stored = join(home, "storage/com.example.both.json");
+    assert.ok(await until(() => statSync(stored, { throwIfNoEntry: false })), "it started, and kept what it found");
+    const kept = JSON.parse(readFileSync(stored, "utf8"));
+    assert.equal(kept.count, undefined, "null takes a key away");
+    assert.deepEqual(kept.more, [1, 2]);
+    const { results } = kept;
+    assert.deepEqual(results.package, { id: "com.example.both", version: "1.0.0" });
+    assert.equal(results.argument, "an argument");
+    assert.equal(results.program, "com.example.both");
+    assert.deepEqual(results.methods, ["storage.get", "storage.set", "package.read"], "programs.* are the person's alone");
+    assert.deepEqual(results.shown, { shown: true });
+    assert.match(results.unlisted.error, /unless its manifest lists one by that id/);
+    assert.match(results.hooks.error, /Its manifest doesn't contribute click/);
+    assert.equal(results.read, "1 2 3");
+    assert.match(results.escape.error, /relative/);
+    assert.match(results.programs.error, /offers no programs\.list/);
+    const shown = page.asked.find((a) => a.method === "html.show").params;
+    assert.deepEqual([shown.html, shown.title, shown.where, shown.program], ["<p>From the package</p>", "Its controls", "sheet",
+                                                                           "Name of com.example.both"]);
+    assert.ok(viewer.clients.sessions.some((s) => s.name === "Name of com.example.both" && s.version === "1.0.0"));
+
+    // The person's programs see it running, and may stop it and start it again.
+    const person = await connect({ home, protocols: [2] });
+    let [listed] = (await person.request("programs.list")).programs;
+    assert.equal(listed.state, "running");
+    assert.ok(Number.isInteger(listed.pid));
+    [listed] = (await person.request("programs.stop", { id: "com.example.both" })).programs;
+    assert.ok(await until(async () => (await person.request("programs.list")).programs[0].state === "stopped"));
+    await person.request("programs.start", { id: "com.example.both" });
+    assert.equal((await person.request("programs.list")).programs[0].state, "running");
+    await assert.rejects(person.request("programs.start", { id: "com.example.none" }), /no package com\.example\.none/);
+    person.close();
+    assert.match(readFileSync(join(home, "logs/com.example.both.log"), "utf8"), /Name of com\.example\.both 1\.0\.0: node program\.mjs/);
+
+    // Disabled, with the CLI as the person does: it stops, and the viewer stops its extension.
+    let out = "";
+    await command("extensions", ["disable", "com.example.both"], { home, out: { write: (t) => { out += t; } } });
+    assert.ok(await until(() => viewer.runner.list()[0]?.state === "disabled"), JSON.stringify(viewer.runner.list()));
+    assert.ok(await until(() => page.runs().at(-1)?.length === 0));
+  } finally {
+    await viewer.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("extensions inside run in one viewer, the newest; it is told as packages change", async () => {
+  const home = mkdtempSync(join(tmpdir(), "geometryview-inside-"));
+  const packages = new Packages(home, { version: kVersion });
+  const module = "export function activate(viewer) { viewer.request('describe'); }";
+  packages.add(writePackage(join(home, "one"), base("com.example.one", { inside: { module: "main.mjs" },
+                                                                        permissions: { network: ["https://one.example"] } }),
+                            { "main.mjs": module }));
+  const style = { schema: "geometryview.style/1", name: "Dusk", base: "clay", sheet: { colour: "#202428" } };
+  packages.add(writePackage(join(home, "look"), base("com.example.look", { contributes: { styles: ["dusk.json"] } }),
+                            { "dusk.json": JSON.stringify(style) }));
+  const viewer = await startViewer({ home, runFile: true });
+  try {
+    const first = fakePage();
+    viewer.bridge.attach(first.connection);
+    assert.deepEqual(first.runs(), [[{ id: "com.example.one", name: "Name of com.example.one", version: "1.0.0", module,
+                                      permissions: { network: ["https://one.example"] } }]]);
+    // Added while it runs: told again, with both.
+    packages.add(writePackage(join(home, "two"), base("com.example.two", { inside: { module: "main.mjs" } }),
+                              { "main.mjs": "export function activate() {}" }));
+    assert.ok(await until(() => first.runs().at(-1)?.length === 2));
+    // A second viewer: it runs them, and the first stops them. Styles, data, both list.
+    const second = fakePage();
+    viewer.bridge.attach(second.connection);
+    assert.equal(second.runs().at(-1).length, 2);
+    assert.deepEqual(first.runs().at(-1), []);
+    assert.deepEqual(first.styles().at(-1), ["com.example.look/dusk.json"]);
+    assert.deepEqual(second.styles().at(-1), ["com.example.look/dusk.json"]);
+    // Its package disabled, neither does.
+    packages.enable("com.example.look", false);
+    assert.ok(await until(() => first.styles().at(-1)?.length === 0 && second.styles().at(-1)?.length === 0));
+    // It goes: the first runs them again.
+    second.connection.onclose();
+    assert.equal(first.runs().at(-1).length, 2);
+  } finally {
+    await viewer.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a program that keeps crashing is started again twice, then left stopped; one that ends well is left", async () => {
+  const home = mkdtempSync(join(tmpdir(), "geometryview-crash-"));
+  const packages = new Packages(home, { version: kVersion });
+  packages.add(writePackage(join(home, "crash"), base("com.example.crash", { outside: { any: { command: "node", args: ["crash.mjs"] } } }),
+                            { "crash.mjs": "console.error('falling over'); process.exit(3);" }));
+  packages.add(writePackage(join(home, "done"), base("com.example.done", { outside: { any: { command: "node", args: ["done.mjs"] } } }),
+                            { "done.mjs": "console.log('nothing to do');" }));
+  packages.add(writePackage(join(home, "missing"), base("com.example.missing", { outside: { any: { command: "./bin/tool" } } }),
+                            { "bin/.keep": "" }));
+  let starts = 0;
+  const runner = new Runner({ packages, home, port: 1, restartMs: 20,
+                              spawn: (...args) => { starts += 1; return spawn(...args); } });
+  try {
+    runner.reconcile();
+    const state = (id) => runner.list().find((p) => p.id === id);
+    assert.ok(await until(() => state("com.example.crash").state === "failed"), JSON.stringify(runner.list()));
+    assert.match(state("com.example.crash").why, /ended with code 3\. It stopped 3 times in 5 minutes/);
+    assert.ok(await until(() => state("com.example.done").state === "exited"));
+    assert.equal(state("com.example.missing").state, "failed");
+    assert.match(state("com.example.missing").why, /not a file in the package/);
+    assert.equal(starts, 4, "three times the one that crashes, once the one that ends");
+    assert.match(readFileSync(join(home, "logs/com.example.crash.log"), "utf8"), /falling over[\s\S]*ended: code 3/);
+  } finally {
+    runner.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("the login item: a LaunchAgent on the Mac, a systemd unit on Linux, written and taken away", async () => {
+  const home = mkdtempSync(join(tmpdir(), "geometryview-service-"));
+  const calls = [];
+  const exec = async (tool, args) => {
+    calls.push([tool, ...args]);
+    if (args[0] === "print") return { code: 0, stdout: "state = running\n", stderr: "" };
+    if (args[1] === "is-active") return { code: 0, stdout: "active\n", stderr: "" };
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  const { serviceHost } = await import("../src/service.mjs");
+  const mac = serviceHost({ platform: "darwin", home, uid: 501, exec });
+  const command = ["/opt/node/bin/node", "/opt/geometryview/bin/geometryview.mjs", "--service"];
+  assert.match(await serviceOn({ host: mac, command, launcherHome: join(home, ".gv"), path: "/opt/node/bin:/usr/bin" }),
+               /now runs from when you log in/);
+  const plist = readFileSync(mac.agent, "utf8");
+  assert.match(plist, /<string>com\.aalok\.geometryview\.launcher<\/string>/);
+  assert.match(plist, /<string>\/opt\/node\/bin\/node<\/string>\s*<string>\/opt\/geometryview\/bin\/geometryview\.mjs<\/string>\s*<string>--service<\/string>/);
+  assert.match(plist, /<key>PATH<\/key>\s*<string>\/opt\/node\/bin:\/usr\/bin<\/string>/);
+  assert.match(plist, /<key>GEOMETRYVIEW_HOME<\/key>/);
+  assert.deepEqual(calls.map((c) => c.slice(0, 2)), [["launchctl", "bootout"], ["launchctl", "bootstrap"]]);
+  assert.deepEqual(await serviceStatus({ host: mac }), { on: true, running: true, where: mac.agent });
+  assert.match(await serviceOff({ host: mac }), /no longer runs/);
+  assert.equal(statSync(mac.agent, { throwIfNoEntry: false }), undefined);
+  assert.deepEqual(await serviceStatus({ host: mac }), { on: false, running: false, where: mac.agent });
+  await assert.rejects(serviceOn({ host: mac, command: ["/usr/bin/node", "/Users/me/.npm/_npx/abc/node_modules/geometryview/bin/geometryview.mjs"] }),
+                       /npx's cache/);
+
+  calls.length = 0;
+  const linux = serviceHost({ platform: "linux", home, exec });
+  await serviceOn({ host: linux, command, path: "/usr/bin" });
+  assert.match(readFileSync(linux.unit, "utf8"), /ExecStart="\/opt\/node\/bin\/node" "\/opt\/geometryview\/bin\/geometryview\.mjs" "--service"/);
+  assert.deepEqual(calls, [["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "enable", "--now", "geometryview.service"]]);
+  assert.equal((await serviceStatus({ host: linux })).running, true);
+  await serviceOff({ host: linux });
+  assert.equal(statSync(linux.unit, { throwIfNoEntry: false }), undefined);
+  await assert.rejects(serviceOn({ host: serviceHost({ platform: "win32", home, exec }), command }), /macOS and Linux/);
+  assert.match(launchAgent({ command: ["a&b"], environment: {}, log: "/l" }), /a&amp;b/);
+  assert.match(systemdUnit({ command: ['a"b'], environment: {} }), /"a\\"b"/);
+  rmSync(home, { recursive: true, force: true });
+});

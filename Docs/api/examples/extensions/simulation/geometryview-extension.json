@@ -1,0 +1,35 @@
+{
+  "schema": "geometryview.extension/1",
+  "id": "com.aalok.geometryview.simulation",
+  "name": "Simulation viewer",
+  "publisher": "GeometryView",
+  "version": "1.0.0",
+  "description": "Heat spreading over a plate under the model, played, stepped and recoloured from its own panel: an example of a simulation viewer built as an extension.",
+  "homepage": "https://github.com/atharvaaalok/geometryview/tree/main/Docs/api/examples/extensions/simulation",
+  "license": "MIT",
+  "engines": {
+    "geometryview": ">=0.10.1",
+    "api": [
+      2
+    ]
+  },
+  "inside": {
+    "module": "simulation.mjs"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "id": "panel",
+        "title": "Show the simulation's controls",
+        "toolbar": "palette"
+      }
+    ],
+    "panels": [
+      {
+        "id": "controls",
+        "title": "Heat in the base plate",
+        "page": "panel.html"
+      }
+    ]
+  }
+}

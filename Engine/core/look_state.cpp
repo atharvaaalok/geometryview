@@ -2,6 +2,7 @@
 
 #include "annotate/appearances.h"
 #include "render/backend.h"
+#include "render/style_data.h"
 
 #include <algorithm>
 #include <array>
@@ -41,7 +42,7 @@ void LookState::setRaster(const render::Raster& raster) {
 }
 
 void LookState::apply(render::Backend& renderer, const scene::Scene& scene) {
-    const render::Style& style = render::styleNamed(settings_.style);
+    const render::Style& style = this->style();
     if (looksDirty_) {
         looks_ = render::assignLooks(scene, settings_.colorMode, firstColors_);
         looksDirty_ = false;
@@ -212,7 +213,7 @@ void LookState::apply(render::Backend& renderer, const scene::Scene& scene) {
 
 std::vector<u32> LookState::takeSwatches() {
     swatchesDirty_ = false;
-    return render::swatchColors(render::styleNamed(settings_.style), looks_);
+    return render::swatchColors(style(), looks_);
 }
 
 } // namespace geo::engine
@@ -237,8 +238,8 @@ bool geo_style_on_dark(GeoStyle style) {
     return styleOf(style).dark;
 }
 
-GeoSheet geo_style_sheet(GeoStyle style) {
-    const geo::render::Style& s = styleOf(style);
+namespace {
+GeoSheet sheetOf(const geo::render::Style& s) {
     // The grain's tint is derived where the shaders get it.
     const StyleUniforms u = geo::render::makeStyleUniforms(s, {}, 1.0f);
     const auto copy = [](geo::render::Rgb c, float* out) {
@@ -258,4 +259,34 @@ GeoSheet geo_style_sheet(GeoStyle style) {
     copy(s.ink.color, sheet.ink);
     sheet.on_dark = s.dark;
     return sheet;
+}
+} // namespace
+
+GeoSheet geo_style_sheet(GeoStyle style) {
+    return sheetOf(styleOf(style));
+}
+
+bool geo_style_read(const char* json, size_t length, GeoStyleFacts* facts, char* error,
+                    size_t error_length) {
+    std::string why;
+    const std::optional<geo::render::StyleData> data = geo::render::parseStyle(
+        json != nullptr ? std::string_view(json, length) : std::string_view(), why);
+    if (!data) {
+        if (error != nullptr && error_length > 0) {
+            const size_t n = std::min(why.size(), error_length - 1);
+            std::memcpy(error, why.data(), n);
+            error[n] = '\0';
+        }
+        return false;
+    }
+    if (facts != nullptr) {
+        facts->base = GeoStyle(data->style.name);
+        facts->on_dark = data->style.dark;
+        facts->casts_shadow = data->style.shadow.on;
+        facts->color_modes = data->style.colorModes;
+        facts->grain = data->style.sheet.grain;
+        facts->wobble = data->style.wobble;
+        facts->sheet = sheetOf(data->style);
+    }
+    return true;
 }

@@ -40,8 +40,9 @@ export class ExtensionHost {
   #onStopped;
   #safe;
   #fetcher;
-  #running = new Map(); // id to { extension, frame, port, connection, state, why }
+  #running = new Map(); // id to { extension, frame, port, connection, state, why, packaged }
   #worker = null; // the library's source, as a data: URL, read once
+  #runs = Promise.resolve(); // the launcher's last word on its packages, carried out in turn
 
   /// `connect()` opens a connection to the hub: `send(text)`, `close()`, and `onmessage` and
   /// `onclose`, which the host sets. `onStopped(name, why)` tells the person an extension was
@@ -57,20 +58,54 @@ export class ExtensionHost {
 
   /// The extensions run, and those stopped, with why.
   list() {
-    return [...this.#running.values()].map(({ extension, state, why }) => ({
+    return [...this.#running.values()].map(({ extension, state, why, packaged }) => ({
       id: extension.id, name: extension.name, version: extension.version, state, ...(why ? { why } : {}),
+      ...(packaged ? { packaged } : {}),
     }));
+  }
+
+  /// Runs the packages the launcher says, `[{ id, name, version, module, permissions }]`, and stops
+  /// those it said before and doesn't now. One already running as given runs on; one that changed
+  /// starts again. Those started by hand are left as they are.
+  run(packages) {
+    this.#runs = this.#runs.then(() => this.#runPackages(Array.isArray(packages) ? packages : [])).catch(() => {});
+    return this.#runs;
+  }
+
+  async #runPackages(packages) {
+    const given = new Map(packages.filter((p) => typeof p?.id === "string").map((p) => [p.id, p]));
+    const same = (entry, extension) => entry.extension.version === (extension.version ?? "") &&
+      entry.extension.module === extension.module;
+    for (const [id, entry] of this.#running) {
+      const now = given.get(id);
+      if (entry.packaged && (!now || !same(entry, now))) this.stop(id);
+      if (entry.packaged && !now) this.#running.delete(id);
+    }
+    if (this.#safe) return;
+    for (const extension of given.values()) {
+      const entry = this.#running.get(extension.id);
+      if (entry && (entry.state === "running" || entry.state === "starting") && same(entry, extension)) {
+        entry.packaged = true;
+        continue;
+      }
+      try {
+        await this.start(extension, { packaged: true });
+      } catch (error) {
+        this.#onStopped(extension.name ?? extension.id, `It could not start: ${error?.message ?? error}`);
+      }
+    }
   }
 
   /// Runs an extension: `{ id, name, version, module, permissions: { network: [origins] } }`, its
   /// module the text of one ES module that exports `activate(viewer)`. Resolves once it has
-  /// activated; throws, and leaves nothing running, if it can't.
-  async start(given) {
+  /// activated; throws, and leaves nothing running, if it can't. `packaged`: one of the person's
+  /// packages, run as the launcher says (run()).
+  async start(given, { packaged = false } = {}) {
     if (this.#safe) throw new Error("Safe mode: no extension runs.");
     const extension = this.#checked(given);
     if (this.#running.get(extension.id)?.state === "running") this.stop(extension.id);
     this.#worker ??= `data:text/javascript;base64,${base64(await (await fetch(new URL("./api/inside.js", import.meta.url))).text())}`;
-    const entry = { extension, frame: null, port: null, connection: null, state: "starting", why: "" };
+    const entry = { extension, frame: null, port: null, connection: null, state: "starting", why: "", packaged };
     this.#running.set(extension.id, entry);
     try {
       const welcome = await this.#hello(entry);
@@ -89,10 +124,9 @@ export class ExtensionHost {
     this.#connect = connect;
     const moving = [...this.#running.values()]
       .filter((entry) => entry.state === "running" || entry.state === "starting" ||
-                         (entry.state === "stopped" && entry.closed))
-      .map((entry) => entry.extension);
-    for (const extension of moving) this.stop(extension.id);
-    for (const extension of moving) await this.start(extension).catch(() => {});
+                         (entry.state === "stopped" && entry.closed));
+    for (const { extension } of moving) this.stop(extension.id);
+    for (const { extension, packaged } of moving) await this.start(extension, { packaged }).catch(() => {});
   }
 
   /// Stops an extension: its session ends, and with it what it showed.

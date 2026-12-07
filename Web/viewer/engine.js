@@ -383,6 +383,28 @@ export class Engine {
     return report.then((message) => JSON.parse(message));
   }
 
+  // A style from an extension (Docs/api/style-1.schema.json), read: its name, base and what the
+  // chrome needs of it (onDark, castsShadow, usesColour, grain, wobble), or { error }.
+  readStyle(text) {
+    return this.#styleCall((p, n) => this.#module._geo_web_read_style(p, n), text);
+  }
+
+  // Draws in a style from an extension, in place of the look's own, or the look's own again with
+  // none. Answers as readStyle; one that can't be read leaves the style before.
+  setStyleData(text = "") {
+    return this.#styleCall((p, n) => this.#module._geo_web_set_style_data(p, n), text);
+  }
+
+  #styleCall(call, text) {
+    const m = this.#module;
+    const bytes = new TextEncoder().encode(text);
+    const pointer = m._malloc(Math.max(bytes.length, 1));
+    m.HEAPU8.set(bytes, pointer);
+    const answer = JSON.parse(m.UTF8ToString(call(pointer, bytes.length)));
+    m._free(pointer);
+    return answer;
+  }
+
   // Shows an extension's drawing (Docs/api/protocol-2.md, "Drawing"): draw.set's params, as text,
   // `owner`'s, in place of its drawing with the same id. Resolves with its report.
   setDrawing(owner, text) {

@@ -21,6 +21,30 @@ export const Styles = [
   row("Technical", false, false, false, false, false),
   row("Studio", true, true, false, false, true),
 ];
+
+// Styles from extensions (ADR 0023, decision 2): data over a built-in style, as the person's
+// packages give them, by key, `<package id>/<file>`: { key, name, json, row }, the row as a
+// built-in style's, with its base. Set by setExtensionStyles.
+export const extensionStyles = new Map();
+
+/// The person's packages' styles, each `{ key, name, json, facts }`, the facts as the engine read
+/// them (Engine.readStyle); those it couldn't read are left out.
+export function setExtensionStyles(styles) {
+  extensionStyles.clear();
+  for (const { key, json, facts } of styles) {
+    if (!facts || facts.error) continue;
+    extensionStyles.set(key, { key, name: facts.name, json,
+                               row: { ...row(facts.name, facts.usesColour, facts.castsShadow, facts.grain, facts.wobble,
+                                             facts.onDark), base: facts.base } });
+  }
+}
+
+/// The style `look` draws in, as a row: an extension's while its package gives it, else the
+/// built-in one's.
+export function styleRow(look) {
+  return (look.custom && extensionStyles.get(look.custom)?.row) || Styles[look.style];
+}
+
 const Colours = [
   { title: "Material", summary: "Colours follow the material each name suggests." },
   { title: "Parts", summary: "Each part gets a colour of its own." },
@@ -34,6 +58,7 @@ const kWobbleSteps = [0, 1, 3, 5];
 // chooses, it is the engine's default, which every app shares.
 export class Look {
   style = 0; colour = 1; ghosts = 1; shadow = true; grain = true; wobble = 0;
+  custom = ""; // an extension's style, by its key, over `style`, its base
 
   // `defaults` is the engine's default look, as Engine.defaultLook gives it.
   static saved(defaults) {
@@ -61,12 +86,32 @@ export class Look {
   // Choosing a style also chooses its usual shadow.
   choose(style) {
     this.style = style;
+    this.custom = "";
     this.shadow = Styles[style].castsShadow;
+  }
+
+  // An extension's style, by its key: drawn over its base.
+  chooseExtension(key) {
+    const chosen = extensionStyles.get(key);
+    if (!chosen) return;
+    this.custom = key;
+    this.style = chosen.row.base;
+    this.shadow = chosen.row.castsShadow;
+  }
+
+  /// The extension's style JSON the engine draws in, or "" for the built-in one.
+  get styleData() {
+    return (this.custom && extensionStyles.get(this.custom)?.json) || "";
   }
 
   get engineLook() {
     return { style: this.style, colorMode: this.colour, ghostStyle: this.ghosts, castShadow: this.shadow,
              grain: this.grain ? 1 : 0, wobble: this.wobble };
+  }
+
+  toJSON() {
+    const { style, colour, ghosts, shadow, grain, wobble, custom } = this;
+    return { style, colour, ghosts, shadow, grain, wobble, ...(custom ? { custom } : {}) };
   }
 }
 
@@ -75,6 +120,9 @@ export class LookCard {
   #rows = {};
   #note;
   #controls;
+  #edit;
+  #extensionsRow;
+  #extensionKeys = [];
 
   constructor(look, onChange) {
     this.look = look;
@@ -84,6 +132,7 @@ export class LookCard {
       this.show(next);
       onChange(next);
     };
+    this.#edit = edit;
     this.#controls = {
       style: segmented(Styles.map((s) => s.title), { help: "Drawing style", onChange: (i) => edit((l) => l.choose(i)) }),
       colour: segmented(Colours.map((c) => c.title), { help: "What decides each part's colour",
@@ -101,9 +150,12 @@ export class LookCard {
       this.#rows[label] = { text, control };
       return el("div.row", {}, [text, control.element]);
     };
+    // The person's packages' styles, a row of their own, shown while there are some.
+    this.#extensionsRow = el("div.row", { hidden: true });
     this.element = el("section.card.popover.look", { hidden: true, "aria-label": "Look" }, [
       el("h2", { text: "LOOK" }),
       row("Style", this.#controls.style),
+      this.#extensionsRow,
       row("Colour", this.#controls.colour),
       this.#note,
       row("Ghosts", this.#controls.ghosts),
@@ -114,17 +166,32 @@ export class LookCard {
     this.show(look);
   }
 
+  /// The styles extensions give changed: their row is made again.
+  stylesChanged() {
+    this.#extensionKeys = [...extensionStyles.keys()];
+    const control = segmented(this.#extensionKeys.map((key) => extensionStyles.get(key).name), {
+      selected: -1, help: "Styles from extensions",
+      onChange: (i) => this.#edit((l) => l.chooseExtension(this.#extensionKeys[i])),
+    });
+    this.#controls.extensions = control;
+    this.#extensionsRow.replaceChildren(el("span.label", { text: "Extensions" }), control.element);
+    this.#extensionsRow.hidden = this.#extensionKeys.length === 0;
+    this.show(this.look);
+  }
+
   show(look) {
     this.look = look;
     const c = this.#controls;
-    c.style.selected = look.style;
+    const custom = look.custom && extensionStyles.has(look.custom) ? look.custom : "";
+    c.style.selected = custom ? -1 : look.style;
+    if (c.extensions) c.extensions.selected = this.#extensionKeys.indexOf(custom);
     c.colour.selected = look.colour;
     c.ghosts.selected = Math.max(0, Ghosts.findIndex((g) => g.value === look.ghosts));
     c.shadow.selected = look.shadow ? 0 : 1;
     c.grain.selected = look.grain ? 0 : 1;
     c.wobble.selected = Math.max(0, kWobbleSteps.indexOf(look.wobble));
     // What the style does not use is dimmed rather than hidden, so nothing moves under the pointer.
-    const style = Styles[look.style];
+    const style = styleRow(look);
     this.#enable("Colour", style.usesColour);
     this.#enable("Grain", style.grain);
     this.#enable("Hand-drawn", style.wobble);

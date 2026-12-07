@@ -440,6 +440,50 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     hooker.close();
   }
 
+  // A package's styles: the look card lists them, and the one the person chooses is drawn, as
+  // programs hear; its package gone, the look is drawn in its base again.
+  const styler = await connect({ home, client: { name: "styler", version: "1.0.0" } });
+  const styles = [];
+  styler.on("style", (style) => styles.push(style));
+  const stylesId = "com.aalok.geometryview.styles";
+  const simulationId = "com.aalok.geometryview.simulation";
+  try {
+    await styler.subscribe(["style"]);
+    // What the person sees: pictures of other sizes are drawn by gcli, in the launcher.
+    const plain = (await styler.request("picture")).png;
+    viewer.packages.add(join(root, "Docs/api/examples/extensions/styles"));
+    assert.ok(await until(() => said().includes("styles listed: Sepia print|Night studio"), 10_000), said().slice(-400));
+    assert.ok(await until(() => styles.some((s) => s.extension === `${stylesId}/styles/night-studio.json`), 5000),
+              JSON.stringify(styles));
+    assert.deepEqual(styles.at(-1), { style: "night studio", colour: styles.at(-1).colour, dark: true,
+                                      extension: `${stylesId}/styles/night-studio.json` });
+    const night = (await styler.request("picture")).png;
+    assert.notEqual(night, plain);
+    if (process.env.GEOMETRYVIEW_SHOTS) {
+      writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "mac-style-night.png"), Buffer.from(night, "base64"));
+    }
+    viewer.packages.remove(stylesId);
+    assert.ok(await until(() => /^styles listed: ?$/m.test(said()), 10_000),
+              said().slice(-400));
+    assert.ok(await until(() => styles.at(-1)?.style === "studio" && !styles.at(-1).extension, 5000),
+              JSON.stringify(styles));
+
+    // A package with code inside: the app runs it, on the launcher's hub, where its command is
+    // listed; removed, it stops.
+    const titles = async () => (await styler.request("commands.list")).commands.map((c) => c.title);
+    viewer.packages.add(join(root, "Docs/api/examples/extensions/simulation"));
+    let listed = [];
+    assert.ok(await until(async () => (listed = await titles()).includes("Show the simulation's controls"), 20_000),
+              `${JSON.stringify(listed)}\n${said().slice(-600)}`);
+    viewer.packages.remove(simulationId);
+    assert.ok(await until(async () => !(listed = await titles()).includes("Show the simulation's controls"), 10_000),
+              JSON.stringify(listed));
+  } finally {
+    viewer.packages.remove(stylesId);
+    viewer.packages.remove(simulationId);
+    styler.close();
+  }
+
   // The person presses Disconnect beside a program in the masthead: the launcher lets it go.
   const pressed = await connect({ home, client: { name: "press-me", version: "1.0.0" } });
   const gone = new Promise((done) => { pressed.onclose = done; });

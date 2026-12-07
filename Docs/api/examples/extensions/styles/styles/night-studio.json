@@ -1,0 +1,9 @@
+{
+  "schema": "geometryview.style/1",
+  "name": "Night studio",
+  "base": "studio",
+  "sheet": { "top": "#0E1014", "bottom": "#2A2E36", "vignette": 0.35 },
+  "parts": ["#3B7DD8", "#D8A13B", "#3BB58C", "#C9524A", "#8E6AD8", "#B8BEC6"],
+  "studio": { "key": [1.6, 1.68, 1.85], "band": [0.6, 0.65, 0.75], "exposure": 1.05 },
+  "selection": "#F2C14E"
+}

@@ -7,6 +7,7 @@
 #include "model/visibility.h"
 #include "render/refinement.h"
 #include "render/shell.h"
+#include "render/style_data.h"
 
 #include <algorithm>
 #include <cmath>
@@ -697,6 +698,22 @@ void Core::setLook(const GeoLook& look) {
     publishDetail(); // its tones' colours
 }
 
+std::string Core::setStyleData(std::string_view json) {
+    if (json.empty()) {
+        look_.setCustom(std::nullopt);
+    } else {
+        std::string error;
+        std::optional<render::StyleData> data = render::parseStyle(json, error);
+        if (!data) {
+            return error;
+        }
+        look_.setCustom(std::move(data->style));
+    }
+    requestFrame();
+    publishDetail();
+    return {};
+}
+
 void Core::setTriangleLines(bool shown) {
     renderer_.setTriangleLines(shown);
     requestFrame();
@@ -1149,6 +1166,7 @@ annotate::LabelView Core::labelView(const render::ViewState& view) const {
         .markFocus = drawingFocus_.markFocus,
         .markHover = markHover_ != 0 ? markHover_ : labelHover_,
         .style = look_.settings().style,
+        .styleData = &look_.style(),
         .insets = insets_,
         .keepOut = overlayShown_ ? render::overlayAreas(viewport_, pixelsPerPoint_, overlayLayout())
                                  : std::array<simd_float4, 2>{},
@@ -2041,7 +2059,7 @@ void Core::shellLevelDone() {
 
 render::OverlayLayout Core::overlayLayout() const {
     render::OverlayLayout layout;
-    if (render::styleNamed(look_.settings().style).dark) {
+    if (look_.style().dark) {
         layout.ink = render::kOverlayInkOnDark;
     }
     return layout;

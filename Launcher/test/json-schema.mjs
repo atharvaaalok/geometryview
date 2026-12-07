@@ -2,7 +2,7 @@
 // launcher has no dependencies, so this is enough of a validator for the tests, and no more: a
 // keyword it doesn't know throws, so a schema can't pass by being misread.
 
-const kAnnotations = new Set(["$schema", "$id", "$defs", "title", "description"]);
+const kAnnotations = new Set(["$schema", "$id", "$defs", "title", "description", "default", "format"]);
 
 /** The errors found in `value` against `schema`, as "path: message" strings; none means it passes. */
 export function validate(schema, value) {
@@ -134,6 +134,32 @@ const kKeywords = {
   allOf(schemas, value, path, root, errors) {
     for (const schema of schemas) {
       check(schema, value, path, root, errors);
+    }
+  },
+  anyOf(schemas, value, path, root, errors) {
+    if (!schemas.some((schema) => passes(schema, value, root))) {
+      errors.push(`${path}: matches none of the ${schemas.length} forms`);
+    }
+  },
+  additionalProperties(rule, value, path, root, errors, parent) {
+    if (!isObject(value)) return;
+    const named = Object.keys(parent.properties ?? {});
+    for (const [key, item] of Object.entries(value)) {
+      if (named.includes(key)) continue;
+      if (rule === false) errors.push(`${path}: ${key} is not allowed`);
+      else if (isObject(rule)) check(rule, item, `${path}.${key}`, root, errors);
+    }
+  },
+  propertyNames(rule, value, path, root, errors) {
+    if (!isObject(value)) return;
+    for (const key of Object.keys(value)) check(rule, key, `${path}[name ${key}]`, root, errors);
+  },
+  minProperties(n, value, path, root, errors) {
+    if (isObject(value) && Object.keys(value).length < n) errors.push(`${path}: fewer than ${n} properties`);
+  },
+  uniqueItems(unique, value, path, root, errors) {
+    if (unique && Array.isArray(value) && new Set(value.map((v) => JSON.stringify(v))).size !== value.length) {
+      errors.push(`${path}: items repeat`);
     }
   },
   oneOf(schemas, value, path, root, errors) {

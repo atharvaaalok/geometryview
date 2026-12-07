@@ -68,6 +68,12 @@ final class MainWindow: NSWindow {
     /// Files that began opening, for the checks.
     private var opensStarted = 0
     private var look = Look.saved()
+    /// The person's packages' styles, as the launcher sends them.
+    private var extensionStyles: [ExtensionStyle] = []
+    /// The extension's style the look is drawn in, while its package gives it.
+    private var lookExtensionStyle: ExtensionStyle? {
+        look.custom.isEmpty ? nil : extensionStyles.first { $0.key == look.custom }
+    }
     private var exercise: Exercise?
     private var chromeCheck: ChromeCheck?
     private var accessedURLs: [URL] = []
@@ -390,6 +396,16 @@ final class MainWindow: NSWindow {
     }
 
     private func connect() {
+        // The person's packages, run here while the launcher's requests come here.
+        programs.onStyles = { [weak self] styles in
+            self?.setExtensionStyles(ExtensionStyle.read(styles))
+        }
+        programs.onPackages = { [weak self] packages in
+            guard let self else {
+                return
+            }
+            Task { await self.extensions.run(packages) }
+        }
         htmlPanels.container = contentView
         htmlPanels.onMessage = { [weak self] owner, id, json in
             self?.programs.htmlMessage(owner: owner, id: id, json: json)
@@ -891,10 +907,23 @@ final class MainWindow: NSWindow {
             look.save()
         }
         lookCard.show(look)
-        masthead.setOnDarkSheet(look.style.onDark)
+        masthead.setOnDarkSheet(lookExtensionStyle?.onDark ?? look.style.onDark)
         engine.setLook(look)
+        engine.setStyleData(lookExtensionStyle?.json)
         galleryController.setStyle(look.engineLook.style)
         programs.styled()
+    }
+
+    /// The person's packages' styles changed: the card lists them, and a look drawn in one that
+    /// went is drawn in its base.
+    private func setExtensionStyles(_ styles: [ExtensionStyle]) {
+        guard styles != extensionStyles else {
+            return
+        }
+        extensionStyles = styles
+        lookCard.setExtensionStyles(styles)
+        apply(look, remember: false)
+        Automation.useExtensionStyles(lookCard)
     }
 
     @objc func chooseStyle(_ sender: NSMenuItem) {
@@ -1136,10 +1165,10 @@ final class MainWindow: NSWindow {
             item.state = inGallery && item.tag == Int(galleryController.gallery.view) ? .on : .off
             return inGallery && enabled
         case #selector(chooseStyle(_:)):
-            item.state = item.tag == look.style.rawValue ? .on : .off
+            item.state = item.tag == look.style.rawValue && lookExtensionStyle == nil ? .on : .off
         case #selector(chooseColour(_:)):
             item.state = item.tag == look.colour.rawValue ? .on : .off
-            return look.style.usesColour
+            return lookExtensionStyle?.usesColour ?? look.style.usesColour
         case #selector(chooseGhosts(_:)):
             item.state = item.tag == look.ghosts.rawValue ? .on : .off
         case #selector(toggleShadow(_:)):
@@ -2095,8 +2124,12 @@ final class MainWindow: NSWindow {
 extension MainWindow: ProgramsHost {
     var openFiles: [URL] { openURLs }
 
-    var lookForPrograms: (style: String, colour: String, dark: Bool) {
-        (look.style.title.lowercased(), look.colour.title.lowercased(), look.style.onDark)
+    var lookForPrograms: (style: String, colour: String, dark: Bool, extensionKey: String) {
+        let custom = lookExtensionStyle
+        return (
+            (custom?.name ?? look.style.title).lowercased(), look.colour.title.lowercased(),
+            custom?.onDark ?? look.style.onDark, custom?.key ?? ""
+        )
     }
 
     var hasFocus: Bool { focused != nil }

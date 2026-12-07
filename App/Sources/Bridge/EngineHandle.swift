@@ -222,6 +222,21 @@ final class EngineHandle {
         geo_engine_set_look(engine, &engineLook)
     }
 
+    /// Draws in an extension's style, over the look's own, or in the look's own again with none.
+    func setStyleData(_ json: Data?) {
+        guard let json, !json.isEmpty else {
+            geo_engine_set_style_data(engine, nil, 0)
+            return
+        }
+        json.withUnsafeBytes { bytes in
+            geo_engine_set_style_data(
+                engine,
+                bytes.baseAddress?.assumingMemoryBound(to: CChar.self),
+                bytes.count
+            )
+        }
+    }
+
     /// Shows an annotation layer, a geometryview.annotations/1 document; one with the same id as a
     /// layer shown replaces it. Its report follows as an event.
     func setAnnotations(_ document: Data) {

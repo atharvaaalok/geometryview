@@ -1,85 +1,15 @@
-// A simulation viewer, as an extension inside GeometryView (ADR 0023, milestone X6). Built only on
-// api/2, it proves what a simulation needs: a mesh of its own, coloured by a field through a
-// colour map, with a legend; time steps, sending only the values once the mesh is set; and its
-// controls in an HTML panel of its own.
+// A simulation viewer, as an extension inside GeometryView (ADR 0023, milestones X6 and X7): a
+// package, this folder, with its manifest (geometryview-extension.json). Built only on api/2, it
+// proves what a simulation needs: a mesh of its own, coloured by a field through a colour map, with
+// a legend; time steps, sending only the values once the mesh is set; and its controls in an HTML
+// panel its manifest lists (panel.html).
 //
 // Its simulation is a demonstration, solved here as it plays: heat from a torch that wanders over
 // a plate under the model, spreading and cooling. A viewer of real results would read them instead,
-// from an origin its manifest lists, and draw its own mesh as this draws the plate.
+// from an origin its manifest lists, or from its package with package.read, and draw its own mesh
+// as this draws the plate.
 //
-// Until packages come (X7), run it from the page's console:
-//   geometryViewExtensions.start({ id: "dev.geometryview.simulation", name: "Simulation", version: "1.0",
-//     module: await (await fetch(".../simulation.mjs")).text() })
-
-// The panel: its page, in the viewer's look (the --gv- variables), posting what the person does.
-const kPanel = `<style>
-  body { padding: 2px 0 2px; }
-  .label { margin: 0 0 4px; font-size: var(--gv-text-xs); font-weight: 500; color: var(--gv-muted); letter-spacing: 0.04em; }
-  .row { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; }
-  button { font: inherit; font-size: var(--gv-text-s); font-weight: 500; height: 26px; min-width: 26px; padding: 0 10px;
-           border: var(--gv-line) solid var(--gv-ink); border-radius: 13px; background: var(--gv-sheet);
-           color: var(--gv-ink); cursor: pointer; }
-  button:hover { background: var(--gv-highlight); }
-  button:active { transform: translate(1px, 1px); }
-  button.on { background: var(--gv-ink); color: var(--gv-paper); }
-  #play { min-width: 64px; }
-  .readout { font-size: var(--gv-text-s); font-variant-numeric: tabular-nums; }
-  input[type=range] { flex: 1; min-width: 0; margin: 0; accent-color: var(--gv-accent); }
-  .maps { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-  .maps button { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; font-size: var(--gv-text-xs); }
-  .swatch { flex: 1; height: 8px; border-radius: 4px; border: 1px solid var(--gv-ink); }
-  label { display: flex; align-items: center; gap: 5px; font-size: var(--gv-text-s); white-space: nowrap; }
-  input[type=checkbox] { margin: 0; accent-color: var(--gv-ink); }
-</style>
-<div class="label">TIME</div>
-<div class="row">
-  <button id="play">Play</button><button id="back" title="A step back">&lsaquo;</button><button id="on" title="A step on">&rsaquo;</button>
-  <span class="readout" id="time">0.00 s</span>
-</div>
-<div class="row"><input id="step" type="range" min="0" max="0" value="0" aria-label="Step"></div>
-<div class="label">COLOUR MAP</div>
-<div class="row maps" id="maps"></div>
-<div class="label">SHAPE</div>
-<div class="row"><label><input type="checkbox" id="deform"> Deformed</label>
-  <input id="scale" type="range" min="1" max="10" value="5" aria-label="How much"></div>
-<div class="readout" id="peak"></div>
-<script>
-  const swatches = {
-    inferno: "#000004, #420a68, #932667, #dd513a, #fca50a, #fcffa4",
-    viridis: "#440154, #3b528b, #21918c, #5ec962, #fde725",
-    coolwarm: "#3b4cc0, #8db0fe, #dddddd, #f49a7b, #b40426",
-    grey: "#111111, #eeeeee",
-  };
-  const $ = (id) => document.getElementById(id);
-  let state = null;
-  for (const [map, colours] of Object.entries(swatches)) {
-    const button = document.createElement("button");
-    button.dataset.map = map;
-    button.innerHTML = '<span></span><span class="swatch"></span>';
-    button.firstChild.textContent = map;
-    button.lastChild.style.background = "linear-gradient(90deg, " + colours + ")";
-    button.onclick = () => geometryView.post({ map });
-    $("maps").append(button);
-  }
-  $("play").onclick = () => geometryView.post({ playing: !state?.playing });
-  $("back").onclick = () => geometryView.post({ step: Math.max(0, (state?.step ?? 0) - 1) });
-  $("on").onclick = () => geometryView.post({ step: (state?.step ?? 0) + 1 });
-  $("step").oninput = () => geometryView.post({ step: Number($("step").value) });
-  $("deform").onchange = () => geometryView.post({ deform: $("deform").checked });
-  $("scale").oninput = () => geometryView.post({ scale: Number($("scale").value) });
-  geometryView.onmessage = (message) => {
-    state = message;
-    $("play").textContent = state.playing ? "Pause" : "Play";
-    $("play").classList.toggle("on", state.playing);
-    $("step").max = String(state.steps - 1);
-    $("step").value = String(state.step);
-    $("time").textContent = state.time.toFixed(2) + " s";
-    $("deform").checked = state.deform;
-    $("peak").textContent = "Hottest " + Math.round(state.peak) + " °C, at step " + (state.step + 1) + " of " + state.steps;
-    for (const button of $("maps").children) button.classList.toggle("on", button.dataset.map === state.map);
-  };
-  geometryView.post({ ready: true });
-</script>`;
+// Add it with: geometryview extensions add Docs/api/examples/extensions/simulation
 
 const kSide = 81; // points along each edge of the plate
 const kAmbient = 20; // °C
@@ -143,8 +73,7 @@ export async function activate(viewer) {
     draw();
   });
   // Closed, it comes back from its command; the toolbar's button runs it too.
-  const show = () => viewer.request("html.show", { id: "controls", title: "Heat in the base plate", html: kPanel,
-                                                    height: 232 });
+  const show = () => viewer.request("html.show", { id: "controls", height: 232 });
   viewer.on("command", ({ command }) => { if (command === "panel") show(); });
   await viewer.request("commands.set", { commands: [{ id: "panel", title: "Show the simulation's controls",
                                                        toolbar: "palette" }] });

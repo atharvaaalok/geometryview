@@ -63,6 +63,9 @@ const kToolbarIcons = ["alert", "assembly", "atlas", "camera", "catalogue", "che
                        "file", "fit", "folder", "ghost", "layer", "palette", "parts", "plates", "plus", "poster",
                        "redo", "scissors", "scope", "search", "seeThrough", "sheet", "ladders", "triangles", "undo"];
 const kMostToolbar = 8;
+const kStorageBytes = 1 << 20; // an extension's storage, as JSON
+const kStorageKeys = 1000;
+const kStorageKeyLength = 128;
 
 // A drawing as the viewer keeps it, for pictures drawn elsewhere: a mesh given by its id alone has
 // the positions and triangles it had in the drawing's `last` version, as the engine gives it them.
@@ -107,6 +110,14 @@ export class ProtocolError extends Error {
 
 /// The capability report `hello` answers with (welcome-1.schema.json; version 2's adds `groups`
 /// and `drawing`).
+// Bytes as base64, in Node and in a page alike.
+function base64Of(bytes) {
+  if (typeof Buffer !== "undefined") return Buffer.from(bytes.buffer ?? bytes, bytes.byteOffset ?? 0, bytes.length).toString("base64");
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
 export function welcome(version, surface = "browser", protocol = 1) {
   const two = protocol === 2;
   return {
@@ -182,6 +193,11 @@ export class Sessions {
   #open;
   #launch;
   #renderNative;
+  #packages;
+  #storage;
+  #methods;
+  #watch;
+  #storing = new Map(); // id to its last storage.set, so each reads what the one before wrote
   #sessions = new Set();
   #declarations = 1; // counts sessions as they first declare commands or panels
   #keys = new Map(); // "<session> <command>" to the key the viewer granted
@@ -199,14 +215,26 @@ export class Sessions {
   /// without it. `open(params, page)` opens a file by path for a program outside; without it,
   /// `open` is not offered. `launch()` opens a viewer when none is connected;
   /// `renderNative(path, view)` pictures a file with gcli, where it is built.
+  /// `authorise` may answer with `{ program: { id, name, version } }` for a program the owner
+  /// started (a package's), which the session then is.
+  /// `packages`, where there are some (ADR 0023, decision 7): `of(id)`, an installed package's
+  /// `{ id, manifest }` or null, and `read(id, path)`, one of its files' bytes. `storage` keeps
+  /// each extension's, by its id: `read(id)` and `write(id, values)`, both async. `methods` are
+  /// the owner's own, by name, `(params) => result`, offered to the person's programs alone.
+  /// `watch`, the owner's own interest in the viewer's events: `events()`, their names, and
+  /// `heard(event, params)`.
   constructor({ bridge, version, order, authorise = () => false, open = null, launch = async () => {},
-                renderNative = null }) {
+                renderNative = null, packages = null, storage = null, methods = {}, watch = null }) {
     this.#bridge = bridge;
     this.#version = version;
     this.#authorise = authorise;
     this.#open = open;
     this.#launch = launch;
     this.#renderNative = renderNative;
+    this.#packages = packages;
+    this.#storage = storage;
+    this.#methods = methods;
+    this.#watch = watch;
     this.#order = order;
     bridge.onevent = (event, params) => this.#event(event, params);
     // A page that connects starts with no programs listed and no events asked for: it is told only
@@ -352,11 +380,14 @@ export class Sessions {
   }
 
   #hello(session, id, { token, protocols, client, inside }) {
-    if (!session.inside && !this.#authorise(token)) {
+    const allowed = session.inside ? true : this.#authorise(token);
+    if (!allowed) {
       this.#fail(session, id, new ProtocolError(Codes.NotAuthorised, "The token is not this launcher's."));
       session.connection.close(1008);
       return;
     }
+    // A program its owner started, with a token of its own: its package's.
+    if (typeof allowed === "object" && allowed.program) session.program = allowed.program;
     // With the token, a session may still be an extension's, as the Mac app's are while it has
     // joined the launcher: it says so, and is trusted as one. Its answers come as a program's do,
     // through a socket and the app, and have a program's time.
@@ -370,7 +401,8 @@ export class Sessions {
       return;
     }
     const text = (value, most) => (typeof value === "string" ? value.slice(0, most) : "");
-    session.client = { name: text(client?.name, 64) || "client", version: text(client?.version, 32) };
+    session.client = { name: session.program?.name ?? (text(client?.name, 64) || "client"),
+                       version: session.program?.version ?? text(client?.version, 32) };
     session.protocol = protocols.includes(2) ? 2 : 1;
     // An extension inside: its manifest's id, and what the person granted it.
     if (session.inside) {
@@ -378,7 +410,17 @@ export class Sessions {
       session.inside = { id: text(inside?.id, 128), permissions: { network: origins.filter((o) => typeof o === "string")
                                                                                    .slice(0, 64) } };
     }
+    // Its package, if it has one: its files, panels and hook points are its manifest's.
+    const known = this.#identity(session);
+    session.package = known && this.#packages ? this.#packages.of(known) : null;
     const report = welcome(this.#version, this.#bridge.kind === "mac" ? "mac" : "browser", session.protocol);
+    if (session.protocol === 2) {
+      report.methods = [...report.methods,
+                        ...(known && this.#storage ? ["storage.get", "storage.set"] : []),
+                        ...(session.package ? ["package.read"] : []),
+                        ...(!session.inside && !session.program ? Object.keys(this.#methods) : [])];
+      if (session.package) report.package = { id: session.package.id, version: session.package.manifest.version };
+    }
     this.#answer(session, id, session.inside && session.protocol === 2
       ? { ...report, inside: session.inside, hooks: { ...report.hooks, budgetMs: this.#budget(session) } } : report);
     this.#listSessions();
@@ -717,6 +759,15 @@ export class Sessions {
             !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(params.id)) {
           throw new ProtocolError(Codes.InvalidParams, "A panel needs an id: 1 to 64 letters, digits and . _ : -");
         }
+        // A panel its manifest lists, by its id alone: its page, title and place are the manifest's.
+        if (params.html === undefined) {
+          const listed = session.package?.manifest.contributes.panels.find((panel) => panel.id === params.id);
+          if (!listed) {
+            throw new ProtocolError(Codes.InvalidParams, "A panel's html is its page, as text, unless its manifest lists one by that id.");
+          }
+          params = { ...params, html: new TextDecoder().decode(await this.#packages.read(session.package.id, listed.page)),
+                     title: params.title ?? listed.title, where: params.where ?? listed.where };
+        }
         if (typeof params.html !== "string") throw new ProtocolError(Codes.InvalidParams, "A panel's html is its page, as text.");
         if (kEncoder.encode(params.html).length > kHtmlBytes) {
           throw new ProtocolError(Codes.OverLimit, `A panel's page is ${kHtmlBytes} bytes at most.`);
@@ -779,6 +830,13 @@ export class Sessions {
         if (unknown.length > 0) {
           throw new ProtocolError(Codes.NotOffered, `Not offered: ${unknown.join(", ")}.`, { points: kHookPoints });
         }
+        // A package's are those its manifest contributes, as the person saw them when adding it.
+        const allowed = session.package?.manifest.contributes.hooks;
+        const unlisted = allowed ? params.points.filter((point) => !allowed.includes(point)) : [];
+        if (unlisted.length > 0) {
+          throw new ProtocolError(Codes.NotOffered, `Its manifest doesn't contribute ${unlisted.join(", ")}: add it to ` +
+                                  "contributes.hooks.", { points: allowed });
+        }
         session.hooks = new Set(params.points);
         session.late.clear();
         for (const point of params.points) session.hooksOff.delete(point);
@@ -789,15 +847,107 @@ export class Sessions {
           [point, this.#hookOwners(point)[0] === session ? "owner" : "waiting"])) };
       }
 
+      // A file of its package, as bytes in base64: what it needs that isn't in its module.
+      case "package.read": {
+        if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, "package.read is protocol 2's: say hello with protocols [2, 1].");
+        if (!session.package) throw new ProtocolError(Codes.NotOffered, "package.read is for an installed package's program.");
+        if (typeof params.path !== "string") throw new ProtocolError(Codes.InvalidParams, "package.read needs a path in the package.");
+        let bytes;
+        try {
+          bytes = await this.#packages.read(session.package.id, params.path);
+        } catch (error) {
+          throw new ProtocolError(Codes.InvalidParams, error.message);
+        }
+        return { bytes: base64Of(bytes), size: bytes.length };
+      }
+
+      // What an extension keeps from one run to the next, by its id: JSON values by key.
+      case "storage.get": {
+        const id = this.#storageOf(session);
+        if (params.keys !== undefined && (!Array.isArray(params.keys) || params.keys.some((k) => typeof k !== "string"))) {
+          throw new ProtocolError(Codes.InvalidParams, "storage.get's keys are a list of text, or left out for all.");
+        }
+        const kept = await this.#storage.read(id);
+        const keys = params.keys ?? Object.keys(kept);
+        return { values: Object.fromEntries(keys.filter((key) => Object.hasOwn(kept, key)).map((key) => [key, kept[key]])) };
+      }
+      case "storage.set": {
+        const id = this.#storageOf(session);
+        const values = params.values;
+        if (!values || typeof values !== "object" || Array.isArray(values)) {
+          throw new ProtocolError(Codes.InvalidParams, "storage.set takes values: { key: JSON value }, null taking a key away.");
+        }
+        // One at a time for an id, so each reads what the one before wrote.
+        const before = this.#storing.get(id) ?? Promise.resolve();
+        const now = before.then(() => this.#store(id, values));
+        this.#storing.set(id, now.catch(() => {}));
+        await now;
+        return {};
+      }
+
       default:
+        if (Object.hasOwn(this.#methods, method) && !session.inside && !session.program) {
+          try {
+            return await this.#methods[method](params);
+          } catch (error) {
+            if (error instanceof ProtocolError) throw error;
+            throw new ProtocolError(Codes.InvalidParams, error.message);
+          }
+        }
         throw new ProtocolError(kMethods.includes(method) ? Codes.NotOffered : Codes.NoMethod,
                                 `This viewer offers no ${method}.`);
     }
   }
 
-  // Tells the page which events to send: those some session asked for. Nothing is made for none.
+  // Changes an extension's storage: values by key, null taking one away, within its limits.
+  async #store(id, values) {
+    const kept = { ...(await this.#storage.read(id)) };
+    for (const [key, value] of Object.entries(values)) {
+      if (key.length === 0 || key.length > kStorageKeyLength) {
+        throw new ProtocolError(Codes.InvalidParams, `A storage key is 1 to ${kStorageKeyLength} characters.`);
+      }
+      if (value === null) delete kept[key];
+      else kept[key] = value;
+    }
+    if (Object.keys(kept).length > kStorageKeys) {
+      throw new ProtocolError(Codes.OverLimit, `An extension keeps ${kStorageKeys} keys at most.`);
+    }
+    if (kEncoder.encode(JSON.stringify(kept)).length > kStorageBytes) {
+      throw new ProtocolError(Codes.OverLimit, `An extension keeps ${kStorageBytes >> 20} MB at most.`);
+    }
+    await this.#storage.write(id, kept);
+  }
+
+  // The id a session is known by, where it has one: its package's, or an extension's inside.
+  #identity(session) {
+    return session.program?.id ?? (session.inside?.id || null);
+  }
+
+  // Where its storage is: its id's, for one that has an id.
+  #storageOf(session) {
+    if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, "Storage is protocol 2's: say hello with protocols [2, 1].");
+    const id = this.#identity(session);
+    if (!id || !this.#storage) {
+      throw new ProtocolError(Codes.NotOffered, "Storage is for an extension, or a package's program: one with an id.");
+    }
+    return id;
+  }
+
+  // The name a session has in the person's order: its id where it has one, else its name.
+  #key(session) {
+    return this.#identity(session) ?? session.client.name;
+  }
+
+  /// The owner's interest in the viewer's events changed (`watch`): the viewer is told again.
+  watchChanged() {
+    this.#subscribe().catch(() => {});
+  }
+
+  // Tells the page which events to send: those some session asked for, and the owner watches.
+  // Nothing is made for none.
   async #subscribe() {
-    const events = [...new Set([...this.#sessions].flatMap((s) => (s.client ? [...s.events] : [])))].sort();
+    const events = [...new Set([...[...this.#sessions].flatMap((s) => (s.client ? [...s.events] : [])),
+                                ...(this.#watch?.events() ?? [])])].sort();
     const key = events.join(" ");
     if (key === this.#subscribed || !this.#bridge.connected) return;
     this.#subscribed = key;
@@ -813,7 +963,7 @@ export class Sessions {
   // The sessions that answer `point`, in the person's order: the first owns it.
   #hookOwners(point) {
     return [...this.#sessions].filter((s) => s.client && s.hooks.has(point))
-      .sort((a, b) => (this.#ranks.get(a.client.name) ?? Infinity) - (this.#ranks.get(b.client.name) ?? Infinity) ||
+      .sort((a, b) => (this.#ranks.get(this.#key(a)) ?? Infinity) - (this.#ranks.get(this.#key(b)) ?? Infinity) ||
                       a.id - b.id);
   }
 
@@ -821,7 +971,7 @@ export class Sessions {
   // to it going last, and the viewer is told which points to ask. Nothing is asked for none.
   async #hooksChanged({ declare = true } = {}) {
     const hooked = [...this.#sessions].filter((s) => s.client && s.hooks.size > 0);
-    this.#ranks = hooked.length > 0 ? this.#order.ranks(hooked.map((s) => s.client.name)) : new Map();
+    this.#ranks = hooked.length > 0 ? this.#order.ranks(hooked.map((s) => this.#key(s))) : new Map();
     const points = kHookPoints.filter((point) => hooked.some((s) => s.hooks.has(point)));
     // The Programs view says who answers what, and in which order.
     if (declare && this.#bridge.connected) this.#declare().catch(() => {});
@@ -991,6 +1141,7 @@ export class Sessions {
 
   // An event from the page, to each session that asked for it; or the person disconnecting one.
   #event(event, params) {
+    this.#watch?.heard(event, params);
     if (event === "client.disconnect") {
       for (const session of this.#sessions) if (session.id === params?.id) session.connection.close(1000);
       return;
@@ -1013,7 +1164,7 @@ export class Sessions {
     if (event === "command" && params?.command === "#first") {
       const session = [...this.#sessions].find((s) => s.id === params?.client && s.client);
       if (session) {
-        this.#order.move(session.client.name, 0);
+        this.#order.move(this.#key(session), 0);
         this.#hooksChanged().catch(() => {});
       }
       return;

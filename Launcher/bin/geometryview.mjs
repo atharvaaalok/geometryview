@@ -8,11 +8,18 @@
 // geometryview annotate-check <layer.json> <model> [--golden DIR [--approve]] [flags]
 //                          holds an annotation layer to what GeometryView holds its own to, in
 //                          every picture its users might see it in (Docs/EXTENDING.md)
+// geometryview extensions add <folder> [--link] | list | enable | disable | remove <id>
+// geometryview programs add <description.json> | list | start | stop | remove <id>
+//                          the person's packages and programs (Docs/api/packages.md)
+// geometryview service on | off | status
+//                          keeps a launcher running from when the person logs in
+// geometryview --service   the launcher the service runs: it waits while another holds the port
 //
 // The viewer is at http://127.0.0.1:47700, so the browser keeps its library from one run to the
 // next. If GeometryView is already running there, the browser is opened at it. --port N, or
 // GEOMETRYVIEW_PORT, chooses another port.
 
+import { command } from "../src/commands.mjs";
 import { serve } from "../src/mcp.mjs";
 import { annotateCheck } from "../src/native.mjs";
 import { linkToPage, openBrowser, openInPage, preferredPort, viewerServer } from "../src/page.mjs";
@@ -32,7 +39,16 @@ if (at >= 0) {
   args.splice(at, 2);
 }
 
-if (args[0] === "annotate-check") {
+if (args[0] === "extensions" || args[0] === "programs" || args[0] === "service") {
+  process.exitCode = await command(args[0], args.slice(1));
+} else if (args.includes("--service")) {
+  // Kept running by the login item: it serves once the port is free, as another launcher may hold
+  // it for now, and runs until stopped.
+  const port = preferredPort();
+  while (await viewerAt(port)) await new Promise((done) => setTimeout(done, 10_000));
+  const viewer = await viewerServer();
+  process.stdout.write(`${new Date().toISOString()} GeometryView is at ${viewer.address}/\n`);
+} else if (args[0] === "annotate-check") {
   try {
     process.exitCode = await annotateCheck(args.slice(1));
   } catch (error) {
@@ -43,7 +59,10 @@ if (args[0] === "annotate-check") {
   serve(tools, instructions);
 } else if (args.includes("--help") || args.includes("-h")) {
   process.stdout.write("usage: geometryview [--port N] [--no-open] [file] | --mcp | " +
-                       "annotate-check <layer.json> <model> [--golden DIR [--approve]]\n");
+                       "annotate-check <layer.json> <model> [--golden DIR [--approve]] |\n" +
+                       "       extensions add <folder> [--link] | list | enable | disable | remove <id> |\n" +
+                       "       programs add <description.json> | list | start | stop | remove <id> |\n" +
+                       "       service on | off | status\n");
 } else {
   const file = args.find((arg) => !arg.startsWith("-"));
   const launch = !args.includes("--no-open") && !args.includes("--serve");

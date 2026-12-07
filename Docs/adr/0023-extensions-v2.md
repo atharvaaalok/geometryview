@@ -95,6 +95,14 @@ themes do. A style names a built-in one as its base and overrides its settings: 
 backdrop, the ink, the studio lights (the tables in `Engine/render/style.h`). It adds no shader code
 (decision 10), so it draws as well as the built-in styles, on every surface, in pictures too.
 
+**As built (X7, styles):** [style-1.schema.json](../api/style-1.schema.json); the engine reads one
+in `Engine/render/style_data.cpp`, strictly, and draws it in place of its base's (`LookState`
+holds it; labels and the overlay take their ink from it). The look card lists a package's styles
+in a row after the built-in ones, on the page and the Mac; the look remembers one by
+`<package id>/<file>`, drawn in its base while the package is gone. Programs hear it in the `style`
+event's `extension`. Not yet: pictures of other views drawn by gcli in the launcher are in the
+base, and the iPhone, with no launcher, has no packages until X8.
+
 **As built (X2, drawing):** [protocol-2.md](../api/protocol-2.md) is the reference.
 - **The handshake picks version 2** when a client offers it: `hello {protocols: [2, 1]}`. The
   capability report adds `groups` and `drawing`.
@@ -476,6 +484,31 @@ with `GEOMETRYVIEW_PROGRAM` naming it, and the token in its environment, so it n
 **The login item:** `geometryview service on|off|status` keeps a launcher running for the person,
 as a LaunchAgent on the Mac, so programs and the Mac app find one. Off by default.
 
+**As built (X7):** [packages.md](../api/packages.md) is the reference.
+- **The manifest** is checked by one module the launcher and the page share
+  (`Web/viewer/api/manifest.js`), as its schema says, strictly: one with any problem is refused
+  whole, each problem said. `engines.geometryview` is an npm range. `permissions` is `network`
+  alone for now: a program outside runs as the person's programs do, so files and the clipboard
+  are asked of no one; they come when the hosted site runs packages (X8). Panels moved into
+  `contributes.panels`, each shown by `html.show {id}`. A package of styles alone is a package.
+- **Kept** in `~/.geometryview/extensions/<id>/<version>/`, or linked where it is, for developing
+  one; `extensions.json` records them. A running launcher watches it, and starts and stops what
+  it runs to match, so the CLI needs no launcher and nothing needs restarting.
+- **The launcher starts programs** with a token each, which the hub knows them by: their hooks,
+  panels, storage and files are their package's whatever name they say. One that crashes 3 times
+  in 5 minutes is left stopped, and the list says why. `node` is the launcher's own Node, so a
+  JavaScript program needs nothing installed.
+- **Inside, one viewer runs packages:** the newest the launcher serves, page or Mac app, told by
+  `extensions.run`; the one before is told to run none. Two windows running the same extension
+  would answer every hook twice. Styles, data, every viewer lists.
+- **Storage** (`storage.get`, `storage.set`) is JSON by key, in `~/.geometryview/storage/<id>.json`,
+  for any session with an id: a package's program, or an extension inside through the launcher.
+  Removing a package leaves it, and says where.
+- **The login item** is a LaunchAgent (`KeepAlive` unless it ends well) or a systemd user unit,
+  running `geometryview --service`, which waits while another launcher holds the port. It is
+  refused from npx's cache, which npm may clear. Tests write it to a scratch home with a fake
+  `launchctl`: turning it on installs it for the person, so they do.
+
 ### 8. Catalogues and the Extensions page
 
 **A catalogue** is one JSON file (`catalogue-1.schema.json`) at a URL, usually a GitHub repository's
@@ -548,7 +581,7 @@ programs.
 
 **A simulation viewer:** per-vertex scalars on parts through a colour map with a legend
 (Appearance); time steps by sending the next field, batched by frame; its controls as an HTML panel.
-*Built (X6):* [simulation.mjs](../api/examples/extensions/simulation.mjs), an extension inside the
+*Built (X6):* [the simulation viewer](../api/examples/extensions/simulation/), an extension inside the
 viewer on `api/2` alone: heat from a torch wandering over a plate under the model, solved as it
 plays (a step in half a millisecond), drawn as its own mesh with a fixed range, the values alone
 each step; play, step, colour map and a deformed shape in its panel. It found that a drawing's own
@@ -573,7 +606,7 @@ pin looks if they want them.
 | X4 | The inside runtime on the page and the iPhone: a frame with an opaque origin per extension, its Worker inside; permissions | Built: the sandbox, one hub a viewer, network origins, budgets, safe mode |
 | X5 | The Mac runtime: the spike (a hover's round trip within 4 ms, start cost, memory), then the hidden WKWebView, or JavaScriptCore if it doesn't fit | Built: WebKit, the app with the network and the helpers behind an offline service; both hubs |
 | X6 | HTML panels; the simulation viewer example, in JavaScript on `api/2` | Built: panels sandboxed off the network, on every surface; the simulation viewer |
-| X7 | Packages, styles as data, programs started from the viewer, the login item | |
+| X7 | Packages, styles as data, programs started from the viewer, the login item | Built: the CLI, the runner, storage, packages inside the newest viewer, styles on the page and the Mac; the login item tested in a scratch home |
 | X8 | Catalogues, the Extensions page (the hosted site's included), MCP | The VS Code-like experience |
 | X9 | The default catalogue: GeometryView's examples; the linter once it publishes | |
 

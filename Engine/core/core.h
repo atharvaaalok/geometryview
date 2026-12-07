@@ -77,6 +77,9 @@ public:
     void hoverNode(u32 document, u32 node);
     void nodeAction(u32 document, u32 node, GeoNodeAction action);
     void setLook(const GeoLook& look);
+    /// A style from an extension (render/style_data.h) over the look's, or none with empty text.
+    /// Returns what is wrong with it, or nothing; the style before stays if it can't be read.
+    std::string setStyleData(std::string_view json);
     void setSection(const GeoSection& section);
     /// The section as up to six planes in millimetres, in place of the axis cuts.
     void setSectionPlanes(std::span<const GeoPlane> planes);

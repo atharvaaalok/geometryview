@@ -8,7 +8,7 @@ protocol ProgramsHost: AnyObject {
     var openFiles: [URL] { get }
     /// The look, as programs name it: the style and colours in lower case, and whether the sheet
     /// is dark.
-    var lookForPrograms: (style: String, colour: String, dark: Bool) { get }
+    var lookForPrograms: (style: String, colour: String, dark: Bool, extensionKey: String) { get }
     /// Whether an annotation item is focused.
     var hasFocus: Bool { get }
     /// Shows a focus's context, as a program asks: shown, not remembered.
@@ -71,6 +71,11 @@ final class Programs {
     var onHubChanged: ((Bool) -> Void)?
     /// What the launcher's hub says to an extension's session, or nil as it closes.
     var onSession: ((Int, String?) -> Void)?
+    /// The person's packages' extensions, which the launcher runs in the viewer its requests go
+    /// to: those to run now, each `id`, `name`, `version`, `module` and `permissions`.
+    var onPackages: (([[String: Any]]) -> Void)?
+    /// The launcher's word on its packages' styles, `[{key, json}]`.
+    var onStyles: (([[String: Any]]) -> Void)?
     /// In a check's run: when each hook ask went, and how long its answers took, in milliseconds.
     private var hooksAsked: [Int: Double] = [:]
     var hookAnswerMs: [Double] = []
@@ -212,6 +217,13 @@ final class Programs {
                 Automation.report("programs joined")
                 onHubChanged?(true)
             }
+            return
+        }
+        // The launcher's word on its packages, which needs no answer.
+        if message["method"] as? String == "extensions.run", message["id"] == nil {
+            let params = message["params"] as? [String: Any] ?? [:]
+            onStyles?(params["styles"] as? [[String: Any]] ?? [])
+            onPackages?(params["packages"] as? [[String: Any]] ?? [])
             return
         }
         guard let method = message["method"] as? String, let id = message["id"] as? Int else {
@@ -1154,7 +1166,11 @@ final class Programs {
         guard let look = host?.lookForPrograms else {
             return
         }
-        emit("style", ["style": look.style, "colour": look.colour, "dark": look.dark])
+        var params: [String: Any] = ["style": look.style, "colour": look.colour, "dark": look.dark]
+        if !look.extensionKey.isEmpty {
+            params["extension"] = look.extensionKey
+        }
+        emit("style", params)
     }
 
     /// Everything open closed.

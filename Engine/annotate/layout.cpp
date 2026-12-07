@@ -580,7 +580,8 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
     if (!(clear.x1 > clear.x0 && clear.y1 > clear.y0)) {
         return out;
     }
-    const Inks inks{render::styleNamed(view.style), render::toneTable(view.style), height};
+    const Inks inks{view.styleData != nullptr ? *view.styleData : render::styleNamed(view.style),
+                    render::toneTable(view.style), height};
     const Projection project(view.camera, view.viewport);
     if (history != nullptr) {
         history->places.resize(marks.items.size());

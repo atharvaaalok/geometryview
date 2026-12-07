@@ -1,0 +1,12 @@
+{
+  "schema": "geometryview.extension/1",
+  "id": "com.aalok.geometryview.styles",
+  "name": "Two styles",
+  "publisher": "GeometryView",
+  "version": "1.0.0",
+  "description": "Two styles, as data over built-in ones: a sepia print and a night studio. An example of a package that adds styles and runs nothing.",
+  "homepage": "https://github.com/atharvaaalok/geometryview/tree/main/Docs/api/examples/extensions/styles",
+  "license": "MIT",
+  "engines": { "geometryview": ">=0.10.1", "api": [2] },
+  "contributes": { "styles": ["styles/sepia-print.json", "styles/night-studio.json"] }
+}

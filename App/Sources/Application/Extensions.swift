@@ -48,6 +48,24 @@ final class Extensions: NSObject {
         )
     }
 
+    /// Runs the person's packages as the launcher says, and stops those it no longer says
+    /// (`ExtensionHost.run`). With none to run and none run, nothing is made.
+    func run(_ packages: [[String: Any]]) async {
+        if packages.isEmpty && webView == nil {
+            return
+        }
+        await ready()
+        guard let webView, let data = try? JSONSerialization.data(withJSONObject: packages) else {
+            return
+        }
+        _ = try? await webView.callAsyncJavaScript(
+            "await geometryViewHost.run(JSON.parse(text)); return true",
+            arguments: ["text": String(decoding: data, as: UTF8.self)],
+            in: nil,
+            contentWorld: .page
+        )
+    }
+
     /// Stops an extension: its session ends, and what it showed.
     func stop(_ id: String) {
         webView?.callAsyncJavaScript(

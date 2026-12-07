@@ -159,6 +159,7 @@ struct Command {
         ClearDrawings,
         SetAppearance,    // as SetDrawing, its `drawing`
         AnswerHook,       // as SetDrawing, its `drawing`, the ask's number its request
+        SetStyleData,     // as SetDrawing, its `drawing`: a style's JSON, or none
         SetHooks,         // its `reports`, as GeoHook bits
         ClearAppearances, // as ClearDrawings, its `clear`
         SetSectionPlanes,
@@ -311,6 +312,7 @@ struct GeoEngine final : engine::Host {
         case Command::Kind::SetDrawing:
         case Command::Kind::SetAppearance:
         case Command::Kind::AnswerHook:
+        case Command::Kind::SetStyleData:
             std::free(command.drawing.owner);
             std::free(command.drawing.bytes);
             break;
@@ -617,6 +619,11 @@ struct GeoEngine final : engine::Host {
             case Command::Kind::SetDrawing:
                 core->setDrawing(command->drawing.owner, command->drawing.request,
                                  {command->drawing.bytes, command->drawing.length});
+                std::free(command->drawing.owner);
+                std::free(command->drawing.bytes);
+                break;
+            case Command::Kind::SetStyleData:
+                core->setStyleData({command->drawing.bytes, command->drawing.length});
                 std::free(command->drawing.owner);
                 std::free(command->drawing.bytes);
                 break;
@@ -1168,6 +1175,10 @@ void geo_engine_hover_node(GeoEngine* engine, uint32_t document, uint32_t node) 
     command.kind = Command::Kind::HoverNode;
     command.node = {document, node, false, GeoNodeHide};
     engine->post(command);
+}
+
+void geo_engine_set_style_data(GeoEngine* engine, const char* json, size_t length) {
+    postOwned(engine, Command::Kind::SetStyleData, "", 0, json, json != nullptr ? length : 0);
 }
 
 void geo_engine_set_look(GeoEngine* engine, const GeoLook* look) {

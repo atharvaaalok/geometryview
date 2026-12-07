@@ -1,0 +1,264 @@
+// The packages the person added (ADR 0023, decision 7): each a folder with a manifest,
+// geometryview-extension.json (checked by Web/viewer/api/manifest.js, shared with the page), kept
+// in ~/.geometryview/extensions/<id>/<version>/, or, for one the person is writing, used where it
+// is ("linked"): a program's description, `geometryview programs add linter.json`, is a manifest
+// with `outside` alone, linked where it is. extensions.json says which are installed and which
+// enabled, beside the person's order of programs (order.mjs), which it keeps as it finds it.
+
+import { randomBytes } from "node:crypto";
+import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync,
+         renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { shared } from "./shared.mjs";
+
+const { checkManifest, kManifestFile } = await import(shared("api/manifest.js"));
+export { kManifestFile };
+
+const kMostFiles = 20_000;
+const kMostBytes = 512 << 20; // a package, unpacked
+const kMostRead = 12 << 20; // a file an extension reads from its package, as its messages carry it
+const kSkipped = new Set([".git", ".DS_Store"]);
+
+/// extensions.json in `home`: what is installed and enabled, and the order. Always an object.
+export function readKept(home) {
+  try {
+    const kept = JSON.parse(readFileSync(join(home, "extensions.json"), "utf8"));
+    if (kept && typeof kept === "object" && !Array.isArray(kept)) return kept;
+  } catch {
+    // none yet, or not readable
+  }
+  return {};
+}
+
+/// Writes extensions.json whole, or not at all, readable by its owner alone.
+export function writeKept(home, kept) {
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const path = join(home, "extensions.json");
+  const temporary = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify(kept, null, 2)}\n`, { mode: 0o600 });
+  renameSync(temporary, path);
+}
+
+// Each installed package, as extensions.json records it: { version, enabled, folder?, manifest? },
+// a linked one's folder, and its manifest's name there if it isn't geometryview-extension.json.
+function installedOf(kept) {
+  const installed = kept.installed && typeof kept.installed === "object" && !Array.isArray(kept.installed)
+    ? kept.installed : {};
+  return Object.fromEntries(Object.entries(installed).filter(([, entry]) =>
+    entry && typeof entry === "object" && typeof entry.version === "string"));
+}
+
+// The files of a package's folder, checked: regular files and folders alone, no links, nothing
+// past the limits. Returns their paths, relative, with / between folders.
+function filesOf(folder) {
+  const files = [];
+  let bytes = 0;
+  const walk = (at) => {
+    for (const name of readdirSync(join(folder, at)).sort()) {
+      if (kSkipped.has(name)) continue;
+      const path = at ? `${at}/${name}` : name;
+      if (/[\u0000-\u001f\\:]/.test(name)) throw new Error(`${path}: a package's file names are plain.`);
+      const info = lstatSync(join(folder, path));
+      if (info.isSymbolicLink()) throw new Error(`${path} is a link: a package holds its files itself.`);
+      if (info.isDirectory()) {
+        walk(path);
+      } else if (info.isFile()) {
+        files.push(path);
+        bytes += info.size;
+        if (files.length > kMostFiles) throw new Error(`A package has ${kMostFiles} files at most.`);
+        if (bytes > kMostBytes) throw new Error(`A package is ${kMostBytes >> 20} MB at most.`);
+      } else {
+        throw new Error(`${path} is not a file or a folder.`);
+      }
+    }
+  };
+  walk("");
+  return files;
+}
+
+/// A package's manifest, read from its folder and checked: `{ manifest, problems }`.
+export function readManifest(folder, version, file = kManifestFile) {
+  let json;
+  try {
+    json = JSON.parse(readFileSync(join(folder, file), "utf8"));
+  } catch (error) {
+    return { manifest: null, problems: [error.code === "ENOENT" ? `There is no ${file} in ${folder}.`
+      : `${file} is not JSON: ${error.message}`] };
+  }
+  return checkManifest(json, { version });
+}
+
+export class Packages {
+  #home;
+  #version;
+
+  /// `home` is the launcher's folder (run-file.mjs); `version` the viewer's, which a package's
+  /// manifest must allow.
+  constructor(home, { version }) {
+    this.#home = home;
+    this.#version = version;
+  }
+
+  /// Where copied packages are kept.
+  get folder() {
+    return join(this.#home, "extensions");
+  }
+
+  // A package's folder: where it is linked from, or its copy.
+  #folderOf(id, entry) {
+    return entry.folder ?? join(this.folder, id, entry.version);
+  }
+
+  /// Every installed package: `{ id, version, enabled, linked, folder, manifest, problems }`. One
+  /// whose manifest has problems now (its folder changed since) has no manifest, and runs nothing.
+  list() {
+    return Object.entries(installedOf(readKept(this.#home))).map(([id, entry]) => this.#entry(id, entry));
+  }
+
+  /// One installed package, as list() gives it, or null.
+  get(id) {
+    const entry = installedOf(readKept(this.#home))[id];
+    return entry ? this.#entry(id, entry) : null;
+  }
+
+  #entry(id, entry) {
+    const folder = this.#folderOf(id, entry);
+    const file = entry.folder && typeof entry.manifest === "string" && !entry.manifest.includes("/") ? entry.manifest
+      : kManifestFile;
+    const { manifest, problems } = readManifest(folder, this.#version, file);
+    if (manifest && manifest.id !== id) problems.push(`Its manifest's id is now ${manifest.id}, not ${id}.`);
+    return { id, version: manifest?.version ?? entry.version, enabled: entry.enabled !== false,
+             linked: typeof entry.folder === "string", folder, manifest: problems.length === 0 ? manifest : null,
+             problems };
+  }
+
+  /// Adds the package in `source`, a folder with a manifest, enabled: a copy, or with `link`, the
+  /// folder itself, as one the person is writing is used. `source` may be a program's
+  /// description instead, a manifest with `outside` alone, which is linked. Replaces an earlier
+  /// version of it. Returns its entry; throws with what is wrong, and changes nothing, if it can't.
+  add(source, { link = false, outsideOnly = false } = {}) {
+    let from = realpathSync(resolve(source));
+    let file = kManifestFile;
+    if (statSync(from).isFile()) {
+      file = basename(from);
+      from = dirname(from);
+      link = true;
+    } else if (outsideOnly && !link) {
+      link = true;
+    }
+    const { manifest, problems } = readManifest(from, this.#version, file);
+    if (!manifest) throw Object.assign(new Error(`${join(from, file)} can't be added:\n  ${problems.join("\n  ")}`), { problems });
+    if (outsideOnly && manifest.inside) {
+      throw new Error(`${manifest.name} runs inside the viewer too: add it with geometryview extensions add.`);
+    }
+    if (file !== kManifestFile && manifest.inside) {
+      throw new Error(`A program's description has outside alone; ${manifest.name} runs inside the viewer too, so ` +
+                      `it is a package: a folder with ${kManifestFile}.`);
+    }
+    // Checked, linked or not: its files are what run. A description's folder isn't a package's,
+    // and only what it names is.
+    const files = file === kManifestFile ? filesOf(from) : null;
+    for (const path of [manifest.inside?.module, ...manifest.contributes.panels.map((p) => p.page),
+                        ...manifest.contributes.styles, manifest.icon, manifest.readme].filter(Boolean)) {
+      const has = files ? files.includes(path) : statSync(join(from, path), { throwIfNoEntry: false })?.isFile();
+      if (!has) throw new Error(`${from} can't be added: its manifest names ${path}, which it doesn't have.`);
+    }
+    const kept = readKept(this.#home);
+    const installed = installedOf(kept);
+    const was = installed[manifest.id];
+    let entry;
+    if (link) {
+      entry = { version: manifest.version, enabled: true, folder: from,
+                ...(file !== kManifestFile ? { manifest: file } : {}) };
+    } else {
+      const target = join(this.folder, manifest.id, manifest.version);
+      if (from === target || from.startsWith(join(this.folder, manifest.id) + sep)) {
+        throw new Error(`${from} is the package's own copy already.`);
+      }
+      const partial = `${target}.${process.pid}.partial`;
+      rmSync(partial, { recursive: true, force: true });
+      mkdirSync(partial, { recursive: true, mode: 0o700 });
+      try {
+        for (const path of files) copyFile(join(from, path), join(partial, path));
+        rmSync(target, { recursive: true, force: true });
+        renameSync(partial, target);
+      } catch (error) {
+        rmSync(partial, { recursive: true, force: true });
+        throw error;
+      }
+      entry = { version: manifest.version, enabled: true };
+    }
+    installed[manifest.id] = entry;
+    writeKept(this.#home, { ...readKept(this.#home), installed });
+    // Its other versions' copies go, once this one is the one installed.
+    if (was && !was.folder && (link || was.version !== manifest.version)) {
+      rmSync(join(this.folder, manifest.id, was.version), { recursive: true, force: true });
+    }
+    return this.#entry(manifest.id, entry);
+  }
+
+  /// Takes a package away: its copy, or, if linked, only its record; its storage stays, as the
+  /// person's. Returns whether there was one.
+  remove(id) {
+    const kept = readKept(this.#home);
+    const installed = installedOf(kept);
+    const entry = installed[id];
+    if (!entry) return false;
+    delete installed[id];
+    writeKept(this.#home, { ...kept, installed });
+    if (!entry.folder && /^[a-z0-9.-]+$/.test(id)) rmSync(join(this.folder, id), { recursive: true, force: true });
+    return true;
+  }
+
+  /// Enables or disables a package. Returns whether there was one.
+  enable(id, enabled) {
+    const kept = readKept(this.#home);
+    const installed = installedOf(kept);
+    if (!installed[id]) return false;
+    installed[id] = { ...installed[id], enabled: Boolean(enabled) };
+    writeKept(this.#home, { ...kept, installed });
+    return true;
+  }
+
+  /// A file of an installed package, as bytes: its path as the manifest gives paths. Throws if
+  /// there is none, or it reaches out of the package.
+  read(id, path, most = kMostRead) {
+    const entry = this.get(id);
+    if (!entry?.manifest) throw new Error(`There is no package ${id} installed.`);
+    if (typeof path !== "string" || !/^(?!\/)(?!.*(^|\/)\.\.(\/|$))[A-Za-z0-9._/-]{1,256}$/.test(path)) {
+      throw new Error("A path in a package is relative, with / between folders, and no \"..\".");
+    }
+    const root = realpathSync(entry.folder);
+    const file = realpathSync(join(root, path));
+    if (!file.startsWith(root + sep)) throw new Error(`${path} is not in the package.`);
+    const descriptor = openSync(file, "r");
+    try {
+      const info = fstatSync(descriptor);
+      if (!info.isFile()) throw new Error(`${path} is not a file.`);
+      if (info.size > most) throw new Error(`${path} is over ${most >> 20} MB: too large to read through the viewer.`);
+      const bytes = Buffer.alloc(info.size);
+      let at = 0;
+      while (at < info.size) {
+        const read = readSync(descriptor, bytes, at, info.size - at, at);
+        if (read === 0) break;
+        at += read;
+      }
+      return bytes.subarray(0, at);
+    } finally {
+      closeSync(descriptor);
+    }
+  }
+
+  /// A path for messages: relative to the person's home folder where it is in it.
+  static shown(path, home) {
+    const inside = relative(home, path);
+    return inside && !inside.startsWith("..") && !inside.startsWith(sep) ? `~/${inside}` : path;
+  }
+}
+
+// Copies one file, made only its owner can change, keeping whether it runs.
+function copyFile(from, to) {
+  mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
+  const mode = lstatSync(from).mode & 0o755;
+  writeFileSync(to, readFileSync(from), { mode: mode | 0o600 });
+}

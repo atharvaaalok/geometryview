@@ -134,7 +134,7 @@ test("bad layers are caught, by the schema or by the rules beyond it", () => {
 });
 
 test("the checker refuses a keyword it doesn't know rather than passing it", () => {
-  assert.throws(() => validate({ minProperties: 1 }, {}), /doesn't know the keyword "minProperties"/);
+  assert.throws(() => validate({ dependentRequired: { a: ["b"] } }, {}), /doesn't know the keyword "dependentRequired"/);
 });
 
 test("the capability report offers what the layer schema defines", () => {

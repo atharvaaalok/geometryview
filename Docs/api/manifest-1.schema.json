@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/atharvaaalok/geometryview/blob/main/Docs/api/manifest-1.schema.json",
+  "title": "A GeometryView extension's manifest, version 1",
+  "description": "geometryview-extension.json, at the root of a package (Docs/api/packages.md): what the extension is, what it runs inside the viewer and outside it, what it may reach, and what it adds. The viewer checks a manifest as Web/viewer/api/manifest.js does, which this schema describes; one with a problem is refused whole.",
+  "type": "object",
+  "required": ["schema", "id", "name", "publisher", "version", "engines"],
+  "anyOf": [
+    { "required": ["inside"] },
+    { "required": ["outside"] },
+    { "required": ["contributes"], "properties": { "contributes": { "required": ["styles"], "properties": { "styles": { "minItems": 1 } } } } }
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "geometryview.extension/1" },
+    "id": {
+      "description": "Reverse-DNS, in lower case, unique across catalogues: com.example.linter. Its storage, its place in the person's order and its files are kept by it.",
+      "type": "string",
+      "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+){1,7}$",
+      "maxLength": 128
+    },
+    "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "publisher": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$" },
+    "description": { "type": "string", "maxLength": 512 },
+    "icon": { "description": "A PNG in the package, 128 by 128, for the Extensions page.", "$ref": "#/$defs/packagePath" },
+    "readme": { "description": "Markdown in the package, shown on the extension's page.", "$ref": "#/$defs/packagePath" },
+    "homepage": { "type": "string", "pattern": "^https://\\S{1,500}$" },
+    "license": { "type": "string", "maxLength": 64 },
+    "engines": {
+      "type": "object",
+      "required": ["geometryview"],
+      "additionalProperties": false,
+      "properties": {
+        "geometryview": { "description": "The viewer versions it works with, as npm writes a range: >=0.11.0, ^0.11.0.", "type": "string", "maxLength": 64 },
+        "api": { "description": "The protocol versions it speaks.", "type": "array", "items": { "enum": [1, 2] }, "minItems": 1, "maxItems": 2 }
+      }
+    },
+    "inside": {
+      "description": "The module run in the viewer's sandbox (ADR 0023, decision 4): one ES module exporting activate(viewer). It reads the rest of its package, WebAssembly say, with package.read.",
+      "type": "object",
+      "required": ["module"],
+      "additionalProperties": false,
+      "properties": {
+        "module": { "$ref": "#/$defs/packagePath" }
+      }
+    },
+    "outside": {
+      "description": "The program the launcher starts, per platform (decision 7), as Node names them, or any. Not offered on the iPhone or the hosted site.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "enum": ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "win32-x64", "any"] },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["command"],
+        "additionalProperties": false,
+        "properties": {
+          "command": { "description": "A file in the package (./bin/linter), or a command on the PATH such as python3; node is the launcher's own Node.", "type": "string", "minLength": 1, "maxLength": 256 },
+          "args": { "type": "array", "items": { "type": "string", "maxLength": 1024 }, "maxItems": 32 },
+          "start": { "description": "When the launcher starts it: once enabled, once a model is open, or when the person asks.", "enum": ["enabled", "model", "asked"], "default": "enabled" }
+        }
+      }
+    },
+    "permissions": {
+      "description": "Shown as it is added; nothing beyond them is allowed.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "network": {
+          "description": "Origins its code inside the viewer may fetch from. None by default. http only on this computer, while developing.",
+          "type": "array",
+          "maxItems": 16,
+          "items": { "type": "string", "pattern": "^https://[a-z0-9.-]+(:[0-9]{1,5})?$|^http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]{1,5})?$" }
+        }
+      }
+    },
+    "contributes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "commands": {
+          "description": "Its commands, for the Extensions page to list; it declares them with commands.set as it runs.",
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": ["id"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "title": { "type": "string", "maxLength": 120 },
+              "key": { "type": "string", "pattern": "^(shift\\+)?[a-z]$|^[0-9]$" },
+              "toolbar": { "description": "An icon from the viewer's set, to show it in the toolbar.", "type": "string", "maxLength": 32 }
+            }
+          }
+        },
+        "hooks": {
+          "description": "The hook points it may answer (decision 3): hooks.set refuses others.",
+          "type": "array",
+          "items": { "enum": ["hover", "click", "card"] },
+          "maxItems": 3,
+          "uniqueItems": true
+        },
+        "panels": {
+          "description": "HTML panels (decision 5) it shows by id alone, html.show {id}, from its code inside or its program outside.",
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "required": ["id", "page"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "title": { "type": "string", "maxLength": 120 },
+              "page": { "$ref": "#/$defs/packagePath" },
+              "where": { "enum": ["side", "sheet"], "default": "side" }
+            }
+          }
+        },
+        "styles": {
+          "description": "Styles it adds to the person's list (decision 2): each a JSON file in the package (style-1.schema.json), a built-in style with its settings changed, and no shader code.",
+          "type": "array",
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/packagePath" }
+        },
+        "settings": {
+          "description": "Settings the person may change on its page (the Extensions page, X8), kept in its storage.",
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": ["id", "type"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "label": { "type": "string", "maxLength": 120 },
+              "type": { "enum": ["toggle", "choice", "text", "number"] },
+              "options": { "type": "array", "items": { "type": "string", "maxLength": 120 }, "minItems": 2, "maxItems": 8 },
+              "default": {}
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$" },
+    "packagePath": {
+      "description": "A path inside the package: relative, with / between folders, and no '..'.",
+      "type": "string",
+      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[A-Za-z0-9._/-]{1,256}$"
+    }
+  }
+}

@@ -65,6 +65,9 @@ struct Look: Equatable {
     }
 
     var style = Style.illustration
+    /// An extension's style, by its key (`<package id>/<file>`), drawn over `style`, its base,
+    /// while the person's packages give it; "" for none.
+    var custom = ""
     var colour = Colour.parts
     var ghosts = Ghosts.shell
     var shadow = true
@@ -88,7 +91,15 @@ struct Look: Equatable {
     /// Choosing a style also chooses its usual shadow, as in step_viewer.
     mutating func choose(_ newStyle: Style) {
         style = newStyle
+        custom = ""
         shadow = newStyle.castsShadow
+    }
+
+    /// An extension's style, drawn over its base.
+    mutating func choose(_ extensionStyle: ExtensionStyle) {
+        style = extensionStyle.base
+        custom = extensionStyle.key
+        shadow = extensionStyle.castsShadow
     }
 
     var engineLook: GeoLook {
@@ -106,6 +117,7 @@ struct Look: Equatable {
 
     private enum Key {
         static let style = "look.style"
+        static let custom = "look.custom"
         static let colour = "look.colour"
         static let ghosts = "look.ghosts"
         static let shadow = "look.shadow"
@@ -116,11 +128,14 @@ struct Look: Equatable {
     static func saved(in defaults: UserDefaults = .standard) -> Look {
         // A key never saved keeps the default: reading it as 0 would choose Material.
         var look = Look()
-        let saved = { (key: String) in defaults.object(forKey: key) == nil ? nil : defaults.integer(forKey: key) }
+        let saved = { (key: String) in
+            defaults.object(forKey: key) == nil ? nil : defaults.integer(forKey: key)
+        }
         if let style = saved(Key.style).flatMap(Style.init(rawValue:)) {
             look.style = style
             look.shadow = style.castsShadow
         }
+        look.custom = defaults.string(forKey: Key.custom) ?? ""
         if let colour = saved(Key.colour).flatMap(Colour.init(rawValue:)) {
             look.colour = colour
         }
@@ -141,10 +156,67 @@ struct Look: Equatable {
 
     func save(in defaults: UserDefaults = .standard) {
         defaults.set(style.rawValue, forKey: Key.style)
+        defaults.set(custom, forKey: Key.custom)
         defaults.set(colour.rawValue, forKey: Key.colour)
         defaults.set(ghosts.rawValue, forKey: Key.ghosts)
         defaults.set(shadow, forKey: Key.shadow)
         defaults.set(grain, forKey: Key.grain)
         defaults.set(wobble, forKey: Key.wobble)
+    }
+}
+
+/// A style from an extension (ADR 0023, decision 2; Docs/api/style-1.schema.json): data over a
+/// built-in style, its base, as the person's packages give it. What the chrome needs of it is
+/// read by the engine, as it will draw it.
+struct ExtensionStyle: Equatable {
+    /// `<package id>/<file>`, as the look remembers it.
+    let key: String
+    let name: String
+    let json: Data
+    let base: Look.Style
+    let onDark: Bool
+    let castsShadow: Bool
+    let usesColour: Bool
+    let hasGrain: Bool
+    let canWobble: Bool
+
+    /// Reads one, or nil if it isn't a style the engine can draw.
+    init?(key: String, json: Data) {
+        var facts = GeoStyleFacts()
+        let read = json.withUnsafeBytes { bytes in
+            geo_style_read(
+                bytes.baseAddress?.assumingMemoryBound(to: CChar.self),
+                bytes.count,
+                &facts,
+                nil,
+                0
+            )
+        }
+        guard read, let base = Look.Style(rawValue: Int(facts.base.rawValue)),
+            let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
+            let name = object["name"] as? String
+        else {
+            return nil
+        }
+        self.key = key
+        self.name = name
+        self.json = json
+        self.base = base
+        onDark = facts.on_dark
+        castsShadow = facts.casts_shadow
+        usesColour = facts.color_modes
+        hasGrain = facts.grain
+        canWobble = facts.wobble
+    }
+
+    /// The person's packages' styles, as the launcher sends them: `[{key, json}]`, those the
+    /// engine can't read left out.
+    static func read(_ sent: [[String: Any]]) -> [ExtensionStyle] {
+        sent.compactMap { entry in
+            guard let key = entry["key"] as? String, let json = entry["json"] as? String else {
+                return nil
+            }
+            return ExtensionStyle(key: key, json: Data(json.utf8))
+        }
     }
 }

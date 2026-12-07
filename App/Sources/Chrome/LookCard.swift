@@ -28,6 +28,10 @@ final class LookCard: StickerCard {
     )
     private let colourNote = NSTextField(labelWithString: "")
     private var rowLabels: [String: NSTextField] = [:]
+    /// The person's packages' styles, a row of their own, shown while there are some.
+    private let extensionsRow = NSStackView()
+    private var extensionsPill: SegmentedPill?
+    private(set) var extensionStyles: [ExtensionStyle] = []
 
     private(set) var look = Look()
     var onChange: ((Look) -> Void)?
@@ -40,9 +44,19 @@ final class LookCard: StickerCard {
         colourNote.font = Typography.font(Typography.textExtraSmall)
         colourNote.textColor = Palette.muted
 
+        let extensionsLabel = NSTextField(labelWithString: "Extensions")
+        extensionsLabel.font = Typography.font(Typography.textSmall, .medium)
+        extensionsLabel.textColor = Palette.ink
+        extensionsLabel.translatesAutoresizingMaskIntoConstraints = false
+        extensionsLabel.widthAnchor.constraint(equalToConstant: 92).isActive = true
+        extensionsRow.addArrangedSubview(extensionsLabel)
+        extensionsRow.orientation = .horizontal
+        extensionsRow.spacing = 8
+        extensionsRow.isHidden = true
         let stack = NSStackView(views: [
             title,
             row("Style", style),
+            extensionsRow,
             row("Colour", colour),
             colourNote,
             row("Ghosts", ghosts),
@@ -98,10 +112,48 @@ final class LookCard: StickerCard {
         onChange?(next)
     }
 
+    /// The person's packages' styles changed: their row is made again.
+    func setExtensionStyles(_ styles: [ExtensionStyle]) {
+        extensionStyles = styles
+        extensionsPill?.removeFromSuperview()
+        extensionsPill = nil
+        if !styles.isEmpty {
+            let pill = SegmentedPill(
+                styles.map(\.name),
+                selected: -1,
+                help: "Styles from extensions"
+            )
+            pill.onChange = { [weak self] index in
+                guard let self, index < self.extensionStyles.count else {
+                    return
+                }
+                let chosen = self.extensionStyles[index]
+                self.edit { $0.choose(chosen) }
+            }
+            extensionsRow.addArrangedSubview(pill)
+            extensionsPill = pill
+        }
+        extensionsRow.isHidden = styles.isEmpty
+        show(look)
+    }
+
+    /// Chooses the extension's style at `index`, as pressing it does.
+    func pressExtensionStyle(at index: Int) {
+        guard let pill = extensionsPill, index < extensionStyles.count, pill.selected != index
+        else {
+            return
+        }
+        pill.selected = index
+        pill.onChange?(index)
+    }
+
     /// Shows `newLook` without reporting it, for changes made elsewhere, such as the menu.
     func show(_ newLook: Look) {
         look = newLook
-        style.selected = newLook.style.rawValue
+        let custom =
+            newLook.custom.isEmpty ? nil : extensionStyles.firstIndex { $0.key == newLook.custom }
+        style.selected = custom == nil ? newLook.style.rawValue : -1
+        extensionsPill?.selected = custom ?? -1
         colour.selected = newLook.colour.rawValue
         ghosts.selected = Look.Ghosts.allCases.firstIndex(of: newLook.ghosts) ?? 0
         castShadow.selected = newLook.shadow ? 0 : 1
@@ -109,12 +161,15 @@ final class LookCard: StickerCard {
         wobble.selected = Look.wobbleSteps.firstIndex(of: newLook.wobble) ?? 0
         // What the style does not use is dimmed rather than hidden, so the card keeps its size and
         // nothing moves under the pointer.
-        enable("Colour", colour, newLook.style.usesColour)
-        enable("Grain", grain, newLook.style.hasGrain)
-        enable("Hand-drawn", wobble, newLook.style.canWobble)
+        let drawn = custom.map { extensionStyles[$0] }
+        let usesColour = drawn?.usesColour ?? newLook.style.usesColour
+        enable("Colour", colour, usesColour)
+        enable("Grain", grain, drawn?.hasGrain ?? newLook.style.hasGrain)
+        enable("Hand-drawn", wobble, drawn?.canWobble ?? newLook.style.canWobble)
         colourNote.stringValue =
-            newLook.style.usesColour
-            ? newLook.colour.summary : "\(newLook.style.title) draws every part alike."
+            usesColour
+            ? newLook.colour.summary
+            : "\(drawn?.name ?? newLook.style.title) draws every part alike."
     }
 
     private func enable(_ label: String, _ control: SegmentedPill, _ enabled: Bool) {

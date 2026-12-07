@@ -69,6 +69,7 @@ struct LabelView {
     u32 markFocus = 0; // FrameUniforms.markFocus: while an item is focused, others step back
     u32 markHover = 0; // the mark plus one of the pin or label under the pointer, laid out next
     render::StyleName style = render::StyleName::Illustration;
+    const render::Style* styleData = nullptr; // an extension's style, in place of `style`'s own
     nav::Insets insets; // pixels the cards cover at each edge
     /// Where else nothing goes, as the overlay's cube and scale bar: left, top, right, bottom,
     /// pixels; empty ones are none.
