@@ -1179,8 +1179,10 @@ std::optional<render::PixelHit> Core::pixelAt(double x, double y) const {
 }
 
 void Core::syncLabels(const render::ViewState& view) {
-    if (marks_.texts.empty() && marks_.pins.empty() && labels_.glyphs.empty() &&
-        !detailPlacement_) {
+    // Nothing to lay out, and nothing laid out before to take away. Drawings' fixed text (labels)
+    // is laid out too: without it here, a drawing with no pins showed no text in the view.
+    if (marks_.texts.empty() && marks_.pins.empty() && marks_.labels.empty() &&
+        labels_.glyphs.empty() && !detailPlacement_) {
         return;
     }
     annotate::LabelLayout next = annotate::layoutLabels(marks_, labelView(view), &labelHistory_);
