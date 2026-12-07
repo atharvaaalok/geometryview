@@ -63,7 +63,9 @@ A client that offers only `[1]` speaks version 1, and can't call version 2's met
 The geometry queries measure the model as it is drawn: the triangles the viewer shows, in
 millimetres, in the files' frame, each part where its placement puts it. The viewer reads each
 body's triangles from its cache when asked, and keeps nothing once it answers. On the page, they
-are read from the copy of the cache file the browser keeps (below).
+are read from the copy of the cache file the browser keeps (below). Without a viewer, `gcli measure
+<cache file> <method> [params]` answers the same, all but `scene.at`, and an AI app's
+`measure_model` tool asks them in its words.
 
 | Method | Params | Result |
 |---|---|---|
@@ -95,7 +97,9 @@ nothing to measure has `min` and `max` null.
 - `normal` is there where the face is flat: every point's normal within a thousandth of a radian
   of the others'.
 - `kind`, where the file says, is the surface's: `plane`, `cylinder`, `cone`, `sphere`, `torus`,
-  `spline` or `other`.
+  `revolution`, `extrusion`, `bspline`, `offset` or `other`. A STEP file says; an STL file
+  doesn't. A file imported by a version before the queries leaves it out until it is imported
+  again.
 
 **`scene.mesh`** gives a node's triangles, placed, to colour by values of a program's own and show
 again as a `draw.set` mesh. `positions` is x, y, z for each point; `triangles`, three points each;

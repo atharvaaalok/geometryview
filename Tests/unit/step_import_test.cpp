@@ -9,6 +9,7 @@
 #include <doctest/doctest.h>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <unistd.h>
 #include <vector>
 
@@ -172,6 +173,47 @@ TEST_CASE("a body meshed in slices has the same edges as one meshed whole") {
     CHECK(b[kEdgeBoundary] == 0);
     CHECK(b[kEdgeSmooth] == a[kEdgeSmooth]);
     CHECK(b[kEdgeCrease] == a[kEdgeCrease]);
+}
+
+// Each face's surface, as the file gives it, kept in the model for the geometry queries (ADR 0023,
+// X10): the block's top and sides, its rounded edges and corners, and the ring's.
+TEST_CASE("a STEP model keeps each face's kind of surface") {
+    const std::string path = test::importTangentBlock(GEO_TEST_WORKER_PATH);
+    std::ifstream file(path, std::ios::binary);
+    const std::vector<u8> bytes((std::istreambuf_iterator<char>(file)),
+                                std::istreambuf_iterator<char>());
+    unlink(path.c_str());
+    std::span<const format::SegmentEntry> segments;
+    std::string error;
+    REQUIRE(format::parseHeader(bytes, segments, error));
+    std::array<usize, 11> counts{};
+    usize faces = 0;
+    for (const format::SegmentEntry& entry : segments) {
+        format::SegmentView view;
+        REQUIRE_MESSAGE(
+            format::parseSegment(std::span<const u8>(bytes).subspan(entry.offset, entry.size), view,
+                                 error),
+            error);
+        if (!view.hasModel()) {
+            continue;
+        }
+        for (const format::DefinitionInfo& info : view.definitionInfos) {
+            faces += info.faceCount;
+        }
+        for (const u8 kind : view.faceKinds) {
+            REQUIRE(kind < counts.size());
+            ++counts[kind];
+        }
+    }
+    using format::SurfaceKind;
+    CHECK(faces == 26);
+    CHECK(counts[usize(SurfaceKind::Plane)] == 8);
+    CHECK(counts[usize(SurfaceKind::Cylinder)] == 10);
+    CHECK(counts[usize(SurfaceKind::Torus)] == 4);
+    CHECK(counts[usize(SurfaceKind::Revolution)] == 4);
+    CHECK(counts[usize(SurfaceKind::Unknown)] == 0);
+    CHECK(format::surfaceKindName(u8(SurfaceKind::BSpline)) == "bspline");
+    CHECK(format::surfaceKindName(200).empty());
 }
 
 TEST_CASE("a crashing worker fails the import without taking the caller down") {

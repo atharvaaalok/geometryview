@@ -421,8 +421,6 @@ private:
     void normalOfPick(u32 ask, const std::string& pick);
     /// Answers every query waiting, as what they read from closes.
     void abandonQueries();
-    /// A face's kind of surface, where the file says; empty where it doesn't.
-    std::string_view faceKind(u32 document, u32 definition, u32 face) const;
 
     // Triangle mode (ADR 0021; core_triangles.cpp). A ray test asked of the renderer, waiting for
     // its answer: one at a time, a newer replacing it.

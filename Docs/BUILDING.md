@@ -130,6 +130,7 @@ reading each file whole, on face count, area, volume and bounds.
 ```sh
 build/release/Tools/gcli import part.step part.geoblob build/release/Import/geometryview-occt-worker
 build/release/Tools/gcli stats part.geoblob
+build/release/Tools/gcli measure part.geoblob scene.faces '{"node": 3}'   # protocol-2.md, "Scene"
 build/release/Tools/gcli render build/release/shaders/default.metallib part.geoblob part.png \
     1600 1000 35 25 ortho 1 0 x0.5 plain   # size, view, projection, style, colour, section
 build/release/Tools/gcli render build/release/shaders/default.metallib part.geoblob part.png \

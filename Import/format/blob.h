@@ -13,6 +13,7 @@
 #include <array>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace geo::format {
 
@@ -70,7 +71,29 @@ enum class SectionKind : u32 {
     // its points, so it trails the GPU's sections, before any TriangleSources (gpuBytes). Older
     // readers skip it.
     VertexSources = 19,
+    // The model's: each face's kind of surface (SurfaceKind), one byte a face, definition by
+    // definition in the model's order, each definition's faceCount of them. A file that says none
+    // has none. Older readers skip it.
+    FaceKinds = 20,
 };
+
+/// A face's kind of surface, as the file gives it (FaceKinds).
+enum class SurfaceKind : u8 {
+    Unknown = 0,
+    Plane,
+    Cylinder,
+    Cone,
+    Sphere,
+    Torus,
+    Revolution,
+    Extrusion,
+    BSpline,
+    Offset,
+    Other,
+};
+
+/// Its name in the protocol ("plane", "bspline", …), or empty for Unknown and any other value.
+std::string_view surfaceKindName(u8 kind);
 
 struct SegmentEntry {
     u64 offset;
@@ -230,8 +253,8 @@ struct BodyFaces {
 };
 static_assert(sizeof(BodyFaces) == 16);
 
-/// The section kinds, as indices: SectionKind's values run from 1 to 19.
-inline constexpr usize kSectionKinds = 20;
+/// The section kinds, as indices: SectionKind's values run from 1 to 20.
+inline constexpr usize kSectionKinds = 21;
 
 /// Where a section lies in its segment, whether or not its bytes are in memory.
 struct SectionPlace {
@@ -271,6 +294,8 @@ struct SegmentView {
     std::span<const u32> definitionSources; // one per definition, or none
     std::span<const BodyFaces> bodyFaces;
     std::span<const u32> faceIds;
+    // Each face's SurfaceKind, in the model's segment, where the file says.
+    std::span<const u8> faceKinds;
 
     // A mesh file's triangles' numbers, parallel to `triangles`, where they are in memory.
     std::span<const u32> triangleSources;

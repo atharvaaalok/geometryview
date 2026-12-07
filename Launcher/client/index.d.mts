@@ -357,7 +357,7 @@ export interface SceneFace {
   area: number;
   center: Point;
   normal?: Point;
-  kind?: "plane" | "cylinder" | "cone" | "sphere" | "torus" | "spline" | "other";
+  kind?: "plane" | "cylinder" | "cone" | "sphere" | "torus" | "revolution" | "extrusion" | "bspline" | "offset" | "other";
 }
 
 /** (api/2) scene.mesh's: the node's triangles placed as drawn. Positions are x, y, z for each

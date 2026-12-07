@@ -116,6 +116,19 @@ test("the page opens a STEP file, lists it and pictures it", { skip: !enabled },
   // Each with the file's id for what placed it, as gcli tree gives it.
   assert.ok(nodes.every((node) => node.sourceId > 0));
 
+  // Measured as MCP's measure_model asks the page, where there is no native engine: the box and
+  // a distance, as gcli measure gives them for the same file.
+  const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-3, `${actual} vs ${expected}`);
+  const { boxes } = await viewer.bridge.request("scene.query", { method: "scene.box", params: { nodes: [0] } });
+  assert.equal(boxes[0].exact, true);
+  [-72.47531, -72.47531, -176.5].forEach((value, k) => near(boxes[0].min[k], value));
+  [72.47531, 72.47531, 55].forEach((value, k) => near(boxes[0].max[k], value));
+  const root = nodes[0].name;
+  const apart = await viewer.bridge.request("scene.query", {
+    method: "scene.distance", params: { a: { names: [root, "stage1"] }, b: { names: [root, "stage3"] } },
+  });
+  near(apart.distance, 27.75);
+
   // An annotation layer names the housing by its path of ids, and a part that is not there; the
   // engine in the page resolves both and reports.
   const housing = nodes.findIndex((node) => node.name === "housing");
@@ -728,6 +741,9 @@ test("protocol 2: geometry queries measure the model as drawn, read on the page 
     assert.ok(faces.length > 0);
     assert.ok(faces.every((face) => /^#\d+$/.test(face.face) && face.area > 0), JSON.stringify(faces.slice(0, 3)));
     assert.ok(faces.some((face) => face.normal), "some face of a machined part is flat");
+    const kinds = ["plane", "cylinder", "cone", "sphere", "torus", "revolution", "extrusion", "bspline", "offset", "other"];
+    assert.ok(faces.every((face) => kinds.includes(face.kind)), JSON.stringify(faces.map((face) => face.kind)));
+    assert.ok(faces.filter((face) => face.kind === "plane").every((face) => face.normal), "a plane is flat");
 
     const mesh = await client.request("scene.mesh", { node: at.node, encoding: "base64" });
     const triangles = Buffer.from(mesh.triangles, "base64").length / 12;

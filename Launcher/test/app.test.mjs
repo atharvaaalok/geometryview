@@ -380,6 +380,7 @@ test("a program drives the Mac app through the launcher, and hears what happens 
       assert.ok(Math.abs(Math.hypot(...at.normal) - 1) < 1e-6, JSON.stringify(at));
       const { faces } = await drawer.request("scene.faces", { node: at.node });
       assert.ok(faces.length > 0 && faces.every((face) => /^#\d+$/.test(face.face) && face.area > 0));
+      assert.ok(faces.every((face) => ["plane", "cylinder", "cone", "sphere", "torus", "revolution", "extrusion", "bspline", "offset", "other"].includes(face.kind)), JSON.stringify(faces));
       assert.equal((await drawer.request("scene.distance", { a: { occurrence: there.path }, b: { names: [] } })).distance, 0);
 
       // A mesh around the whole model, packed by the importer: what lies there, its own to it; in
