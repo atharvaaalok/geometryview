@@ -85,7 +85,9 @@ base64. The install sheet shows the key's fingerprint, the first 16 hex digits o
 - **GeometryView's own,**
   `https://raw.githubusercontent.com/atharvaaalok/geometryview/main/geometryview-catalogue.json`,
   is every person's, and the only one GeometryView checks: its examples, and packages it has
-  looked at.
+  looked at. `node Tools/catalogue.mjs` makes it from the examples, each zip in `catalogue/`,
+  stored uncompressed so the same files make the same bytes; a version once packed is never packed
+  again, so an example that changes takes a new version.
 - **The person adds others** by their URL, on the Extensions page or with the CLI, 32 at most.
   Each is marked **Not checked by GeometryView**, and so is each of its entries, in the list, on
   the entry's page and on the install sheet: what it lists is its owner's to answer for.
