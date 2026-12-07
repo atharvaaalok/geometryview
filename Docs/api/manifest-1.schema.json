@@ -79,7 +79,7 @@
       "additionalProperties": false,
       "properties": {
         "commands": {
-          "description": "Its commands, for the Extensions page to list; it declares them with commands.set as it runs.",
+          "description": "Its commands. A program outside declares them with commands.set as it runs; from 0.12, the launcher shows them in the viewer before it does, and pressing one starts the program and gives it the command once it has declared it.",
           "type": "array",
           "maxItems": 32,
           "items": {
@@ -90,7 +90,16 @@
               "id": { "$ref": "#/$defs/id" },
               "title": { "type": "string", "maxLength": 120 },
               "key": { "type": "string", "pattern": "^(shift\\+)?[a-z]$|^[0-9]$" },
-              "toolbar": { "description": "An icon from the viewer's set, to show it in the toolbar.", "type": "string", "maxLength": 32 }
+              "toolbar": { "description": "An icon from the viewer's set, to show it in the toolbar.", "type": "string", "maxLength": 32 },
+              "when": {
+                "description": "Shown only while a file of these kinds is open (0.12; a manifest with it needs engines.geometryview >=0.12.0, as older viewers refuse it).",
+                "type": "object",
+                "required": ["files"],
+                "additionalProperties": false,
+                "properties": {
+                  "files": { "type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": { "enum": ["step", "stl"] } }
+                }
+              }
             }
           }
         },

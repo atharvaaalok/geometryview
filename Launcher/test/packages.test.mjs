@@ -68,7 +68,7 @@ test("a manifest is checked as its schema says, and a range as npm reads one", (
     outside: { any: { command: "node", args: ["linter.mjs"], start: "model" } },
     permissions: { network: ["https://api.example.com", "http://localhost:8080"] },
     contributes: { hooks: ["hover"], panels: [{ id: "controls", title: "Controls", page: "panel.html" }],
-                   commands: [{ id: "next", title: "Next finding", key: "n", toolbar: "alert" }],
+                   commands: [{ id: "next", title: "Next finding", key: "n", toolbar: "alert", when: { files: ["step"] } }],
                    styles: ["styles/night.json"], settings: [{ id: "strict", label: "Strict", type: "toggle", default: false }] },
   });
   const { manifest, problems } = checkManifest(good, { version: kVersion });
@@ -76,6 +76,7 @@ test("a manifest is checked as its schema says, and a range as npm reads one", (
   assert.deepEqual(validate(manifestSchema, good), [], "the schema takes what the check takes");
   assert.equal(manifest.outside.any.start, "model");
   assert.deepEqual(manifest.contributes.panels, [{ id: "controls", title: "Controls", page: "panel.html", where: "side" }]);
+  assert.deepEqual(manifest.contributes.commands[0].when, { files: ["step"] });
 
   const said = (json) => checkManifest(json, { version: "0.10.1" }).problems.join(" | ");
   assert.match(said({ ...good, id: "Linter" }), /reverse-DNS/);
@@ -88,6 +89,10 @@ test("a manifest is checked as its schema says, and a range as npm reads one", (
   assert.deepEqual(checkManifest(base("com.example.look", { contributes: { styles: ["night.json"] } })).problems, [],
                    "a package of styles alone runs nothing, and needs nothing to");
   assert.match(said({ ...good, contributes: { hooks: ["paint"] } }), /the points are hover, click, card/);
+  for (const when of [{ files: ["iges"] }, { files: [] }, { kinds: ["step"] }, "step"]) {
+    assert.match(said({ ...good, contributes: { commands: [{ id: "run", when }] } }), /when is \{ files \}: the kinds of file it is for, of step and stl/,
+                 JSON.stringify(when));
+  }
   assert.equal(checkManifest(null).problems.length, 1);
 
   for (const [version, range, holds] of [["0.11.0", ">=0.11.0", true], ["0.11.0-dev", ">=0.11.0", false],
