@@ -17,7 +17,7 @@
 
 import { viewOf } from "./view.js";
 
-export const kProtocol = "1.0";
+export const kProtocol = "1.1";
 export const kProtocol2 = "2.0";
 const kMessageBytes = 16 << 20;
 const kRequestsPerSecond = 1000;

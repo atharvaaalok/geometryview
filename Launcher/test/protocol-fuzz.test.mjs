@@ -163,7 +163,7 @@ test(`framing and dispatch survive anything (seed ${seed}, ${seconds} s)`, async
   }
   // Still serving: a client says hello and is answered.
   const client = await connect({ home });
-  assert.equal(client.welcome.protocol, "1.0");
+  assert.equal(client.welcome.protocol, "1.1");
   client.close();
   process.stdout.write(`# fuzz: ${sessions * 8} connections, seed ${seed}\n`);
 });

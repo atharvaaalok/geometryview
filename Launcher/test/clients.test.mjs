@@ -137,7 +137,7 @@ test("hello first, with the token: else refused and closed", async () => {
                        (error) => error.code === -32001, "the page's token is not a client's");
   // Anything before hello.
   const client = await connect({ home });
-  assert.equal(client.welcome.protocol, "1.0");
+  assert.equal(client.welcome.protocol, "1.1");
   // A protocol the viewer doesn't speak names the ones it does.
   await assert.rejects(connect({ home, protocols: [3] }),
                        (error) => error.code === -32005 && error.data.protocols.join() === "2,1");
@@ -352,7 +352,7 @@ test("protocol 2: drawings are their session's own, heard of by it alone, and go
   const two = await connect({ home, protocols: [2] });
   try {
     // Version 1 when only it is offered; version 2, its groups and what drawings may be, when it is.
-    assert.equal(old.welcome.protocol, "1.0");
+    assert.equal(old.welcome.protocol, "1.1");
     assert.equal(old.welcome.groups, undefined);
     assert.ok(!old.welcome.methods.includes("draw.set"));
     assert.equal(one.welcome.protocol, "2.0");
@@ -730,7 +730,7 @@ import sys
 sys.path.insert(0, ${JSON.stringify(new URL("../client/python", import.meta.url).pathname)})
 from geometryview_client import connect, ViewerError
 viewer = connect(home=${JSON.stringify(home)}, client={"name": "py"})
-assert viewer.welcome["protocol"] == "1.0"
+assert viewer.welcome["protocol"] == "1.1"
 print(viewer.request("describe")["names"][0])
 try:
     viewer.request("layers.patch", {"id": "none"})
@@ -846,7 +846,7 @@ test("the Mac app joins at /viewer with the token; nothing else may", async () =
 
   const app = await fakeApp(viewer.port, viewer.clientToken, { "api.describe": () => ({ names: ["rotor.stl"] }) });
   try {
-    assert.equal(app.answer.result.protocol, "1.0");
+    assert.equal(app.answer.result.protocol, "1.1");
     assert.equal(viewer.bridge.kind, "mac");
     const client = await connect({ home });
     try {

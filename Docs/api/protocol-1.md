@@ -248,6 +248,9 @@ The JSON-RPC codes (`-32700`, `-32600`, `-32601`, `-32602`, `-32603`), plus Geom
 
 - **Additions raise the minor version,** which the capability report gives (`1.0`, `1.1`, …): a new
   method, event, shape kind or field.
+- **1.1** (GeometryView 0.10 to 0.11.2) added to 1.0 (0.9): `focus.step` and `focus.context`; the
+  report's `annotations.features`; files' `path` in `describe` and the `model` event; the `iphone`
+  surface; and a report of this session's methods alone.
 - **A breaking change needs `api/2` and an ADR.** A viewer may then speak both, and the handshake
   picks.
 - **Version 2** ([protocol-2.md](protocol-2.md), ADR 0023) is version 1 and more: a client that
