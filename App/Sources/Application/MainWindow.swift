@@ -44,6 +44,8 @@ final class MainWindow: NSWindow {
     /// Programs on this computer that drive the window, once the launcher asks it to join.
     let programs: Programs
     /// Extensions inside the app: their web view is made with the first (Extensions.swift).
+    /// The Extensions page, in a sheet, made as it is first shown (ADR 0023, decision 8).
+    lazy var extensionsSheet = ExtensionsSheet(programs: programs, window: self)
     lazy var extensions: Extensions = {
         let extensions = Extensions(programs: programs, container: contentView)
         extensions.onStopped = { name, why in Automation.extensionStopped(name, why) }
@@ -447,6 +449,7 @@ final class MainWindow: NSWindow {
         masthead.onBack = { [weak self] in self?.goBack(nil) }
         masthead.onForward = { [weak self] in self?.goForward(nil) }
         toolBar.onShowShortcuts = { [weak self] in self?.shortcuts.isHidden = false }
+        toolBar.onShowExtensions = { [weak self] in self?.showExtensions(nil) }
         toolBar.onShowLook = { [weak self] in self?.toggleLookCard(nil) }
         toolBar.onTriangles = { [weak self] in self?.toggleTriangles(nil) }
         structure.switcher.onChange = { [weak self] index in self?.showLibrary(index == 0) }
@@ -1190,6 +1193,10 @@ final class MainWindow: NSWindow {
 
     @objc func showShortcuts(_ sender: Any?) {
         shortcuts.isHidden = false
+    }
+
+    @objc func showExtensions(_ sender: Any?) {
+        Task { await extensionsSheet.show() }
     }
 
     /// A short notice over the view, such as what was just copied.
@@ -2165,6 +2172,19 @@ extension MainWindow: ProgramsHost {
 
     func clearHtml() {
         htmlPanels.clear()
+    }
+
+    func proposeExtension(id: String, catalogue: String?) async throws -> [String: Any] {
+        NSApp.activate()
+        makeKeyAndOrderFront(nil)
+        Automation.useProposal(extensionsSheet)
+        let answer = try await extensionsSheet.propose(id: id, catalogue: catalogue)
+        if answer["installed"] as? Bool == true, let name = answer["name"] as? String,
+            let version = answer["version"] as? String
+        {
+            notice("\(name) \(version) is installed.")
+        }
+        return answer
     }
 
     func hooksSet(_ points: [String], camera: [String: Any]) {

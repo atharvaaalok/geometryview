@@ -22,9 +22,9 @@ Its groups land milestone by milestone. This page says what a viewer offers now,
 - **Packages:** how the person adds an extension, and what its code may reach: `package.read`,
   `storage.get` and `storage.set`, and the launcher's `programs.list`, `programs.start` and
   `programs.stop`. [packages.md](packages.md) is their reference, and styles' as data.
-
-**Still to come,** in ADR 0023's milestones: catalogues, and the Extensions page to add packages
-from.
+- **Catalogues:** the launcher's `extensions.search`, `extensions.list`, `extensions.catalogues` and
+  `extensions.propose`, which shows the person the install sheet in the viewer and answers what
+  they chose. [catalogues.md](catalogues.md) is their reference, and the Extensions page's.
 
 ## The handshake
 

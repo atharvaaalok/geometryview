@@ -5,6 +5,8 @@
 // GEOMETRYVIEW_E2E_PICTURE saves the picture drawn.
 
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,6 +17,7 @@ import assert from "node:assert/strict";
 import { connect } from "../client/index.mjs";
 import { startViewer } from "../src/web.mjs";
 import { boxMesh } from "./box-mesh.mjs";
+import { zip, zipFolder } from "./zip-writer.mjs";
 
 const chromePath = process.env.GEOMETRYVIEW_CHROME ?? {
   darwin: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -28,13 +31,57 @@ const fixtures = process.env.GEOMETRYVIEW_FIXTURES ??
 const model = join(fixtures, "models/ple120_gearbox.step");
 const enabled = process.env.GEOMETRYVIEW_E2E === "1" && existsSync(chromePath) && existsSync(model);
 
-let viewer, chrome, profile, launcherHome;
+let viewer, chrome, profile, launcherHome, catalogues;
+
+// Catalogues on this computer, as GeometryView's own and another's, which pages read across
+// origins: the examples as packages, and a style of someone else's.
+async function serveCatalogues() {
+  const files = {};
+  const server = createServer((request, response) => {
+    const body = files[new URL(request.url, "http://x").pathname];
+    const headers = { "access-control-allow-origin": "*" };
+    if (body === undefined) return response.writeHead(404, headers).end();
+    response.writeHead(200, { ...headers, "content-length": body.length }).end(body);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const examples = fileURLToPath(new URL("../../Docs/api/examples/extensions/", import.meta.url));
+  const entryOf = (folder, bytes) => {
+    const manifest = JSON.parse(readFileSync(join(folder, "geometryview-extension.json"), "utf8"));
+    files[`/${manifest.id}.zip`] = Buffer.from(bytes);
+    return { id: manifest.id, name: manifest.name, publisher: manifest.publisher, description: manifest.description,
+             versions: [{ version: manifest.version, engines: manifest.engines, permissions: manifest.permissions ?? {},
+                          packages: { any: { url: `${base}/${manifest.id}.zip`, size: bytes.length,
+                                             sha256: createHash("sha256").update(bytes).digest("hex") } } }] };
+  };
+  const catalogue = (name, entries) => Buffer.from(JSON.stringify({ schema: "geometryview.catalogue/1", name, extensions: entries }));
+  files["/default.json"] = catalogue("GeometryView examples", [
+    entryOf(join(examples, "styles"), zipFolder(join(examples, "styles"))),
+    entryOf(join(examples, "simulation"), zipFolder(join(examples, "simulation"))),
+  ]);
+  const dusk = zip([
+    { path: "geometryview-extension.json", text: JSON.stringify({
+      schema: "geometryview.extension/1", id: "com.example.dusk", name: "Dusk", publisher: "Someone", version: "1.0.0",
+      description: "A dusky style.", engines: { geometryview: ">=0.10.0", api: [2] }, contributes: { styles: ["dusk.json"] } }) },
+    { path: "dusk.json", text: JSON.stringify({ schema: "geometryview.style/1", name: "Dusk", base: "clay",
+                                                sheet: { colour: "#2A2630" } }) },
+  ]);
+  files["/com.example.dusk.zip"] = Buffer.from(dusk);
+  files["/theirs.json"] = catalogue("Someone's", [{
+    id: "com.example.dusk", name: "Dusk", publisher: "Someone", description: "A dusky style.",
+    versions: [{ version: "1.0.0", engines: { geometryview: ">=0.10.0" },
+                 packages: { any: { url: `${base}/com.example.dusk.zip`, size: dusk.length,
+                                    sha256: createHash("sha256").update(dusk).digest("hex") } } }] }]);
+  return { base, default: `${base}/default.json`, theirs: `${base}/theirs.json`,
+           close: () => new Promise((done) => server.close(done)) };
+}
 
 before(async () => {
   if (!enabled) return;
   // A launcher of the person's, in a home of its own: it runs packages added to it.
   launcherHome = mkdtempSync(join(tmpdir(), "geometry-e2e-home-"));
-  viewer = await startViewer({ home: launcherHome, runFile: true });
+  catalogues = await serveCatalogues();
+  viewer = await startViewer({ home: launcherHome, runFile: true, defaultCatalogue: catalogues.default });
   profile = mkdtempSync(join(tmpdir(), "geometry-e2e-"));
   chrome = spawn(chromePath, ["--headless=new", "--enable-unsafe-webgpu", `--user-data-dir=${profile}`,
                               "--remote-debugging-port=0", "--window-size=1400,900", ...chromeFlags, viewer.url],
@@ -49,6 +96,7 @@ after(async () => {
     await exited;
   }
   await viewer?.close();
+  await catalogues?.close();
   if (profile) rmSync(profile, { recursive: true, force: true });
   if (launcherHome) rmSync(launcherHome, { recursive: true, force: true });
 });
@@ -1266,6 +1314,166 @@ test("a package's styles show in the look card; one chosen, the view is drawn in
   } finally {
     viewer.packages.remove(id);
     client.close();
+    page.close();
+  }
+});
+
+// The Extensions page, driven as a person drives it: in the page's own context.
+const extensionsUi = `
+  window.__ext = {
+    sheet: () => document.querySelector(".sheet.extensions"),
+    open() {
+      const button = [...document.querySelectorAll('button.pill[aria-label="Extensions"]')].find((b) => b.offsetParent);
+      if (button) return button.click();
+      document.querySelector('button.pill[aria-label="More tools"]').click();
+      [...document.querySelectorAll(".menu.more button")].find((b) => b.textContent.includes("Extensions")).click();
+    },
+    tab(title) { [...document.querySelectorAll(".extensions-page .segmented button")].find((b) => b.textContent === title).click(); },
+    search(words) {
+      const field = document.querySelector(".extensions-page input.search");
+      field.value = words;
+      field.dispatchEvent(new Event("input"));
+    },
+    rows: () => [...document.querySelectorAll(".extensions-page .rows .row")].map((r) => ({
+      name: r.querySelector(".name")?.textContent, marks: [...r.querySelectorAll(".mark")].map((m) => m.textContent) })),
+    openRow(name) { [...document.querySelectorAll(".extensions-page .rows .row")].find((r) => r.querySelector(".name")?.textContent === name).click(); },
+    press(title) { [...document.querySelectorAll(".extensions-page button.pill")].find((b) => b.textContent === title).click(); },
+    sheetText: () => document.querySelector(".install-sheet")?.innerText ?? "",
+    status: () => document.querySelector(".extensions-page .status")?.textContent ?? "",
+    lookStyles() {
+      const row = [...document.querySelectorAll(".look .row")].find((r) => !r.hidden && r.querySelector(".label")?.textContent === "Extensions");
+      return row ? [...row.querySelectorAll("button")].map((b) => b.textContent) : [];
+    },
+  };
+  true`;
+
+test("the Extensions page: a package found, installed through its sheet, disabled, uninstalled; another's catalogue " +
+     "marked; an AI app's proposal asks the person", { skip: !enabled }, async () => {
+  const page = await devtools();
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "ai" } });
+  const id = "com.aalok.geometryview.styles";
+  try {
+    await page.evaluate(extensionsUi);
+    await page.evaluate("__ext.open()");
+    assert.ok(await page.until(`__ext.sheet() && !__ext.sheet().hidden && document.querySelector(".extensions-page .empty")`));
+
+    // Found in GeometryView's catalogue, its page, and the sheet: nothing installed until Install.
+    await page.evaluate(`__ext.tab("Find"); __ext.search("styles")`);
+    assert.deepEqual(await page.until(`__ext.rows().length === 1 && __ext.rows()`), [{ name: "Two styles", marks: [] }]);
+    await page.evaluate(`__ext.openRow("Two styles")`);
+    assert.ok(await page.until(`document.querySelector(".extensions-page .entry h3")?.textContent === "Two styles"`));
+    await page.evaluate(`__ext.press("Install…")`);
+    const sheet = await page.until(`__ext.sheetText()`);
+    assert.match(sheet, /Install Two styles 1\.0\.0\?/);
+    assert.match(sheet, /From\s+GeometryView examples/);
+    assert.match(sheet, /Runs nothing/);
+    assert.match(sheet, /Adds 2 styles/);
+    assert.doesNotMatch(sheet, /Not checked/);
+    assert.equal(viewer.packages.get(id), null);
+    const shot = (name) => (process.env.GEOMETRYVIEW_SHOTS
+      ? page.screenshot().then((png) => writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, name), png)) : null);
+    await shot("extensions-sheet.png");
+    await page.evaluate(`document.querySelector(".install-sheet .confirm").click()`);
+    assert.ok(await page.until(`__ext.status() === "Two styles 1.0.0 is installed."`), await page.evaluate("__ext.status()"));
+    assert.equal(viewer.packages.get(id).catalogue, catalogues.default);
+    assert.deepEqual(await page.until(`__ext.lookStyles().length === 2 && __ext.lookStyles()`), ["Sepia print", "Night studio"]);
+
+    // Disabled from its page, and uninstalled.
+    await page.evaluate(`__ext.openRow("Two styles")`);
+    await page.until(`document.querySelector(".extensions-page .entry")`);
+    await page.evaluate(`__ext.press("Disable")`);
+    assert.ok(await page.until(`__ext.status() === "Two styles is disabled."`));
+    assert.equal(viewer.packages.get(id).enabled, false);
+    assert.deepEqual(await page.until(`__ext.rows()[0]?.marks.includes("Disabled") && __ext.rows()`),
+                     [{ name: "Two styles", marks: ["Disabled"] }]);
+    await page.evaluate(`__ext.openRow("Two styles")`);
+    await page.until(`document.querySelector(".extensions-page .entry")`);
+    await page.evaluate(`__ext.press("Uninstall")`);
+    assert.ok(await page.until(`__ext.status().startsWith("Two styles is uninstalled.")`));
+    assert.equal(viewer.packages.get(id), null);
+
+    // Another's catalogue: added, and marked, with what it lists, and on the sheet.
+    await page.evaluate(`__ext.tab("Catalogues")`);
+    await page.until(`document.querySelector(".extensions-page input.url")`);
+    await page.evaluate(`document.querySelector(".extensions-page input.url").value = ${JSON.stringify(catalogues.theirs)};
+                         __ext.press("Add catalogue")`);
+    assert.ok(await page.until(`__ext.status().startsWith("Someone's is added: 1 extensions.")`), await page.evaluate("__ext.status()"));
+    assert.deepEqual(await page.until(`__ext.rows().length === 2 && __ext.rows().map((r) => r.marks)`),
+                     [["GeometryView's own"], ["Not checked by GeometryView"]]);
+    await page.evaluate(`__ext.tab("Find"); __ext.search("dusk")`);
+    assert.deepEqual(await page.until(`__ext.rows().length === 1 && __ext.rows()`),
+                     [{ name: "Dusk", marks: ["Not checked by GeometryView"] }]);
+    await shot("extensions-find.png");
+
+    // An AI app proposes it: the sheet says so, and the person's Install is the answer.
+    const answer = client.request("extensions.propose", { id: "com.example.dusk" });
+    const proposed = await page.until(`document.querySelector(".install-sheet .proposed") && __ext.sheetText()`);
+    assert.match(proposed, /An AI app proposed this/);
+    assert.match(proposed, /Not checked by GeometryView: what it does is its publisher's to answer for/);
+    await shot("extensions-proposed.png");
+    await page.evaluate(`document.querySelector(".install-sheet .confirm").click()`);
+    assert.deepEqual(await answer, { installed: true, version: "1.0.0", name: "Dusk" });
+    assert.equal(viewer.packages.get("com.example.dusk").catalogue, catalogues.theirs);
+    // Proposed again, and cancelled: nothing changes, and the app hears so.
+    const declined = client.request("extensions.propose", { id: "com.aalok.geometryview.simulation" });
+    await page.until(`document.querySelector(".install-sheet .proposed")`);
+    await page.evaluate(`[...document.querySelectorAll(".install-sheet button.pill")].find((b) => b.textContent === "Cancel").click()`);
+    assert.deepEqual(await declined, { installed: false });
+    assert.equal(viewer.packages.get("com.aalok.geometryview.simulation"), null);
+  } finally {
+    for (const each of [id, "com.example.dusk", "com.aalok.geometryview.simulation"]) viewer.packages.remove(each);
+    viewer.catalogues.remove(catalogues.theirs);
+    await page.evaluate(`__ext.sheet() && (__ext.sheet().hidden = true)`).catch(() => {});
+    client.close();
+    page.close();
+  }
+});
+
+test("without a launcher, the page keeps packages itself: installed from a catalogue, run, there again after a " +
+     "reload, uninstalled", { skip: !enabled }, async () => {
+  const page = await devtools({ open: `${viewer.address}/` });
+  const simulation = "com.aalok.geometryview.simulation";
+  try {
+    assert.ok(await page.until(`window.geometryViewExtensions !== undefined`));
+    await page.evaluate(`localStorage.setItem("geometryview.extensions.defaultCatalogue", ${JSON.stringify(catalogues.default)}); true`);
+    await page.evaluate(extensionsUi);
+    await page.evaluate("__ext.open()");
+    await page.until(`__ext.sheet() && !__ext.sheet().hidden`);
+    for (const [words, name] of [["simulation", "Simulation viewer"], ["styles", "Two styles"]]) {
+      await page.evaluate(`__ext.tab("Find"); __ext.search(${JSON.stringify(words)})`);
+      await page.until(`__ext.rows()[0]?.name === ${JSON.stringify(name)}`);
+      await page.evaluate(`__ext.openRow(${JSON.stringify(name)})`);
+      await page.until(`document.querySelector(".extensions-page .entry")`);
+      await page.evaluate(`__ext.press("Install…")`);
+      const sheet = await page.until(`__ext.sheetText()`);
+      // Not GeometryView's own here: the page's default is a catalogue for developing one.
+      assert.match(sheet, new RegExp(`Install ${name} 1\\.0\\.0\\?`));
+      await page.evaluate(`document.querySelector(".install-sheet .confirm").click()`);
+      assert.ok(await page.until(`__ext.status() === "${name} 1.0.0 is installed."`), await page.evaluate("__ext.status()"));
+    }
+    const runs = `geometryViewExtensions.list().some((e) => e.id === "${simulation}" && e.packaged)`;
+    assert.ok(await page.until(runs), JSON.stringify(await page.evaluate("geometryViewExtensions.list()")));
+    assert.deepEqual(await page.until(`__ext.lookStyles().length === 2 && __ext.lookStyles()`), ["Sepia print", "Night studio"]);
+
+    // Again after a reload: kept in this browser, and run as the page starts.
+    await page.evaluate("location.reload(); true");
+    await new Promise((done) => setTimeout(done, 500));
+    assert.ok(await page.until(`window.geometryViewExtensions !== undefined && ${runs}`));
+    await page.evaluate(extensionsUi);
+    assert.deepEqual(await page.until(`__ext.lookStyles().length === 2 && __ext.lookStyles()`), ["Sepia print", "Night studio"]);
+
+    // Uninstalled: it stops.
+    await page.evaluate("__ext.open()");
+    await page.until(`__ext.rows().length === 2`);
+    await page.evaluate(`__ext.openRow("Simulation viewer")`);
+    await page.until(`document.querySelector(".extensions-page .entry")`);
+    await page.evaluate(`__ext.press("Uninstall")`);
+    assert.ok(await page.until(`!geometryViewExtensions.list().some((e) => e.id === "${simulation}")`));
+  } finally {
+    await page.evaluate(`localStorage.removeItem("geometryview.extensions.defaultCatalogue");
+                         localStorage.removeItem("geometryview.extensions.installed");
+                         new Promise((done) => { const r = indexedDB.deleteDatabase("geometryview-extensions");
+                                                 r.onsuccess = r.onerror = r.onblocked = () => done(true); })`).catch(() => {});
     page.close();
   }
 });

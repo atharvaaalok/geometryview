@@ -11,6 +11,7 @@
 // in the helper service. It is unregistered from Launch Services when done.
 
 import { execFile, execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -23,6 +24,7 @@ import { connect } from "../client/index.mjs";
 import { importModel, nativeAvailable, render } from "../src/native.mjs";
 import { startViewer } from "../src/web.mjs";
 import { boxMesh } from "./box-mesh.mjs";
+import { zip } from "./zip-writer.mjs";
 
 const run = promisify(execFile);
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -33,7 +35,7 @@ const enabled = process.env.GEOMETRYVIEW_E2E_APP === "1" && process.platform ===
                 existsSync(built) && existsSync(model);
 const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 
-let folder, home, copy, viewer, log;
+let folder, home, copy, viewer, log, catalogueServer;
 
 const until = async (check, ms) => {
   for (const end = Date.now() + ms; Date.now() < end;) {
@@ -74,8 +76,27 @@ before(async () => {
     <array><string>${home}/</string></array>`));
   sign(service, join(copy, "Contents/XPCServices/GeometryViewNetwork.xpc"));
   sign(join(root, "App/Resources/GeometryView.entitlements"), copy);
+  // A catalogue on this computer, in GeometryView's own's place: a style of someone's.
+  const dusk = Buffer.from(zip([
+    { path: "geometryview-extension.json", text: JSON.stringify({
+      schema: "geometryview.extension/1", id: "com.example.dusk", name: "Dusk", publisher: "Example", version: "1.0.0",
+      description: "A dusky style.", engines: { geometryview: ">=0.10.0", api: [2] }, contributes: { styles: ["dusk.json"] } }) },
+    { path: "dusk.json", text: JSON.stringify({ schema: "geometryview.style/1", name: "Dusk", base: "clay" }) },
+  ]));
+  catalogueServer = createServer((request, response) => {
+    const files = { "/dusk.zip": dusk, "/catalogue.json": Buffer.from(JSON.stringify({
+      schema: "geometryview.catalogue/1", name: "Test catalogue", extensions: [{
+        id: "com.example.dusk", name: "Dusk", publisher: "Example", description: "A dusky style.",
+        versions: [{ version: "1.0.0", engines: { geometryview: ">=0.10.0" }, packages: { any: {
+          url: `http://127.0.0.1:${catalogueServer.address().port}/dusk.zip`, size: dusk.length,
+          sha256: createHash("sha256").update(dusk).digest("hex") } } }] }] })) };
+    const body = files[request.url];
+    if (!body) return response.writeHead(404).end();
+    response.writeHead(200, { "content-length": body.length }).end(body);
+  });
+  await new Promise((done) => catalogueServer.listen(0, "127.0.0.1", done));
   viewer = await startViewer({
-    home, runFile: true,
+    home, runFile: true, defaultCatalogue: `http://127.0.0.1:${catalogueServer.address().port}/catalogue.json`,
     launchApp: (target) => run("open", ["-a", copy, target]),
     renderNative: nativeAvailable() ? async (path, view) => render((await importModel(path)).blob, view) : null,
   });
@@ -101,6 +122,7 @@ async function quit() {
 after(async () => {
   if (!enabled) return;
   await viewer?.close();
+  await new Promise((done) => (catalogueServer ? catalogueServer.close(done) : done()));
   await quit();
   execFileSync(lsregister, ["-u", copy]);
   rmSync(folder, { recursive: true, force: true });
@@ -186,7 +208,8 @@ test("a program drives the Mac app through the launcher, and hears what happens 
      { skip: !enabled }, async () => {
   log = join(folder, "app.log");
   await run("open", ["-n", "-a", copy, "--env", `GEOMETRYVIEW_HOME=${home}`, "--stdout", log, "--stderr", log,
-                     "--args", "--programs-check", "press-me"]);
+                     "--args", "--programs-check", "press-me",
+                     ...(process.env.GEOMETRYVIEW_SHOTS ? ["--extensions-pictures"] : [])]);
   assert.ok(await until(() => existsSync(log) && readFileSync(log, "utf8").includes("settings"), 30_000),
             "the app started");
   const said = () => readFileSync(log, "utf8");
@@ -482,6 +505,29 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     viewer.packages.remove(stylesId);
     viewer.packages.remove(simulationId);
     styler.close();
+  }
+
+  // An AI app proposes a package: the app shows the install sheet in its Extensions page, which the
+  // person reads, and presses Install on (the check does, as a person would); the app takes it to
+  // the launcher, which installs it, and the look card lists its style.
+  const proposer = await connect({ home, client: { name: "proposer", version: "1.0.0" } });
+  try {
+    assert.deepEqual(await proposer.request("extensions.propose", { id: "com.example.dusk" }),
+                     { installed: true, version: "1.0.0", name: "Dusk" });
+    const sheet = said().match(/^extensions sheet: Install .*$/m)?.[0] ?? said().slice(-600);
+    assert.match(sheet, /Install Dusk 1\.0\.0\? \| An AI app proposed this/);
+    assert.match(sheet, /From \| Test catalogue/);
+    assert.doesNotMatch(sheet, /Not checked/); // the default catalogue's place, here this test's
+    assert.match(sheet, /Adds 1 style/);
+    assert.equal(viewer.packages.get("com.example.dusk").catalogue, viewer.catalogues.urls()[0]);
+    assert.ok(await until(() => said().includes("styles listed: Dusk"), 10_000), said().slice(-400));
+    const picture = /^extensions sheet picture: (.*)$/m.exec(said())?.[1];
+    if (process.env.GEOMETRYVIEW_SHOTS && picture) {
+      writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "mac-extensions-sheet.png"), Buffer.from(picture, "base64"));
+    }
+  } finally {
+    viewer.packages.remove("com.example.dusk");
+    proposer.close();
   }
 
   // The person presses Disconnect beside a program in the masthead: the launcher lets it go.

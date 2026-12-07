@@ -330,12 +330,13 @@ export function handlersRequest(handlers) {
 /// requests go straight to the viewer, `request(method, params)`: the page's handlers, or the Mac
 /// app's. `events` takes the function the viewer sends its events through. `kind` is the
 /// viewer's, as the welcome says it; `order` keeps the person's order, by default in the page's
-/// storage.
-export async function pageHub({ request, version, events, kind = "browser", order = storedOrder() }) {
+/// storage. `packages` and `storage`, where the page keeps packages itself (extensions-store.js).
+export async function pageHub({ request, version, events, kind = "browser", order = storedOrder(), packages = null,
+                                storage = null }) {
   const { Sessions } = await import("./api/sessions.js");
   const bridge = { kind, connected: true, onevent: null, onattach: null, request };
   events((event, params) => bridge.onevent?.(event, params));
-  const hub = new Sessions({ bridge, version, order });
+  const hub = new Sessions({ bridge, version, order, packages, storage });
   return () => {
     const outside = { onmessage: null, onclose: null };
     const inside = {

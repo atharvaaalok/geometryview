@@ -306,6 +306,13 @@ enum MainMenu {
             action: #selector(AppDelegate.showSettings(_:)),
             keyEquivalent: ","
         )
+        // The person's packages, and the catalogues to find more in (ADR 0023, decision 8).
+        let extensions = menu.addItem(
+            withTitle: "Extensions…",
+            action: #selector(MainWindow.showExtensions(_:)),
+            keyEquivalent: "x"
+        )
+        extensions.keyEquivalentModifierMask = [.command, .shift]
         menu.addItem(.separator())
         menu.addItem(
             withTitle: "Hide GeometryView",

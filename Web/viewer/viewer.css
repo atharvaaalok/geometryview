@@ -600,6 +600,60 @@ body.phone .tree.notes .row.layer .actions ~ .count, body.phone .tree.notes .row
 .sheet .cite h2 { margin-bottom: 6px; }
 .sheet .cite .buttons { display: flex; gap: 8px; margin-top: 10px; }
 
+/* ---- The Extensions page (extensions-page.js) ----------------------------------------- */
+
+.sheet.extensions { -webkit-user-select: text; user-select: text; }
+.extensions-page { display: flex; flex-direction: column; width: min(640px, calc(100vw - 32px));
+                   height: min(620px, calc(100vh - 48px)); gap: 10px; }
+.extensions-page .head { display: flex; align-items: center; justify-content: space-between; }
+.extensions-page .head h2 { margin: 0; }
+.extensions-page .controls { display: flex; gap: 10px; align-items: center; }
+.extensions-page input.search, .extensions-page input.url {
+  flex: 1; min-width: 0; height: var(--pill); padding: 0 10.5px; border: var(--line) solid var(--ink);
+  border-radius: calc(var(--pill) / 2); background: var(--paper); font-size: var(--text-s); outline: none;
+}
+.extensions-page input:focus { background: var(--cream-wash); }
+.extensions-page .status { margin: 0; font-size: var(--text-s); color: var(--muted); }
+.extensions-page .status.error, .extensions-page .error { color: #a2381f; }
+.extensions-page .body { flex: 1; min-height: 0; overflow: auto; margin: 0 -6px; padding: 0 6px; }
+.extensions-page .empty, .extensions-page .note { color: var(--muted); font-size: var(--text-s); margin: 12px 2px; }
+.extensions-page ul.rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.extensions-page .row { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 9px 11px; text-align: left;
+                        border: var(--line) solid var(--rule); border-radius: var(--radius-chip); background: var(--sheet); }
+.extensions-page button.row:hover { border-color: var(--ink); background: var(--cream-wash); }
+.extensions-page .line { display: flex; gap: 8px; align-items: baseline; }
+.extensions-page .name { font-weight: 600; font-size: var(--text-m); }
+.extensions-page .version, .extensions-page .publisher { color: var(--muted); font-size: var(--text-s); }
+.extensions-page .description { color: var(--ink-soft); font-size: var(--text-s); overflow-wrap: anywhere; }
+.extensions-page .marks { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.extensions-page .marks:empty { display: none; }
+.extensions-page .mark { display: inline-block; padding: 1px 7px; border: 1px solid var(--rule); border-radius: 6px;
+                         font-size: var(--text-xs); color: var(--muted); background: var(--sheet-sunk); }
+.extensions-page .mark.unchecked { background: var(--tomato-wash); border-color: #d9a493; color: var(--ink); }
+.extensions-page .mark.update { background: var(--cream); border-color: var(--mustard); color: var(--ink); }
+.extensions-page .mark.bad { color: #a2381f; }
+.extensions-page .entry { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.extensions-page .entry h3, .install-sheet h3 { margin: 4px 0 0; font-size: var(--text-heading); font-weight: 600; }
+.extensions-page .byline { margin: 0; color: var(--muted); font-size: var(--text-s); }
+.extensions-page p.description { margin: 0; font-size: var(--text-m); }
+.extensions-page dl.facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 4px 0; font-size: var(--text-s); }
+.extensions-page dt { color: var(--muted); }
+.extensions-page dd { margin: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.extensions-page ul.abilities { margin: 0; padding-left: 16px; }
+.extensions-page .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.extensions-page .why { color: var(--muted); font-size: var(--text-s); }
+.extensions-page .add { display: flex; gap: 8px; margin-top: 12px; }
+.extensions-page a { color: var(--cobalt-mid); }
+.install-sheet { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+                 background: rgba(242, 239, 231, 0.75); border-radius: var(--radius-card); }
+.install-sheet .panel { display: flex; flex-direction: column; gap: 8px; width: min(460px, calc(100% - 32px));
+                        padding: 16px 18px; background: var(--sheet); border: var(--line) solid var(--ink);
+                        border-radius: var(--radius-card); box-shadow: var(--shadow-card) var(--shadow-card) 0 var(--ink); }
+.install-sheet .warning { margin: 0; padding: 8px 10px; border-radius: var(--radius-chip); background: var(--tomato-wash);
+                          font-size: var(--text-s); }
+.install-sheet .proposed { margin: 0; font-size: var(--text-s); color: var(--ink-soft); }
+.install-sheet .actions { justify-content: flex-end; margin-top: 4px; }
+
 /* ---- Phones: the tree and cards give way to the view ------------------------------------ */
 
 .phone-only { display: none !important; }
