@@ -3,7 +3,7 @@
 // here is a fake one that answers as the viewer's does; page.test.mjs drives the real one.
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect as connectSocket } from "node:net";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { connect, ViewerError } from "../client/index.mjs";
+import { readStorage, writeStorage } from "../src/clients.mjs";
 import { tools } from "../src/tools.mjs";
 import { startViewer } from "../src/web.mjs";
 import { validate } from "./json-schema.mjs";
@@ -1267,4 +1268,28 @@ test("protocol 2: a program's HTML panels, beside the view or in a sheet, and th
   assert.ok(await until(() => again.asked.some((a) => a.method === "html.hide")));
   assert.match(again.asked.find((a) => a.method === "html.hide").params.owner, /^c\d+$/);
   again.detach();
+});
+
+test("an extension's storage that can't be read is an error, and left as it is, never written over", async () => {
+  const home = mkdtempSync(join(tmpdir(), "geometryview-storage-"));
+  try {
+    assert.deepEqual(await readStorage(home, "com.example.kept"), {}, "nothing kept yet");
+    await writeStorage(home, "com.example.kept", { a: 1 });
+    assert.deepEqual(await readStorage(home, "com.example.kept"), { a: 1 });
+    const path = join(home, "storage", "com.example.kept.json");
+    for (const text of ["{ half written", "[1, 2]", "null"]) {
+      writeFileSync(path, text);
+      await assert.rejects(readStorage(home, "com.example.kept"), (error) => {
+        assert.equal(error.code, -32603);
+        assert.match(error.message, /left as it is/);
+        return true;
+      });
+      assert.equal(readFileSync(path, "utf8"), text);
+    }
+    mkdirSync(join(home, "storage", "com.example.folder.json"));
+    await assert.rejects(readStorage(home, "com.example.folder"), /can't be read \(EISDIR\)/);
+    await assert.rejects(readStorage(home, "../escape"), /keeps nothing/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
