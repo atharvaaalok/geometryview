@@ -18,16 +18,20 @@
 //                          keeps a launcher running from when the person logs in
 // geometryview --service   the launcher the service runs: it waits while another holds the port
 //
+// geometryview --version  its version; --help, and <group> --help, what it takes
+//
 // The viewer is at http://127.0.0.1:47700, so the browser keeps its library from one run to the
 // next. If GeometryView is already running there, the browser is opened at it. --port N, or
-// GEOMETRYVIEW_PORT, chooses another port.
+// GEOMETRYVIEW_PORT, chooses another port. An argument it doesn't take is an error, and nothing
+// starts.
 
-import { command } from "../src/commands.mjs";
+import { parseArguments } from "../src/cli.mjs";
+import { command, usage } from "../src/commands.mjs";
 import { serve } from "../src/mcp.mjs";
 import { annotateCheck } from "../src/native.mjs";
 import { linkToPage, openBrowser, openInPage, preferredPort, viewerServer } from "../src/page.mjs";
 import { instructions, tools } from "../src/tools.mjs";
-import { viewerAt } from "../src/web.mjs";
+import { kVersion, viewerAt } from "../src/web.mjs";
 
 // Stopped by a signal, the launcher still exits as a program does, so it takes back run.json,
 // which tells programs where it was.
@@ -35,33 +39,37 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]
   process.once(signal, () => process.exit(code));
 }
 
-const args = process.argv.slice(2);
-const at = args.indexOf("--port");
-if (at >= 0) {
-  process.env.GEOMETRYVIEW_PORT = args[at + 1];
-  args.splice(at, 2);
-}
+const asked = parseArguments(process.argv.slice(2));
+if (asked.port !== null && asked.port !== undefined) process.env.GEOMETRYVIEW_PORT = asked.port;
 
-if (args[0] === "extensions" || args[0] === "programs" || args[0] === "service") {
-  process.exitCode = await command(args[0], args.slice(1));
-} else if (args.includes("--service")) {
+if (asked.error) {
+  process.stderr.write(`${asked.error}\n`);
+  process.exitCode = 2;
+} else if (asked.mode === "group-help") {
+  (asked.asked ? process.stdout : process.stderr).write(`${usage[asked.group]}\n`);
+  process.exitCode = asked.asked ? 0 : 1;
+} else if (asked.mode === "group") {
+  process.exitCode = await command(asked.group, asked.args);
+} else if (asked.mode === "version") {
+  process.stdout.write(`geometryview ${kVersion}\n`);
+} else if (asked.mode === "service") {
   // Kept running by the login item: it serves once the port is free, as another launcher may hold
   // it for now, and runs until stopped.
   const port = preferredPort();
   while (await viewerAt(port)) await new Promise((done) => setTimeout(done, 10_000));
   const viewer = await viewerServer();
   process.stdout.write(`${new Date().toISOString()} GeometryView is at ${viewer.address}/\n`);
-} else if (args[0] === "annotate-check") {
+} else if (asked.mode === "annotate-check") {
   try {
-    process.exitCode = await annotateCheck(args.slice(1));
+    process.exitCode = await annotateCheck(asked.args);
   } catch (error) {
     process.stderr.write(`${error.message}\n`);
     process.exitCode = 1;
   }
-} else if (args.includes("--mcp")) {
+} else if (asked.mode === "mcp") {
   serve(tools, instructions);
-} else if (args.includes("--help") || args.includes("-h")) {
-  process.stdout.write("usage: geometryview [--port N] [--no-open] [file] | --mcp | " +
+} else if (asked.mode === "help") {
+  process.stdout.write("usage: geometryview [--port N] [--no-open] [file] | --mcp | --version | " +
                        "annotate-check <layer.json> <model> [--golden DIR [--approve]] |\n" +
                        "       extensions add <folder> [--link] | list | enable | disable | remove <id> |\n" +
                        "       extensions search [words] | install <id> [--catalogue <url>] [--yes] | update [<id>] |\n" +
@@ -69,8 +77,7 @@ if (args[0] === "extensions" || args[0] === "programs" || args[0] === "service")
                        "       programs add <description.json> | list | start | stop | remove <id> |\n" +
                        "       service on | off | status\n");
 } else {
-  const file = args.find((arg) => !arg.startsWith("-"));
-  const launch = !args.includes("--no-open") && !args.includes("--serve");
+  const { file, open: launch } = asked;
   const port = preferredPort();
   if (port !== 0 && (await viewerAt(port))) {
     const address = `http://127.0.0.1:${port}/`;

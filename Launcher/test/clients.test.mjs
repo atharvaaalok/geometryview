@@ -3,7 +3,7 @@
 // here is a fake one that answers as the viewer's does; page.test.mjs drives the real one.
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect as connectSocket } from "node:net";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { connect, ViewerError } from "../client/index.mjs";
-import { tools } from "../src/tools.mjs";
+import { readStorage, writeStorage } from "../src/clients.mjs";
+import { findPart, tools } from "../src/tools.mjs";
 import { startViewer } from "../src/web.mjs";
 import { validate } from "./json-schema.mjs";
 
@@ -136,7 +137,7 @@ test("hello first, with the token: else refused and closed", async () => {
                        (error) => error.code === -32001, "the page's token is not a client's");
   // Anything before hello.
   const client = await connect({ home });
-  assert.equal(client.welcome.protocol, "1.0");
+  assert.equal(client.welcome.protocol, "1.1");
   // A protocol the viewer doesn't speak names the ones it does.
   await assert.rejects(connect({ home, protocols: [3] }),
                        (error) => error.code === -32005 && error.data.protocols.join() === "2,1");
@@ -316,7 +317,9 @@ test("events go only to those subscribed, and the page sends only what someone a
 
     page.emit("selection", { count: 1 });
     await listening.request("layers.set", { schema: "geometryview.annotations/1", id: "mine", title: "Mine", items: [] });
-    const viewerId = JSON.parse(page.asked.find((a) => a.method === "annotations").params.text).id;
+    // Its own: the page is shown others' layers too, any still connected as it attached.
+    const viewerId = page.asked.filter((a) => a.method === "annotations").map((a) => JSON.parse(a.params.text).id)
+      .find((id) => id.endsWith(":mine"));
     page.emit("focus", { layer: viewerId, item: "x" });
     page.emit("focus", { layer: "someone-elses", item: "y" });
     assert.ok(await until(() => heard.listening.length === 3));
@@ -349,7 +352,7 @@ test("protocol 2: drawings are their session's own, heard of by it alone, and go
   const two = await connect({ home, protocols: [2] });
   try {
     // Version 1 when only it is offered; version 2, its groups and what drawings may be, when it is.
-    assert.equal(old.welcome.protocol, "1.0");
+    assert.equal(old.welcome.protocol, "1.1");
     assert.equal(old.welcome.groups, undefined);
     assert.ok(!old.welcome.methods.includes("draw.set"));
     assert.equal(one.welcome.protocol, "2.0");
@@ -727,7 +730,7 @@ import sys
 sys.path.insert(0, ${JSON.stringify(new URL("../client/python", import.meta.url).pathname)})
 from geometryview_client import connect, ViewerError
 viewer = connect(home=${JSON.stringify(home)}, client={"name": "py"})
-assert viewer.welcome["protocol"] == "1.0"
+assert viewer.welcome["protocol"] == "1.1"
 print(viewer.request("describe")["names"][0])
 try:
     viewer.request("layers.patch", {"id": "none"})
@@ -843,7 +846,7 @@ test("the Mac app joins at /viewer with the token; nothing else may", async () =
 
   const app = await fakeApp(viewer.port, viewer.clientToken, { "api.describe": () => ({ names: ["rotor.stl"] }) });
   try {
-    assert.equal(app.answer.result.protocol, "1.0");
+    assert.equal(app.answer.result.protocol, "1.1");
     assert.equal(viewer.bridge.kind, "mac");
     const client = await connect({ home });
     try {
@@ -930,21 +933,35 @@ test("pictures: what the person sees, from either viewer; other views as render_
   });
   const client = await connect({ home: folder });
   const drawer = await connect({ home: folder, protocols: [2, 1] });
-  const page = fakePage({ picture: () => ({ png: "cGFnZQ==", width: 2, height: 2 }) });
+  let opened = [{ name: "rotor.stl", path: model }];
+  const page = fakePage({ picture: () => ({ png: "cGFnZQ==", width: 2, height: 2 }),
+                          "api.describe": () => ({ names: opened.map((f) => f.name), files: opened }) });
   launcher.bridge.attach(page.connection);
   let app = null;
   try {
-    // The page draws a view asked for by name, as render_view takes it.
+    // The page pictures what the person sees. Another view, asked for by name as render_view takes
+    // it, is drawn apart, by gcli, and never in the view the person is looking at.
+    assert.deepEqual(await client.request("picture"), { png: "cGFnZQ==", width: 2, height: 2 });
+    const before = drawn.length;
     await client.request("picture", { style: "blueprint", colour: "mono", section: [{ axis: "z", at: 0.5 }],
                                       width: 64, height: 48 });
-    const asked = page.asked.at(-1).params;
+    assert.ok(!page.asked.some((a) => a.method === "picture" && Object.keys(a.params).length > 0),
+              "the person's view is left alone");
+    assert.equal(drawn.length, before + 1);
+    assert.equal(drawn.at(-1).path, model);
+    const asked = drawn.at(-1).view;
     assert.equal(asked.style, 3);
     assert.equal(asked.colour, 2);
-    assert.deepEqual(asked.section, [{ axis: "z", at: 0.5 }]);
+    assert.equal(asked.section, "z0.5");
     assert.deepEqual([asked.width, asked.height, asked.azimuth, asked.elevation], [64, 48, 35, 25]);
     await assert.rejects(client.request("picture", { width: 1e6 }), (error) => error.code === -32602);
     await assert.rejects(client.request("picture", { section: "z" }), (error) => error.code === -32602);
     await assert.rejects(client.request("picture", { focus: "a" }), (error) => error.code === -32602);
+    // A file dropped on the page has no path for gcli to read: another view of it isn't offered.
+    opened = [{ name: "dropped.stl" }];
+    await assert.rejects(client.request("picture", { view: "top" }),
+                         (error) => error.code === -32005 && /opened by its path/.test(error.message));
+    assert.ok(!page.asked.some((a) => a.method === "picture" && Object.keys(a.params).length > 0));
     page.detach();
 
     // The app pictures what the person sees; another view of its one file comes from gcli.
@@ -957,8 +974,8 @@ test("pictures: what the person sees, from either viewer; other views as render_
     assert.deepEqual(app.asked.at(-1), { method: "picture", params: {} });
     const native = await client.request("picture", { view: "top", width: 64, height: 48 });
     assert.deepEqual(native, { png: Buffer.from("native").toString("base64"), width: 64, height: 48 });
-    assert.equal(drawn[0].path, model);
-    assert.deepEqual([drawn[0].view.azimuth, drawn[0].view.elevation, drawn[0].view.style], [0, 89.9, 0]);
+    assert.equal(drawn.at(-1).path, model);
+    assert.deepEqual([drawn.at(-1).view.azimuth, drawn.at(-1).view.elevation, drawn.at(-1).view.style], [0, 89.9, 0]);
 
     // A session's drawings go with its pictures: a mesh kept by its id with the points it had.
     const sheet = { kind: "mesh", id: "sheet", positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], triangles: [0, 1, 2] };
@@ -1073,11 +1090,13 @@ test("an extension inside a page the launcher opened: its session at /inside, wi
   assert.equal(await upgrade({ Origin: own }, `/inside?token=${viewer.clientToken}`), 403);
   assert.equal(await upgrade({ Origin: own }, "/inside"), 403);
 
-  const page = fakePage();
+  const files = [{ name: "rotor.stl", bytes: 10, hash: "0".repeat(32), path: "/Users/someone/parts/rotor.stl" }];
+  const page = fakePage({ "api.describe": () => ({ names: ["rotor.stl"], files }) });
   viewer.bridge.attach(page.connection);
   const socket = new WebSocket(`ws://127.0.0.1:${viewer.port}/inside?token=${viewer.token}`, { headers: { Origin: own } });
   const answers = new Map();
   const offs = [];
+  const models = [];
   let took; // what its library says the answer took it, as api/inside.js does
   socket.onmessage = ({ data }) => {
     const message = JSON.parse(data);
@@ -1087,6 +1106,8 @@ test("an extension inside a page the launcher opened: its session at /inside, wi
                                                     ...(took === undefined ? {} : { tookMs: took }) })), 10);
     } else if (message.method === "hooks.off") {
       offs.push(message.params);
+    } else if (message.method === "model") {
+      models.push(message.params);
     } else {
       answers.set(message.id, message);
     }
@@ -1107,11 +1128,24 @@ test("an extension inside a page the launcher opened: its session at /inside, wi
     assert.equal(hello.result.protocol, "2.0");
     assert.deepEqual(hello.result.inside, { id: "dev.checks", permissions: { network: ["https://a.example"] } });
     assert.ok(await until(() => viewer.clients.sessions.some((s) => s.name === "checks")), "listed as connected");
-    // No file by path, and none of the others' commands, which are the AI app's to list and run.
+    // No file by path, and none of the others' commands, which are the AI app's to list and run:
+    // its capability report lists none of them, and its storage, which it has by its id.
+    for (const method of ["open", "commands.list", "commands.run"]) {
+      assert.ok(!hello.result.methods.includes(method), `${method} isn't offered`);
+    }
+    assert.ok(hello.result.methods.includes("draw.set") && hello.result.methods.includes("storage.get"));
+    assert.ok(hello.result.groups.includes("storage"));
+    assert.deepEqual(validate(welcomeSchema, hello.result), []);
     assert.equal((await ask(2, "open", { path: "/etc/hosts" })).error.code, -32005);
     assert.equal((await ask(3, "commands.list")).error.code, -32005);
     assert.equal((await ask(4, "commands.run", { client: 1, command: "x" })).error.code, -32005);
     assert.equal((await ask(5, "hello", { protocols: [2] })).error.code, -32600, "hello was said");
+    // Its files by name, not where they are on this computer.
+    assert.deepEqual((await ask(20, "describe")).result.files, [{ name: "rotor.stl", bytes: 10, hash: "0".repeat(32) }]);
+    await ask(21, "subscribe", { events: ["model"] });
+    page.emit("model", { names: ["rotor.stl"], files: [{ name: "rotor.stl", path: files[0].path }] });
+    assert.ok(await until(() => models.length === 1));
+    assert.deepEqual(models[0].files, [{ name: "rotor.stl" }]);
 
     // Its hooks' answers have less time than a program's outside: three later than 4 ms take it.
     // What counts is the time it says it took, from hearing the ask to answering, and not the
@@ -1257,4 +1291,163 @@ test("protocol 2: a program's HTML panels, beside the view or in a sheet, and th
   assert.ok(await until(() => again.asked.some((a) => a.method === "html.hide")));
   assert.match(again.asked.find((a) => a.method === "html.hide").params.owner, /^c\d+$/);
   again.detach();
+});
+
+test("an extension's storage that can't be read is an error, and left as it is, never written over", async () => {
+  const home = mkdtempSync(join(tmpdir(), "geometryview-storage-"));
+  try {
+    assert.deepEqual(await readStorage(home, "com.example.kept"), {}, "nothing kept yet");
+    await writeStorage(home, "com.example.kept", { a: 1 });
+    assert.deepEqual(await readStorage(home, "com.example.kept"), { a: 1 });
+    const path = join(home, "storage", "com.example.kept.json");
+    for (const text of ["{ half written", "[1, 2]", "null"]) {
+      writeFileSync(path, text);
+      await assert.rejects(readStorage(home, "com.example.kept"), (error) => {
+        assert.equal(error.code, -32603);
+        assert.match(error.message, /left as it is/);
+        return true;
+      });
+      assert.equal(readFileSync(path, "utf8"), text);
+    }
+    mkdirSync(join(home, "storage", "com.example.folder.json"));
+    await assert.rejects(readStorage(home, "com.example.folder"), /can't be read \(EISDIR\)/);
+    await assert.rejects(readStorage(home, "../escape"), /keeps nothing/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("measure_model names any part: by name, by path, the nth of a parent's parts of one name, or unnamed", () => {
+  const node = (name, kind, parent) => ({ name, kind, parent, bodies: [0, 1] });
+  const nodes = [
+    node("asm", "assembly", -1),       // 0
+    node("pin", "part", 0),            // 1
+    node("pin", "part", 0),            // 2
+    node("Plate", "part", 0),          // 3
+    node("", "part", 0),               // 4: an STL's part has no name
+    node("sub", "assembly", 0),        // 5
+    node("pin", "part", 5),            // 6
+  ];
+  assert.equal(findPart(nodes, "plate"), 3);
+  assert.equal(findPart(nodes, "(unnamed part)"), 4);
+  assert.equal(findPart(nodes, "asm/(unnamed part)"), 4);
+  assert.throws(() => findPart(nodes, "pin"), (error) => {
+    // Each path it suggests names one part.
+    const suggested = [...error.message.matchAll(/"([^"]+\/[^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(suggested, ["asm/pin[1]", "asm/pin[2]", "asm/sub/pin"]);
+    assert.deepEqual(suggested.map((path) => findPart(nodes, path)), [1, 2, 6]);
+    return true;
+  });
+  assert.throws(() => findPart(nodes, "asm/pin"), /2 parts are named "asm\/pin": name one by its path, as "asm\/pin\[1\]", "asm\/pin\[2\]"/);
+  assert.equal(findPart(nodes, "ASM/PIN[2]"), 2);
+  assert.equal(findPart(nodes, "pin[2]"), 2, "a step alone, as a name");
+  assert.throws(() => findPart(nodes, "asm/pin[3]"), /Nothing's path is/);
+});
+
+test("a viewer that stops being the newest is cleared of what programs showed there; the newest is shown it all", async () => {
+  const handlers = {
+    annotations: ({ text }) => ({ layer: JSON.parse(text).id }),
+    "drawing.set": ({ owner, params }) => ({ owner, drawing: params.id, items: params.items.length, drawn: params.items.length }),
+    "appearance.set": ({ owner, params }) => ({ owner, appearance: params.id, items: params.items.length }),
+    html: () => ({}),
+  };
+  const first = fakePage(handlers);
+  viewer.bridge.attach(first.connection);
+  const program = await connect({ home, protocols: [2, 1], client: { name: "moves-along" } });
+  const line = { kind: "line", points: [[0, 0, 0], [1, 0, 0]] };
+  const methods = (page) => page.asked.map((a) => a.method);
+  let second, third;
+  try {
+    await program.subscribe(["selection"]);
+    await program.request("hooks.set", { points: ["hover"] });
+    await program.request("commands.set", { commands: [{ id: "check", title: "Check" }] });
+    await program.request("layers.set", { schema: "geometryview.annotations/1", id: "mine", title: "Mine", items: [] });
+    await program.request("draw.set", { id: "d", items: [line] });
+    await program.request("appearance.set", { id: "a", items: [{ target: { part: "#1" }, opacity: 0.5 }] });
+    await program.request("html.show", { id: "p", html: "<p>Hi</p>", title: "Panel" });
+    const before = first.asked.length;
+
+    // A second viewer connects: requests go there now. The first is told to drop it all, and to
+    // ask nothing more; the second is shown it all.
+    second = fakePage(handlers);
+    viewer.bridge.attach(second.connection);
+    const wanted = ["subscribe", "hooks.set", "programs", "annotations", "drawing.set", "appearance.set", "html.show"];
+    assert.ok(await until(() => wanted.every((m) => methods(second).includes(m))), JSON.stringify(methods(second)));
+    const cleared = () => first.asked.slice(before);
+    const clearing = ["subscribe", "hooks.set", "programs", "clients", "annotations.clear", "drawing.clear",
+                      "appearance.clear", "html.hide"];
+    assert.ok(await until(() => clearing.every((m) => cleared().some((a) => a.method === m))), JSON.stringify(cleared()));
+    const last = (page, method) => page.asked.findLast((a) => a.method === method).params;
+    assert.deepEqual(last(first, "subscribe"), { events: [] });
+    assert.deepEqual(last(first, "hooks.set"), { points: [] });
+    assert.deepEqual(last(first, "programs"), { programs: [] });
+    assert.deepEqual(last(second, "subscribe"), { events: ["selection"] });
+    assert.deepEqual(last(second, "hooks.set"), { points: ["hover"] });
+    assert.equal(last(second, "programs").programs[0].commands[0].id, "check");
+    assert.equal(JSON.parse(last(second, "annotations").text).title, "Mine");
+    assert.deepEqual(last(second, "drawing.set").params.items, [line]);
+    assert.equal(last(second, "appearance.set").params.id, "a");
+    assert.equal(last(second, "html.show").id, "p");
+    assert.ok(!cleared().some((a) => ["annotations", "drawing.set", "appearance.set", "html.show"].includes(a.method)));
+
+    // Events from a viewer no longer the newest are not heard; the newest's are.
+    const heard = [];
+    program.on("selection", (params) => heard.push(params));
+    first.emit("selection", { count: 1 });
+    second.emit("selection", { count: 2 });
+    assert.ok(await until(() => heard.length === 1));
+    assert.deepEqual(heard, [{ count: 2 }]);
+
+    // A hook asked by the newest is answered to it, even if another becomes the newest meanwhile.
+    program.handle("hook.hover", async () => {
+      await new Promise((done) => setTimeout(done, 20));
+      return { show: [] };
+    });
+    second.emit("hook.ask", { ask: 3, point: "hover", under: {} });
+    third = fakePage(handlers);
+    viewer.bridge.attach(third.connection);
+    assert.ok(await until(() => second.asked.some((a) => a.method === "hook.answer")));
+    assert.ok(!third.asked.some((a) => a.method === "hook.answer"));
+
+    // The newest closing, the one before it is the newest again, and is shown it all once more.
+    const known = second.asked.length;
+    third.detach();
+    assert.ok(await until(() => wanted.every((m) => second.asked.slice(known).some((a) => a.method === m))),
+              JSON.stringify(second.asked.slice(known).map((a) => a.method)));
+  } finally {
+    program.close();
+    third?.detach();
+    second?.detach();
+    first.detach();
+  }
+});
+
+test("what fails with nothing waiting on it is said, unless the viewer it went to went", async () => {
+  const { Sessions } = await import("../../Web/viewer/api/sessions.js");
+  const warned = [];
+  const asked = [];
+  let failing = Object.assign(new Error("The viewer's page was closed."), { gone: true });
+  const bridge = {
+    kind: "browser", connected: true, onevent: null, onattach: null,
+    request: async (method) => {
+      asked.push(method);
+      if (method === "clients") throw failing;
+      return {};
+    },
+  };
+  const hub = new Sessions({ bridge, version: "0", order: { ranks: () => new Map(), move() {} },
+                             authorise: () => true, warn: (text) => warned.push(text) });
+  const connection = { send() {}, close() {}, buffered: 0 };
+  hub.attach(connection);
+  // Told who is connected as it says hello, the viewer goes: that isn't said.
+  connection.onmessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "hello", params: { token: "t", protocols: [1] } }));
+  assert.ok(await until(() => asked.includes("clients")));
+  await new Promise((done) => setTimeout(done, 20));
+  assert.deepEqual(warned, []);
+  // Another connects, and fails to hear it: that is.
+  failing = new Error("The page broke.");
+  bridge.onattach();
+  assert.ok(await until(() => warned.length > 0));
+  assert.deepEqual(warned, ["clients: The page broke."]);
+  connection.onclose();
 });

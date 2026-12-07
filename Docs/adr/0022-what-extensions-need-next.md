@@ -1,7 +1,8 @@
 # ADR 0022: What extensions need next: places, pins, disclosure, hover, facts, groups and details
 
 Status: accepted (2026-12-06), for places, pins, disclosure, hover previews, card facts, groups,
-the list's search and detail views.
+the list's search and detail views. [ADR 0023](0023-extensions-v2.md), decision 6, moves them into
+the kit.
 
 ## Context
 

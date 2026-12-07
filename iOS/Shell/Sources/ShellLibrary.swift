@@ -32,6 +32,8 @@ final class ShellLibrary: NSObject, WKScriptMessageHandlerWithReply, UIDocumentP
 
     private let opened: OpenedFiles
     weak var webView: WKWebView?
+    /// Whether a message came from the viewer itself, not a frame in it (App.swift).
+    var isViewer: (WKScriptMessage) -> Bool = { _ in false }
     private var folders: [Folder]?
     private var picking: Picking?
     private var reply: ((Any?, String?) -> Void)?
@@ -46,6 +48,10 @@ final class ShellLibrary: NSObject, WKScriptMessageHandlerWithReply, UIDocumentP
         didReceive message: WKScriptMessage,
         replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void
     ) {
+        guard isViewer(message) else {
+            replyHandler(nil, "Only the viewer itself asks the shell.")
+            return
+        }
         guard let body = message.body as? [String: Any], let op = body["op"] as? String else {
             replyHandler(nil, "The shell did not understand that request.")
             return

@@ -23,6 +23,7 @@ enum FunctionConstant : NSUInteger {
     kConstantMarkHidden = 12,
     kConstantLabelInk = 13,
     kConstantMarkOver = 14,
+    kConstantFadedPass = 15,
 };
 
 struct Pipelines {
@@ -34,6 +35,9 @@ struct Pipelines {
     // Ghosts by lighting, then by whether they write pick ids, which they do while the ghost tool
     // is held so a click can bring one back.
     id<MTLRenderPipelineState> ghost[2][2][2];
+    // The parts faded by an opacity of their own, not ghosted: drawn as ghosts are, picked as
+    // solid parts are.
+    id<MTLRenderPipelineState> faded[2][2];
     id<MTLRenderPipelineState> shadow[2]; // solid faces flattened onto the ground
     // See-through, by lighting where it matters: the shell's far walls, its nearest front faces
     // into depth, and those faces blended.

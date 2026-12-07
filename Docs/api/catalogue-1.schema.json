@@ -9,7 +9,7 @@
     "schema": { "const": "geometryview.catalogue/1" },
     "name": { "type": "string", "minLength": 1, "maxLength": 64 },
     "owner": { "type": "string", "maxLength": 64 },
-    "homepage": { "type": "string", "format": "uri", "pattern": "^https://" },
+    "homepage": { "type": "string", "format": "uri", "pattern": "^https://[^\\s/?#]+[^\\s]*$|^http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]{1,5})?(/[^\\s]*)?$" },
     "extensions": {
       "type": "array",
       "maxItems": 10000,
@@ -22,8 +22,8 @@
           "publisher": { "type": "string", "maxLength": 64 },
           "description": { "type": "string", "maxLength": 512 },
           "keywords": { "type": "array", "items": { "type": "string", "maxLength": 32 }, "maxItems": 16 },
-          "icon": { "type": "string", "format": "uri", "pattern": "^https://" },
-          "homepage": { "type": "string", "format": "uri", "pattern": "^https://" },
+          "icon": { "type": "string", "format": "uri", "pattern": "^https://[^\\s/?#]+[^\\s]*$|^http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]{1,5})?(/[^\\s]*)?$" },
+          "homepage": { "type": "string", "format": "uri", "pattern": "^https://[^\\s/?#]+[^\\s]*$|^http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]{1,5})?(/[^\\s]*)?$" },
           "versions": {
             "description": "Newest first.",
             "type": "array",
@@ -45,10 +45,10 @@
                     "type": "object",
                     "required": ["url", "sha256", "size"],
                     "properties": {
-                      "url": { "type": "string", "format": "uri", "pattern": "^https://" },
+                      "url": { "type": "string", "format": "uri", "pattern": "^https://[^\\s/?#]+[^\\s]*$|^http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]{1,5})?(/[^\\s]*)?$" },
                       "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
                       "size": { "description": "Bytes; the download stops past it.", "type": "integer", "minimum": 1, "maximum": 536870912 },
-                      "signature": { "description": "Optional: an Ed25519 signature over the zip's bytes, in base64, at url; publisherKey is the publisher's raw 32-byte Ed25519 public key, in base64. Once a package is installed signed, an update must be signed by the same key. One that can't be read leaves the version out.", "type": "object", "required": ["url", "publisherKey"], "properties": { "url": { "type": "string", "pattern": "^https://" }, "publisherKey": { "type": "string", "minLength": 1, "maxLength": 256 } } }
+                      "signature": { "description": "Optional: an Ed25519 signature over the zip's bytes, in base64, at url; publisherKey is the publisher's raw 32-byte Ed25519 public key, in base64. Once a package is installed signed, an update must be signed by the same key. One that can't be read leaves the version out.", "type": "object", "required": ["url", "publisherKey"], "properties": { "url": { "type": "string", "pattern": "^https://[^\\s/?#]+[^\\s]*$|^http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]{1,5})?(/[^\\s]*)?$" }, "publisherKey": { "type": "string", "minLength": 1, "maxLength": 256 } } }
                     }
                   }
                 }

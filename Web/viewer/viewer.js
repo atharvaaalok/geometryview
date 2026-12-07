@@ -1659,6 +1659,8 @@ async function openExtensionsPage(tab) {
       const store = () => import("./extensions-store.js");
       connect = await pageHub({
         request: handlersRequest(handlers), version: engine.version, events: (send) => { sendProtocolEvent = send; },
+        // The iPhone's shell says so: the capability report names the surface.
+        kind: window.webkit?.messageHandlers?.shell ? "iphone" : "browser",
         // The packages this page keeps itself, by their manifests, read as it changes them.
         packages: {
           of: (id) => (pageManifests.has(id) ? { id, manifest: pageManifests.get(id) } : null),
@@ -2189,6 +2191,10 @@ function bridgeHandlers() {
         if (answer.installed) holdHint.notice(`${answer.name} ${answer.version} is installed.`);
         return answer;
       },
+      // An AI app asks to start a program the person starts themselves: they choose.
+      async "programs.propose"({ name, command }) {
+        return (await theExtensionsPage()).proposeStart({ name: String(name ?? ""), command: String(command ?? "") });
+      },
       "extensions.run"({ packages = [], styles = [] }) {
         window.geometryViewExtensions.styles(Array.isArray(styles) ? styles : []);
         window.geometryViewExtensions.run(Array.isArray(packages) ? packages : []).catch(() => {});
@@ -2305,12 +2311,13 @@ function bridgeHandlers() {
         return {};
       },
 
-      // What the person sees, or a view asked for, as the render request draws one.
+      // What the person sees. Another view is never drawn in theirs (ADR 0023, decision 2): the
+      // hub has gcli draw it, apart.
       async picture(view) {
         if (names.filter(Boolean).length === 0) throw notOpen();
-        const asked = ["azimuth", "elevation", "perspective", "style", "colour", "isolate", "section",
-                       "planes", "annotations", "focus", "place", "triangles"].some((k) => view[k] !== undefined);
-        if (asked) return own.render(view);
+        if (Object.keys(view ?? {}).length > 0) {
+          throw Object.assign(new Error("The viewer pictures what the person sees: leave the view out."), { code: -32005 });
+        }
         const blob = await pictureBlob();
         if (!blob) throw Object.assign(new Error("The viewer could not draw a picture."), { code: -32603 });
         const bitmap = await createImageBitmap(blob);

@@ -137,6 +137,15 @@ test("the checker refuses a keyword it doesn't know rather than passing it", () 
   assert.throws(() => validate({ dependentRequired: { a: ["b"] } }, {}), /doesn't know the keyword "dependentRequired"/);
 });
 
+test("an inside extension's welcome names its origins as its manifest does", () => {
+  const welcome = json("Docs/api/examples/welcome.json");
+  const inside = (network) => ({ ...welcome, inside: { id: "com.example.x", permissions: { network } } });
+  assert.deepEqual(validate(welcomeSchema, inside(["https://api.example.com", "https://e.com:8443",
+                                                   "http://localhost:8000", "http://[::1]"])), []);
+  assert.notDeepEqual(validate(welcomeSchema, inside(["http://example.com"])), []);
+  assert.notDeepEqual(validate(welcomeSchema, inside(["https://example.com/path"])), []);
+});
+
 test("the capability report offers what the layer schema defines", () => {
   const welcome = json("Docs/api/examples/welcome.json");
   assert.deepEqual(validate(welcomeSchema, welcome), []);

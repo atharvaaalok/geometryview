@@ -17,6 +17,22 @@
       "homepage": "https://github.com/atharvaaalok/geometryview/tree/main/Docs/api/examples/extensions/styles",
       "versions": [
         {
+          "version": "1.0.1",
+          "engines": {
+            "geometryview": ">=0.11.0"
+          },
+          "permissions": {
+            "network": []
+          },
+          "packages": {
+            "any": {
+              "url": "https://raw.githubusercontent.com/atharvaaalok/geometryview/main/catalogue/com.aalok.geometryview.styles-1.0.1.zip",
+              "size": 1717,
+              "sha256": "ec700355be1158d3daec3077fbbee7046c500fbcfbe7825a504bd351bafeb871"
+            }
+          }
+        },
+        {
           "version": "1.0.0",
           "engines": {
             "geometryview": ">=0.10.1"
@@ -47,6 +63,22 @@
       ],
       "homepage": "https://github.com/atharvaaalok/geometryview/tree/main/Docs/api/examples/extensions/simulation",
       "versions": [
+        {
+          "version": "1.0.1",
+          "engines": {
+            "geometryview": ">=0.11.0"
+          },
+          "permissions": {
+            "network": []
+          },
+          "packages": {
+            "any": {
+              "url": "https://raw.githubusercontent.com/atharvaaalok/geometryview/main/catalogue/com.aalok.geometryview.simulation-1.0.1.zip",
+              "size": 12305,
+              "sha256": "f37b84115f9c732c38d221d998ac6e848efab42e176a08181bdaf0bcb40b97dd"
+            }
+          }
+        },
         {
           "version": "1.0.0",
           "engines": {

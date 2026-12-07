@@ -1,5 +1,6 @@
 // Fuzzes the protocol's framing and dispatch: random bytes, broken frames, and random JSON-RPC
-// before and after hello, against a page that answers at random and sends random events. The
+// before and after hello, protocol 1's and 2's, with hook answers to questions asked or not,
+// against a page that answers at random and sends random events, the hooks' questions among them. The
 // launcher must never throw, must answer every request it read or close the connection, and must
 // still serve a well-behaved client afterwards.
 //
@@ -33,7 +34,11 @@ const pick = (list) => list[below(list.length)];
 
 const kMethods = ["hello", "open", "describe", "structure", "layers.set", "layers.patch", "layers.clear",
                   "layers.list", "focus", "camera.get", "camera.set", "camera.frame", "section", "picture",
-                  "pick", "subscribe", "nope", "", "__proto__", "constructor", "toString"];
+                  "pick", "subscribe", "nope", "", "__proto__", "constructor", "toString",
+                  // protocol 2's, hooks among them
+                  "hooks.set", "hooks.list", "drawings.set", "drawings.clear", "appearance.set", "commands.set",
+                  "panels.set", "html.show", "html.post", "storage.get", "storage.set", "programs.propose",
+                  "extensions.propose"];
 const kEvents = ["model", "selection", "hover", "pick", "camera", "style", "focus", "weather"];
 
 function value(depth = 0) {
@@ -50,7 +55,8 @@ function value(depth = 0) {
       const object = {};
       for (let i = below(5); i > 0; --i) {
         object[pick(["id", "items", "layer", "item", "events", "planes", "path", "x", "y", "box", "set",
-                     "remove", "token", "protocols", "schema", "__proto__", "eye"])] = value(depth + 1);
+                     "remove", "token", "protocols", "schema", "__proto__", "eye", "points", "show", "card",
+                     "ask", "under", "tookMs"])] = value(depth + 1);
       }
       return object;
     }
@@ -58,12 +64,23 @@ function value(depth = 0) {
 }
 
 function message(token) {
+  // An answer to a question the viewer may or may not have asked, a hook's: any id, any result.
+  if (random() < 0.15) {
+    const answer = { jsonrpc: "2.0", id: random() < 0.8 ? below(1000) : value() };
+    if (random() < 0.7) answer.result = random() < 0.5 ? { show: value(), card: value() } : value();
+    else answer.error = value();
+    if (random() < 0.5) answer.tookMs = value();
+    return JSON.stringify(answer);
+  }
   const m = { jsonrpc: random() < 0.95 ? "2.0" : value(), method: pick(kMethods), params: value() };
   if (random() < 0.9) m.id = random() < 0.8 ? below(1000) : value();
   if (m.method === "hello" && random() < 0.7) {
-    m.params = { token: random() < 0.8 ? token : value(), protocols: random() < 0.8 ? [1] : value() };
+    m.params = { token: random() < 0.8 ? token : value(), protocols: random() < 0.8 ? pick([[1], [2], [2, 1]]) : value() };
   }
   if (m.method === "subscribe" && random() < 0.7) m.params = { events: [pick(kEvents), pick(kEvents)] };
+  if (m.method === "hooks.set" && random() < 0.7) {
+    m.params = { points: [pick(["hover", "click", "card", "nope"]), pick(["hover", "click"])] };
+  }
   return JSON.stringify(m);
 }
 
@@ -122,6 +139,11 @@ before(async () => {
         if (random() < 0.3) {
           connection.onmessage(JSON.stringify({ event: pick(kEvents), params: value() }));
         }
+        // The engine asks the hooks, about anything.
+        if (random() < 0.3) {
+          connection.onmessage(JSON.stringify({ event: "hook.ask", params: random() < 0.8
+            ? { ask: below(1000), point: pick(["hover", "click", "card", "nope"]), under: value() } : value() }));
+        }
       }, below(3));
     },
     close() {},
@@ -141,7 +163,7 @@ test(`framing and dispatch survive anything (seed ${seed}, ${seconds} s)`, async
   }
   // Still serving: a client says hello and is answered.
   const client = await connect({ home });
-  assert.equal(client.welcome.protocol, "1.0");
+  assert.equal(client.welcome.protocol, "1.1");
   client.close();
   process.stdout.write(`# fuzz: ${sessions * 8} connections, seed ${seed}\n`);
 });

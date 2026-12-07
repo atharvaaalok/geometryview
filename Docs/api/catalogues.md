@@ -63,12 +63,15 @@ repository's raw file:
   `raw.githubusercontent.com` and GitHub Pages are; GitHub's release downloads aren't, so a package
   there installs only where a launcher is.
 - **A package's zip** holds the package folder's files, its manifest at the root or inside one top
-  folder, as GitHub's archives have it.
+  folder, as GitHub's archives have it. A program in it keeps the Unix permissions the zip records
+  (`zip` on a Mac or Linux does): mark it runnable (`chmod +x`) before packing.
 
 ### Signing a package
 
 A signature says who made the zip. It is optional; once a package is installed signed, each update
-must be signed by the same key, or it isn't installed.
+must be signed by the same key, or it isn't installed. Where a package came from, and its key, are
+kept after it is uninstalled: installed again from another catalogue or by another key, it starts
+again, what it kept cleared, and its install sheet says so.
 
 ```sh
 openssl genpkey -algorithm ed25519 -out publisher.pem          # once; keep it private
@@ -78,7 +81,8 @@ openssl pkeyutl -sign -inkey publisher.pem -rawin -in heat-1.2.0.zip | base64 > 
 
 That is OpenSSL 3 (on a Mac, Homebrew's `openssl@3`: the system's LibreSSL can't). The signature is
 Ed25519's, over the zip's bytes, in base64; `publisherKey` is the raw 32-byte public key, in
-base64. The install sheet shows the key's fingerprint, the first 16 hex digits of its SHA-256.
+base64. The install sheet shows the key's fingerprint, the first 32 hex digits (128 bits) of its
+SHA-256.
 
 ## GeometryView's catalogue, and others
 
@@ -108,13 +112,21 @@ Nothing is installed without the person's click on the install sheet, and nothin
    names, two names that differ only in case, encrypted or damaged entries, ZIP64 and archives in
    parts are refused, as are more than 20,000 files or 512 MB.
 3. **Its manifest is checked** ([packages.md](packages.md)), and must be the entry's id and version.
+   Each file it names must be in the package. Its `network` may name no address on this computer
+   or its network (`localhost`, `127.0.0.1`, `192.168.…`, `.local` and the like): only a package
+   the person adds from a folder of their own may, to develop one.
 4. **The sheet:** the package's name, publisher and id; its catalogue, marked if not GeometryView's;
-   its signature; what it runs (nothing, code inside the viewer, a program on this computer); where
-   it may reach on the network; what it adds (commands, panels, styles, hooks). **Install** keeps
-   it; **Cancel** leaves nothing behind.
+   its signature's key; what it runs: nothing, code inside the viewer, or a program on this
+   computer, with its command, said to read and change the person's files and reach the network as
+   their own programs can; where its code in the viewer may reach, and so load code from; what it
+   adds (commands, panels, styles, hooks). Cancel has the focus. **Install** unpacks and keeps it;
+   **Cancel** leaves nothing behind.
 
 An update is installed the same way, in the place of the version before, enabled or disabled as
-that was. `~/.geometryview/extensions.json` records the catalogue each came from and its key.
+that was. Only a newer version is an update: an older one is installed only when asked for by
+name (`geometryview extensions install <id> <version>`). `~/.geometryview/extensions.json`
+records the catalogue each came from and its key, and keeps them, under `pins`, after it is
+uninstalled.
 
 ## The Extensions page
 
@@ -159,6 +171,8 @@ AI apps find packages, and propose them, never install: the person installs, in 
 - `install_extension {id, catalogue?}`: shows the install sheet in the viewer, opening one if none
   is, and answers once the person chose, within 10 minutes.
 - `list_programs`, `start_program {id}`: the programs the person's packages run, and their state.
+  One the person starts themselves (`start: "asked"`) starts only once they agree, on a sheet in
+  the viewer that names its command, Cancel with the focus.
 
 **Over the protocol** ([protocol-2.md](protocol-2.md)), to the person's programs (the launcher's
 token), not to programs a package runs:
@@ -170,7 +184,8 @@ token), not to programs a package runs:
 | `extensions.catalogues` | `fresh?` | `{catalogues: [{url, name, checked, count, left, problems, error}]}` |
 | `extensions.propose` | `id`, `catalogue?` | `{installed, version?, name?}`, once the person chose |
 | `programs.list` | | `{programs: [{id, name, version, start, enabled, state, why, pid?, log}]}` |
-| `programs.start`, `programs.stop` | `id` | as `programs.list` |
+| `programs.start`, `programs.stop` | `id` | as `programs.list`; `programs.start` once it has started, or an error saying why |
+| `programs.propose` | `id` | `{started, programs}`: an `asked` program, once the person chose; another, started |
 
 ## The viewer's calls on the launcher
 

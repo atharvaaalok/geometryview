@@ -92,10 +92,11 @@ The client's first message:
 ```
 
 **The answer is the capability report** (`welcome-1.schema.json`; `examples/welcome.json`):
-- the protocol version chosen, and the viewer's version and surface;
+- the protocol version chosen, and the viewer's version and surface: `browser`, `mac` or `iphone`;
 - the schemas it reads;
 - the shape kinds, target forms, tones and contexts it knows;
-- its methods and events;
+- its methods and events: those this session is offered, and no others (an extension inside the
+  viewer, say, has no `open` and no `commands.list` or `commands.run`);
 - its limits.
 
 A client uses only what the report lists. A viewer that speaks none of the versions offered answers
@@ -119,7 +120,7 @@ A client uses only what the report lists. A viewer that speaks none of the versi
 | `camera.set` | Any of `eye`, `target`, `up`, `height`, `fov`, `projection` (`orthographic` or `perspective`), and `fly` | `{}`. The rest stay. Projection alone keeps the target as large. |
 | `camera.frame` | `{box: {min, max}, from, fly}` | `{}`. Frames the box in the clear area, looking from `from` (a direction toward the eye) if given. |
 | `section` | `{planes: [{point, normal}]}`, up to six; `[]` for none | `{}`. Each plane removes the side its normal points to. |
-| `picture` | `{}`, or a view as MCP's `render_view` takes it (`view`, `azimuth`, `elevation`, `perspective`, `style`, `colour`, `isolate`, `section`, `planes`, `triangles`, `width`, `height`), with `layer` and `focus` naming this session's layer and item | `{png, width, height}`, the PNG in base64. With no view, exactly what the person sees, without the view cube. A view is checked as `render_view` checks it: sizes from 16 to 8,192, `section` as `[{axis, at}]`, up to six `planes`. |
+| `picture` | `{}`, or a view as MCP's `render_view` takes it (`view`, `azimuth`, `elevation`, `perspective`, `style`, `colour`, `isolate`, `section`, `planes`, `triangles`, `width`, `height`), with `layer` and `focus` naming this session's layer and item | `{png, width, height}`, the PNG in base64. With no view, exactly what the person sees, without the view cube. A view is checked as `render_view` checks it: sizes from 16 to 8,192, `section` as `[{axis, at}]`, up to six `planes`. It is drawn apart from the person's view, never in it, by gcli, the native engine, with this session's drawings and appearances: that needs one file open, opened by its path, and gcli built (a Mac); otherwise `-32005`. |
 | `pick` | `{x, y}` in points | `{}` for nothing. For a part: `{document, node, name, path, part, partPath, face, point}`; `node` is the body, `part` its part, `face` its index in the body. For an annotation's mark, pin, label or mesh: `{layer, item}`. It answers from the view as left by everything asked before it: after `camera.set`, from the frame that draws the new camera. |
 | `subscribe` | `{events}` | `{events}`. These events, in place of any asked for before. |
 | `commands.set` | `{commands: [{id, title, key}]}` | `{shown, commands: [{id, key} or {id, refused}], problems}`. This session's commands, in place of any before. See "Commands and panels". |
@@ -247,6 +248,9 @@ The JSON-RPC codes (`-32700`, `-32600`, `-32601`, `-32602`, `-32603`), plus Geom
 
 - **Additions raise the minor version,** which the capability report gives (`1.0`, `1.1`, …): a new
   method, event, shape kind or field.
+- **1.1** (GeometryView 0.10 to 0.11.2) added to 1.0 (0.9): `focus.step` and `focus.context`; the
+  report's `annotations.features`; files' `path` in `describe` and the `model` event; the `iphone`
+  surface; and a report of this session's methods alone.
 - **A breaking change needs `api/2` and an ADR.** A viewer may then speak both, and the handshake
   picks.
 - **Version 2** ([protocol-2.md](protocol-2.md), ADR 0023) is version 1 and more: a client that

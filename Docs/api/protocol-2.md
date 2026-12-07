@@ -41,8 +41,9 @@ A client that speaks both says so, newest first:
 
 **The viewer picks the newest it speaks.** Its capability report then says `"protocol": "2.0"`, and
 adds:
-- `groups`: the groups it offers, of `scene`, `appearance`, `drawing`, `text`, `views`, `events`,
-  `hooks`, `ui`, `pictures` and `storage`;
+- `groups`: the groups it offers this session, of `scene`, `appearance`, `drawing`, `text`, `views`,
+  `events`, `hooks`, `ui`, `pictures` and `storage` (`storage` to an extension or program known by
+  its id, where the viewer keeps it);
 - `scene`: the geometry queries it answers, and the most triangles one reads:
   `{"queries": ["scene.box", …], "triangles": 4000000}`;
 - `appearance`: what appearances may give: `most` appearances a session, and what a part and a face
@@ -159,7 +160,7 @@ any of:
 |---|---|---|---|
 | `colour` (or `color`) | `#rrggbb`, drawn as a file's colour is, in every style; `#rrggbbaa`'s alpha is its opacity if none is given | ✓ | |
 | `tone` | The style's colour for a tone; a colour in the same item wins | ✓ | ✓ |
-| `opacity` | 0 to 1: fainter, in its own colour, as a ghost is drawn; 0 hides it | ✓ | |
+| `opacity` | 0 to 1: fainter, in its own colour, as a ghost is drawn, but still found by the pointer, as a ghost isn't; on a part the person ghosts, the ghost's opacity times this; 0 hides it | ✓ | |
 | `hidden` | `true` hides it; `false` undoes an earlier item's hiding, never the person's | ✓ | ✓ |
 | `lit` | `true` lights it as hover lights a part | ✓ | ✓ |
 
@@ -232,7 +233,8 @@ step").
 
 **A mesh** is drawn as the model's parts are: shaded, outlined in the style, cut by a section, in
 its colour or tone. Below an opacity of 1 it is see-through, and the pointer passes through it to
-what lies behind, as through a fainter part. It is none of the files' parts: it has no place in the
+what lies behind, as through a part the person ghosts (a part an appearance fades, the pointer
+still finds). It is none of the files' parts: it has no place in the
 tree, isn't framed or counted, and a click on it selects nothing. `width`, `pattern`,
 `hidden` and `lift` don't apply to it, and it can't be on the view. Its triangles are packed into
 pieces the renderer draws, beside the layers' meshes. Together they have room for 2,000,000 points,
@@ -335,7 +337,7 @@ Whatever none gives is the style's.
 | `tone` | One of the six: `note`, `accent`, `caution`, `critical`, `partner`, `reference`. The style's colour for it, as layers' tones are. An item's own colour or tone replaces the drawing's; given both, the colour is drawn. | `note` |
 | `opacity` | 0 to 1, times the colour's own alpha | 1 |
 | `width` | A line's, in points, above 0 and at most 100 | The style's |
-| `pattern` | A line's: `solid`, `dashed`, `phantom` or `centre` (or a role's name, as layers' are); or a dash list, 1 to 8 lengths in points, on then off, an odd list repeated | Solid |
+| `pattern` | A line's: `solid`, `dashed`, `phantom` or `centre` (or a role's name, as layers' are); or a dash list in points, on then off: 2, 4, 6 or 8 lengths, or 1 or 3, which repeat ([4] is 4 on, 4 off) | Solid |
 | `hidden` | How it shows where the model hides it: `dashed` (dashed, at half its opacity), `faint` (a third of its opacity), `hide`, or `over` (as where seen) | `dashed` |
 | `lift` | Toward the eye, in points, 0 to 1,000, so it stands off a face it lies on | 0 |
 | `anchor` | `model`, or `view`: over the model and its outlines, fixed on the view as the camera moves | `model` |
@@ -566,12 +568,18 @@ it; `welcome.inside` says what it is: `{"id", "permissions": {"network": [origin
 - **A frame with an origin of its own** (an opaque one), and a Worker in it: none of the page's
   storage, where the person's models and library are, and none of its document.
 - **No network but what its manifest lists:** `fetch` is the viewer's, to those origins alone
-  (https, or http on this computer), without the person's cookies, following no redirect. Nothing
-  else reaches the network: no WebSocket, no script from elsewhere.
+  (https, or http on this computer), never the viewer's own, without the person's cookies,
+  following no redirect: `GET`, `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE`, no header a browser
+  keeps for itself, 64 MB each way. Nothing else reaches the network: no WebSocket, no WebRTC, no
+  script from elsewhere. What it fetches it may run, as WebAssembly or a module of its own making:
+  its permissions say where its code may come from.
+- **No `eval`, and no Worker of its own:** `Function` from text is refused, and `Worker` is not
+  there, so all it runs is watched (below).
 - **WebAssembly** runs; its bytes come from the module or through `fetch`. The module is one file:
   it has no folder to import others from.
 - **What a program outside may and it may not:** `open` a file by its path, and `commands.list`
-  and `commands.run`, which are the AI app's: `-32005`.
+  and `commands.run`, which are the AI app's: `-32005`. `describe` and the `model` event give it
+  the files' names, not their paths.
 - **Its hooks' answers have less time:** 4 ms for hover, 16 ms for a click and the card;
   `welcome.hooks.budgetMs` says so. Three late in a row take the point, as a program's do, but
   what counts is its own time, from hearing the question to answering it, which its library adds

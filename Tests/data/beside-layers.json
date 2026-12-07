@@ -1,5 +1,5 @@
 {
-  "about": "The layers beside a model, as the Mac app (AnnotationLayers.swift, --beside-check) and the web viewer (beside-layers.js) both find them, and the id a layer takes where another file shown has its own.",
+  "about": "The layers beside a model, as the Mac app (AnnotationLayers.swift, --beside-check) and the web viewer (beside-layers.js) both find them, and the id a layer takes where another file shown has its own. `models` are the model files in the same folder, where a case needs them: a layer named for another model there is that model's own.",
   "beside": [
     {
       "name": "motor.annotations.json",
@@ -19,6 +19,42 @@
     {
       "name": "motor.v2.annotations.json",
       "stem": "motor",
+      "is": true
+    },
+    {
+      "name": "motor.v2.annotations.json",
+      "stem": "motor",
+      "models": [
+        "motor.step",
+        "motor.v2.step"
+      ],
+      "is": false
+    },
+    {
+      "name": "motor.v2.annotations.json",
+      "stem": "motor.v2",
+      "models": [
+        "motor.step",
+        "motor.v2.step"
+      ],
+      "is": true
+    },
+    {
+      "name": "motor.lint.annotations.json",
+      "stem": "motor",
+      "models": [
+        "motor.step",
+        "motor.v2.STL"
+      ],
+      "is": true
+    },
+    {
+      "name": "motor.V2.annotations.json",
+      "stem": "motor",
+      "models": [
+        "motor.step",
+        "motor.v2.stp"
+      ],
       "is": true
     },
     {

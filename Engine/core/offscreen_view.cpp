@@ -103,7 +103,8 @@ bool packMeshes(const GeoRenderOptions& options, const annotate::Marks& marks,
     const u32 markFocus = drawing.markFocus;
     const u8 context = drawing.meshContext;
     for (const annotate::MarkMesh& mesh : marks.meshes) {
-        // A drawing's mesh at its own opacity, with none of the focus.
+        // A drawing's mesh at its own opacity, with none of the focus: see-through below 1, and
+        // clicked through, as a ghost (core.cpp).
         const bool drawn = marks.items[mesh.mark].layer == annotate::kDrawnLayer;
         const u8 flag = drawn ? (mesh.opacity <= 0.0f  ? kStateHidden
                                  : mesh.opacity < 1.0f ? kStateGhost

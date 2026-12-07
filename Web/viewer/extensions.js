@@ -14,7 +14,13 @@ import { frameReady, frameSource } from "./frames.js";
 
 const kMostModuleBytes = 8 << 20;
 const kMostMessage = 16 << 20; // as the launcher's sockets take: characters, a byte or more each
-const kMostFetchBytes = 64 << 20;
+const kMostFetchBytes = 64 << 20; // an answer, read as it comes, and a request's body
+// What an extension's fetch may ask: these methods, and no header a browser keeps for itself.
+const kFetchMethods = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
+const kForbiddenHeaders = new Set(["accept-charset", "accept-encoding", "access-control-request-headers",
+  "access-control-request-method", "connection", "content-length", "cookie", "cookie2", "date", "dnt", "expect",
+  "host", "keep-alive", "origin", "referer", "set-cookie", "te", "trailer", "transfer-encoding", "upgrade", "via"]);
+const allowedHeader = (name) => !kForbiddenHeaders.has(name) && !name.startsWith("proxy-") && !name.startsWith("sec-");
 const kMostOrigins = 64;
 const kStartMs = 10_000;
 // The pages an extension runs in, and its HTML panels show in (frames.js says how they load).
@@ -125,14 +131,23 @@ export class ExtensionHost {
 
   /// Moves every extension to another hub, as the Mac app's do when it joins a launcher or leaves
   /// it: each is started again there, since its session, and what it showed, were the old hub's.
-  /// One whose session the old hub closed, as it went, moves too.
-  async moveTo(connect) {
+  /// One whose session the old hub closed, as it went, moves too. `packages`: whether that hub
+  /// keeps the person's packages, their files and storage. Where it doesn't, as the Mac app's own
+  /// doesn't yet, the packaged ones stop, saying why, and start again where a launcher runs them.
+  async moveTo(connect, { packages = true } = {}) {
     this.#connect = connect;
     const moving = [...this.#running.values()]
       .filter((entry) => entry.state === "running" || entry.state === "starting" ||
                          (entry.state === "stopped" && entry.closed));
     for (const { extension } of moving) this.stop(extension.id);
-    for (const { extension, packaged } of moving) await this.start(extension, { packaged }).catch(() => {});
+    for (const entry of moving) {
+      if (entry.packaged && !packages) {
+        entry.closed = false;
+        entry.why = "It runs while GeometryView is joined to the launcher that keeps its package.";
+        continue;
+      }
+      await this.start(entry.extension, { packaged: entry.packaged }).catch(() => {});
+    }
   }
 
   /// Stops an extension: its session ends, and with it what it showed.
@@ -261,21 +276,56 @@ export class ExtensionHost {
     } catch {
       // refused below
     }
-    if (!origin || !entry.extension.permissions.network.includes(origin)) {
+    // Never the page's own origin, whatever its manifest says: that is the viewer's, and on the
+    // iPhone its files'.
+    if (!origin || origin === location.origin || !entry.extension.permissions.network.includes(origin)) {
       answer({ error: `fetch: ${origin ?? url} is not an origin this extension may reach.` });
       return;
     }
+    const asked = String(method ?? "GET").toUpperCase();
+    if (!kFetchMethods.has(asked)) {
+      answer({ error: `fetch: ${asked} is not offered.` });
+      return;
+    }
+    if (body && body.byteLength > kMostFetchBytes) {
+      answer({ error: `fetch: a request's body is ${kMostFetchBytes >> 20} MB at most.` });
+      return;
+    }
+    const sent = (Array.isArray(headers) ? headers : [])
+      .filter((pair) => Array.isArray(pair) && pair.length === 2 && allowedHeader(String(pair[0]).toLowerCase()))
+      .map(([name, value]) => [String(name), String(value)]);
     try {
-      const response = await this.#fetcher(url, { method, headers, body, credentials: "omit", redirect: "error",
-                                                  mode: "cors", cache: "no-store",
+      const response = await this.#fetcher(url, { method: asked, headers: sent, body, credentials: "omit",
+                                                  redirect: "error", mode: "cors", cache: "no-store",
                                                   origins: entry.extension.permissions.network });
-      const bytes = await response.arrayBuffer();
-      if (bytes.byteLength > kMostFetchBytes) {
+      if (Number(response.headers.get("content-length")) > kMostFetchBytes) {
+        await response.body?.cancel();
         answer({ error: `fetch: an answer is ${kMostFetchBytes >> 20} MB at most.` });
         return;
       }
+      // Read as it comes, and stopped past the most.
+      const parts = [];
+      let length = 0;
+      const reader = response.body?.getReader();
+      for (;;) {
+        const { done, value } = reader ? await reader.read() : { done: true };
+        if (done) break;
+        length += value.byteLength;
+        if (length > kMostFetchBytes) {
+          await reader.cancel();
+          answer({ error: `fetch: an answer is ${kMostFetchBytes >> 20} MB at most.` });
+          return;
+        }
+        parts.push(value);
+      }
+      const bytes = new Uint8Array(length);
+      let at = 0;
+      for (const part of parts) {
+        bytes.set(part, at);
+        at += part.byteLength;
+      }
       answer({ status: response.status, statusText: response.statusText, headers: [...response.headers],
-               body: bytes });
+               body: bytes.buffer });
     } catch (error) {
       answer({ error: `fetch: ${error?.message ?? error}` });
     }
@@ -342,7 +392,8 @@ export async function pageHub({ request, version, events, kind = "browser", orde
   const { Sessions } = await import("./api/sessions.js");
   const bridge = { kind, connected: true, onevent: null, onattach: null, request };
   events((event, params) => bridge.onevent?.(event, params));
-  const hub = new Sessions({ bridge, version, order, packages, storage });
+  const hub = new Sessions({ bridge, version, order, packages, storage,
+                             warn: (text) => console.warn(`GeometryView: ${text}`) });
   return () => {
     const outside = { onmessage: null, onclose: null };
     const inside = {

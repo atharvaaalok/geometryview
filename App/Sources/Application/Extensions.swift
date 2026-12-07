@@ -13,6 +13,14 @@ import WebKit
 @MainActor
 final class Extensions: NSObject {
     static let scheme = "geometryview-extensions"
+    /// Safe mode: Shift held as the app opened (or `--safe`), and no extension runs this time, as
+    /// `?safe` on the page. Read once, at launch (AppDelegate).
+    private(set) static var safeMode = false
+
+    static func readSafeMode() {
+        safeMode =
+            NSEvent.modifierFlags.contains(.shift) || CommandLine.arguments.contains("--safe")
+    }
 
     private let programs: Programs
     /// The view the web view goes beneath everything in, so WebKit runs its processes at the
@@ -34,6 +42,13 @@ final class Extensions: NSObject {
     /// Runs an extension, as `geometryViewExtensions.start` takes it on the page: `id`, `name`,
     /// `version`, `module` (its text) and `permissions`.
     func start(_ given: [String: Any]) async throws {
+        if Self.safeMode {
+            throw NSError(
+                domain: "GeometryView",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Safe mode: no extension runs."]
+            )
+        }
         await ready()
         guard let webView,
             let data = try? JSONSerialization.data(withJSONObject: given)
@@ -51,7 +66,7 @@ final class Extensions: NSObject {
     /// Runs the person's packages as the launcher says, and stops those it no longer says
     /// (`ExtensionHost.run`). With none to run and none run, nothing is made.
     func run(_ packages: [[String: Any]]) async {
-        if packages.isEmpty && webView == nil {
+        if (packages.isEmpty || Self.safeMode) && webView == nil {
             return
         }
         await ready()
@@ -281,8 +296,18 @@ private final class HostView: WKWebView {
     override func accessibilityChildren() -> [Any]? { [] }
 }
 
-/// Says when the host page could not load, or its web content process went.
+/// Says when the host page could not load, or its web content process went; and keeps the host's
+/// web view on the app's own files and its extensions' frames, as a panel's is.
 private final class HostNavigation: NSObject, WKNavigationDelegate {
+    @MainActor
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor action: WKNavigationAction,
+        decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
+    ) {
+        decisionHandler(Extensions.ownNavigation(action) ? .allow : .cancel)
+    }
+
     func webView(
         _ webView: WKWebView,
         didFail navigation: WKNavigation!,
@@ -304,6 +329,29 @@ private final class HostNavigation: NSObject, WKNavigationDelegate {
     }
 }
 
+extension Extensions {
+    /// Whether a web view of the app's own may go where `action` goes: its own files, and the
+    /// frames its pages make from text.
+    @MainActor
+    static func ownNavigation(_ action: WKNavigationAction) -> Bool {
+        let url = action.request.url
+        let own = url?.scheme == scheme && url?.host == "host"
+        let frame =
+            action.targetFrame?.isMainFrame == false
+            && ["about:srcdoc", "about:blank"].contains(url?.absoluteString)
+        return own || frame
+    }
+}
+
+extension WKScriptMessage {
+    /// Whether this came from the app's own page, in its web view's top frame: a frame in it, an
+    /// extension's or a panel's page, never speaks to the app but through that page.
+    @MainActor
+    var fromOwnPage: Bool {
+        frameInfo.isMainFrame && frameInfo.securityOrigin.protocol == Extensions.scheme
+    }
+}
+
 /// The relay's messages, which need no answer: taken at once, in the order they were sent.
 private final class Relay: NSObject, WKScriptMessageHandler {
     private let onMessage: @MainActor ([String: Any]) -> Void
@@ -317,6 +365,9 @@ private final class Relay: NSObject, WKScriptMessageHandler {
         _ controller: WKUserContentController,
         didReceive message: WKScriptMessage
     ) {
+        guard message.fromOwnPage else {
+            return
+        }
         onMessage(message.body as? [String: Any] ?? [:])
     }
 }
@@ -334,7 +385,10 @@ final class AppMessages: NSObject, WKScriptMessageHandlerWithReply {
         _ controller: WKUserContentController,
         didReceive message: WKScriptMessage
     ) async -> (Any?, String?) {
-        (await onMessage(message.body as? [String: Any] ?? [:]), nil)
+        guard message.fromOwnPage else {
+            return (nil, "refused: not the app's own page")
+        }
+        return (await onMessage(message.body as? [String: Any] ?? [:]), nil)
     }
 }
 

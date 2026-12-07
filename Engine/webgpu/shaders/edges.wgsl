@@ -81,8 +81,10 @@ fn edgeVertex(@builtin(vertex_index) vertexId: u32) -> EdgeVertex {
     let flagsB = faceFlags(state, faceB);
     let shownA = (flagsA & kStateHidden) == 0u;
     let shownB = (flagsB & kStateHidden) == 0u;
-    let solidA = shownA && (flagsA & kStateGhost) == 0u;
-    let solidB = shownB && (flagsB & kStateGhost) == 0u;
+    // A part faded by an opacity of its own has a ghost's lines, as it is drawn with the ghosts.
+    let faded = (state.flags & kStateFaded) != 0u;
+    let solidA = shownA && !faded && (flagsA & kStateGhost) == 0u;
+    let solidB = shownB && !faded && (flagsB & kStateGhost) == 0u;
     let solid = solidA || solidB;
     // The rim of a hidden or ghosted face, the border of what it opened, is drawn even where the
     // faces meet smoothly; elsewhere a smooth edge is drawn only as a highlight.

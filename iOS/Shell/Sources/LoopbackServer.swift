@@ -25,6 +25,13 @@ final class LoopbackServer: @unchecked Sendable {
     /// it would start each launch with none.
     static let usualPort: UInt16 = 47701
 
+    /// What the person's files are served only with: a cookie the shell puts in its own web view's
+    /// store before the page loads (App.swift), a new secret each launch. Another app on the phone
+    /// can reach the loopback address, but has no way to the cookie.
+    static let cookieName = "geometryview-shell"
+    let secret: String = (0..<4).map { _ in String(UInt64.random(in: .min ... .max), radix: 16) }
+        .joined()
+
     init(files: WebFiles) throws {
         self.files = files
         listener = try Self.listener(on: NWEndpoint.Port(rawValue: Self.usualPort) ?? .any)
@@ -120,6 +127,18 @@ final class LoopbackServer: @unchecked Sendable {
             query = String(path[path.index(after: mark)...])
             path = String(path[..<mark])
         }
+        // The person's files, and their folders' listings: to the shell's own web view alone.
+        let personal = ["/open/", "/list/", "/scan/"].contains { path.hasPrefix($0) }
+        if personal && !carriesSecret(head) {
+            let refusal = "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+            connection.send(
+                content: Data(refusal.utf8),
+                contentContext: .finalMessage,
+                isComplete: true,
+                completion: .contentProcessed { _ in connection.cancel() }
+            )
+            return
+        }
         if let scan = files.scan(path, query: query) {
             var headers = WebFiles.isolation
             headers["Content-Type"] = "application/x-ndjson"
@@ -175,6 +194,17 @@ final class LoopbackServer: @unchecked Sendable {
         connection.send(content: Data(text.utf8), completion: .contentProcessed { [self, remaining] _ in
             pump(connection, handle, remaining: remaining, chunked: chunked)
         })
+    }
+
+    // Whether a request carries the shell's cookie, with this launch's secret.
+    private func carriesSecret(_ head: Data) -> Bool {
+        let wanted = "\(Self.cookieName)=\(secret)"
+        return String(decoding: head, as: UTF8.self).split(separator: "\r\n").contains { line in
+            line.lowercased().hasPrefix("cookie:")
+                && line.dropFirst("cookie:".count).split(separator: ";").contains {
+                    $0.trimmingCharacters(in: .whitespaces) == wanted
+                }
+        }
     }
 
     // The byte range a request's Range header asks for, within `size`, or nil for the whole file.

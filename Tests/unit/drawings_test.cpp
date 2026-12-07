@@ -92,8 +92,11 @@ TEST_CASE("an item that can't be drawn is skipped in its place, and said; the re
         {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 1.5]},
         {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 9]},
         {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "triangles": [0, 1, 2]},
-        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [2, 1, 0]}]})");
-    REQUIRE(drawing.items.size() == 15);
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [2, 1, 0]},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "offset": [0, 8]},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "pattern": [4, 2, 1, 2, 1]},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "pattern": [4, 2, 1]}]})");
+    REQUIRE(drawing.items.size() == 18);
     CHECK(drawing.skipped ==
           std::vector<std::string>{
               "Item 0: a line has two points or more.",
@@ -109,7 +112,12 @@ TEST_CASE("an item that can't be drawn is skipped in its place, and said; the re
               "Item 11: its triangles are not indices into its positions.",
               "Item 12: a triangle's index is past its positions.",
               "Item 13: a line has no triangles.",
+              "Item 15: a line has no offset: only a text moves off its point, and lift stands "
+              "a line off a face.",
+              "Item 16: its pattern is not a pattern's name, or a dash list in points of 2, 4, 6 "
+              "or 8 lengths, or 1 or 3, which repeat.",
           });
+    CHECK(drawing.items[17].look.dashes == std::vector<float>{4, 2, 1, 4, 2, 1});
     // Kept in their places as nothing, so the items' numbers stay the drawing's.
     CHECK(drawing.items[0].points.empty());
     CHECK(drawing.items[8].points.size() == 1);

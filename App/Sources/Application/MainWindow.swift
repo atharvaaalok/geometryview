@@ -51,6 +51,8 @@ final class MainWindow: NSWindow {
         extensions.onStopped = { name, why in Automation.extensionStopped(name, why) }
         return extensions
     }()
+    /// Whether the person was told that safe mode keeps their extensions from running.
+    private var toldSafeMode = false
     /// The layers whose targets have resolved, by id, so a focus asked for waits for its layer.
     private var resolvedLayers = Set<String>()
     /// An item an AI app's tool asked to focus, once its layer has resolved.
@@ -405,6 +407,10 @@ final class MainWindow: NSWindow {
         programs.onPackages = { [weak self] packages in
             guard let self else {
                 return
+            }
+            if Extensions.safeMode && !packages.isEmpty && !self.toldSafeMode {
+                self.toldSafeMode = true
+                self.notice("Safe mode: no extension runs until GeometryView opens again")
             }
             Task { await self.extensions.run(packages) }
         }
@@ -2189,6 +2195,12 @@ extension MainWindow: ProgramsHost {
             notice("\(name) \(version) is installed.")
         }
         return answer
+    }
+
+    func proposeStart(name: String, command: String) async throws -> [String: Any] {
+        NSApp.activate()
+        makeKeyAndOrderFront(nil)
+        return try await extensionsSheet.proposeStart(name: name, command: command)
     }
 
     func hooksSet(_ points: [String], camera: [String: Any]) {

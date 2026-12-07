@@ -1,5 +1,5 @@
 {
-  "protocol": "1.0",
+  "protocol": "1.1",
   "preview": true,
   "host": { "version": "0.8.0", "surface": "browser" },
   "schemas": ["geometryview.annotations/1"],

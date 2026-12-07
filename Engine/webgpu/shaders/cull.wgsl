@@ -132,7 +132,8 @@ fn membership(occurrence: u32, m: Meshlet, d: Definition, o: Occurrence) -> u32 
     // Opened: its back faces show, so no normal cone proves a meshlet unseen.
     let opened = (d.flags & kDefinitionOpen) == 0u && (flags & kStateOpened) != 0u;
     let open = select(0u, 1u, (d.flags & kDefinitionOpen) != 0u || opened);
-    let ghostWhole = (flags & kStateGhost) != 0u;
+    // A part faded by an opacity of its own is drawn from the ghosts' lists, by a pass of its own.
+    let ghostWhole = (flags & (kStateGhost | kStateFaded)) != 0u;
     let shell = (state.look & kLookShell) != 0u && frame.seeThrough > 0.0;
     let section = frame.sectionPlaneCount > 0u;
     let cone = !section && !opened;
@@ -140,7 +141,8 @@ fn membership(occurrence: u32, m: Meshlet, d: Definition, o: Occurrence) -> u32 
     if (!ghostWhole && !shell && meshletVisible(m, d, o, cone)) {
         bits |= 1u << open;
     }
-    if ((flags & (kStateGhost | kStateFaceGhost)) != 0u && meshletVisible(m, d, o, cone)) {
+    if ((flags & (kStateGhost | kStateFaceGhost | kStateFaded)) != 0u &&
+        meshletVisible(m, d, o, cone)) {
         bits |= 1u << (2u + open);
     }
     if (!ghostWhole && shell && meshletVisible(m, d, o, false)) {
@@ -477,7 +479,7 @@ fn cullEdges(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) g
                 local[0] = atomicAdd(&edgeCount[0], 1u);
             }
             if ((style.ghostStyle & kGhostLines) != 0u &&
-                (flags & (kStateGhost | kStateFaceGhost)) != 0u) {
+                (flags & (kStateGhost | kStateFaceGhost | kStateFaded)) != 0u) {
                 local[1] = atomicAdd(&edgeCount[1], 1u);
             }
         }

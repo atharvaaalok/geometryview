@@ -33,6 +33,10 @@ const enabled = process.env.GEOMETRYVIEW_E2E === "1" && existsSync(chromePath) &
 
 let viewer, chrome, profile, launcherHome, catalogues;
 
+// An example package's manifest, as Docs/api/examples/extensions has it.
+const exampleManifest = (folder) => JSON.parse(readFileSync(
+  new URL(`../../Docs/api/examples/extensions/${folder}/geometryview-extension.json`, import.meta.url), "utf8"));
+
 // Catalogues on this computer, as GeometryView's own and another's, which pages read across
 // origins: the examples as packages, and a style of someone else's.
 async function serveCatalogues() {
@@ -992,7 +996,7 @@ test("a program's commands and panel show in the Structure card; the person's cl
 // origin, the page's storage, the network (`listed`, which its manifest names, and `other`, which
 // it doesn't), a file by path, WebAssembly, and a round trip to the viewer. Its toolbar button
 // adds a row, so a press is seen to reach it.
-const checksModule = (listed, other) => `
+const checksModule = (listed, other, home) => `
 export async function activate(viewer) {
   const rows = [];
   const put = (key, value) => rows.push({ kind: "value", key, value: String(value) });
@@ -1005,6 +1009,16 @@ export async function activate(viewer) {
   try { put("listed", await (await fetch(${JSON.stringify(listed)} + "/yes")).text()); } catch (e) { put("listed", e.message); }
   try { await viewer.request("open", { path: "/etc/hosts" }); put("open", "opened"); } catch (e) { put("open", e.code); }
   try { await WebAssembly.instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])); put("wasm", "ran"); } catch (e) { put("wasm", e.name); }
+  try { put("eval", new Function("return 'ran'")()); } catch (e) { put("eval", e.name); }
+  put("nested", typeof Worker + "/" + typeof RTCPeerConnection);
+  // Its own changes to the globals catch none of what is said to the viewer.
+  let caught = 0;
+  const original = MessagePort.prototype.postMessage;
+  MessagePort.prototype.postMessage = function (...args) { caught += 1; return original.apply(this, args); };
+  await viewer.request("layers.list");
+  MessagePort.prototype.postMessage = original;
+  put("capture", caught === 0 ? "none" : "caught");
+  try { await fetch(${JSON.stringify(home)} + "/"); put("home", "reached"); } catch (e) { put("home", "refused"); }
   const trips = [];
   for (let i = 0; i < 21; ++i) { const t = performance.now(); await viewer.request("layers.list"); trips.push(performance.now() - t); }
   put("trip", trips.sort((a, b) => a - b)[10].toFixed(1));
@@ -1018,15 +1032,18 @@ export async function activate(viewer) {
 
 // Starts the checks extension in a page, and reads its panel and toolbar button.
 async function insideChecks(page, { listed, other }) {
+  // The page's own origin, listed: refused all the same.
+  const home = await page.evaluate("location.origin");
   await page.evaluate(`geometryViewExtensions.start(${JSON.stringify({
-    id: "dev.geometryview.checks", name: "checks", version: "1.0", module: checksModule(listed, other),
-    permissions: { network: [listed] } })})`);
+    id: "dev.geometryview.checks", name: "checks", version: "1.0", module: checksModule(listed, other, home),
+    permissions: { network: [listed, home] } })})`);
   const text = await page.until(`(() => {
     const view = document.querySelector(".structure .programs-view");
     return view && !view.hidden && /trip/.test(view.textContent) ? view.textContent : null;
   })()`);
   // The rows' keys and values, in order, as the view's text runs them together.
-  const keys = ["protocol", "inside", "origin", "idb", "opfs", "other", "listed", "open", "wasm", "trip"];
+  const keys = ["protocol", "inside", "origin", "idb", "opfs", "other", "listed", "open", "wasm", "eval", "nested",
+                "capture", "home", "trip"];
   const values = {};
   let at = text.indexOf("protocol");
   keys.forEach((key, i) => {
@@ -1076,6 +1093,10 @@ test("an extension inside the viewer runs in a sandbox, through the launcher's h
     assert.equal(values.listed, "reached");
     assert.equal(values.open, "-32005", "no file by path");
     assert.equal(values.wasm, "ran");
+    assert.equal(values.eval, "EvalError", "no eval: code is what it was installed with");
+    assert.equal(values.nested, "undefined/undefined", "no Worker of its own, and no WebRTC");
+    assert.equal(values.capture, "none");
+    assert.equal(values.home, "refused", "never the page's own origin");
     assert.ok(pressed, "its toolbar button reaches it");
     assert.deepEqual(network.visits, ["0/yes"], "the network it may reach, and no other");
     // Listed with the programs connected, as a program outside is.
@@ -1129,6 +1150,7 @@ test("an extension inside a page with no launcher has the page's own hub", { ski
     assert.equal(values.other, "refused");
     assert.equal(values.listed, "reached");
     assert.equal(values.open, "-32005");
+    assert.deepEqual([values.eval, values.nested, values.capture, values.home], ["EvalError", "undefined/undefined", "none", "refused"]);
     assert.ok(pressed);
     process.stdout.write(`# inside: a request's round trip through the page's own hub, median ${values.trip} ms\n`);
     // Safe mode: none runs.
@@ -1247,8 +1269,32 @@ test("in triangle mode a mesh's triangles light up under the pointer and are sel
 
 // An extension's HTML panel whose page tries every way out: what it found comes back through the
 // extension, as a declared panel's text.
-function panelModule(other) {
+// A STUN server on this computer, counting what reaches it: WebRTC that gathers candidates asks
+// it, past any policy's connect-src.
+async function stunServer() {
+  const { createSocket } = await import("node:dgram");
+  const socket = createSocket("udp4");
+  const heard = [];
+  socket.on("message", (bytes) => heard.push(bytes.length));
+  await new Promise((done) => socket.bind(0, "127.0.0.1", done));
+  return { url: `stun:127.0.0.1:${socket.address().port}`, heard, close: () => socket.close() };
+}
+
+// What a page's script says of WebRTC from `where`, a window: none, made, or its error's name.
+const rtcProbe = (stun) => `const rtc = (where) => {
+      try {
+        const Made = where.RTCPeerConnection;
+        if (!Made) return "none";
+        const peer = new Made({ iceServers: [{ urls: "${stun}" }] });
+        peer.createDataChannel("out");
+        peer.createOffer().then((offer) => peer.setLocalDescription(offer)).catch(() => {});
+        return "made";
+      } catch (e) { return e.name; }
+    };`;
+
+function panelModule(other, stun = "stun:127.0.0.1:9") {
   const page = `<link rel="stylesheet" href="${other}/css"><script>
+    ${rtcProbe(stun)}
     const found = { origin: self.origin };
     try { parent.document; found.parent = "reached"; } catch (e) { found.parent = e.name; }
     fetch("${other}/fetch").then(() => { found.fetch = "reached"; }, () => { found.fetch = "refused"; });
@@ -1259,6 +1305,10 @@ function panelModule(other) {
       await document.fonts.ready;
       found.fonts = document.fonts.check("12px 'Plex Mono'");
       found.ink = getComputedStyle(document.documentElement).getPropertyValue("--gv-ink").trim();
+      found.rtc = rtc(window);
+      const blank = document.createElement("iframe");
+      document.body.append(blank);
+      found.rtcFrame = blank.contentWindow ? rtc(blank.contentWindow) : "no frame";
       geometryView.post({ pong: message.ping, found });
       setTimeout(() => { location.href = "${other}/navigate"; }, 50);
     };
@@ -1278,17 +1328,20 @@ function panelModule(other) {
 test("an extension's HTML panel shows beside the view, reaches nothing but its extension, and closes", { skip: !enabled }, async () => {
   const page = await devtools();
   const network = await origins();
+  const stun = await stunServer();
   try {
     await page.evaluate(`geometryViewExtensions.start(${JSON.stringify({
-      id: "dev.panel", name: "panel", version: "1.0", module: panelModule(network.other) })})`);
+      id: "dev.panel", name: "panel", version: "1.0", module: panelModule(network.other, stun.url) })})`);
     const said = await page.until(`(() => {
       const text = document.querySelector(".structure .programs-view")?.textContent ?? "";
       return /controls\s*\{.*pong.*\}/.test(text) ? text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1) : null;
     })()`);
     const { pong, found } = JSON.parse(said);
     assert.equal(pong, 7);
+    assert.notEqual(found.rtcFrame, "made", "nor from a frame it makes");
+    delete found.rtcFrame;
     assert.deepEqual(found, { origin: "null", parent: "SecurityError", fetch: "refused", open: "null", fonts: true,
-                              ink: "#231e16" });
+                              ink: "#231e16", rtc: "none" });
     // Its card: the viewer's, with its title and its program's name, the page sandboxed in it, and
     // the selection card below it.
     const card = await page.evaluate(`(() => {
@@ -1303,6 +1356,7 @@ test("an extension's HTML panel shows beside the view, reaches nothing but its e
     assert.equal(card.top, `${172 + Math.ceil(card.column) + 12}px`);
     await new Promise((done) => setTimeout(done, 1500)); // the page's refresh, a second on
     assert.deepEqual(network.visits, [], "nothing it tried reached the network");
+    assert.deepEqual(stun.heard, [], "nor WebRTC");
 
     // Closed by the person: its extension is told.
     const close = await page.evaluate(`(() => {
@@ -1327,6 +1381,7 @@ test("an extension's HTML panel shows beside the view, reaches nothing but its e
     await page.evaluate(`geometryViewExtensions.stop("dev.panel"); geometryViewExtensions.stop("dev.sheet")`).catch(() => {});
     page.close();
     network.close();
+    stun.close();
   }
 });
 
@@ -1348,9 +1403,9 @@ test("the simulation viewer example, a package: added, it runs in the page; its 
     assert.equal(frame.height, 232);
     // Playing, the field changes from one picture to the next.
     const pictures = async () => {
-      const first = (await client.request("picture", { width: 480, height: 320 })).png;
+      const first = (await client.request("picture")).png;
       await new Promise((done) => setTimeout(done, 700));
-      return [first, (await client.request("picture", { width: 480, height: 320 })).png];
+      return [first, (await client.request("picture")).png];
     };
     let [a, b] = await pictures();
     assert.notEqual(a, b, "playing");
@@ -1372,6 +1427,58 @@ test("the simulation viewer example, a package: added, it runs in the page; its 
   }
 });
 
+test("EXTENDING.md's first extension runs as the guide writes it: added linked, its button draws the model's size", { skip: !enabled }, async () => {
+  // The guide's manifest and module, as printed.
+  const guide = readFileSync(new URL("../../Docs/EXTENDING.md", import.meta.url), "utf8");
+  const block = (heading, fence) => {
+    const at = guide.indexOf(heading);
+    assert.ok(at >= 0, heading);
+    const start = guide.indexOf(`\`\`\`${fence}\n`, at) + fence.length + 4;
+    return guide.slice(start, guide.indexOf("\n```", start) + 1);
+  };
+  const manifest = block("**1. The manifest,**", "json");
+  const { id } = JSON.parse(manifest);
+  const folder = mkdtempSync(join(tmpdir(), "geometryview-guide-"));
+  writeFileSync(join(folder, "geometryview-extension.json"), manifest);
+  writeFileSync(join(folder, "size.mjs"), block("**2. The module,**", "js"));
+  const page = await devtools();
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "reader" } });
+  try {
+    await client.request("open", { path: model });
+    viewer.packages.add(folder, { link: true });
+    const button = await page.until(`(() => {
+      const b = [...document.querySelectorAll(".toolbar .program")].find((e) => /Show the size/.test(e.title || e.getAttribute("aria-label")));
+      if (!b || b.classList.contains("folded")) return null;
+      const r = b.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    })()`);
+    assert.ok(button, "its button shows");
+    const before = (await client.request("picture")).png;
+    await page.click(button.x, button.y);
+    let after = before;
+    for (const end = Date.now() + 5000; after === before && Date.now() < end;) {
+      await new Promise((done) => setTimeout(done, 100));
+      after = (await client.request("picture")).png;
+    }
+    assert.notEqual(after, before, "the size is drawn");
+    if (process.env.GEOMETRYVIEW_SHOTS) writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "guide-size.png"), await page.screenshot());
+    // Removed, it stops, and what it drew goes with it.
+    viewer.packages.remove(id);
+    assert.ok(await page.until(`document.querySelectorAll(".toolbar .program").length === 0`), "its button goes");
+    let gone = after;
+    for (const end = Date.now() + 5000; gone !== before && Date.now() < end;) {
+      await new Promise((done) => setTimeout(done, 100));
+      gone = (await client.request("picture")).png;
+    }
+    assert.equal(gone, before, "its drawing goes");
+  } finally {
+    viewer.packages.remove(id);
+    rmSync(folder, { recursive: true, force: true });
+    client.close();
+    page.close();
+  }
+});
+
 test("a package's styles show in the look card; one chosen, the view is drawn in it", { skip: !enabled }, async () => {
   const page = await devtools();
   const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "watcher" } });
@@ -1379,7 +1486,21 @@ test("a package's styles show in the look card; one chosen, the view is drawn in
   const button = (title) => `[...document.querySelectorAll(".look .row button")].find((b) => b.textContent === ${JSON.stringify(title)})`;
   try {
     await client.request("open", { path: model });
-    const before = (await client.request("picture", { width: 480, height: 320 })).png;
+    // What the person sees, once it stops changing.
+    const settled = async () => {
+      let last = (await client.request("picture")).png;
+      for (let k = 0; k < 20; ++k) {
+        await new Promise((done) => setTimeout(done, 150));
+        const now = (await client.request("picture")).png;
+        if (now === last) return now;
+        last = now;
+      }
+      return last;
+    };
+    // From Illustration, whatever an earlier picture left the view in (an AI app's pictures on the
+    // page are drawn in the person's view).
+    await page.evaluate(`${button("Illustration")}.click()`);
+    const before = await settled();
     viewer.packages.add(fileURLToPath(new URL("../../Docs/api/examples/extensions/styles", import.meta.url)));
     const names = await page.until(`(() => {
       const row = [...document.querySelectorAll(".look .row")].find((r) => !r.hidden && r.querySelector(".label")?.textContent === "Extensions");
@@ -1389,11 +1510,11 @@ test("a package's styles show in the look card; one chosen, the view is drawn in
     await page.evaluate(`${button("Night studio")}.click()`);
     assert.ok(await page.until(`document.body.classList.contains("on-dark")`), "its sheet is dark, so the chrome turns light");
     assert.equal(JSON.parse(await page.evaluate(`localStorage.getItem("look")`)).custom, `${id}/styles/night-studio.json`);
-    const night = (await client.request("picture", { width: 480, height: 320 })).png;
+    const night = await settled();
     assert.notEqual(night, before);
     await page.evaluate(`${button("Sepia print")}.click()`);
     assert.ok(await page.until(`!document.body.classList.contains("on-dark")`));
-    const sepia = (await client.request("picture", { width: 480, height: 320 })).png;
+    const sepia = await settled();
     if (process.env.GEOMETRYVIEW_SHOTS) {
       writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "style-night.png"), Buffer.from(night, "base64"));
       writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "style-sepia.png"), Buffer.from(sepia, "base64"));
@@ -1406,7 +1527,12 @@ test("a package's styles show in the look card; one chosen, the view is drawn in
     await page.evaluate(`${button("Metal")}.click()`);
     assert.equal(JSON.parse(await page.evaluate(`localStorage.getItem("look")`)).custom, undefined);
     await page.evaluate(`${button("Illustration")}.click()`);
-    assert.equal((await client.request("picture", { width: 480, height: 320 })).png, before);
+    const back = await settled();
+    if (process.env.GEOMETRYVIEW_SHOTS && back !== before) {
+      writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "style-before.png"), Buffer.from(before, "base64"));
+      writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "style-back.png"), Buffer.from(back, "base64"));
+    }
+    assert.equal(back, before);
   } finally {
     viewer.packages.remove(id);
     client.close();
@@ -1460,9 +1586,10 @@ test("the Extensions page: a package found, installed through its sheet, disable
     assert.ok(await page.until(`document.querySelector(".extensions-page .entry h3")?.textContent === "Two styles"`));
     await page.evaluate(`__ext.press("Install…")`);
     const sheet = await page.until(`__ext.sheetText()`);
-    assert.match(sheet, /Install Two styles 1\.0\.0\?/);
+    assert.ok(sheet.startsWith(`Install Two styles ${exampleManifest("styles").version}?`), sheet);
     assert.match(sheet, /From\s+GeometryView examples/);
-    assert.match(sheet, /Runs nothing/);
+    assert.match(sheet, /Runs no code/);
+    assert.equal(await page.evaluate("document.activeElement?.textContent"), "Cancel", "a stray Return installs nothing");
     assert.match(sheet, /Adds 2 styles/);
     assert.doesNotMatch(sheet, /Not checked/);
     assert.equal(viewer.packages.get(id), null);
@@ -1470,7 +1597,8 @@ test("the Extensions page: a package found, installed through its sheet, disable
       ? page.screenshot().then((png) => writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, name), png)) : null);
     await shot("extensions-sheet.png");
     await page.evaluate(`document.querySelector(".install-sheet .confirm").click()`);
-    assert.ok(await page.until(`__ext.status() === "Two styles 1.0.0 is installed."`), await page.evaluate("__ext.status()"));
+    assert.ok(await page.until(`__ext.status() === "Two styles ${exampleManifest("styles").version} is installed."`),
+              await page.evaluate("__ext.status()"));
     assert.equal(viewer.packages.get(id).catalogue, catalogues.default);
     assert.deepEqual(await page.until(`__ext.lookStyles().length === 2 && __ext.lookStyles()`), ["Sepia print", "Night studio"]);
 
@@ -1516,8 +1644,33 @@ test("the Extensions page: a package found, installed through its sheet, disable
     await page.evaluate(`[...document.querySelectorAll(".install-sheet button.pill")].find((b) => b.textContent === "Cancel").click()`);
     assert.deepEqual(await declined, { installed: false });
     assert.equal(viewer.packages.get("com.aalok.geometryview.simulation"), null);
+
+    // An AI app asks to start a program the person starts themselves: they choose, Cancel first.
+    const tool = mkdtempSync(join(tmpdir(), "geometryview-asked-"));
+    writeFileSync(join(tool, "geometryview-extension.json"), JSON.stringify({
+      schema: "geometryview.extension/1", id: "com.example.asked", name: "Asked", publisher: "Tests", version: "1.0.0",
+      description: "Starts when asked.", engines: { geometryview: ">=0.10.0", api: [2] },
+      outside: { any: { command: "node", args: ["idle.mjs", "--quiet"], start: "asked" } } }));
+    writeFileSync(join(tool, "idle.mjs"), "setInterval(() => {}, 1000);");
+    viewer.packages.add(tool, { link: true });
+    const stateOf = () => viewer.runner.list().find((p) => p.id === "com.example.asked")?.state;
+    const refused = client.request("programs.propose", { id: "com.example.asked" });
+    const asked = await page.until(`document.querySelector(".install-sheet[aria-label='Start Asked']") && __ext.sheetText()`);
+    assert.match(asked, /Start Asked\?[^]*An AI app asked to start it[^]*node idle\.mjs --quiet[^]*read and change your files/);
+    assert.equal(await page.evaluate("document.activeElement?.textContent"), "Cancel");
+    await page.evaluate(`document.querySelector(".install-sheet .cancel").click()`);
+    assert.equal((await refused).started, false);
+    assert.equal(stateOf(), "stopped");
+    const agreed = client.request("programs.propose", { id: "com.example.asked" });
+    await page.until(`document.querySelector(".install-sheet[aria-label='Start Asked']")`);
+    await page.evaluate(`document.querySelector(".install-sheet .confirm").click()`);
+    assert.equal((await agreed).started, true);
+    assert.equal(stateOf(), "running");
+    viewer.runner.stop("com.example.asked");
   } finally {
-    for (const each of [id, "com.example.dusk", "com.aalok.geometryview.simulation"]) viewer.packages.remove(each);
+    for (const each of [id, "com.example.dusk", "com.aalok.geometryview.simulation", "com.example.asked"]) {
+      viewer.packages.remove(each);
+    }
     viewer.catalogues.remove(catalogues.theirs);
     await page.evaluate(`__ext.sheet() && (__ext.sheet().hidden = true)`).catch(() => {});
     client.close();
@@ -1543,9 +1696,10 @@ test("without a launcher, the page keeps packages itself: installed from a catal
       await page.evaluate(`__ext.press("Install…")`);
       const sheet = await page.until(`__ext.sheetText()`);
       // Not GeometryView's own here: the page's default is a catalogue for developing one.
-      assert.match(sheet, new RegExp(`Install ${name} 1\\.0\\.0\\?`));
+      const { version } = exampleManifest(words);
+      assert.ok(sheet.startsWith(`Install ${name} ${version}?`), sheet);
       await page.evaluate(`document.querySelector(".install-sheet .confirm").click()`);
-      assert.ok(await page.until(`__ext.status() === "${name} 1.0.0 is installed."`), await page.evaluate("__ext.status()"));
+      assert.ok(await page.until(`__ext.status() === "${name} ${version} is installed."`), await page.evaluate("__ext.status()"));
     }
     const runs = `geometryViewExtensions.list().some((e) => e.id === "${simulation}" && e.packaged)`;
     assert.ok(await page.until(runs), JSON.stringify(await page.evaluate("geometryViewExtensions.list()")));

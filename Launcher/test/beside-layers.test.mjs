@@ -57,7 +57,27 @@ function engine() {
 }
 
 test("a layer beside a model is its own or one under its name, as the Mac finds them", () => {
-  for (const { name, stem, is } of shared.beside) assert.equal(isBeside(name, stem), is, `${name} beside ${stem}`);
+  for (const { name, stem, models, is } of shared.beside) {
+    assert.equal(isBeside(name, stem, models), is, `${name} beside ${stem} among ${models}`);
+  }
+});
+
+test("a model with a dotted name keeps its own layer: it doesn't show on the model whose name starts its", async () => {
+  const folders = fakeFolders({
+    "motor.step": { text: "", lastModified: 1 },
+    "motor.v2.step": { text: "", lastModified: 1 },
+    "motor.annotations.json": { text: layer("motor"), lastModified: 1 },
+    "motor.v2.annotations.json": { text: layer("v2"), lastModified: 1 },
+    "motor.lint.annotations.json": { text: layer("lint"), lastModified: 1 },
+  });
+  const e = engine();
+  const layers = new BesideLayers({ folders, show: e.show, clear: e.clear, every: 1e9 });
+  await layers.follow([{ root: "r", path: "motor.step" }]);
+  try {
+    assert.deepEqual([...e.shown.keys()].sort(), ["lint", "motor"]);
+  } finally {
+    layers.reset();
+  }
 });
 
 test("a layer takes an id no other file shown has, as on the Mac", () => {

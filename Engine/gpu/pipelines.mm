@@ -127,6 +127,7 @@ public:
         bool holdsForLines = false; // the opaque pass: faces held back for the lines on them
         bool triangleLines = false; // each triangle's sides inked
         bool capPass = false;       // a section's parity and caps: cut only where the view enters
+        bool faded = false; // with ghost: the parts faded by an opacity of their own, not ghosts
     };
 
     MTLFunctionConstantValues* surfaceConstants(SurfaceKind kind) {
@@ -149,6 +150,7 @@ public:
                                type:MTLDataTypeBool
                             atIndex:kConstantTriangleLines];
         [constants setConstantValue:&kind.capPass type:MTLDataTypeBool atIndex:kConstantCapPass];
+        [constants setConstantValue:&kind.faded type:MTLDataTypeBool atIndex:kConstantFadedPass];
         return constants;
     }
 
@@ -378,6 +380,12 @@ bool Pipelines::create(id<MTLDevice> device, id<MTLLibrary> library) {
                 if (!ghost[physical][pickable][section]) {
                     return false;
                 }
+            }
+            faded[physical][section] = builder.surfaceKind(
+                {.ghost = true, .physical = physical, .section = section, .faded = true},
+                {.blended = true, .ids = true, .tags = MTLColorWriteMaskGreen});
+            if (!faded[physical][section]) {
+                return false;
             }
         }
         shadow[section] = builder.shadow(section);

@@ -19,7 +19,7 @@
       "required": ["version", "surface"],
       "properties": {
         "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
-        "surface": { "enum": ["browser", "mac"] }
+        "surface": { "enum": ["browser", "mac", "iphone"] }
       }
     },
     "schemas": {
@@ -105,7 +105,7 @@
         "permissions": {
           "type": "object",
           "required": ["network"],
-          "properties": { "network": { "$ref": "#/$defs/names" } }
+          "properties": { "network": { "$ref": "#/$defs/origins" } }
         }
       }
     },
@@ -144,6 +144,11 @@
     }
   },
   "$defs": {
+    "origins": {
+      "description": "Origins, as a manifest's permissions.network gives them (manifest-1.schema.json): https, or http on this computer.",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^https://[a-z0-9.-]+(:[0-9]{1,5})?$|^http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]{1,5})?$" }
+    },
     "names": {
       "type": "array",
       "items": { "type": "string", "pattern": "^[a-z][a-zA-Z.]*$" }

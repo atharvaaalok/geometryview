@@ -41,6 +41,10 @@ export class Clients extends hub.Sessions {
     let self = null;
     super({
       bridge, version, launch, renderNative, order: new ProgramOrder(home),
+      // What failed with nothing waiting on it, for whoever is finding out why.
+      warn: (text) => {
+        if (process.env.GEOMETRYVIEW_DEBUG) process.stderr.write(`GeometryView: ${text}\n`);
+      },
       authorise: (given) => {
         if (sameToken(given, token)) return true;
         const program = runner?.identify(given);
@@ -61,8 +65,8 @@ export class Clients extends hub.Sessions {
       methods: runner ? {
         ...methods,
         "programs.list": () => ({ programs: runner.list() }),
-        "programs.start": (params) => {
-          runner.start(String(params.id ?? ""));
+        "programs.start": async (params) => {
+          await runner.start(String(params.id ?? ""));
           return { programs: runner.list() };
         },
         "programs.stop": (params) => {
@@ -173,17 +177,30 @@ const storagePath = (home, id) => {
   return join(home, "storage", `${id}.json`);
 };
 
-async function readStorage(home, id) {
+/// What `id` keeps: `{}` before it has kept anything. A file that can't be read or isn't an object
+/// is an error, and is left as it is, never taken for none and written over.
+export async function readStorage(home, id) {
+  const path = storagePath(home, id);
+  let text;
   try {
-    const kept = JSON.parse(await readFile(storagePath(home, id), "utf8"));
-    return kept && typeof kept === "object" && !Array.isArray(kept) ? kept : {};
+    text = await readFile(path, "utf8");
   } catch (error) {
-    if (error instanceof ProtocolError) throw error;
-    return {};
+    if (error.code === "ENOENT") return {};
+    throw new ProtocolError(Codes.Internal, `Its storage can't be read (${error.code ?? error.message}); it is left as it is.`);
   }
+  let kept;
+  try {
+    kept = JSON.parse(text);
+  } catch {
+    kept = null;
+  }
+  if (!kept || typeof kept !== "object" || Array.isArray(kept)) {
+    throw new ProtocolError(Codes.Internal, `Its storage, ${path}, isn't a JSON object; it is left as it is.`);
+  }
+  return kept;
 }
 
-async function writeStorage(home, id, values) {
+export async function writeStorage(home, id, values) {
   const path = storagePath(home, id);
   await mkdir(join(home, "storage"), { recursive: true, mode: 0o700 });
   const temporary = `${path}.${randomBytes(4).toString("hex")}.tmp`;

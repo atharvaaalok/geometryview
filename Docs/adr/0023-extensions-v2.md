@@ -2,9 +2,10 @@
 
 Status: **accepted** (2026-12-06), with the person's answers to its six questions (the last
 section). It replaces ADR 0020's decisions 3 ("what, never how"), 12, 13 and 14, and moves ADR
-0022's features into the kit (decision 6). Outlines of the reference are in `Docs/api/drafts/`:
-`extensions-2.md`, `manifest-1.schema.json` and `catalogue-1.schema.json`; each milestone makes its
-part of them the reference.
+0022's features into the kit (decision 6). Built in 0.11 as far as the milestones say: the
+reference is [protocol-2.md](../api/protocol-2.md), [packages.md](../api/packages.md),
+[catalogues.md](../api/catalogues.md) and their schemas, and what isn't built yet is listed after
+the milestones, with the shapes it was outlined in.
 
 ## Context
 
@@ -376,13 +377,14 @@ inside the viewer", is the reference.
   with its handlers as the bridge and the person's order in its storage. Either way, programs and
   extensions share one order, one hook chain, one set of keys.
 - **Inside, an extension is not trusted as the person is:** no `open` by path, no `commands.list`
-  or `commands.run`; the page says its hello, with its id and permissions.
+  or `commands.run`, no file's path in `describe` or the `model` event; the page says its hello,
+  with its id and permissions.
 - **Budgets:** the hook deadlines of decision 3, counted per session: an inside hover's answer
   measured 0.4 to 1.1 ms through the launcher's hub while the page drew (median 0.5 ms), so 4 ms
   holds; the engine still waits as long for any answer as for a program's. A Worker that misses
-  the frame's pings for 5 s is stopped, and the person told; Workers it starts itself (Chrome
-  allows them) aren't watched, and go when it is stopped. Memory is not limited yet: no browser
-  measures a Worker's. A message over 16 MB stops it, as the launcher's sockets refuse one.
+  the frame's pings for 5 s is stopped, and the person told. It starts no Worker of its own
+  (`Worker` is taken away before its module loads), so nothing it runs goes unwatched. Memory is
+  not limited: no browser measures a Worker's, so an extension can use as much as its tab may. A message over 16 MB stops it, as the launcher's sockets refuse one.
 - **Starting one:** until packages (X7), `geometryViewExtensions.start({…})` from the page's
   console, for development. Safe mode is `?safe`.
 
@@ -506,7 +508,8 @@ reasons:
 - **Pictures:** `gcli` and the MCP tools run no extension code. A JavaScript kit would leave every
   picture an AI app takes of an annotated model without its labels and pins.
 - **Labels that follow the camera:** the label layout runs again as the view moves (7.4 ms at 50,000
-  pins). From a Worker it would trail the camera by a frame or more while the person orbits.
+  pins, the median as the view turns, on an M4 Max in release: `labels_test.cpp`'s timing, run with
+  `--no-skip`). From a Worker it would trail the camera by a frame or more while the person orbits.
 - **The same layout everywhere:** native and WebAssembly layouts agree to the bit, which the layout
   check and `annotate-check` rely on.
 
@@ -608,7 +611,8 @@ meet extensions, and its runtime is the first built (milestone X4).
 
 **AI apps may propose,** never install: MCP's `search_extensions` finds, `install_extension` shows
 the sheet in the viewer and answers once the person chose. `list_programs` and `start_program` cover
-programs.
+programs; a program the person starts themselves starts for an AI app only once they agree, on a
+sheet of its own.
 
 **As built (X8):** [catalogues.md](../api/catalogues.md) is the reference.
 - **One module reads catalogues and one unzips,** shared by the launcher and the page
@@ -639,9 +643,12 @@ programs.
 
 - **Zero cost while nothing is enabled:** no frame, Worker or web view, no service, no hook asked,
   no event made, as version 1's events are made only while asked for. The kit costs what layers cost
-  today.
-- **Budgets:** a hook's deadlines (decision 3); an inside extension's memory (256 MB on desktops,
-  64 MB on the iPhone) and CPU (a Worker busy for 5 s on end is stopped, and the person told).
+  today. *As built (0.11.2):* frames cost what 0.10.1's did, but for 0.1 ms on Dawn at 10M
+  triangles, the fields' per-vertex value; the page's engine is 16% larger
+  ([the measurements](../measurements/extensions/release-0.11.2.md)).
+- **Budgets:** a hook's deadlines (decision 3), and an inside extension's CPU (a Worker busy for 5 s
+  on end is stopped, and the person told). Its memory was to be 256 MB on desktops and 64 MB on the
+  iPhone; no browser measures a Worker's, so it is not limited (decision 4, as built).
 - **Safe mode:** holding Shift while opening the viewer, or `?safe` on the page, starts with every
   extension off.
 - **What an extension can't do:** read another's state or storage; reach the person's files beyond
@@ -654,7 +661,10 @@ programs.
 - **Shaders and GPU code from extensions.** The engine draws; extensions say what, and now how it
   looks.
 - **Per-frame extension code on the draw loop.**
-- **Code fetched without the person's click,** and packages whose checksum doesn't match.
+- **Code fetched without the person's click,** and packages whose checksum doesn't match. One
+  exception the sandbox can't close: an inside extension whose manifest lists origins may fetch code
+  from them and run it, as WebAssembly or a module of its own making (it may not `eval`). The
+  install sheet says so: where its code may reach is where its code may come from.
 - **Network access for what parses a file.** The Mac app holds the network for WebKit since X5;
   the helpers that parse STEP and STL files have none, started by an offline service of their own.
 - **Domain concepts in the core:** rules, lint levels, simulation units, review workflows.
@@ -697,20 +707,56 @@ pin looks if they want them.
 
 | | Milestone | Brings |
 |---|---|---|
-| X0 | This ADR, and its drafts in `Docs/api/drafts/` made the reference | |
-| X1 | The kit split: the annotate code onto a capability layer and hook points, no visible change; the layer check keeps the kit to them | Proves the split |
-| X2 | `api/2` Appearance and Drawing with explicit looks; colour maps and a legend; the cost of replacing a large mesh each time step | The linter's asks, outside |
+| X0 | This ADR, and its drafts made the reference | Built: the drafts became the reference documents above, and went |
+| X1 | The kit split: the annotate code onto a capability layer and hook points, no visible change; the layer check keeps the kit to them | Built, but for four capabilities the kit still calls privately (below) |
+| X2 | `api/2` Appearance and Drawing with explicit looks; colour maps and a legend; the cost of replacing a large mesh each time step | Built: appearances, drawings of lines, points, text, meshes and legends, colour maps; not images, nor a drawn mesh's own edges |
 | X3 | Hooks, from outside; the person's order | Built: hover, click, card, toolbar; the order in the Programs view |
 | X4 | The inside runtime on the page and the iPhone: a frame with an opaque origin per extension, its Worker inside; permissions | Built: the sandbox, one hub a viewer, network origins, budgets, safe mode |
 | X5 | The Mac runtime: the spike (a hover's round trip within 4 ms, start cost, memory), then the hidden WKWebView, or JavaScriptCore if it doesn't fit | Built: WebKit, the app with the network and the helpers behind an offline service; both hubs |
 | X6 | HTML panels; the simulation viewer example, in JavaScript on `api/2` | Built: panels sandboxed off the network, on every surface; the simulation viewer |
-| X7 | Packages, styles as data, programs started from the viewer, the login item | Built: the CLI, the runner, storage, packages inside the newest viewer, styles on the page and the Mac; the login item tested in a scratch home |
+| X7 | Packages, styles as data, programs started from the viewer, the login item | Built: the CLI, the runner, storage, packages inside the newest viewer, styles on the page and the Mac; the login item tested in a scratch home. Not a program's commands before it runs (below) |
 | X8 | Catalogues, the Extensions page (the hosted site's included), MCP | Built: the page on every surface, the install sheet, signatures, the browser's own packages, the CLI and MCP |
-| X9 | The default catalogue: GeometryView's examples; the linter once it publishes | Built: the examples, made by `Tools/catalogue.mjs`, live once pushed; the linter when it publishes |
+| X9 | The default catalogue: GeometryView's examples; the linter once it publishes | Built: the examples, made by `Tools/catalogue.mjs` and checked in CI; others' entries when the first publishes (below) |
 | X10 | The geometry queries: `scene.box`, `scene.faces`, `scene.at`, `scene.distance`, `scene.mesh`; surface kinds recorded at import; `gcli measure` and MCP's `measure_model` | Built (decision 2, "Built (X10)") |
 
 Each lands on Metal and WebGPU, the Mac app and the page (and with it the iPhone), `gcli` and MCP
 together, as ADR 0020's milestones did.
+
+### Not built yet (as of 0.11.2)
+
+Each is planned in the shape it was outlined in, which may still change when it is built. A
+viewer offers none of them, and its capability report lists none.
+
+- **Text, the label layout service as a call:** `labels.layout {pins: [{at, label, tone or
+  colour}]}` answers `{id}`, laid out with every other label on the view each frame, as the kit's
+  are; `labels.clear {id}`. The kit uses the service; no extension can yet.
+- **Extra views:** `views.set {id, rect?, corner?, camera or {at, size}, caption?}`, drawn by the
+  engine as a detail view is; `views.clear {id}`.
+- **Events:** `pointer {kind: down, move or up, x, y, buttons, modifiers}`, `move` only while
+  subscribed and at most once a frame; `key {key, modifiers}`, for keys it declared; `frame
+  {time}`, at most once a drawn frame, only while subscribed.
+- **Hooks:** `hook.contextMenu {under}`, answered `{items: [{command, title}]}` and added to the
+  viewer's.
+- **Drawing:** images; a drawn mesh's own edges and outline, and one drawn without a cap where the
+  section cuts it.
+- **The kit's last private calls (X1):** detail views, the others stepping back while one is in
+  focus, hovering its own marks, and framing with a turn. Each becomes a method of `api/2`; then the
+  layer check keeps the kit to them.
+- **A program's commands before it runs (X7):** a package's commands show once its program has
+  connected and declared them. Showing them from its manifest, and starting the program when one is
+  pressed (a Run button), is planned for 0.12, with a `when` that shows a command only while files
+  of a kind are open.
+- **The Mac app on its own (X5, X7):** it joins a launcher when sent `geometryview://connect`;
+  joining a running one by itself, and keeping inside-only extensions and styles in its own store
+  when there is none, are planned for 0.12.
+- **The person's hook order (X3):** kept in the launcher's `extensions.json`, the page's storage
+  and the Mac app's settings; one store for each store of packages is planned for 0.12.
+- **Others' catalogue entries (X9):** `Tools/catalogue.mjs` writes the examples alone; entries of
+  other publishers, each with its URL and SHA-256 checked, come when the first publishes.
+- **Memory budgets:** no browser measures a Worker's memory, so it is not limited (decision 9).
+- **Reserved manifest fields:** `icon`, `readme`, `engines.api` and `contributes.settings` are
+  checked when a package is installed (an `icon` or `readme` must be a file of the package) but not
+  yet used: no page shows the icon, the readme or the settings.
 
 ## The questions, settled (the person, 2026-12-06)
 

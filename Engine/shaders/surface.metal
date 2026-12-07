@@ -11,6 +11,10 @@ using namespace metal;
 
 // The ghost pass reuses every stage, with this constant choosing which faces it keeps.
 constant bool kGhostPass [[function_constant(0)]];
+// With the ghost pass, the parts faded by an opacity of their own (kStateFaded) and not ghosted,
+// drawn after the ghosts as they are, but writing pick ids: a faded part is picked as a solid one.
+// Without it, the ghost pass keeps only the ghosts.
+constant bool kFadedPass [[function_constant(15)]];
 // Studio light with metal and roughness, rather than three flat bands.
 constant bool kPhysical [[function_constant(1)]];
 // The cast shadow: every solid face flattened onto the ground along the light.
@@ -176,12 +180,15 @@ static inline bool passKeeps(uint flags) {
         return false;
     }
     if (kShadowPass) {
-        return (flags & kStateGhost) == 0; // ghosts cast no shadow
+        return (flags & (kStateGhost | kStateFaded)) == 0; // ghosts cast no shadow, nor fades
+    }
+    if (kGhostPass && kFadedPass) {
+        return (flags & kStateFaded) != 0 && (flags & kStateGhost) == 0;
     }
     if (kGhostPass) {
         return (flags & (kStateGhost | kStateFaceGhost)) != 0;
     }
-    return (flags & kStateGhost) == 0;
+    return (flags & (kStateGhost | kStateFaded)) == 0;
 }
 
 [[object, max_total_threads_per_threadgroup(1),
@@ -323,11 +330,14 @@ decodeVertex(const device Meshlet& m, const device GpuDefinition& definition,
         }
     }
     // Faces never share vertices, so moving all of a face's vertices to one point outside the view
-    // removes exactly that face, with no discard and no per-primitive data.
+    // removes exactly that face, with no discard and no per-primitive data. A faded part's faces
+    // are the faded pass's, but those the person ghosts, which are the ghost pass's.
     const bool ghost = (flags & kStateGhost) != 0;
+    const bool faded = (state.flags & kStateFaded) != 0 && !ghost;
     // While see-through fades the shell, opaque passes leave it out and the shell layers draw it.
     const bool fading = frame.seeThrough > 0.0;
-    bool dropped = (flags & kStateHidden) != 0 || ghost != kGhostPass;
+    bool dropped = (flags & kStateHidden) != 0 ||
+                   (kGhostPass ? (kFadedPass ? !faded : !ghost) : ghost || faded);
     if (kOccurrenceIds) {
         // Classifying draws one separate assembly at a time, without the shells already found,
         // and never an annotation's mesh.
@@ -593,7 +603,16 @@ static inline float capDepth(float4 position, constant FrameUniforms& frame, flo
 }
 
 static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant FrameUniforms& frame,
-                           constant StyleUniforms& style, const device uint* palette, float lines);
+                           constant StyleUniforms& style, const device uint* palette, float lines,
+                           float hatch);
+
+// A cut's hatching at a fragment, or 0 without a section. It reads screen derivatives, so it is
+// taken first, where every pixel of a quad runs it: after a discard they are undefined, and the
+// lines broke into dashes that changed from run to run.
+static inline float cutHatch(SurfaceFragmentIn in, constant FrameUniforms& frame,
+                             constant StyleUniforms& style) {
+    return kSection ? capHatch(in.position.xy, (in.flags >> 8) & 0xFFu, frame, style) : 0.0;
+}
 
 // How much ink a pixel takes from its triangle's sides, from where it lies in the triangle: its
 // distance in pixels to each side, and the triangle's width across that side, which says how
@@ -627,6 +646,7 @@ fragment SurfaceOutput surfaceFragment(SurfaceFragmentIn in [[stage_in]],
                                        [[texture(kTexturePickDepths), function_constant(kPeel)]]) {
     // Taken first, where every pixel of a quad runs it, since it reads screen derivatives.
     const float lines = kTriangleLines ? triangleInk(bary, style) : 0.0;
+    const float hatch = cutHatch(in, frame, style);
     if (kPeel) {
         // Only what lies behind the front surface, and belongs to another part, is kept.
         const uint2 p = uint2(in.position.xy);
@@ -635,7 +655,7 @@ fragment SurfaceOutput surfaceFragment(SurfaceFragmentIn in [[stage_in]],
             discard_fragment();
         }
     }
-    return shade(in, frontFacing, frame, style, palette, lines);
+    return shade(in, frontFacing, frame, style, palette, lines, hatch);
 }
 
 // Counts the closed surfaces behind the cut at each sample, each part's apart: every surface
@@ -677,23 +697,23 @@ fragment CapOutput capFragment(SurfaceFragmentIn in [[stage_in]],
                                constant FrameUniforms& frame [[buffer(kBufferFrame)]],
                                constant StyleUniforms& style [[buffer(kBufferStyle)]],
                                const device uint* palette [[buffer(kBufferPalette)]]) {
+    const float hatch = cutHatch(in, frame, style);
     // Its own count, the parts' or the meshes', ends with its own code.
     const bool mesh = (in.flags & kFlagAnnotation) != 0;
     const uint own = parityCode(in.flags);
     if ((code & (mesh ? 0xFF00u : 0x00FFu)) != own || !entryKept(in.position.xy, frame)) {
         discard_fragment();
     }
-    const SurfaceOutput s = shade(in, frontFacing, frame, style, palette, 0.0);
+    const SurfaceOutput s = shade(in, frontFacing, frame, style, palette, 0.0, hatch);
     const float depth = capDepth(in.position, frame, mesh ? kMeshCapDepthShare : kCapDepthShare);
     return {s.color, s.id, depth, s.tags, depth};
 }
 
 static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant FrameUniforms& frame,
-                           constant StyleUniforms& style, const device uint* palette, float lines) {
+                           constant StyleUniforms& style, const device uint* palette, float lines,
+                           float hatch) {
     const uint flags = in.flags & 0x07u; // state, without the shell, face ghost and open bits
     uint tag = (in.flags >> 8) & 0xFFu;
-    // Computed before any branch, since hatch width comes from screen derivatives.
-    const float hatch = kSection ? capHatch(in.position.xy, tag, frame, style) : 0.0;
     const uint look = in.flags >> 16;
     const bool selected = (flags & kStateSelected) != 0;
     const uint3 texels =
@@ -762,19 +782,21 @@ static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant Fram
         // face ghosted on its own always has one. Hovered with the ghost tool held, it shows
         // enough to be clicked back.
         //
-        // A part an extension gives an opacity has it in its look, and keeps its colour.
+        // A part an extension fades by an opacity of its own has it in its look, and keeps its
+        // colour; ghosted by the person too, it is a ghost, at that opacity of one. A drawing's
+        // see-through mesh is a ghost, clicked through, drawn as its own look says.
         const float own = float(texels.x >> 24) / 255.0;
-        const bool faded = own < 1.0;
-        if (!faded) {
+        const bool ownLook = kFadedPass || ((in.flags & kFlagAnnotation) != 0 && own < 1.0);
+        if (!ownLook) {
             color = mix(color, style.sheetTop, 0.45);
         }
         const bool skin =
-            faded || (style.ghostStyle & kGhostShell) != 0 || (in.flags & kFlagFaceGhost) != 0;
-        float alpha = faded ? own : skin ? style.ghostAlpha : 0.0;
+            ownLook || (style.ghostStyle & kGhostShell) != 0 || (in.flags & kFlagFaceGhost) != 0;
+        float alpha = (ownLook ? 1.0 : skin ? style.ghostAlpha : 0.0) * own;
         if (hovered || litUp) {
             color = mix(color, style.hover, style.hoverAmount);
         }
-        if (hovered) {
+        if (hovered && !kFadedPass) {
             alpha = max(alpha, style.ghostAlpha) * 1.6;
         }
         // The tag says whether the skin dims what is behind; the cap bit is kept.

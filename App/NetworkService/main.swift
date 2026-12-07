@@ -188,15 +188,34 @@ final class Link: NSObject, NetworkService, URLSessionWebSocketDelegate, @unchec
 
     // MARK: Extensions' fetches
 
+    /// An answer, read as it comes, and a request's body.
     private static let mostFetchBytes = 64 << 20
+    /// What an extension's fetch may ask: these methods, and no header a browser keeps for itself.
+    private static let fetchMethods: Set<String> = [
+        "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE",
+    ]
+    private static let forbiddenHeaders: Set<String> = [
+        "accept-charset", "accept-encoding", "access-control-request-headers",
+        "access-control-request-method", "connection", "content-length", "cookie", "cookie2",
+        "date",
+        "dnt", "expect", "host", "keep-alive", "origin", "referer", "set-cookie", "te", "trailer",
+        "transfer-encoding", "upgrade", "via",
+    ]
+    private let fetchTasks = FetchTasks(most: mostFetchBytes)
     private lazy var fetches: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieAcceptPolicy = .never
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 60
-        return URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+        return URLSession(configuration: configuration, delegate: fetchTasks, delegateQueue: nil)
     }()
+
+    private static func allowedHeader(_ name: String) -> Bool {
+        let name = name.lowercased()
+        return !forbiddenHeaders.contains(name) && !name.hasPrefix("proxy-")
+            && !name.hasPrefix("sec-")
+    }
 
     func fetch(_ request: String, reply: @escaping @Sendable (String) -> Void) {
         let answer = { @Sendable (object: [String: Any]) in
@@ -215,28 +234,39 @@ final class Link: NSObject, NetworkService, URLSessionWebSocketDelegate, @unchec
             answer(["error": "fetch: not an origin this extension may reach."])
             return
         }
+        let method = (object["method"] as? String ?? "GET").uppercased()
+        guard Self.fetchMethods.contains(method) else {
+            answer(["error": "fetch: \(method) is not offered."])
+            return
+        }
         var asked = URLRequest(url: url)
-        asked.httpMethod = object["method"] as? String ?? "GET"
+        asked.httpMethod = method
         asked.httpShouldHandleCookies = false
-        for pair in object["headers"] as? [[String]] ?? [] where pair.count == 2 {
+        for pair in object["headers"] as? [[String]] ?? []
+        where pair.count == 2 && Self.allowedHeader(pair[0]) {
             asked.addValue(pair[1], forHTTPHeaderField: pair[0])
         }
         if let body = object["body"] as? String {
-            asked.httpBody = Data(base64Encoded: body)
-        }
-        fetches.dataTask(with: asked) { data, response, error in
-            guard let response = response as? HTTPURLResponse, let data, error == nil else {
-                answer(["error": "fetch: \(error?.localizedDescription ?? "no answer")"])
+            guard let bytes = Data(base64Encoded: body), bytes.count <= Self.mostFetchBytes else {
+                answer(["error": "fetch: a request's body is 64 MB at most."])
                 return
+            }
+            asked.httpBody = bytes
+        }
+        fetchTasks.start(fetches.dataTask(with: asked)) { result in
+            let response: HTTPURLResponse
+            let data: Data
+            switch result {
+            case .failure(let why):
+                answer(["error": "fetch: \(why.text)"])
+                return
+            case .success(let answered):
+                (response, data) = answered
             }
             if (300..<400).contains(response.statusCode) {
                 answer([
                     "error": "fetch: it was redirected, which an extension's fetch doesn't follow."
                 ])
-                return
-            }
-            if data.count > Self.mostFetchBytes {
-                answer(["error": "fetch: an answer is 64 MB at most."])
                 return
             }
             let headers = response.allHeaderFields.compactMap { key, value -> [String]? in
@@ -248,7 +278,7 @@ final class Link: NSObject, NetworkService, URLSessionWebSocketDelegate, @unchec
                 "statusText": HTTPURLResponse.localizedString(forStatusCode: response.statusCode),
                 "headers": headers, "body": data.base64EncodedString(),
             ])
-        }.resume()
+        }
     }
 
     // An origin an extension may name: https, or http on this computer.
@@ -276,8 +306,39 @@ final class Link: NSObject, NetworkService, URLSessionWebSocketDelegate, @unchec
     }
 }
 
-/// Hands back a redirect's own answer, which fetch then refuses.
-final class NoRedirects: NSObject, URLSessionTaskDelegate {
+struct FetchFailure: Error {
+    let text: String
+}
+
+/// Each extension fetch's answer as it comes, stopped past the most; and a redirect's own answer
+/// handed back, which fetch then refuses.
+final class FetchTasks: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    typealias Done = @Sendable (Result<(HTTPURLResponse, Data), FetchFailure>) -> Void
+    private let lock = NSLock()
+    private var running: [Int: (data: Data, done: Done)] = [:]
+    private let most: Int
+
+    init(most: Int) {
+        self.most = most
+    }
+
+    func start(_ task: URLSessionDataTask, done: @escaping Done) {
+        lock.withLock { running[task.taskIdentifier] = (Data(), done) }
+        task.resume()
+    }
+
+    private func finish(
+        _ task: URLSessionTask,
+        _ result: Result<(HTTPURLResponse, Data), FetchFailure>
+    ) {
+        let done = lock.withLock { running.removeValue(forKey: task.taskIdentifier)?.done }
+        done?(result)
+    }
+
+    private var tooLarge: FetchFailure {
+        FetchFailure(text: "an answer is \(most >> 20) MB at most.")
+    }
+
     func urlSession(
         _ session: URLSession,
         task: URLSessionTask,
@@ -286,6 +347,48 @@ final class NoRedirects: NSObject, URLSessionTaskDelegate {
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
         completionHandler(nil)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        if response.expectedContentLength > Int64(most) {
+            finish(dataTask, .failure(tooLarge))
+            completionHandler(.cancel)
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let over = lock.withLock { () -> Bool in
+            running[dataTask.taskIdentifier]?.data.append(data)
+            return (running[dataTask.taskIdentifier]?.data.count ?? 0) > most
+        }
+        if over {
+            finish(dataTask, .failure(tooLarge))
+            dataTask.cancel()
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didCompleteWithError error: (any Error)?
+    ) {
+        if let error {
+            finish(task, .failure(FetchFailure(text: error.localizedDescription)))
+            return
+        }
+        guard let response = task.response as? HTTPURLResponse else {
+            finish(task, .failure(FetchFailure(text: "no answer")))
+            return
+        }
+        let data = lock.withLock { running[task.taskIdentifier]?.data } ?? Data()
+        finish(task, .success((response, data)))
     }
 }
 

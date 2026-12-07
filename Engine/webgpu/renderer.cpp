@@ -151,11 +151,13 @@ struct PipelineKey {
     bool corners = false, lines = false;
     // The parity pass counts annotation meshes too, in a third target.
     bool meshes = false;
+    // A ghost pass of the parts faded by an opacity of their own, not ghosted (kStateFaded).
+    bool faded = false;
 
     u32 bits() const {
         return u32(kind) | u32(physical) << 4 | u32(section) << 5 | u32(closed) << 6 |
                u32(pickable) << 7 | u32(ghostLines) << 8 | u32(peel) << 9 | u32(corners) << 10 |
-               u32(lines) << 11 | u32(meshes) << 12;
+               u32(lines) << 11 | u32(meshes) << 12 | u32(faded) << 13;
     }
 };
 
@@ -409,6 +411,7 @@ struct Renderer::State {
     std::vector<u16> looks;
     u64 stateVersion = ~u64(0);
     bool hasGhosts = false, hasShells = false;
+    bool hasFaded = false; // a part faded by an opacity of its own (kStateFaded)
     bool hasSelection = false; // a part or a face, whose edges a style without creases highlights
 
     // Natively, map callbacks run when the renderer processes events at each frame; in the
@@ -1094,6 +1097,7 @@ struct Renderer::State {
                                  constant("kSection", key.section)};
         } else {
             vertexConstants = {constant("kGhostPass", key.kind == Kind::Ghost),
+                               constant("kFadedPass", key.faded),
                                constant("kShadowPass", key.kind == Kind::Shadow),
                                constant("kOccurrenceIds", key.kind == Kind::Classify),
                                constant("kShellLayer", layer),
@@ -1108,6 +1112,7 @@ struct Renderer::State {
                 fragmentConstants = {constant("kPeel", key.peel)};
             } else {
                 fragmentConstants = {constant("kGhostPass", key.kind == Kind::Ghost),
+                                     constant("kFadedPass", key.faded),
                                      constant("kPhysical", key.physical),
                                      constant("kSection", key.section),
                                      constant("kShellLayer", layer)};
@@ -1510,12 +1515,15 @@ struct Renderer::State {
     void uploadStates() {
         std::vector<GpuState> gpu(std::max<usize>(words.size(), 1));
         hasGhosts = false;
+        hasFaded = false;
         hasShells = false;
         hasSelection = false;
         for (usize o = 0; o < words.size(); ++o) {
             const u16 look = o < looks.size() ? looks[o] : 0;
             gpu[o] = {words[o].flags, words[o].facePage, look, 0};
             hasGhosts = hasGhosts || (words[o].flags & (kStateGhost | kStateFaceGhost)) != 0;
+            hasFaded = hasFaded ||
+                       ((words[o].flags & kStateFaded) != 0 && (words[o].flags & kStateHidden) == 0);
             hasSelection =
                 hasSelection || (words[o].flags & (kStateSelected | kStateFaceSelected)) != 0;
             hasShells = hasShells || (look & kLookShell) != 0;
@@ -1540,8 +1548,10 @@ struct Renderer::State {
             // A closed part opened by a hidden or ghosted face joins the open lists, as cull.wgsl's
             // membership puts it: the two must agree, or a list overflows and drops meshlets.
             const u32 open = info.open || (flags & kStateOpened) != 0 ? 1 : 0;
-            const bool ghostWhole = (flags & kStateGhost) != 0;
-            const bool ghost = (flags & (kStateGhost | kStateFaceGhost)) != 0;
+            // A part faded by an opacity of its own is drawn from the ghosts' lists, as cull.wgsl
+            // has it.
+            const bool ghostWhole = (flags & (kStateGhost | kStateFaded)) != 0;
+            const bool ghost = (flags & (kStateGhost | kStateFaceGhost | kStateFaded)) != 0;
             const bool shell = o < looks.size() && (looks[o] & kLookShell) != 0;
             // Each meshlet may add an empty triangle, to an even number of indices.
             const auto need = [&](u32 list) {
@@ -1792,7 +1802,8 @@ struct Renderer::State {
     }
 
     bool drawsGhostLines() const {
-        return surfaceInstances != 0 && hasGhosts && (style.ghostStyle & kGhostLines) != 0 &&
+        return surfaceInstances != 0 && (hasGhosts || hasFaded) &&
+               (style.ghostStyle & kGhostLines) != 0 &&
                style.ghostLine > 0.0f && drawsEdges && !reducedDetail;
     }
 
@@ -2004,14 +2015,26 @@ struct Renderer::State {
                       .lines = !reducedDetail},
                      4);
         }
-        // Ghosts last, blended over everything opaque and writing no depth.
-        if (hasScene && hasGhosts) {
-            drawPair(pass,
-                     {.kind = Kind::Ghost,
-                      .physical = physical,
-                      .section = section,
-                      .pickable = view.uniforms.ghostPickable != 0},
-                     2);
+        // Ghosts last, blended over everything opaque and writing no depth; then the parts faded
+        // by an opacity of their own, from the same lists, as ghosts are drawn, but picked.
+        if (hasScene && (hasGhosts || hasFaded)) {
+            if (hasGhosts) {
+                drawPair(pass,
+                         {.kind = Kind::Ghost,
+                          .physical = physical,
+                          .section = section,
+                          .pickable = view.uniforms.ghostPickable != 0},
+                         2);
+            }
+            if (hasFaded) {
+                drawPair(pass,
+                         {.kind = Kind::Ghost,
+                          .physical = physical,
+                          .section = section,
+                          .pickable = true,
+                          .faded = true},
+                         2);
+            }
             if (drawsGhostLines()) {
                 pass.SetBindGroup(1, edgeGroup);
                 pass.SetPipeline(

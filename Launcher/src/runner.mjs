@@ -6,7 +6,7 @@
 
 import { spawn as nodeSpawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, realpathSync, writeSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, realpathSync, writeSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { shared } from "./shared.mjs";
 
@@ -17,6 +17,12 @@ const kCrashes = 3; // in kCrashWindowMs, and it is left stopped
 const kCrashWindowMs = 5 * 60_000;
 const kRestartMs = 2000; // after a crash, and the next
 const kStopMs = 3000;
+// What a program from a catalogue is given of the launcher's environment: what programs need to
+// run, and none of the person's tokens and keys. One the person linked from a folder of their own
+// gets it all, as their own programs do.
+const kEnvironment = new RegExp("^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_[A-Z]+|TZ|TMPDIR|TEMP|TMP|TERM|" +
+  "SystemRoot|SystemDrive|windir|ComSpec|PATHEXT|USERPROFILE|APPDATA|LOCALAPPDATA|ProgramData|ProgramFiles|" +
+  "ProgramFiles\\(x86\\)|HOMEDRIVE|HOMEPATH|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|GEOMETRYVIEW_[A-Z_]+)$", "i");
 
 export class Runner {
   #packages;
@@ -96,8 +102,9 @@ export class Runner {
     }
   }
 
-  /// Starts a program the person asked for, whatever its manifest's `start`. Throws if it can't.
-  start(id) {
+  /// Starts a program the person asked for, whatever its manifest's `start`. Resolves once it has
+  /// started; rejects, saying why, if it can't.
+  async start(id) {
     const entry = this.#packages.get(id);
     if (!entry) throw new Error(`There is no package ${id} installed.`);
     if (!entry.manifest) throw new Error(`${id} can't run: ${entry.problems.join(" ")}`);
@@ -109,6 +116,7 @@ export class Runner {
     if (program) this.#programs.delete(id);
     this.#run(entry, outside);
     const now = this.#programs.get(id);
+    await now?.started;
     if (now?.state === "failed") throw new Error(now.why);
   }
 
@@ -144,6 +152,12 @@ export class Runner {
         if (!existsSync(command) || !realpathSync(command).startsWith(root + sep)) {
           throw new Error(`Its command, ${outside.command}, is not a file in the package.`);
         }
+        try {
+          accessSync(command, constants.X_OK);
+        } catch {
+          throw new Error(`Its command, ${outside.command}, can't be run: its package doesn't mark it as a ` +
+                          "program (chmod +x it before packing).");
+        }
       }
     } catch (error) {
       program.state = "failed";
@@ -173,7 +187,8 @@ export class Runner {
     try {
       child = this.#spawn(command, outside.args, {
         cwd: entry.folder,
-        env: { ...this.#env, GEOMETRYVIEW_PROGRAM: entry.id, GEOMETRYVIEW_TOKEN: token,
+        env: { ...(entry.linked ? this.#env : Object.fromEntries(Object.entries(this.#env).filter(([key]) => kEnvironment.test(key)))),
+               GEOMETRYVIEW_PROGRAM: entry.id, GEOMETRYVIEW_TOKEN: token,
                GEOMETRYVIEW_PORT: String(this.#port), GEOMETRYVIEW_HOME: this.#home },
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
@@ -185,6 +200,10 @@ export class Runner {
       return;
     }
     program.child = child;
+    program.started = new Promise((resolve) => {
+      child.once("spawn", resolve);
+      child.once("error", resolve);
+    });
     this.#tokens.set(token, entry.id);
     child.stdout?.on("data", write);
     child.stderr?.on("data", write);
@@ -206,6 +225,12 @@ export class Runner {
       }
       if (code === 0 && !failure) {
         program.state = "exited";
+        return;
+      }
+      // One that could not start won't the next time either.
+      if (failure) {
+        program.state = "failed";
+        program.why = `${failure} See ${this.#log(program.id)}.`;
         return;
       }
       const now = Date.now();

@@ -38,6 +38,13 @@ test("its version is the release's", () => {
   assert.equal(version, launcher);
   assert.equal(JSON.parse(read("Launcher/mcpb/manifest.json")).version, launcher);
   assert.match(read("Launcher/src/mcp.mjs"), new RegExp(`version: "${launcher.replaceAll(".", "\\.")}"`));
+  // The changelog's newest section is this release's, dated; or the next one's, unreleased.
+  const newest = read("CHANGELOG.md").match(/^## (\S+) \(([^)]+)\)$/m);
+  assert.ok(newest, "CHANGELOG.md has a release's section");
+  if (newest[2] !== "unreleased") {
+    assert.equal(newest[1], launcher, "CHANGELOG.md's newest section is this version's");
+    assert.match(newest[2], /^\d{4}-\d{2}-\d{2}$/);
+  }
 });
 
 test("the guides download the release's own files, which the launcher matches to its version", () => {

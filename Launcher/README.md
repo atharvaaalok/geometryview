@@ -3,7 +3,7 @@
 **See inside your CAD models, and a whole folder of them at once.** STEP and STL, in your browser,
 on a Mac, on your phone, and from your AI apps.
 
-<img src="https://raw.githubusercontent.com/atharvaaalok/geometryview/v0.11.1/Docs/media/fig1-light.webp" width="680" alt="A turbofan cut along its axis, six stages numbered, in a drafting frame">
+<img src="https://raw.githubusercontent.com/atharvaaalok/geometryview/v0.11.2/Docs/media/fig1-light.webp" width="680" alt="A turbofan cut along its axis, six stages numbered, in a drafting frame">
 
 ## View a model
 
@@ -20,7 +20,7 @@ own, with Vulkan on. Or use the hosted copy:
 Connect a folder and every part in it is drawn to scale, five ways: Plates, Sheet, Ladders, Atlas and
 Catalogue.
 
-<img src="https://raw.githubusercontent.com/atharvaaalok/geometryview/v0.11.1/Docs/media/plates-light.webp" width="680" alt="A folder of 124 parts as a poster, fifteen families each at its own scale">
+<img src="https://raw.githubusercontent.com/atharvaaalok/geometryview/v0.11.2/Docs/media/plates-light.webp" width="680" alt="A folder of 124 parts as a poster, fifteen families each at its own scale">
 
 ## Use it from your AI app
 
@@ -53,6 +53,39 @@ installs it in one click from the `.mcpb` in the
 Your files stay on your computer. The pictures, part names and structure the tools return go to
 your AI app, and from it to its provider.
 
+## Add extensions
+
+Extensions add to the viewer: styles, panels, simulation viewers, checkers. Find them on the
+viewer's Extensions page, or from a terminal:
+
+```sh
+npx geometryview extensions search simulation
+npx geometryview extensions install com.aalok.geometryview.simulation   # shows what it asks for, and asks you
+npx geometryview extensions list
+npx geometryview extensions update
+npx geometryview extensions catalogue add https://example.com/catalogue.json
+```
+
+Each is checked before it is installed, and the viewer runs its code in a sandbox of its own, with
+no network but the addresses it listed and you saw. One that runs a program beside the viewer says
+so, and which command, before you install it.
+
+```sh
+npx geometryview programs list                 # the programs your extensions run, and their state
+npx geometryview programs start com.example.linter
+npx geometryview programs add ./linter.json    # a program of your own, from its description
+```
+
+To keep a launcher running for programs from when you log in, install GeometryView (npx's copy
+may be cleared), then turn the service on: a LaunchAgent on a Mac, a systemd user service on Linux.
+
+```sh
+npm install -g geometryview
+geometryview service on        # service off takes it away; service status says whether it runs
+```
+
+`--help` after any of them says what it takes.
+
 ## Drive it from your own programs
 
 While `npx geometryview` runs, a program on your computer can open models in the viewer, mark parts
@@ -78,8 +111,8 @@ pins saved beside the model, and a measuring tool built on clicks.
 
 **To build on GeometryView, start with
 [Docs/EXTENDING.md](https://github.com/atharvaaalok/geometryview/blob/main/Docs/EXTENDING.md):**
-annotation layers, programs, commands and panels, and checking a layer in every view, style and
-size its users might see it in.
+annotation layers, programs, commands and panels, extensions of your own and the catalogues that
+share them, and checking a layer in every view, style and size its users might see it in.
 
 To cite GeometryView in research, use its DOI, 10.5281/zenodo.24295273, with BibTeX in its
 [CITATION.cff](https://github.com/atharvaaalok/geometryview/blob/main/CITATION.cff).

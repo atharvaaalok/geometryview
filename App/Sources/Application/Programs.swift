@@ -31,6 +31,9 @@ protocol ProgramsHost: AnyObject {
     /// An AI app proposes a package (ADR 0023, decision 8): the install sheet on the Extensions
     /// page, answered `{installed, version?}` once the person chose.
     func proposeExtension(id: String, catalogue: String?) async throws -> [String: Any]
+    /// An AI app asks to start a program the person starts themselves: a sheet on the Extensions
+    /// page, answered `{started}` once the person chose.
+    func proposeStart(name: String, command: String) async throws -> [String: Any]
 }
 
 /// A program's commands that have keys, as the shortcuts sheet lists them.
@@ -378,6 +381,14 @@ final class Programs {
             return try await host.proposeExtension(
                 id: id,
                 catalogue: params["catalogue"] as? String
+            )
+        case "programs.propose":
+            guard let host else {
+                throw Failure(code: -32004, message: "No window is open.")
+            }
+            return try await host.proposeStart(
+                name: params["name"] as? String ?? "",
+                command: params["command"] as? String ?? ""
             )
         case "html.show":
             // A program's HTML panel, as the hub checked and sized it.

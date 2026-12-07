@@ -160,8 +160,8 @@ test("the CLI adds, lists, disables and removes; a program's description is link
   let said = await run("extensions", "add", folder);
   assert.equal(said.code, 0, said.err);
   assert.match(said.out, /Added Name of com\.example\.viewer 1\.0\.0 \(com\.example\.viewer\), by Tests/);
-  assert.match(said.out, /Runs inside the viewer, sandboxed: main\.mjs/);
-  assert.match(said.out, /may reach: https:\/\/api\.example\.com/);
+  assert.match(said.out, /Runs inside the viewer, sandboxed: it sees none of your files/);
+  assert.match(said.out, /may reach https:\/\/api\.example\.com, and load more code from there/);
   assert.match(said.out, /May answer, in place of the viewer: hover/);
   assert.match(said.out, /It runs once GeometryView's launcher does/);
 
@@ -170,7 +170,7 @@ test("the CLI adds, lists, disables and removes; a program's description is link
   writeFileSync(join(home, "linter.mjs"), "");
   said = await run("programs", "add", join(home, "linter.json"));
   assert.equal(said.code, 0, said.err);
-  assert.match(said.out, /linked from .*, when asked: node linter\.mjs/s);
+  assert.match(said.out, /linked from .*Runs a program on this computer: node linter\.mjs\n.*It starts when you start it/s);
   said = await run("programs", "add", folder);
   assert.equal(said.code, 1);
   assert.match(said.err, /runs inside the viewer too: add it with geometryview extensions add/);
@@ -207,7 +207,8 @@ test("the launcher starts a package's program with a token of its own; the hub k
       import { connect } from ${JSON.stringify(client)};
       const viewer = await connect({ protocols: [2] });
       const results = { package: viewer.welcome.package, argument: process.argv[2], program: process.env.GEOMETRYVIEW_PROGRAM,
-                        methods: viewer.welcome.methods.filter((m) => /^(storage|package|programs)/.test(m)) };
+                        methods: viewer.welcome.methods.filter((m) => /^(storage|package|programs)/.test(m)),
+                        groups: viewer.welcome.groups, open: viewer.welcome.methods.includes("open") };
       const attempt = async (name, f) => { try { results[name] = await f(); } catch (e) { results[name] = { error: e.message }; } };
       await attempt("shown", () => viewer.request("html.show", { id: "controls" }));
       await attempt("unlisted", () => viewer.request("html.show", { id: "other" }));
@@ -244,6 +245,8 @@ test("the launcher starts a package's program with a token of its own; the hub k
     assert.equal(results.argument, "an argument");
     assert.equal(results.program, "com.example.both");
     assert.deepEqual(results.methods, ["storage.get", "storage.set", "package.read"], "programs.* are the person's alone");
+    assert.ok(results.groups.includes("storage"), "its storage, by its id, is offered");
+    assert.equal(results.open, true, "a program outside opens files by path");
     assert.deepEqual(results.shown, { shown: true });
     assert.match(results.unlisted.error, /unless its manifest lists one by that id/);
     assert.match(results.hooks.error, /Its manifest doesn't contribute click/);
@@ -340,6 +343,47 @@ test("a program that keeps crashing is started again twice, then left stopped; o
     assert.match(state("com.example.missing").why, /not a file in the package/);
     assert.equal(starts, 4, "three times the one that crashes, once the one that ends");
     assert.match(readFileSync(join(home, "logs/com.example.crash.log"), "utf8"), /falling over[\s\S]*ended: code 3/);
+  } finally {
+    runner.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a program that can't be run, or can't start, fails once, saying why; one from a catalogue sees no secrets", async () => {
+  const home = mkdtempSync(join(tmpdir(), "geometryview-start-"));
+  const packages = new Packages(home, { version: kVersion });
+  const program = (id, outside, files) => packages.add(writePackage(join(home, id), base(`com.example.${id}`, {
+    outside: { any: { start: "asked", ...outside } } }), files));
+  program("plain", { command: "bin/tool" }, { "bin/tool": "#!/bin/sh\necho hi\n" });
+  program("absent", { command: "geometryview-no-such-command-anywhere" }, {});
+  program("env", { command: "node", args: ["env.mjs"] }, { "env.mjs": "console.log(Object.keys(process.env).sort().join(' '))" });
+  const runnable = join(home, "linked");
+  writePackage(runnable, base("com.example.linked", { outside: { any: { command: "node", args: ["env.mjs"], start: "asked" } } }),
+               { "env.mjs": "console.log(Object.keys(process.env).sort().join(' '))" });
+  packages.add(runnable, { link: true });
+  let starts = 0;
+  const runner = new Runner({ packages, home, port: 1, restartMs: 20, env: { ...process.env, GEOMETRYVIEW_TEST_SECRET_TOKEN: "x", AWS_SECRET_ACCESS_KEY: "y" },
+                              spawn: (...args) => { starts += 1; return spawn(...args); } });
+  const state = (id) => runner.list().find((p) => p.id === `com.example.${id}`);
+  try {
+    // A file its zip didn't mark runnable is never spawned.
+    await assert.rejects(runner.start("com.example.plain"), /bin\/tool, can't be run: its package doesn't mark it as a program/);
+    assert.equal(state("plain").state, "failed");
+    assert.equal(starts, 0);
+    // One that can't start is left failed, not started again and again.
+    await assert.rejects(runner.start("com.example.absent"), /could not start: .*ENOENT/);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(state("absent").state, "failed");
+    assert.equal(starts, 1);
+    // A program from a catalogue or a copy gets what programs need; one linked from the person's folder, all.
+    await runner.start("com.example.env");
+    await runner.start("com.example.linked");
+    assert.ok(await until(() => state("env").state === "exited" && state("linked").state === "exited"));
+    const seen = (id) => readFileSync(join(home, `logs/com.example.${id}.log`), "utf8");
+    assert.match(seen("env"), /\bPATH\b/);
+    assert.match(seen("env"), /\bGEOMETRYVIEW_TOKEN\b/);
+    assert.doesNotMatch(seen("env"), /AWS_SECRET_ACCESS_KEY/);
+    assert.match(seen("linked"), /AWS_SECRET_ACCESS_KEY/);
   } finally {
     runner.close();
     rmSync(home, { recursive: true, force: true });

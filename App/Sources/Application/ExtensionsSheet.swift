@@ -46,6 +46,18 @@ final class ExtensionsSheet: NSObject {
         return answer as? [String: Any] ?? ["installed": false]
     }
 
+    /// An AI app asks to start a program the person starts themselves: answered `{started}` once
+    /// the person chose.
+    func proposeStart(name: String, command: String) async throws -> [String: Any] {
+        await present()
+        let answer = try await web?.callAsyncJavaScript(
+            "return await geometryViewExtensionsPage.proposeStart(name, command)",
+            arguments: ["name": name, "command": command],
+            contentWorld: .page
+        )
+        return answer as? [String: Any] ?? ["started": false]
+    }
+
     /// Runs `script` in the page, for a check's run, which acts there as a person would.
     func evaluate(_ script: String) async -> Any? {
         try? await web?.callAsyncJavaScript(script, arguments: [:], contentWorld: .page)

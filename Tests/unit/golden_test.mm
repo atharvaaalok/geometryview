@@ -219,6 +219,52 @@ TEST_CASE("a section through the assembly matches its golden image") {
     }
 }
 
+// The same cut drawn again is the same picture, to the bit. Its hatching reads screen derivatives,
+// which are undefined after a fragment is discarded: taken there, the lines broke into dashes that
+// changed from run to run (0.11.0), too few pixels for a golden's tolerance to see.
+TEST_CASE("a section draws the same picture every time") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        for (const GeoStyle style : {GeoStyleIllustration, GeoStyleMetal, GeoStyleTechnical}) {
+            CAPTURE(int(style));
+            GeoRenderOptions options = geo_default_render_options();
+            options.width = 1600;
+            options.height = 1000;
+            options.overlay = false;
+            options.azimuth_degrees = 62.0;
+            options.elevation_degrees = 30.0;
+            options.look.style = style;
+            options.section.enabled[0] = true;
+            options.section.position[0] = 0.45f;
+            std::vector<u8> first;
+            for (int run = 0; run < 3; ++run) {
+                const std::string rendered =
+                    (fs::temp_directory_path() / std::format("section-again-{}.png", run)).string();
+                REQUIRE(geo_render_blob_to_png(GEO_TEST_SHADER_LIBRARY, blob.c_str(),
+                                               rendered.c_str(), &options));
+                u32 w = 0, h = 0;
+                std::vector<u8> image = readPng(rendered, w, h, false);
+                fs::remove(rendered);
+                REQUIRE(!image.empty());
+                if (run == 0) {
+                    first = std::move(image);
+                    continue;
+                }
+                const Difference d = compare(image, first, 3);
+                CAPTURE(run);
+                // Metal's physical shading varies by a level or three along a few silhouette
+                // pixels from run to run, as it did before 0.11: no pixel may move further. The
+                // broken hatching moved whole dashes of lines.
+                CHECK(d.changed == 0.0);
+                if (style != GeoStyleMetal) {
+                    CHECK(d.mean == 0.0);
+                }
+            }
+        }
+        unlink(blob.c_str());
+    }
+}
+
 // An annotation layer's tones over the drive in every style: each tone on a part or on faces of the
 // housing, the rest of it quiet. Then cut, where a part's cap keeps the part's own look, not a
 // toned face's (ADR 0020).
