@@ -508,7 +508,8 @@ reasons:
 - **Pictures:** `gcli` and the MCP tools run no extension code. A JavaScript kit would leave every
   picture an AI app takes of an annotated model without its labels and pins.
 - **Labels that follow the camera:** the label layout runs again as the view moves (7.4 ms at 50,000
-  pins). From a Worker it would trail the camera by a frame or more while the person orbits.
+  pins, the median as the view turns, on an M4 Max in release: `labels_test.cpp`'s timing, run with
+  `--no-skip`). From a Worker it would trail the camera by a frame or more while the person orbits.
 - **The same layout everywhere:** native and WebAssembly layouts agree to the bit, which the layout
   check and `annotate-check` rely on.
 
@@ -642,7 +643,9 @@ sheet of its own.
 
 - **Zero cost while nothing is enabled:** no frame, Worker or web view, no service, no hook asked,
   no event made, as version 1's events are made only while asked for. The kit costs what layers cost
-  today.
+  today. *As built (0.11.2):* frames cost what 0.10.1's did, but for 0.1 ms on Dawn at 10M
+  triangles, the fields' per-vertex value; the page's engine is 16% larger
+  ([the measurements](../measurements/extensions/release-0.11.2.md)).
 - **Budgets:** a hook's deadlines (decision 3), and an inside extension's CPU (a Worker busy for 5 s
   on end is stopped, and the person told). Its memory was to be 256 MB on desktops and 64 MB on the
   iPhone; no browser measures a Worker's, so it is not limited (decision 4, as built).
