@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/atharvaaalok/geometryview/blob/main/Docs/api/catalogue-1.schema.json",
-  "title": "A catalogue of GeometryView extensions, version 1 (draft)",
-  "description": "One JSON file at an https URL, usually a GitHub repository's raw file (ADR 0023, decision 8). The Extensions page searches every catalogue the person has; one GeometryView doesn't ship is marked 'Not checked by GeometryView'. A draft; nothing reads it yet.",
+  "title": "A catalogue of GeometryView extensions, version 1",
+  "description": "One JSON file at an https URL, usually a GitHub repository's raw file, 4 MB at most (ADR 0023, decision 8; Docs/api/catalogues.md). The Extensions page searches every catalogue the person has; any but GeometryView's own is marked 'Not checked by GeometryView'. Read by Web/viewer/api/catalogue.js: an entry with any problem is left out, saying why; a catalogue whose top level is wrong is refused. http is taken only from this computer (localhost, 127.0.0.1, [::1]), for developing a catalogue.",
   "type": "object",
   "required": ["schema", "name", "extensions"],
   "properties": {
@@ -35,7 +35,7 @@
               "properties": {
                 "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$" },
                 "engines": { "type": "object", "required": ["geometryview"], "properties": { "geometryview": { "type": "string", "maxLength": 64 } } },
-                "permissions": { "description": "As the package's manifest gives them, for the search results; the install sheet shows the manifest's own.", "type": "object" },
+                "permissions": { "description": "As the package's manifest gives them, for the search results; the install sheet shows the manifest's own.", "type": "object", "properties": { "network": { "type": "array", "items": { "type": "string", "maxLength": 256 }, "maxItems": 64 } } },
                 "packages": {
                   "description": "A zip per platform; 'any' for a package that runs everywhere (inside only, or a portable program).",
                   "type": "object",
@@ -48,7 +48,7 @@
                       "url": { "type": "string", "format": "uri", "pattern": "^https://" },
                       "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
                       "size": { "description": "Bytes; the download stops past it.", "type": "integer", "minimum": 1, "maximum": 536870912 },
-                      "signature": { "description": "Optional: a detached signature over the zip, and who made it.", "type": "object", "properties": { "url": { "type": "string", "pattern": "^https://" }, "publisherKey": { "type": "string", "maxLength": 256 } } }
+                      "signature": { "description": "Optional: an Ed25519 signature over the zip's bytes, in base64, at url; publisherKey is the publisher's raw 32-byte Ed25519 public key, in base64. Once a package is installed signed, an update must be signed by the same key. One that can't be read leaves the version out.", "type": "object", "required": ["url", "publisherKey"], "properties": { "url": { "type": "string", "pattern": "^https://" }, "publisherKey": { "type": "string", "minLength": 1, "maxLength": 256 } } }
                     }
                   }
                 }

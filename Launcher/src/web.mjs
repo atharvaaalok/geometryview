@@ -15,11 +15,16 @@ import { createServer } from "node:http";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Bridge } from "./bridge.mjs";
+import { Catalogues, extensionCalls } from "./catalogues.mjs";
 import { Clients } from "./clients.mjs";
 import { Packages } from "./packages.mjs";
 import { pageToken, writeRunFile } from "./run-file.mjs";
 import { Runner } from "./runner.mjs";
+import { shared } from "./shared.mjs";
 import { acceptWebSocket } from "./websocket.mjs";
+
+const { kDefaultCatalogue } = await import(shared("api/catalogue.js"));
+const { platformKey } = await import(shared("api/manifest.js"));
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -75,7 +80,9 @@ export const kVersion = JSON.parse(readFileSync(join(here, "../package.json"), "
 /// `runFile`, run.json tells programs where to connect. `launch(url)` opens a page for a client
 /// when none is connected; `opened(path, add)` hears of each file a client opened.
 export async function startViewer({ port = 0, home = null, runFile = false, launch, launchApp = null,
-                                     renderNative = null, opened } = {}) {
+                                     renderNative = null, opened,
+                                     defaultCatalogue = process.env.GEOMETRYVIEW_DEFAULT_CATALOGUE ?? kDefaultCatalogue }
+                                   = {}) {
   const token = home ? pageToken(home) : randomBytes(16).toString("hex");
   const clientToken = randomBytes(16).toString("hex");
   let removeRunFile = () => {};
@@ -215,13 +222,35 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
   // that writes run.json: their programs started, their extensions run in its viewer.
   const packages = home && runFile ? new Packages(home, { version: kVersion }) : null;
   const runner = packages ? new Runner({ packages, home, port: server.address().port }) : null;
+  // Catalogues, and the person's Extensions page in a viewer, which alone installs from them; the
+  // person's programs (an AI app's tools) search them, and propose installs the person confirms.
+  const platform = platformKey(process.platform, process.arch);
+  const catalogues = packages ? new Catalogues({ home, packages, version: kVersion, platform, defaultCatalogue }) : null;
+  const calls = catalogues ? extensionCalls({ packages, catalogues, runner, platform }) : {};
+  bridge.oncall = (method, params) => {
+    if (!Object.hasOwn(calls, method)) throw Object.assign(new Error(`The launcher does not know ${method}.`), { code: -32601 });
+    return calls[method](params);
+  };
+  const methods = catalogues ? {
+    "extensions.search": calls["extensions.search"],
+    "extensions.list": calls["extensions.list"],
+    "extensions.catalogues": calls["extensions.catalogues"],
+    // Shows the install sheet in the viewer, which answers once the person chose.
+    "extensions.propose": async (params) => {
+      if (typeof params.id !== "string" || params.id.length === 0) throw new Error("Which package: its id.");
+      // With no viewer open, the person's browser opens one to ask in.
+      if (bridge.pages.length === 0) await launch?.(`${address}/?token=${token}`);
+      return bridge.request("extensions.propose", { id: params.id, ...(typeof params.catalogue === "string"
+        ? { catalogue: params.catalogue } : {}) }, { timeoutMs: 10 * 60_000 });
+    },
+  } : {};
   const clients = new Clients({ bridge, token: clientToken, version: kVersion, grant,
                                 launch: async () => launch?.(`${address}/?token=${token}`), launchApp, renderNative,
                                 opened: (source, add) => {
                                   opened?.(source, add);
                                   runner?.modelOpened();
                                 },
-                                home, packages, runner });
+                                home, packages, runner, methods });
   // Taken back as the launcher exits, as programs would otherwise find a launcher gone.
   const onExit = () => {
     removeRunFile();
@@ -293,6 +322,7 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
     clients,
     packages,
     runner,
+    catalogues,
     /// Lets the page fetch `path`, and returns where: a URL on this server.
     grant,
     close() {
@@ -301,6 +331,7 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
       clearTimeout(changing);
       watcher?.close();
       runner?.close();
+      catalogues?.close();
       clients.close();
       bridge.close();
       return new Promise((done) => server.close(done));

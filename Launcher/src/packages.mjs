@@ -129,14 +129,17 @@ export class Packages {
     if (manifest && manifest.id !== id) problems.push(`Its manifest's id is now ${manifest.id}, not ${id}.`);
     return { id, version: manifest?.version ?? entry.version, enabled: entry.enabled !== false,
              linked: typeof entry.folder === "string", folder, manifest: problems.length === 0 ? manifest : null,
-             problems };
+             problems, catalogue: typeof entry.catalogue === "string" ? entry.catalogue : null,
+             publisherKey: typeof entry.publisherKey === "string" ? entry.publisherKey : null };
   }
 
   /// Adds the package in `source`, a folder with a manifest, enabled: a copy, or with `link`, the
   /// folder itself, as one the person is writing is used. `source` may be a program's
   /// description instead, a manifest with `outside` alone, which is linked. Replaces an earlier
-  /// version of it. Returns its entry; throws with what is wrong, and changes nothing, if it can't.
-  add(source, { link = false, outsideOnly = false } = {}) {
+  /// version of it, enabled as it was. `from`, for one installed from a catalogue, is recorded:
+  /// `{ catalogue, publisherKey }`. Returns its entry; throws with what is wrong, and changes
+  /// nothing, if it can't.
+  add(source, { link = false, outsideOnly = false, from: origin = null } = {}) {
     let from = realpathSync(resolve(source));
     let file = kManifestFile;
     if (statSync(from).isFile()) {
@@ -186,7 +189,9 @@ export class Packages {
         rmSync(partial, { recursive: true, force: true });
         throw error;
       }
-      entry = { version: manifest.version, enabled: true };
+      entry = { version: manifest.version, enabled: origin && was ? was.enabled !== false : true,
+                ...(origin?.catalogue ? { catalogue: origin.catalogue } : {}),
+                ...(origin?.publisherKey ? { publisherKey: origin.publisherKey } : {}) };
     }
     installed[manifest.id] = entry;
     writeKept(this.#home, { ...readKept(this.#home), installed });

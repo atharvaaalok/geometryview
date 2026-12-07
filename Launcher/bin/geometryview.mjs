@@ -9,6 +9,9 @@
 //                          holds an annotation layer to what GeometryView holds its own to, in
 //                          every picture its users might see it in (Docs/EXTENDING.md)
 // geometryview extensions add <folder> [--link] | list | enable | disable | remove <id>
+// geometryview extensions search [words] | install <id> [--catalogue <url>] [--yes] | update [<id>]
+// geometryview extensions catalogues | catalogue add <url> | catalogue remove <url>
+//                          find and install from catalogues (Docs/api/catalogues.md)
 // geometryview programs add <description.json> | list | start | stop | remove <id>
 //                          the person's packages and programs (Docs/api/packages.md)
 // geometryview service on | off | status
@@ -61,6 +64,8 @@ if (args[0] === "extensions" || args[0] === "programs" || args[0] === "service")
   process.stdout.write("usage: geometryview [--port N] [--no-open] [file] | --mcp | " +
                        "annotate-check <layer.json> <model> [--golden DIR [--approve]] |\n" +
                        "       extensions add <folder> [--link] | list | enable | disable | remove <id> |\n" +
+                       "       extensions search [words] | install <id> [--catalogue <url>] [--yes] | update [<id>] |\n" +
+                       "       extensions catalogues | catalogue add <url> | catalogue remove <url> |\n" +
                        "       programs add <description.json> | list | start | stop | remove <id> |\n" +
                        "       service on | off | status\n");
 } else {

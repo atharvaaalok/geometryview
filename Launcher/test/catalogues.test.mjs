@@ -1,0 +1,449 @@
+// Catalogues and installing from them (ADR 0023, decision 8; Docs/api/catalogues.md): a catalogue
+// checked as its schema says, the version that runs here chosen, search; a package's zip read
+// safely, refusing what could reach outside its folder; and installing from a catalogue end to
+// end, from a server on this computer, its size, SHA-256 and signature checked.
+import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { inflateRawSync } from "node:zlib";
+import { connect } from "../client/index.mjs";
+import { validate } from "./json-schema.mjs";
+import { zip } from "./zip-writer.mjs";
+import { Catalogues, extensionCalls } from "../src/catalogues.mjs";
+import { Packages } from "../src/packages.mjs";
+import { shared } from "../src/shared.mjs";
+import { startViewer } from "../src/web.mjs";
+
+const { checkCatalogue, pickVersion, searchCatalogues, sha256Hex } = await import(shared("api/catalogue.js"));
+const { pathProblem, unzip } = await import(shared("api/zip.js"));
+const { version: kVersion } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+
+const inflate = async (bytes, size) => new Uint8Array(inflateRawSync(bytes, { maxOutputLength: Math.max(size, 1) }));
+const manifestOf = (id, version, more = {}) => ({
+  schema: "geometryview.extension/1", id, name: `Name of ${id}`, publisher: "Example", version,
+  description: "A test package.", engines: { geometryview: ">=0.10.0", api: [2] }, ...more,
+});
+const style = JSON.stringify({ schema: "geometryview.style/1", name: "Dusk", base: "clay" });
+const stylePackage = (id, version, extra = []) => zip([
+  { path: "geometryview-extension.json", text: JSON.stringify(manifestOf(id, version, { contributes: { styles: ["dusk.json"] } })) },
+  { path: "dusk.json", text: style }, ...extra,
+]);
+
+// ---- The catalogue ----------------------------------------------------------------------------
+
+const entry = (id, more = {}) => ({
+  id, name: `Name of ${id}`, publisher: "Example", description: "Does a thing.",
+  versions: [{ version: "1.0.0", engines: { geometryview: ">=0.10.0" },
+               packages: { any: { url: "https://example.com/a.zip", sha256: "0".repeat(64), size: 10 } } }],
+  ...more,
+});
+
+test("a catalogue is checked as its schema says: a bad entry is left out, saying why; a bad catalogue is refused", () => {
+  assert.deepEqual(checkCatalogue([]).problems, ["A catalogue is a JSON object."]);
+  assert.match(checkCatalogue({ schema: "geometryview.catalogue/2", name: "x", extensions: [] }).problems[0], /schema is/);
+  assert.match(checkCatalogue({ schema: "geometryview.catalogue/1", extensions: [] }).problems[0], /name is needed/);
+  const { catalogue, problems, left } = checkCatalogue({
+    schema: "geometryview.catalogue/1", name: "Mixed", extensions: [
+      entry("com.example.good", { keywords: ["heat", 4, "x".repeat(40)] }),
+      entry("Not An Id"),
+      entry("com.example.http", { versions: [{ version: "1.0.0", engines: { geometryview: "*" },
+                                               packages: { any: { url: "http://example.com/a.zip", sha256: "0".repeat(64), size: 1 } } }] }),
+      entry("com.example.platform", { versions: [{ version: "1.0.0", engines: { geometryview: "*" },
+                                                   packages: { amiga: { url: "https://e.com/a.zip", sha256: "0".repeat(64), size: 1 } } }] }),
+      entry("com.example.good"),
+      // A signature that can't be read isn't taken as none.
+      entry("com.example.signed", { versions: [{ version: "1.0.0", engines: { geometryview: "*" }, packages: { any: {
+        url: "https://e.com/a.zip", sha256: "0".repeat(64), size: 1, signature: { url: "https://e.com/a.sig" } } } }] }),
+    ],
+  });
+  assert.deepEqual(catalogue.extensions.map((e) => e.id), ["com.example.good"]);
+  assert.deepEqual(catalogue.extensions[0].keywords, ["heat"]);
+  assert.equal(left, 5);
+  assert.match(problems[4], /packages\.any\.signature is \{ url, publisherKey \}/);
+  assert.match(problems[0], /^extensions\[1\] \(Not An Id\): id is reverse-DNS/);
+  assert.match(problems[1], /packages\.any is \{ url, sha256, size \}/);
+  assert.match(problems[2], /amiga, which is no platform/);
+  assert.match(problems[3], /com\.example\.good is listed twice/);
+
+  // The schema takes what the check takes, signed and per platform.
+  const schema = JSON.parse(readFileSync(new URL("../../Docs/api/catalogue-1.schema.json", import.meta.url), "utf8"));
+  const good = { schema: "geometryview.catalogue/1", name: "Good", owner: "Example", extensions: [
+    entry("com.example.good", { keywords: ["heat"], homepage: "https://example.com", versions: [{
+      version: "1.2.0", engines: { geometryview: ">=0.10.0" }, permissions: { network: ["https://example.com"] },
+      packages: { "darwin-arm64": { url: "https://e.com/a.zip", sha256: "0".repeat(64), size: 10,
+                                    signature: { url: "https://e.com/a.sig", publisherKey: "AAAA" } },
+                  any: { url: "https://e.com/b.zip", sha256: "1".repeat(64), size: 10 } } }] }),
+  ] };
+  assert.deepEqual(checkCatalogue(good).problems, []);
+  assert.deepEqual(validate(schema, good), [], "the schema takes what the check takes");
+});
+
+test("the version that runs here is the newest whose range and platform fit; search ranks the name first", () => {
+  const zipAt = (name) => ({ url: `https://e.com/${name}.zip`, sha256: "a".repeat(64), size: 5 });
+  const { catalogue } = checkCatalogue({ schema: "geometryview.catalogue/1", name: "One", extensions: [
+    entry("com.example.heat", { name: "Heat viewer", description: "Temperature over a model.", versions: [
+      { version: "1.0.0", engines: { geometryview: ">=0.10.0" }, packages: { any: zipAt("1") } },
+      { version: "3.0.0", engines: { geometryview: ">=9.0.0" }, packages: { any: zipAt("3") } },
+      { version: "2.0.0", engines: { geometryview: ">=0.10.0" }, packages: { "darwin-arm64": zipAt("2-mac") } },
+    ] }),
+    entry("com.example.lint", { name: "Linter", keywords: ["heat"], description: "Checks a model." }),
+  ] });
+  const heat = catalogue.extensions[0];
+  assert.deepEqual(heat.versions.map((v) => v.version), ["3.0.0", "2.0.0", "1.0.0"], "newest first");
+  assert.equal(pickVersion(heat, { version: "0.11.0", platform: "darwin-arm64" }).version, "2.0.0");
+  assert.equal(pickVersion(heat, { version: "0.11.0", platform: "linux-x64" }).version, "1.0.0");
+  assert.equal(pickVersion(heat, { version: "0.11.0", platform: null }).zip.url, "https://e.com/1.zip", "the hosted site: any alone");
+  assert.equal(pickVersion(heat, { version: "0.9.0", platform: "linux-x64" }), null);
+  assert.equal(pickVersion(heat, { version: "9.1.0", platform: "linux-x64", wanted: "3.0.0" }).version, "3.0.0");
+
+  const sources = [{ url: "https://e.com/c.json", name: "One", checked: false, catalogue }];
+  assert.deepEqual(searchCatalogues(sources, "heat").map((r) => r.entry.id), ["com.example.heat", "com.example.lint"]);
+  assert.deepEqual(searchCatalogues(sources, "heat temperature checks").map((r) => r.entry.id), []);
+  assert.deepEqual(searchCatalogues(sources, "").map((r) => r.entry.name), ["Heat viewer", "Linter"]);
+  assert.equal(searchCatalogues(sources, "linter")[0].catalogue.checked, false);
+});
+
+// ---- The zip ----------------------------------------------------------------------------------
+
+test("a package's zip is read safely: links, .., absolute paths, case twins, encryption and damage refused", async () => {
+  const files = await unzip(zip([{ path: "a.txt", text: "hello" }, { path: "folder/", text: "", mode: 0o040755, stored: true },
+                                 { path: "folder/b.bin", bytes: Buffer.alloc(5000, 7) }, { path: "c.txt", text: "same", stored: true }]),
+                            { inflate });
+  assert.deepEqual(files.map((f) => [f.path, f.bytes.length]), [["a.txt", 5], ["folder/b.bin", 5000], ["c.txt", 4]]);
+  // GitHub's archives: one folder, the manifest in it.
+  const wrapped = await unzip(zip([{ path: "repo-main/geometryview-extension.json", text: "{}" },
+                                   { path: "repo-main/x.js", text: "1" }]), { inflate, root: "geometryview-extension.json" });
+  assert.deepEqual(wrapped.map((f) => f.path), ["geometryview-extension.json", "x.js"]);
+
+  const refused = async (files, why, options = {}) =>
+    assert.rejects(unzip(zip(files), { inflate, ...options }), (error) => {
+      assert.match(error.message, why);
+      return true;
+    });
+  await refused([{ path: "link", text: "/etc/passwd", mode: 0o120777 }], /link is a link/);
+  await refused([{ path: "../out.txt", text: "x" }], /an empty part, \. or \.\./);
+  await refused([{ path: "a/../../out.txt", text: "x" }], /an empty part, \. or \.\./);
+  await refused([{ path: "/etc/out.txt", text: "x" }], /absolute/);
+  await refused([{ path: "C:\\out.txt", text: "x" }], /control character, \\ or :/);
+  await refused([{ path: "Read.md", text: "x" }, { path: "read.md", text: "y" }], /differ only in case/);
+  await refused([{ path: "secret", text: "x", flags: 0x801 }], /encrypted/);
+  await refused([{ path: "a.txt", text: "hello", crc: 1 }], /checksum doesn't match/);
+  await refused([{ path: "a.txt", text: "hello", size: 4 }], /size its zip says|can't be inflated/);
+  await refused([{ path: "fifo", text: "", mode: 0o010644 }], /is no file/);
+  await refused([{ path: "a", text: "x" }, { path: "b", text: "y" }], /more than 1 files/, { files: 1 });
+  await refused([{ path: "big", bytes: Buffer.alloc(2 << 20) }], /more than 1 MB/, { most: 1 << 20 });
+  await assert.rejects(unzip(new Uint8Array(100), { inflate }), /isn't a zip/);
+});
+
+// ---- Installing -------------------------------------------------------------------------------
+
+// A server on this computer for catalogues and packages: `files` by path, changed as a test goes.
+async function serve(files) {
+  const server = createServer((request, response) => {
+    const body = files[new URL(request.url, "http://x").pathname];
+    if (body === undefined) return response.writeHead(404).end();
+    response.writeHead(200, { "content-length": Buffer.byteLength(body) }).end(body);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  return { url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((done) => server.close(done)) };
+}
+
+const catalogueOf = (base, packages) => JSON.stringify({
+  schema: "geometryview.catalogue/1", name: "Local", extensions: packages.map(({ id, version, zip: bytes, signature }) => ({
+    id, name: `Name of ${id}`, publisher: "Example", description: "A test package.",
+    versions: [{ version, engines: { geometryview: ">=0.10.0" }, packages: { any: {
+      url: `${base}/${id}-${version}.zip`, sha256: createHash("sha256").update(bytes).digest("hex"), size: bytes.length,
+      ...(signature ? { signature } : {}) } } }],
+  })),
+});
+
+test("a package is installed from a catalogue in two steps, its size, SHA-256 and signature checked", async () => {
+  const home = mkdtempSync(join(tmpdir(), "geometryview-catalogues-"));
+  const files = {};
+  const server = await serve(files);
+  try {
+    const packages = new Packages(home, { version: kVersion });
+    const catalogues = new Catalogues({ home, packages, version: kVersion, platform: "darwin-arm64",
+                                        defaultCatalogue: `${server.url}/default.json` });
+    const one = stylePackage("com.example.dusk", "1.0.0");
+    files["/com.example.dusk-1.0.0.zip"] = Buffer.from(one);
+    files["/default.json"] = catalogueOf(server.url, [{ id: "com.example.dusk", version: "1.0.0", zip: one }]);
+
+    // Found, prepared, and nothing installed until the person chooses.
+    const [found] = await catalogues.search("dusk");
+    assert.equal(found.id, "com.example.dusk");
+    assert.equal(found.catalogue.checked, true, "GeometryView's own");
+    assert.equal(found.installed, null);
+    const sheet = await catalogues.prepare({ id: "com.example.dusk" });
+    assert.equal(sheet.version, "1.0.0");
+    assert.deepEqual(sheet.runs, { inside: false, outside: false });
+    assert.equal(sheet.contributes.styles, 1);
+    assert.equal(sheet.signed, null);
+    assert.equal(packages.get("com.example.dusk"), null);
+    const entry = catalogues.install(sheet.ticket);
+    assert.equal(entry.version, "1.0.0");
+    assert.equal(entry.catalogue, `${server.url}/default.json`);
+    assert.equal(readFileSync(join(entry.folder, "dusk.json"), "utf8"), style);
+    assert.throws(() => catalogues.install(sheet.ticket), /isn't waiting/);
+    // Cancelled, a prepared package leaves nothing.
+    const again = await catalogues.prepare({ id: "com.example.dusk" });
+    catalogues.cancel(again.ticket);
+    assert.equal(existsSync(join(home, "extensions", `.incoming-${again.ticket}`)), false);
+
+    // Another catalogue, not GeometryView's: marked so; a package that isn't what it lists, refused.
+    const tampered = stylePackage("com.example.other", "1.0.0");
+    files["/theirs.json"] = catalogueOf(server.url, [{ id: "com.example.other", version: "1.0.0", zip: tampered }]);
+    files["/com.example.other-1.0.0.zip"] = Buffer.from(stylePackage("com.example.other", "1.0.0", [{ path: "evil.js", text: "x" }]));
+    assert.equal((await catalogues.add(`${server.url}/theirs.json`)).checked, false);
+    await assert.rejects(catalogues.prepare({ id: "com.example.other" }), /more than \d+|bytes; its catalogue says|SHA-256 doesn't match/);
+    await assert.rejects(catalogues.add("http://example.com/c.json"), /https URL/);
+    files["/notjson.json"] = "nope";
+    await assert.rejects(catalogues.add(`${server.url}/notjson.json`), /isn't JSON/);
+
+    // Signed: checked, and its key kept; an update signed by another key, or none, refused.
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const publisherKey = publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
+    const signed = stylePackage("com.example.signed", "1.0.0");
+    files["/com.example.signed-1.0.0.zip"] = Buffer.from(signed);
+    files["/signed-1.sig"] = sign(null, signed, privateKey).toString("base64");
+    const signature = { url: `${server.url}/signed-1.sig`, publisherKey };
+    files["/default.json"] = catalogueOf(server.url, [{ id: "com.example.signed", version: "1.0.0", zip: signed, signature }]);
+    await catalogues.list({ fresh: true });
+    const signedSheet = await catalogues.prepare({ id: "com.example.signed" });
+    assert.match(signedSheet.signed.key, /^[0-9a-f]{4} [0-9a-f]{4} [0-9a-f]{4} [0-9a-f]{4}$/);
+    assert.equal(catalogues.install(signedSheet.ticket).publisherKey, publisherKey);
+    files["/signed-1.sig"] = sign(null, Buffer.from("other bytes"), privateKey).toString("base64");
+    await assert.rejects(catalogues.prepare({ id: "com.example.signed" }), /isn't signed by the key/);
+    const unsigned = stylePackage("com.example.signed", "1.1.0");
+    files["/com.example.signed-1.1.0.zip"] = Buffer.from(unsigned);
+    files["/default.json"] = catalogueOf(server.url, [{ id: "com.example.signed", version: "1.1.0", zip: unsigned }]);
+    await catalogues.list({ fresh: true });
+    assert.deepEqual((await catalogues.updates()).map((u) => [u.id, u.installed, u.version]),
+                     [["com.example.signed", "1.0.0", "1.1.0"]]);
+    await assert.rejects(catalogues.prepare({ id: "com.example.signed" }), /was signed by .* this version is not signed/);
+
+    // The Extensions page's calls: what is installed, with where it came from.
+    const calls = extensionCalls({ packages, catalogues, platform: "darwin-arm64" });
+    const { installed } = await calls["extensions.list"]({});
+    assert.deepEqual(installed.map((p) => [p.id, p.catalogue?.checked, p.signed]).sort(),
+                     [["com.example.dusk", true, false], ["com.example.signed", true, true]]);
+    await calls["extensions.enable"]({ id: "com.example.dusk", enabled: false });
+    assert.equal(packages.get("com.example.dusk").enabled, false);
+    await calls["extensions.remove"]({ id: "com.example.dusk" });
+    assert.equal(packages.get("com.example.dusk"), null);
+    assert.equal(catalogues.remove(`${server.url}/theirs.json`), true);
+    assert.throws(() => catalogues.remove(`${server.url}/default.json`), /own catalogue stays/);
+  } finally {
+    await server.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("through the launcher: a viewer's Extensions page calls on it; the person's programs search, and propose", async () => {
+  const home = mkdtempSync(join(tmpdir(), "geometryview-propose-"));
+  const files = {};
+  const server = await serve(files);
+  const bytes = stylePackage("com.example.dusk", "1.0.0");
+  files["/com.example.dusk-1.0.0.zip"] = Buffer.from(bytes);
+  files["/default.json"] = catalogueOf(server.url, [{ id: "com.example.dusk", version: "1.0.0", zip: bytes }]);
+  const viewer = await startViewer({ home, runFile: true, defaultCatalogue: `${server.url}/default.json` });
+  try {
+    // A viewer, which installs what is proposed once "the person" agrees.
+    const sent = [];
+    let proposed = null;
+    const page = {
+      send(text) {
+        const message = JSON.parse(text);
+        sent.push(message);
+        if (message.method === "extensions.propose") proposed = message;
+      },
+      close() {},
+    };
+    viewer.bridge.attach(page);
+    const call = (method, params) => new Promise((resolve, reject) => {
+      const id = Math.random();
+      const before = page.send;
+      page.send = (text) => {
+        const message = JSON.parse(text);
+        if (message.reply === id) {
+          page.send = before;
+          if (message.error) reject(new Error(message.error));
+          else resolve(message.result);
+        } else before(text);
+      };
+      page.onmessage(JSON.stringify({ call: id, method, params }));
+    });
+    assert.equal((await call("extensions.catalogues", {})).catalogues[0].name, "Local");
+    await assert.rejects(call("extensions.nothing", {}), /does not know/);
+
+    // An AI app's tools, with the person's token: they find, and propose; the viewer is asked.
+    const program = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "ai" } });
+    try {
+      const { results } = await program.request("extensions.search", { query: "dusk" });
+      assert.deepEqual(results.map((r) => r.id), ["com.example.dusk"]);
+      await assert.rejects(program.request("extensions.prepare", { id: "com.example.dusk" }), /offers no|does not know/);
+      const answer = program.request("extensions.propose", { id: "com.example.dusk" });
+      for (let i = 0; i < 100 && !proposed; ++i) await new Promise((done) => setTimeout(done, 20));
+      assert.deepEqual(proposed.params, { id: "com.example.dusk" });
+      const sheet = await call("extensions.prepare", proposed.params);
+      const { installed } = await call("extensions.install", { ticket: sheet.ticket });
+      page.onmessage(JSON.stringify({ id: proposed.id, result: { installed: true, version: installed.version } }));
+      assert.deepEqual(await answer, { installed: true, version: "1.0.0" });
+      assert.equal(viewer.packages.get("com.example.dusk").version, "1.0.0");
+    } finally {
+      program.close();
+    }
+  } finally {
+    await viewer.close();
+    await server.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("the MCP tools search the person's catalogues, propose an install the viewer asks about, and list programs",
+     async () => {
+  const home = mkdtempSync(join(tmpdir(), "geometryview-mcp-"));
+  const files = {};
+  const server = await serve(files);
+  const bytes = stylePackage("com.example.dusk", "1.0.0");
+  files["/com.example.dusk-1.0.0.zip"] = Buffer.from(bytes);
+  files["/default.json"] = catalogueOf(server.url, [{ id: "com.example.dusk", version: "1.0.0", zip: bytes }]);
+  const saved = { home: process.env.GEOMETRYVIEW_HOME, catalogue: process.env.GEOMETRYVIEW_DEFAULT_CATALOGUE };
+  process.env.GEOMETRYVIEW_HOME = home;
+  process.env.GEOMETRYVIEW_DEFAULT_CATALOGUE = `${server.url}/default.json`;
+  const { tools } = await import("../src/tools.mjs");
+  const tool = (name) => tools.find((t) => t.name === name);
+  const text = (content) => content.map((c) => c.text).join("\n");
+  let viewer;
+  try {
+    // No launcher runs: the search reads the catalogues itself, and no program runs.
+    assert.match(text(await tool("search_extensions").call({ query: "dusk" })), /- com\.example\.dusk 1\.0\.0: Name of com\.example\.dusk, by Example/);
+    assert.match(text(await tool("list_programs").call()), /No extension the user installed runs a program here/);
+
+    // A launcher and its viewer: the proposal shows there, and the person's choice is the answer.
+    viewer = await startViewer({ home, runFile: true, defaultCatalogue: `${server.url}/default.json` });
+    const page = {
+      send(text) {
+        const message = JSON.parse(text);
+        if (message.method === "extensions.propose") {
+          const chosen = message.params.id === "com.example.dusk";
+          queueMicrotask(() => page.onmessage(JSON.stringify({ id: message.id, result: chosen ? { installed: true, version: "1.0.0" }
+                                                                                               : { installed: false } })));
+        }
+      },
+      close() {},
+    };
+    viewer.bridge.attach(page);
+    assert.match(text(await tool("search_extensions").call({ query: "nothing like it" })), /No extension in the user's catalogues matches/);
+    assert.equal(text(await tool("install_extension").call({ id: "com.example.dusk" })), "The user installed com.example.dusk 1.0.0.");
+    assert.equal(text(await tool("install_extension").call({ id: "com.example.other" })), "The user chose not to install com.example.other.");
+    assert.match(text(await tool("list_programs").call()), /No extension the user installed runs a program here/);
+    await assert.rejects(tool("start_program").call({ id: "com.example.none" }), /There is no package com\.example\.none installed/);
+  } finally {
+    await viewer?.close();
+    await server.close();
+    for (const [key, value] of [["GEOMETRYVIEW_HOME", saved.home], ["GEOMETRYVIEW_DEFAULT_CATALOGUE", saved.catalogue]]) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("the CLI searches, shows the install sheet and asks; updates what came from a catalogue", async () => {
+  const home = mkdtempSync(join(tmpdir(), "geometryview-cli-catalogues-"));
+  const files = {};
+  const server = await serve(files);
+  const { command } = await import("../src/commands.mjs");
+  const run = async (args, answer = false) => {
+    let out = "";
+    let err = "";
+    const code = await command("extensions", args, {
+      home, defaultCatalogue: `${server.url}/default.json`, platform: "linux-x64", ask: async () => answer,
+      out: { write: (t) => { out += t; } }, err: { write: (t) => { err += t; } },
+    });
+    return { code, out, err };
+  };
+  try {
+    const one = stylePackage("com.example.dusk", "1.0.0");
+    files["/com.example.dusk-1.0.0.zip"] = Buffer.from(one);
+    files["/default.json"] = catalogueOf(server.url, [{ id: "com.example.dusk", version: "1.0.0", zip: one }]);
+    assert.match((await run(["search", "dusk"])).out, /^com\.example\.dusk {2}1\.0\.0 {2}Name of com\.example\.dusk, by Example\n/);
+    const declined = await run(["install", "com.example.dusk"]);
+    assert.equal(declined.code, 1);
+    assert.match(declined.out, /From Local\n {2}Not signed\n[^]*Adds styles: 1\nNot installed\.\n$/);
+    assert.equal(new Packages(home, { version: kVersion }).get("com.example.dusk"), null);
+    assert.match((await run(["install", "com.example.dusk"], true)).out, /Installed Name of com\.example\.dusk 1\.0\.0\./);
+
+    // Theirs, marked; an update, installed with the person's yes.
+    files["/theirs.json"] = catalogueOf(server.url, []);
+    assert.match((await run(["catalogue", "add", `${server.url}/theirs.json`])).out, /Not checked by GeometryView/);
+    assert.match((await run(["catalogues"])).out, new RegExp(`Local {2}${server.url}/default\\.json {2}1 extensions\nLocal {2}` +
+                                                             `${server.url}/theirs\\.json {2}Not checked by GeometryView {2}0 extensions`));
+    const two = stylePackage("com.example.dusk", "1.1.0");
+    files["/com.example.dusk-1.1.0.zip"] = Buffer.from(two);
+    files["/default.json"] = catalogueOf(server.url, [{ id: "com.example.dusk", version: "1.1.0", zip: two }]);
+    const updated = await run(["update", "--yes"]);
+    assert.match(updated.out, /Replaces 1\.0\.0, installed now\nInstalled Name of com\.example\.dusk 1\.1\.0\./);
+    assert.match((await run(["update"])).out, /up to date/);
+    assert.match((await run(["catalogue", "remove", `${server.url}/theirs.json`])).out, /What you installed from it stays/);
+  } finally {
+    await server.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("SHA-256 in hex, as catalogues give it", async () => {
+  assert.equal(await sha256Hex(new TextEncoder().encode("abc")),
+               "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+});
+
+test("any bytes unzip to safe paths or are refused with a reason; any JSON is a catalogue or refused", async () => {
+  let seed = 20261206;
+  const random = () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 2 ** 32;
+  const good = stylePackage("com.example.fuzz", "1.0.0", [{ path: "more/notes.txt", text: "x".repeat(300) }]);
+  let read = 0;
+  for (let i = 0; i < 3000; ++i) {
+    let bytes = new Uint8Array(good);
+    for (let flips = 1 + Math.floor(random() * 8); flips > 0; --flips) {
+      bytes[Math.floor(random() * bytes.length)] = Math.floor(random() * 256);
+    }
+    if (random() < 0.2) bytes = bytes.subarray(0, Math.floor(random() * bytes.length));
+    try {
+      const files = await unzip(bytes, { inflate, root: "geometryview-extension.json" });
+      for (const file of files) assert.equal(pathProblem(file.path) ?? null, null, file.path);
+      ++read;
+    } catch (error) {
+      assert.ok(error instanceof Error && error.message.length > 0, String(error));
+    }
+  }
+  assert.ok(read > 0, "some mutations leave a readable zip");
+
+  const values = [null, true, 0, -1, 1e300, "", "x".repeat(70), "https://e.com/a.zip", "http://example.com", [], {}];
+  const pick = () => values[Math.floor(random() * values.length)];
+  const base = JSON.stringify({ schema: "geometryview.catalogue/1", name: "Fuzz", extensions: [entry("com.example.a")] });
+  for (let i = 0; i < 3000; ++i) {
+    const json = JSON.parse(base);
+    // A value somewhere in it replaced.
+    const paths = [];
+    const walk = (value, path) => {
+      paths.push(path);
+      if (value && typeof value === "object") for (const key of Object.keys(value)) walk(value[key], [...path, key]);
+    };
+    walk(json, []);
+    const path = paths[Math.floor(random() * paths.length)];
+    if (path.length === 0) continue;
+    let parent = json;
+    for (const key of path.slice(0, -1)) parent = parent[key];
+    parent[path.at(-1)] = pick();
+    const { catalogue, problems } = checkCatalogue(json);
+    assert.ok(catalogue !== null || problems.length > 0);
+    for (const e of catalogue?.extensions ?? []) {
+      assert.ok(e.versions.length > 0 && e.versions.every((v) => Object.keys(v.packages).length > 0));
+    }
+  }
+});
