@@ -44,8 +44,11 @@ build fuzz_programs $root/Engine/annotate/programs.cpp $root/Engine/gallery/pane
     $root/Engine/render/style.cpp $root/Engine/render/looks.cpp $root/Engine/scene/scene.cpp \
     $root/Engine/gallery/display.cpp $root/Engine/gallery/text.cpp $root/Import/format/blob.cpp \
     $root/Engine/annotate/address.cpp
+build fuzz_style $root/Engine/render/style_data.cpp $root/Engine/render/style.cpp \
+    $root/Engine/render/looks.cpp $root/Engine/scene/scene.cpp $root/Import/format/blob.cpp \
+    $root/Engine/annotate/address.cpp
 for name in fuzz_part21 fuzz_stl fuzz_blob fuzz_stream fuzz_annotations fuzz_drawings \
-            fuzz_appearances fuzz_mesh_request fuzz_programs; do
+            fuzz_appearances fuzz_mesh_request fuzz_programs fuzz_style; do
     mkdir -p $out/corpus/$name
     # Valid inputs to start from, where a target has them: a fuzzer seldom finds its way past a
     # format's header from nothing.

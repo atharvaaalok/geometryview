@@ -1,0 +1,11 @@
+{
+  "schema": "geometryview.style/1",
+  "name": "Sepia print",
+  "base": "illustration",
+  "sheet": { "colour": "#EFE5CF", "grain": true },
+  "ink": { "colour": "#3B2A1A" },
+  "shadow": { "colour": "#7A5A36", "alpha": 0.7 },
+  "parts": ["#D9A866", "#B9C9A4", "#E3B9A0", "#C7B08A", "#A9C2C4", "#E6D3A3"],
+  "hover": { "colour": "#FFF1CC", "amount": 0.45 },
+  "selection": "#9FB7D9"
+}
