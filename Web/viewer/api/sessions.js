@@ -340,7 +340,7 @@ export class Sessions {
     // An answer to what the launcher asked it: a hook's.
     if (session.client && message && typeof message === "object" && message.method === undefined &&
         typeof id === "string" && session.asks.has(id)) {
-      session.asks.get(id)(message.error !== undefined ? null : message.result);
+      session.asks.get(id)(message.error !== undefined ? null : message.result, true, message.tookMs);
       return;
     }
     const wellFormed = message && typeof message === "object" && !Array.isArray(message) &&
@@ -1038,10 +1038,14 @@ export class Sessions {
     const id = `hook-${this.#nextAsk++}`;
     const started = performance.now();
     return new Promise((resolve) => {
-      const finish = (reply, counted = true) => {
+      // An extension inside the viewer says how long it took, from hearing the ask to answering:
+      // that is what counts, and not the viewer's own wait on either side, as while it draws a
+      // frame before the ask can go (ADR 0023, "Built (X10)"). Others are timed there and back.
+      const finish = (reply, counted = true, took = undefined) => {
         if (!session.asks.delete(id)) return;
         clearTimeout(timer);
-        if (counted) this.#timed(session, point, performance.now() - started);
+        const own = session.inside && !session.relayed && Number.isFinite(took) && took >= 0 ? took : null;
+        if (counted) this.#timed(session, point, own ?? performance.now() - started);
         resolve(reply && typeof reply === "object" && !Array.isArray(reply) ? reply : null);
       };
       const timer = setTimeout(() => finish(null), kHookWaitMs);

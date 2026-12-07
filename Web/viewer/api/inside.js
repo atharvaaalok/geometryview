@@ -65,6 +65,7 @@
 
     // The viewer asks: a hook's question. Its handler's answer goes back, or an error.
     async #answer({ id, method, params }) {
+      const heard = performance.now();
       const handler = this.#handlers.get(method);
       let reply;
       try {
@@ -74,6 +75,9 @@
         reply = { jsonrpc: "2.0", id, error: { code: Number.isInteger(error?.code) ? error.code : -32603,
                                                message: String(error?.message ?? error) } };
       }
+      // How long it took here, which its hook's budget counts: not the viewer's own wait, before
+      // the question reached it or after the answer left.
+      reply.tookMs = performance.now() - heard;
       if (this.#open) port.postMessage({ rpc: JSON.stringify(reply) });
     }
 
