@@ -335,7 +335,7 @@ Whatever none gives is the style's.
 | `tone` | One of the six: `note`, `accent`, `caution`, `critical`, `partner`, `reference`. The style's colour for it, as layers' tones are. An item's own colour or tone replaces the drawing's; given both, the colour is drawn. | `note` |
 | `opacity` | 0 to 1, times the colour's own alpha | 1 |
 | `width` | A line's, in points, above 0 and at most 100 | The style's |
-| `pattern` | A line's: `solid`, `dashed`, `phantom` or `centre` (or a role's name, as layers' are); or a dash list, 1 to 8 lengths in points, on then off, an odd list repeated | Solid |
+| `pattern` | A line's: `solid`, `dashed`, `phantom` or `centre` (or a role's name, as layers' are); or a dash list in points, on then off: 2, 4, 6 or 8 lengths, or 1 or 3, which repeat ([4] is 4 on, 4 off) | Solid |
 | `hidden` | How it shows where the model hides it: `dashed` (dashed, at half its opacity), `faint` (a third of its opacity), `hide`, or `over` (as where seen) | `dashed` |
 | `lift` | Toward the eye, in points, 0 to 1,000, so it stands off a face it lies on | 0 |
 | `anchor` | `model`, or `view`: over the model and its outlines, fixed on the view as the camera moves | `model` |

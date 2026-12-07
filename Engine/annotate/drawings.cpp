@@ -166,7 +166,8 @@ bool lookField(json::Reader& r, const std::string& name, LookPatch& look, std::s
         if (dashList(r, dashes)) {
             look.dashes = std::move(dashes);
         } else {
-            why = "its pattern is not a pattern's name or 1 to 8 lengths in points";
+            why = "its pattern is not a pattern's name, or a dash list in points of 2, 4, 6 or 8 "
+                  "lengths, or 1 or 3, which repeat";
         }
     } else if (name == "hidden") {
         std::string text;
@@ -378,7 +379,7 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
     r.beginObject();
     LookPatch own;
     std::string name, kind, layout;
-    bool ok = true, hasKind = false;
+    bool ok = true, hasKind = false, hasOffset = false;
     u32 dimensions = 3;
     // A legend's map and range, kept apart until its kind is known.
     render::ColourMap legendMap = *render::namedColourMap("viridis");
@@ -463,6 +464,7 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
                 why = "its align is not start, middle or end";
             }
         } else if (name == "offset") {
+            hasOffset = true;
             Point p;
             u32 two = 3;
             if (drawnPoint(r, p, two) && two == 2 && std::abs(p[0]) <= kMaxPoints &&
@@ -687,6 +689,12 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
     }
     if (out.kind == DrawItem::Kind::Text && out.text.empty()) {
         why = "a text has text";
+        return false;
+    }
+    if (hasOffset && out.kind != DrawItem::Kind::Text) {
+        why = fmt("a {} has no offset: only a text moves off its point, and lift stands a line "
+                  "off a face",
+                  kind);
         return false;
     }
     if (dimensions < 3 && !out.look.onView) {

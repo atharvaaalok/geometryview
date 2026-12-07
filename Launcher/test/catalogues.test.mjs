@@ -80,6 +80,18 @@ test("a catalogue is checked as its schema says: a bad entry is left out, saying
   ] };
   assert.deepEqual(checkCatalogue(good).problems, []);
   assert.deepEqual(validate(schema, good), [], "the schema takes what the check takes");
+
+  // A catalogue in development, served on this computer, as the check takes it; http elsewhere isn't.
+  const local = { schema: "geometryview.catalogue/1", name: "Local", extensions: [
+    entry("com.example.dev", { homepage: "http://localhost:8000", versions: [{
+      version: "0.1.0", engines: { geometryview: ">=0.10.0" },
+      packages: { any: { url: "http://127.0.0.1:8000/dev.zip", sha256: "2".repeat(64), size: 10 } } }] }),
+  ] };
+  assert.deepEqual(checkCatalogue(local).problems, []);
+  assert.deepEqual(validate(schema, local), []);
+  local.extensions[0].versions[0].packages.any.url = "http://example.com/dev.zip";
+  assert.notDeepEqual(checkCatalogue(local).problems, []);
+  assert.notDeepEqual(validate(schema, local), []);
 });
 
 test("the version that runs here is the newest whose range and platform fit; search ranks the name first", () => {
