@@ -240,7 +240,9 @@ async function devtools({ open } = {}) {
     socket.close();
     if (open) await fetch(`http://127.0.0.1:${port}/json/close/${target.id}`).catch(() => {});
   };
-  return { evaluate, until, key, click, move, close };
+  // What the page shows, as a PNG.
+  const screenshot = async () => Buffer.from((await send("Page.captureScreenshot", { format: "png" })).result.data, "base64");
+  return { evaluate, until, key, click, move, close, screenshot };
 }
 
 test("the Annotations card lists the layers, focuses, hides and steps through them", { skip: !enabled }, async () => {
@@ -1093,5 +1095,131 @@ test("in triangle mode a mesh's triangles light up under the pointer and are sel
     client.close();
     page.close();
     rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+// An extension's HTML panel whose page tries every way out: what it found comes back through the
+// extension, as a declared panel's text.
+function panelModule(other) {
+  const page = `<link rel="stylesheet" href="${other}/css"><script>
+    const found = { origin: self.origin };
+    try { parent.document; found.parent = "reached"; } catch (e) { found.parent = e.name; }
+    fetch("${other}/fetch").then(() => { found.fetch = "reached"; }, () => { found.fetch = "refused"; });
+    new Image().src = "${other}/img";
+    try { found.open = String(window.open("${other}/open")); } catch (e) { found.open = e.name; }
+    geometryView.onmessage = async (message) => {
+      if (!message.ping) return;
+      await document.fonts.ready;
+      found.fonts = document.fonts.check("12px 'Plex Mono'");
+      found.ink = getComputedStyle(document.documentElement).getPropertyValue("--gv-ink").trim();
+      geometryView.post({ pong: message.ping, found });
+      setTimeout(() => { location.href = "${other}/navigate"; }, 50);
+    };
+  </script><form action="${other}/form" method="post" id="f"></form>
+  <script>try { document.getElementById("f").submit(); } catch {}</script>
+  <meta http-equiv="refresh" content="1;url=${other}/refresh"><p>Controls</p>`;
+  return `
+    export async function activate(viewer) {
+      const say = (text) => viewer.request("panels.set", { id: "said", title: "Said", rows: [{ kind: "text", text }] });
+      viewer.on("html.message", ({ id, message }) => { if (message.pong) say(id + " " + JSON.stringify(message)); });
+      viewer.on("html.closed", ({ id }) => say("closed " + id));
+      await viewer.request("html.show", { id: "controls", title: "Controls", html: ${JSON.stringify(page)}, height: 180 });
+      await viewer.request("html.post", { id: "controls", message: { ping: 7 } });
+    }`;
+}
+
+test("an extension's HTML panel shows beside the view, reaches nothing but its extension, and closes", { skip: !enabled }, async () => {
+  const page = await devtools();
+  const network = await origins();
+  try {
+    await page.evaluate(`geometryViewExtensions.start(${JSON.stringify({
+      id: "dev.panel", name: "panel", version: "1.0", module: panelModule(network.other) })})`);
+    const said = await page.until(`(() => {
+      const text = document.querySelector(".structure .programs-view")?.textContent ?? "";
+      return /controls\s*\{.*pong.*\}/.test(text) ? text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1) : null;
+    })()`);
+    const { pong, found } = JSON.parse(said);
+    assert.equal(pong, 7);
+    assert.deepEqual(found, { origin: "null", parent: "SecurityError", fetch: "refused", open: "null", fonts: true,
+                              ink: "#231e16" });
+    // Its card: the viewer's, with its title and its program's name, the page sandboxed in it, and
+    // the selection card below it.
+    const card = await page.evaluate(`(() => {
+      const card = document.querySelector(".html-panels .html-panel");
+      const frame = card.querySelector("iframe");
+      return { title: card.querySelector(".title").textContent, program: card.querySelector(".program").textContent,
+               sandbox: frame.getAttribute("sandbox"), height: frame.getBoundingClientRect().height,
+               column: document.querySelector(".html-panels").getBoundingClientRect().height,
+               top: getComputedStyle(document.querySelector(".selection")).top };
+    })()`);
+    assert.deepEqual([card.title, card.program, card.sandbox, card.height], ["Controls", "panel", "allow-scripts", 180]);
+    assert.equal(card.top, `${172 + Math.ceil(card.column) + 12}px`);
+    await new Promise((done) => setTimeout(done, 1500)); // the page's refresh, a second on
+    assert.deepEqual(network.visits, [], "nothing it tried reached the network");
+
+    // Closed by the person: its extension is told.
+    const close = await page.evaluate(`(() => {
+      const r = document.querySelector(".html-panel .pill").getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    })()`);
+    await page.click(close.x, close.y);
+    assert.ok(await page.until(`/closed controls/.test(document.querySelector(".structure .programs-view").textContent)`));
+    assert.ok(await page.until(`document.querySelector(".html-panels").hidden`));
+    assert.equal(await page.evaluate(`getComputedStyle(document.querySelector(".selection")).top`), "172px");
+
+    // In a sheet; gone with its extension.
+    await page.evaluate(`geometryViewExtensions.stop("dev.panel")`);
+    await page.evaluate(`geometryViewExtensions.start(${JSON.stringify({ id: "dev.sheet", name: "sheet", version: "1.0",
+      module: `export async function activate(viewer) {
+        await viewer.request("html.show", { id: "s", title: "Sheet", html: "<p>Hello</p>", where: "sheet", width: 400 });
+      }` })})`);
+    assert.ok(await page.until(`document.querySelector(".html-sheet .html-panel")?.getBoundingClientRect().width === 400`));
+    await page.evaluate(`geometryViewExtensions.stop("dev.sheet")`);
+    assert.ok(await page.until(`document.querySelector(".html-sheet") === null`));
+  } finally {
+    await page.evaluate(`geometryViewExtensions.stop("dev.panel"); geometryViewExtensions.stop("dev.sheet")`).catch(() => {});
+    page.close();
+    network.close();
+  }
+});
+
+test("the simulation viewer example: a field on its own mesh, played and paused from its HTML panel", { skip: !enabled }, async () => {
+  const page = await devtools();
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "watcher" } });
+  const module = readFileSync(fileURLToPath(new URL("../../Docs/api/examples/extensions/simulation.mjs", import.meta.url)), "utf8");
+  try {
+    await client.request("open", { path: model });
+    await page.evaluate(`geometryViewExtensions.start(${JSON.stringify({
+      id: "dev.geometryview.simulation", name: "Simulation", version: "1.0", module })})`);
+    const frame = await page.until(`(() => {
+      const card = document.querySelector(".html-panels .html-panel");
+      if (!card || card.querySelector(".title").textContent !== "Heat in the base plate") return null;
+      const r = card.querySelector("iframe").getBoundingClientRect();
+      return { x: r.x, y: r.y, width: r.width, height: r.height };
+    })()`);
+    assert.ok(frame, "its panel shows");
+    assert.equal(frame.height, 232);
+    // Playing, the field changes from one picture to the next.
+    const pictures = async () => {
+      const first = (await client.request("picture", { width: 480, height: 320 })).png;
+      await new Promise((done) => setTimeout(done, 700));
+      return [first, (await client.request("picture", { width: 480, height: 320 })).png];
+    };
+    let [a, b] = await pictures();
+    assert.notEqual(a, b, "playing");
+    if (process.env.GEOMETRYVIEW_SHOTS) writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "simulation.png"), await page.screenshot());
+    // Paused from its panel: Play's place, the first button under the label.
+    await page.click(frame.x + 30, frame.y + 33);
+    await new Promise((done) => setTimeout(done, 400));
+    [a, b] = await pictures();
+    assert.equal(a, b, "paused");
+    if (process.env.GEOMETRYVIEW_SHOTS) writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "simulation-paused.png"), await page.screenshot());
+    // Stopped, its panel, drawing and button go.
+    await page.evaluate(`geometryViewExtensions.stop("dev.geometryview.simulation")`);
+    assert.ok(await page.until(`document.querySelector(".html-panels").hidden`));
+  } finally {
+    await page.evaluate(`geometryViewExtensions.stop("dev.geometryview.simulation")`).catch(() => {});
+    client.close();
+    page.close();
   }
 });

@@ -100,6 +100,17 @@
         }
       }
     },
+    "html": {
+      "description": "Protocol 2: a session's HTML panels: how many, their pages' and messages' bytes, and where they show (protocol-2.md, \"HTML panels\").",
+      "type": "object",
+      "required": ["most", "bytes", "messageBytes", "where"],
+      "properties": {
+        "most": { "type": "integer", "minimum": 0 },
+        "bytes": { "type": "integer", "minimum": 1 },
+        "messageBytes": { "type": "integer", "minimum": 1 },
+        "where": { "$ref": "#/$defs/names" }
+      }
+    },
     "hooks": {
       "description": "Protocol 2: the hook points programs may answer, and the time each answer has from outside, in milliseconds (protocol-2.md, \"Hooks\").",
       "type": "object",

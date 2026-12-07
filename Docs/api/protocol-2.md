@@ -15,11 +15,13 @@ Its groups land milestone by milestone. This page says what a viewer offers now,
 - **Hooks:** `hooks.set`. What hover lights, what a click selects and what the detail card shows,
   answered by a program in place of the viewer's own, in the person's order (below).
 - **Toolbar buttons:** a command's `toolbar`, a button in the viewer's toolbar (below).
+- **HTML panels:** `html.show`, `html.hide` and `html.post`. A program's own page beside the view or
+  in a sheet, sandboxed, talking to its program (below).
 - **Extensions inside the viewer:** JavaScript the viewer runs in a sandbox of its own, speaking
   this protocol as a program does (below).
 
-**Still to come,** in ADR 0023's milestones: HTML panels, storage, and packages: the way the
-person adds an extension.
+**Still to come,** in ADR 0023's milestones: storage, and packages: the way the person adds an
+extension.
 
 ## The handshake
 
@@ -385,6 +387,72 @@ does, with a `command` event, `{"command": "next"}`.
   none, and says so in `problems`. A narrow window folds programs' buttons into More first, before
   any of the viewer's tools; there, each is a row with its icon and title.
 - **Gone** with the program, or when it declares its commands again without them.
+
+## HTML panels
+
+A program may show a page of its own, in its own style: a card beside the view, or a sheet over it.
+`html.show` shows the page in place of this session's panel `id`; `html.hide {id}` takes it away,
+and `html.hide {}` all of this session's; `html.post {id, message}` sends its page a message.
+
+```json
+{ "id": "controls", "title": "Heat in the base plate", "height": 232,
+  "html": "<style>button { font: inherit; }</style><button id=\"play\">Play</button><script>…</script>" }
+→ { "shown": true }
+```
+
+| Field | What | Default |
+|---|---|---|
+| `id` | 1 to 64 letters, digits and `. _ : -` | (needed) |
+| `title` | Up to 120 characters, over the page; its program's name is under it | The program's name |
+| `html` | The page, as text: 2 MB at most, its scripts, styles and pictures in it | (needed) |
+| `where` | `side`: a card in a column on the right, above the selection card; `sheet`: a card over the view, which is faint behind it | `side` |
+| `height` | The page's, in points: 80 to 1,000 beside the view, 160 to 1,000 in a sheet; less if the window is | 240, or 420 in a sheet |
+| `width` | A sheet's, in points: 280 to 1,200 | 560 |
+
+`shown` is false while no viewer is connected: the panel shows once one is, and again when a page
+is reloaded. The viewer draws the card, its title and the program's name, and Close: the page is in
+the card, so it can't pass for the viewer's own.
+
+**What the page may do:**
+- **Run its scripts,** and show its styles, pictures, fonts and sound, written in it or from `data:`
+  and `blob:` URLs; WebAssembly too.
+- **Talk to its program:** `geometryView.post(message)` sends it `html.message {id, message}`, and
+  what the program posts comes to `geometryView.onmessage = (message) => …` (or
+  `geometryView.addEventListener("message", …)`). A message is JSON, 1 MB at most each way. What
+  the page posts before it has loaded comes once it has.
+- **Look as the viewer does,** if it likes. The viewer's colours, type and sizes are CSS variables,
+  and its font, Plex Mono, is loaded; the page's text is in them unless it says otherwise.
+  `geometryView.theme.variables` has them too.
+
+| Variable | What | Variable | What |
+|---|---|---|---|
+| `--gv-paper` | Behind the view | `--gv-accent` | The accent, a blue |
+| `--gv-sheet` | A card's sheet | `--gv-accent-wash` | The accent, pale |
+| `--gv-sheet-sunk` | A sheet set back | `--gv-caution` | A caution's yellow |
+| `--gv-ink`, `--gv-ink-soft` | Text and lines | `--gv-critical-wash` | A critical's red, pale |
+| `--gv-muted`, `--gv-faint` | Quieter text | `--gv-font` | The type: Plex Mono, then the system's monospace |
+| `--gv-rule` | A rule between rows | `--gv-text-xs` … `--gv-text-l` | 10.5, 11.5, 12.5 and 13.5 px |
+| `--gv-highlight` | A row hovered | `--gv-line`, `--gv-radius` | A line's width; a control's corner |
+
+**What it may not do,** on every surface: reach the network, by any way (`fetch`, a picture, a
+style, a font, a frame, a form, a window it opens, or by going to another address); reach the
+viewer's page or storage, or its program's; or keep anything. Its page has an origin of its own,
+opaque. What it needs from the network, its program fetches, within its manifest's origins, and
+posts it. Keys typed in it are its own: the viewer's shortcuts don't hear them.
+
+**The person closes a panel** with its Close: the program hears `html.closed {id}`, and may show it
+again, from a command say. `html.message` and `html.closed` come whether subscribed to or not.
+
+**Panels are chrome:** they are not in pictures, and nothing anchored to the model is drawn in them.
+They go with their session.
+
+**Where it runs:** on the page and the iPhone, in a frame in the page; in the Mac app, in a web view
+of the card's own, holding the same frame. A message to the page and back takes about 2 ms there.
+
+**Limits:** 4 panels a session; a page of 2 MB; a message of 1 MB. Past them, `-32002`.
+
+An example: [a simulation viewer](examples/extensions/simulation.mjs), an extension inside the
+viewer whose controls are a panel.
 
 ## Extensions inside the viewer
 

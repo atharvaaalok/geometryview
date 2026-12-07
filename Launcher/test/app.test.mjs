@@ -143,7 +143,9 @@ test("extensions run inside the Mac app, sandboxed, on its own hub and then on t
   try {
     await run("open", ["-n", "-a", copy, "--env", `GEOMETRYVIEW_HOME=${home}`, "--stdout", said, "--stderr", said,
                        fresh, "--args", "--extensions-check", `http://127.0.0.1:${listed.address().port}`,
-                       `http://127.0.0.1:${other.address().port}`]);
+                       `http://127.0.0.1:${other.address().port}`,
+                       // Its HTML panel's picture, to look at, with GEOMETRYVIEW_SHOTS a folder for it.
+                       ...(process.env.GEOMETRYVIEW_SHOTS ? ["--extensions-pictures"] : [])]);
     assert.ok(await until(() => /^extensions (hover through the launcher|moved: no)/m.test(text()), 120_000),
               `the checks ran:\n${text()}`);
     const checks = JSON.parse(text().match(/^extensions checks: (.*)$/m)[1]);
@@ -151,7 +153,21 @@ test("extensions run inside the Mac app, sandboxed, on its own hub and then on t
       protocol: "2.0", surface: "mac", origin: "null", idb: "SecurityError", opfs: "SecurityError",
       other: "refused", listed: "listed answered", open: -32005, wasm: "ran", parts: true, trip: undefined,
     });
-    assert.deepEqual(hits, ["/yes"]);
+    assert.deepEqual(hits, ["/yes"], "the network it may reach, and no other: its HTML panel's page reached none");
+    // Its HTML panel: a card beside the view, the page in it sandboxed, talking to its extension.
+    const panel = JSON.parse(/^extensions panel: (.*)$/m.exec(text())?.[1] ?? "null");
+    assert.deepEqual({ ...panel, trip: undefined }, { origin: "null", parent: "SecurityError", fetch: "refused",
+                                                      open: "null", fonts: true, ink: "#231e16", trips: 21,
+                                                      trip: undefined }, text());
+    const shown = JSON.parse(/^extensions panel shown: (.*)$/m.exec(text())?.[1] ?? "[]");
+    assert.deepEqual(shown.map((s) => [s.id, s.sheet, s.width, s.web]).sort(),
+                     [["controls", false, 286, 160], ["sheet", true, 400, 200]]);
+    assert.match(text(), /^extensions panel gone$/m);
+    const picture = /^extensions panel picture: (.*)$/m.exec(text())?.[1];
+    if (process.env.GEOMETRYVIEW_SHOTS && picture) {
+      writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "mac-panel.png"), Buffer.from(picture, "base64"));
+    }
+    process.stdout.write(`# extensions panel: a message to its page and back, median ${panel.trip} ms\n`);
     assert.match(text(), /^extensions hover: [1-9]\d* asked/m);
     assert.match(text(), /^extensions stopped: busy: It was busy for 5 seconds on end\./m);
     assert.match(text(), /^extensions moved to the launcher's hub$/m);

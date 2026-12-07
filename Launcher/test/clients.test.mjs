@@ -1137,3 +1137,73 @@ test("an extension inside the Mac app, through its network service: a program's 
     page.detach();
   }
 });
+
+test("protocol 2: a program's HTML panels, beside the view or in a sheet, and their messages", async () => {
+  const page = fakePage();
+  viewer.bridge.attach(page.connection);
+  const client = await connect({ home, protocols: [2], client: { name: "panels" } });
+  const old = await connect({ home, client: { name: "old" } });
+  const heard = [];
+  client.on("html.message", (params) => heard.push(["message", params]));
+  client.on("html.closed", (params) => heard.push(["closed", params]));
+  const last = (method) => page.asked.findLast((a) => a.method === method)?.params;
+  let again = null;
+  try {
+    assert.deepEqual(client.welcome.html, { most: 4, bytes: 2 << 20, messageBytes: 1 << 20, where: ["side", "sheet"] });
+    assert.ok(client.welcome.methods.includes("html.show"));
+    assert.ok(client.welcome.events.includes("html.message"));
+    await assert.rejects(old.request("html.show", { id: "a", html: "" }), (error) => error.code === -32601);
+
+    // Shown as given, with its program's name, and sized within the viewer's bounds.
+    assert.deepEqual(await client.request("html.show", { id: "controls", title: "Controls", html: "<p>hi</p>" }),
+                     { shown: true });
+    const shown = last("html.show");
+    assert.match(shown.owner, /^c\d+$/);
+    assert.deepEqual({ ...shown, owner: "" }, { owner: "", id: "controls", title: "Controls", html: "<p>hi</p>",
+                                                where: "side", height: 240, program: "panels" });
+    await client.request("html.show", { id: "big", html: "", where: "sheet", width: 5000, height: 1 });
+    assert.deepEqual([last("html.show").width, last("html.show").height], [1200, 160]);
+    for (const params of [{ id: "", html: "" }, { id: "a", html: 3 }, { id: "a", html: "", where: "top" },
+                          { id: "a", html: "", height: "tall" }]) {
+      await assert.rejects(client.request("html.show", params), (error) => error.code === -32602, JSON.stringify(params));
+    }
+    await assert.rejects(client.request("html.show", { id: "huge", html: "x".repeat((2 << 20) + 1) }),
+                         (error) => error.code === -32002);
+    await client.request("html.show", { id: "three", html: "" });
+    await client.request("html.show", { id: "four", html: "" });
+    await assert.rejects(client.request("html.show", { id: "five", html: "" }), (error) => error.code === -32002);
+    await client.request("html.show", { id: "four", html: "<p>again</p>" }); // in place of the one before
+
+    // Messages both ways, each to its own.
+    await client.request("html.post", { id: "controls", message: { step: 3 } });
+    assert.deepEqual(last("html.post"), { owner: shown.owner, id: "controls", message: { step: 3 } });
+    await assert.rejects(client.request("html.post", { id: "nine", message: 1 }), (error) => error.code === -32003);
+    page.emit("html.message", { owner: shown.owner, id: "controls", message: { play: true } });
+    page.emit("html.message", { owner: "c99999", id: "controls", message: { play: false } });
+    assert.ok(await until(() => heard.length >= 1));
+    assert.deepEqual(heard, [["message", { id: "controls", message: { play: true } }]]);
+
+    // Closed by the person: told, and its panel is gone.
+    page.emit("html.closed", { owner: shown.owner, id: "controls" });
+    assert.ok(await until(() => heard.length === 2));
+    assert.deepEqual(heard[1], ["closed", { id: "controls" }]);
+    await assert.rejects(client.request("html.post", { id: "controls", message: 1 }), (error) => error.code === -32003);
+    await client.request("html.hide", { id: "three" });
+    assert.deepEqual(last("html.hide"), { owner: shown.owner, id: "three" });
+
+    // A page that comes again shows those left, as they were.
+    page.detach();
+    again = fakePage();
+    viewer.bridge.attach(again.connection);
+    assert.ok(await until(() => again.asked.filter((a) => a.method === "html.show").length === 2));
+    assert.deepEqual(again.asked.filter((a) => a.method === "html.show").map((a) => [a.params.id, a.params.html]),
+                     [["big", ""], ["four", "<p>again</p>"]]);
+  } finally {
+    client.close();
+    old.close();
+  }
+  // Its panels go with its session.
+  assert.ok(await until(() => again.asked.some((a) => a.method === "html.hide")));
+  assert.match(again.asked.find((a) => a.method === "html.hide").params.owner, /^c\d+$/);
+  again.detach();
+});

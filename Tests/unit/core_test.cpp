@@ -2087,6 +2087,28 @@ TEST_CASE("marks go to the renderer only while some layer draws them, and a clic
     unlink(blob.c_str());
 }
 
+TEST_CASE("a drawing's text shows in the view with no pin or layer, and goes with the drawing") {
+    Rig rig;
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    rig.core.resize(800, 600, 2.0f);
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.labels.empty());
+    // Text on the view, in the model, and a legend's: laid out though nothing else is. The view
+    // laid labels out only for pins and the kit's texts, so a drawing's own text never showed.
+    rig.core.setDrawing("c1", 1, R"({"id": "words", "items": [
+        {"kind": "text", "at": [40, 40], "anchor": "view", "text": "Plain"},
+        {"kind": "text", "at": [2, 2, 6], "text": "Here"},
+        {"kind": "legend", "at": [40, 80], "range": [0, 1], "title": "Key"}]})");
+    REQUIRE(rig.core.frame().has_value());
+    // Plain, Here, Key and the legend's five values, a glyph a letter or digit.
+    CHECK(rig.renderer.labels.size() >= 5 + 4 + 3 + 5);
+    rig.core.clearDrawings("c1", "");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.labels.empty());
+}
+
 TEST_CASE("drawings: after the kit's marks, their owners' to hear of, theirs to clear") {
     Rig rig;
     int bolt = 0;
