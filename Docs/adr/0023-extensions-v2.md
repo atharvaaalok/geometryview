@@ -537,6 +537,31 @@ meet extensions, and its runtime is the first built (milestone X4).
 the sheet in the viewer and answers once the person chose. `list_programs` and `start_program` cover
 programs.
 
+**As built (X8):** [catalogues.md](../api/catalogues.md) is the reference.
+- **One module reads catalogues and one unzips,** shared by the launcher and the page
+  (`Web/viewer/api/catalogue.js`, `api/zip.js`): an entry with a problem is left out, saying why;
+  a version whose signature can't be read is left out, not taken as unsigned. The unzip refuses
+  links, `..`, absolute paths, `\` and `:`, names that differ only in case, encryption, damage,
+  ZIP64 and archives in parts, past 20,000 files or 512 MB.
+- **Installing is two steps,** so nothing is kept before the person's click: `prepare` downloads,
+  checks size, SHA-256 and the Ed25519 signature (WebCrypto), unpacks into a folder of its own and
+  checks the manifest is the entry's id and version, then answers the sheet's facts and a ticket;
+  `install` keeps it. The key a package was installed with is kept, and an update signed by
+  another, or unsigned, is refused.
+- **One page, every surface** (`Web/viewer/extensions-page.js`), its backend the launcher's where
+  one is, over the viewer's bridge (`{call}` and `{reply}`, new): a page it opened, and the Mac
+  app, which shows the page in a sheet from its bundle and relays its calls, joining the running
+  launcher as it opens. Where there is none, the page keeps packages itself
+  (`extensions-store.js`), in IndexedDB: inside-only ones and styles, run as the page starts, with
+  their storage; a page with none opens nothing.
+- **The Mac has no packages of its own:** with no launcher running, its page says how to start
+  one. One store a computer, `~/.geometryview`, which the CLI, the MCP tools and every viewer share.
+- **A proposal leaves the viewer as it was:** the sheet shows, over the page if it was open, and
+  the page closes again after the person's choice if it wasn't; a notice says what was installed.
+  With no viewer open, the launcher opens one in the browser to ask in.
+- **Packages for the hosted site and the iPhone must be readable from any page** (CORS): GitHub's
+  release downloads aren't, so the default catalogue's zips go where its raw files are (X9).
+
 ### 9. Performance and safety
 
 - **Zero cost while nothing is enabled:** no frame, Worker or web view, no service, no hook asked,
@@ -607,7 +632,7 @@ pin looks if they want them.
 | X5 | The Mac runtime: the spike (a hover's round trip within 4 ms, start cost, memory), then the hidden WKWebView, or JavaScriptCore if it doesn't fit | Built: WebKit, the app with the network and the helpers behind an offline service; both hubs |
 | X6 | HTML panels; the simulation viewer example, in JavaScript on `api/2` | Built: panels sandboxed off the network, on every surface; the simulation viewer |
 | X7 | Packages, styles as data, programs started from the viewer, the login item | Built: the CLI, the runner, storage, packages inside the newest viewer, styles on the page and the Mac; the login item tested in a scratch home |
-| X8 | Catalogues, the Extensions page (the hosted site's included), MCP | The VS Code-like experience |
+| X8 | Catalogues, the Extensions page (the hosted site's included), MCP | Built: the page on every surface, the install sheet, signatures, the browser's own packages, the CLI and MCP |
 | X9 | The default catalogue: GeometryView's examples; the linter once it publishes | |
 
 Each lands on Metal and WebGPU, the Mac app and the page (and with it the iPhone), `gcli` and MCP

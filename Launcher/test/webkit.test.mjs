@@ -5,6 +5,7 @@
 // GEOMETRYVIEW_E2E_WEBKIT=1, on a Mac with Xcode's tools.
 
 import { execFile, execFileSync } from "node:child_process";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -12,7 +13,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { startViewer } from "../src/web.mjs";
+import { kVersion, startViewer } from "../src/web.mjs";
+import { zip } from "./zip-writer.mjs";
 
 const enabled = process.env.GEOMETRYVIEW_E2E_WEBKIT === "1" && process.platform === "darwin";
 let viewer, folder, page;
@@ -152,5 +154,60 @@ test("an extension's HTML panel in WebKit: beside the view, sandboxed, and off t
     assert.deepEqual(visits, [], "nothing it tried reached the network");
   } finally {
     server.close();
+  }
+});
+
+test("without a launcher, WebKit keeps packages itself: one found in a catalogue, its signature checked, unpacked, " +
+     "installed and listed; one that isn't what its catalogue says refused", { skip: !enabled }, async () => {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const publisherKey = publicKey.export({ type: "spki", format: "der" }).subarray(-32).toString("base64");
+  const dusk = Buffer.from(zip([
+    { path: "dusk/geometryview-extension.json", text: JSON.stringify({
+      schema: "geometryview.extension/1", id: "com.example.dusk", name: "Dusk", publisher: "Example", version: "1.0.0",
+      description: "A dusky style.", engines: { geometryview: ">=0.10.0", api: [2] }, contributes: { styles: ["dusk.json"] } }) },
+    { path: "dusk/dusk.json", text: JSON.stringify({ schema: "geometryview.style/1", name: "Dusk", base: "clay" }) },
+  ]));
+  const files = { "/dusk.zip": dusk, "/dusk.zip.sig": Buffer.from(sign(null, dusk, privateKey).toString("base64")) };
+  const server = createServer((request, response) => {
+    const body = files[request.url];
+    const headers = { "Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin" };
+    if (!body) return response.writeHead(404, headers).end();
+    response.writeHead(200, { ...headers, "Content-Length": body.length }).end(body);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const sha256 = createHash("sha256").update(dusk).digest("hex");
+  const version = (url, digest, signature) => ({ version: "1.0.0", engines: { geometryview: ">=0.10.0" },
+                                                 packages: { any: { url, size: dusk.length, sha256: digest, ...signature } } });
+  files["/catalogue.json"] = Buffer.from(JSON.stringify({ schema: "geometryview.catalogue/1", name: "Test", extensions: [
+    { id: "com.example.dusk", name: "Dusk", publisher: "Example", description: "A dusky style.",
+      versions: [version(`${base}/dusk.zip`, sha256, { signature: { url: `${base}/dusk.zip.sig`, publisherKey } })] },
+    { id: "com.example.other", name: "Other", publisher: "Example", description: "Not what it says.",
+      versions: [version(`${base}/dusk.zip`, "0".repeat(64))] },
+  ] }));
+  try {
+    const result = await inWebKit(`
+      localStorage.setItem("geometryview.extensions.defaultCatalogue", ${JSON.stringify(`${base}/catalogue.json`)});
+      const store = await import("/extensions-store.js");
+      const backend = await store.pageBackend({ version: ${JSON.stringify(kVersion)} });
+      const call = (method, params) => backend.call(method, params);
+      const r = {};
+      r.found = (await call("extensions.search", { query: "dusk" })).results.map((e) => [e.id, e.catalogue.checked, e.runs]);
+      const sheet = await call("extensions.prepare", { id: "com.example.dusk" });
+      r.signed = Boolean(sheet.signed && /^[0-9a-f]{4}( [0-9a-f]{4}){3}$/.test(sheet.signed.key));
+      r.adds = sheet.contributes.styles;
+      r.installed = (await call("extensions.install", { ticket: sheet.ticket })).installed.version;
+      r.listed = (await call("extensions.list")).installed.map((e) => [e.id, e.enabled, e.signed]);
+      r.styles = (await store.running()).styles.map((s) => s.key);
+      r.anyInstalled = store.anyInstalled();
+      try { await call("extensions.prepare", { id: "com.example.other" }); r.other = "prepared"; } catch (e) { r.other = e.message; }
+      return r;`);
+    assert.deepEqual(result, {
+      found: [["com.example.dusk", true, true]], signed: true, adds: 1, installed: "1.0.0",
+      listed: [["com.example.dusk", true, true]], styles: ["com.example.dusk/dusk.json"], anyInstalled: true,
+      other: "Other's package isn't the one its catalogue lists: its SHA-256 doesn't match.",
+    });
+  } finally {
+    await new Promise((done) => server.close(done));
   }
 });

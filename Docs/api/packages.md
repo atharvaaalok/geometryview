@@ -4,8 +4,9 @@ How an extension is added to GeometryView, kept, and run: ADR 0023, decision 7. 
 what an extension needs: code that runs inside the viewer, a program that runs beside it, styles,
 panels, or any of them.
 
-**Status: preview,** as [protocol-2.md](protocol-2.md) is. The Extensions page and catalogues, to
-find and add packages from, come in milestone X8; until then packages are added with the CLI.
+**Status: preview,** as [protocol-2.md](protocol-2.md) is. Packages are found and installed from
+catalogues, on the Extensions page ([catalogues.md](catalogues.md)); a folder of the person's own is
+added with the CLI.
 
 ## A package
 
@@ -78,7 +79,7 @@ geometryview extensions remove com.example.heat
   file the package doesn't hold. `.git` and `.DS_Store` are left out.
 - **A link** is for developing one: the package is read where it is, each time.
 - **`~/.geometryview/extensions.json`** records what is added: each package's version, whether it
-  is enabled, and where a linked one is. A running launcher sees it change, and starts and stops
+  is enabled, where a linked one is, and the catalogue one came from, with its publisher's key. A running launcher sees it change, and starts and stops
   what it runs to match: nothing needs restarting.
 - **Removing one leaves what it kept** in `~/.geometryview/storage/<id>.json`, and says so.
 

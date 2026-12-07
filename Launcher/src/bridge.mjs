@@ -4,8 +4,14 @@
 // network service (ADR 0020, decision 11). Messages are JSON:
 //   launcher to viewer:  { id, method, params }
 //   viewer to launcher:  { id, result }, { id, error, code }, or { event, params }
+// A viewer may call on the launcher too, for what its own interface does there, such as its
+// Extensions page (ADR 0023, decision 8):
+//   viewer to launcher:  { call, method, params }
+//   launcher to viewer:  { reply, result }, or { reply, error, code }
 
 export class Bridge {
+  /// Answers a viewer's call: (method, params, viewer) to its result, or throws. Null for none.
+  oncall = null;
   /// Called with (event, params) for each event the newest viewer sends.
   onevent = null;
   /// Called once a viewer connects, with nothing: to tell it again what it should send.
@@ -32,6 +38,10 @@ export class Bridge {
       }
       if (typeof message?.event === "string" && message.id === undefined) {
         if (connection === this.#pages.at(-1)) this.onevent?.(message.event, message.params ?? {});
+        return;
+      }
+      if (message?.call !== undefined && typeof message.method === "string") {
+        this.#answerCall(connection, message);
         return;
       }
       const pending = this.#pending.get(message?.id);
@@ -61,10 +71,22 @@ export class Bridge {
     this.onchange?.();
   }
 
-  /// The viewer requests go to, or null with none connected.
+  async #answerCall(connection, { call, method, params }) {
+    const send = (reply) => {
+      if (this.#pages.includes(connection)) connection.send(JSON.stringify({ reply: call, ...reply }));
+    };
+    try {
+      if (!this.oncall) throw Object.assign(new Error(`The launcher does not know ${method}.`), { code: -32601 });
+      send({ result: (await this.oncall(method, params && typeof params === "object" ? params : {}, connection)) ?? {} });
+    } catch (error) {
+      send({ error: String(error?.message ?? error), ...(Number.isInteger(error?.code) ? { code: error.code } : {}) });
+    }
+  }
+
   /// Every viewer connected, oldest first.
   get pages() { return [...this.#pages]; }
 
+  /// The viewer requests go to, or null with none connected.
   get newest() {
     return this.#pages.at(-1) ?? null;
   }

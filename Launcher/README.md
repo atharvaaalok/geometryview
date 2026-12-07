@@ -44,6 +44,9 @@ installs it in one click from the `.mcpb` in the
   Desktop extension for Mac, or a build from source.
 - `run_command` lists the commands that programs connected to the viewer offer you, and runs one
   as you would.
+- `search_extensions` finds extensions in your catalogues, and `install_extension` proposes one:
+  the viewer shows you what it does, and you install it, or don't.
+- `list_programs` and `start_program` show and start the programs your extensions run.
 
 Your files stay on your computer. The pictures, part names and structure the tools return go to
 your AI app, and from it to its provider.

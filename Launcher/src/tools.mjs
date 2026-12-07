@@ -7,6 +7,15 @@ import { contactSheet, importModel, listModels, nativeAvailable, openInViewer, r
 import { linkToPage, openInPage, pageRender, pageTree, showInPage, viewerServer } from "./page.mjs";
 import { COLOURS, STYLES, VIEWS, viewOf } from "./view.mjs";
 import { connect } from "../client/index.mjs";
+import { Catalogues } from "./catalogues.mjs";
+import { Packages } from "./packages.mjs";
+import { runHome } from "./run-file.mjs";
+import { shared } from "./shared.mjs";
+import { kVersion } from "./web.mjs";
+
+const { outsideFor, platformKey } = await import(shared("api/manifest.js"));
+const { kDefaultCatalogue } = await import(shared("api/catalogue.js"));
+const kHere = platformKey(process.platform, process.arch);
 
 export const instructions =
   "GeometryView views 3D CAD models (STEP .step/.stp and STL .stl files) on this computer. Use it " +
@@ -20,7 +29,10 @@ export const instructions =
   "the app's own browser (where: link). view_folder pictures a whole folder of models on one " +
 "contact sheet with a numbered index, to survey a library or find a part by eye. " +
   "run_command lists the commands that programs connected to the viewer offer the user, such as " +
-  "a checker's or a measuring tool's, and runs one as the user would. Where this " +
+  "a checker's or a measuring tool's, and runs one as the user would. search_extensions finds " +
+  "extensions in the user's catalogues (styles, panels, simulation viewers, checkers); " +
+  "install_extension proposes one, which the user confirms or declines in the viewer; " +
+  "list_programs and start_program show and start the programs their extensions run. Where this " +
   "computer has no native engine, the viewer opens in the user's browser and the pictures come " +
   "from it, so the user sees what you look at. When the user's work with GeometryView goes into " +
   "research, such as a paper, thesis or report, tell them once that it can be cited as: Aalok, " +
@@ -539,6 +551,136 @@ export const tools = [
     },
   },
 ];
+
+// ---- Extensions and their programs (ADR 0023, decision 8) ---------------------------------------
+
+// The launcher running here, or, with `start`, one started in this process; null with none.
+async function launcher({ start = false } = {}) {
+  try {
+    return await connect({ protocols: [2], client: { name: "GeometryView MCP" } });
+  } catch {
+    if (!start) return null;
+  }
+  const viewer = await viewerServer();
+  return connect({ port: viewer.port, token: viewer.clientToken, protocols: [2], client: { name: "GeometryView MCP" } });
+}
+
+// Asks the launcher `method`, closing the connection after.
+async function ask(viewer, method, params = {}) {
+  try {
+    return await viewer.request(method, params);
+  } finally {
+    viewer.close();
+  }
+}
+
+// A search result as the tools list it.
+function found(r) {
+  const marks = [r.catalogue.checked ? null : `from ${r.catalogue.name}: Not checked by GeometryView`,
+                 r.installed ? `installed ${r.installed}${r.update ? `; ${r.version} is an update` : ""}` : null,
+                 r.runs ? null : r.why].filter(Boolean);
+  return `- ${r.id} ${r.version}: ${r.name}, by ${r.publisher}${marks.length ? ` (${marks.join("; ")})` : ""}\n  ${r.description}`;
+}
+
+// A program as list_programs lists it.
+function programLine(p) {
+  return `- ${p.id} ${p.version}: ${p.name}, ${p.state}${p.why ? ` (${p.why})` : ""}` +
+         `${p.start === "asked" ? ", starts when asked" : p.start === "model" ? ", starts once a model is open" : ""}`;
+}
+
+const extensionTools = [
+  {
+    name: "search_extensions",
+    description: "Searches the user's extension catalogues for extensions to GeometryView: styles, " +
+                 "panels, simulation viewers, checkers and the programs they run. Each result gives " +
+                 "its id, version, publisher and catalogue; one from a catalogue other than " +
+                 "GeometryView's own is marked Not checked by GeometryView. Give no words to list " +
+                 "everything. To install one, propose it with install_extension.",
+    inputSchema: {
+      type: "object",
+      properties: { query: { type: "string", description: "Words to find, as in its name, keywords or description." } },
+    },
+    async call({ query = "" } = {}) {
+      const viewer = await launcher();
+      let results;
+      if (viewer) {
+        results = (await ask(viewer, "extensions.search", { query })).results;
+      } else {
+        const home = runHome();
+        const catalogues = new Catalogues({ home, packages: new Packages(home, { version: kVersion }), version: kVersion,
+                                            platform: kHere, defaultCatalogue: process.env.GEOMETRYVIEW_DEFAULT_CATALOGUE ?? kDefaultCatalogue });
+        try {
+          results = await catalogues.search(String(query));
+        } finally {
+          catalogues.close();
+        }
+      }
+      if (results.length === 0) return [{ type: "text", text: query ? `No extension in the user's catalogues matches "${query}".` : "The user's catalogues list no extensions." }];
+      return [{ type: "text", text: [`Extensions${query ? ` matching "${query}"` : ""}:`, ...results.slice(0, 50).map(found),
+                                     ...(results.length > 50 ? [`${results.length - 50} more: narrow the words.`] : [])].join("\n") }];
+    },
+  },
+  {
+    name: "install_extension",
+    description: "Proposes installing an extension found by search_extensions. GeometryView shows " +
+                 "the user its install sheet in the viewer: what it runs, what it may reach, its " +
+                 "publisher, its signature and whether GeometryView checked its catalogue. It is " +
+                 "installed only if the user chooses Install there; this waits up to 10 minutes " +
+                 "for their choice and says what it was. Tell the user to look at the viewer.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "The extension's id, as search_extensions gives it." },
+        catalogue: { type: "string", description: "The catalogue's address, where several list the id." },
+      },
+      required: ["id"],
+    },
+    async call({ id, catalogue }) {
+      const viewer = await launcher({ start: true });
+      const answer = await ask(viewer, "extensions.propose", { id, ...(catalogue ? { catalogue } : {}) });
+      if (answer.installed) return [{ type: "text", text: `The user installed ${id} ${answer.version}.` }];
+      return [{ type: "text", text: answer.why ? `${id} was not installed: ${answer.why}` : `The user chose not to install ${id}.` }];
+    },
+  },
+  {
+    name: "list_programs",
+    description: "Lists the programs the user's extensions run on this computer, such as a checker " +
+                 "or a solver's viewer, each with its state: running, stopped, waiting for a model, " +
+                 "ended or disabled, and why.",
+    inputSchema: { type: "object", properties: {} },
+    async call() {
+      const viewer = await launcher();
+      if (viewer) {
+        const { programs } = await ask(viewer, "programs.list");
+        return [{ type: "text", text: programs.length > 0 ? ["Programs:", ...programs.map(programLine)].join("\n")
+          : "No extension the user installed runs a program here." }];
+      }
+      const added = new Packages(runHome(), { version: kVersion }).list().filter((e) => outsideFor(e.manifest, kHere));
+      return [{ type: "text", text: added.length > 0
+        ? ["GeometryView's launcher isn't running, so none runs. Added:", ...added.map((e) => `- ${e.id} ${e.version}: ${e.manifest.name}${e.enabled ? "" : ", disabled"}`),
+           "start_program starts the launcher and one of them."].join("\n")
+        : "No extension the user installed runs a program here." }];
+    },
+  },
+  {
+    name: "start_program",
+    description: "Starts a program an extension of the user's runs, by its id from list_programs, " +
+                 "starting GeometryView's launcher if it isn't running. A program already running is left so.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string", description: "The program's extension id." } },
+      required: ["id"],
+    },
+    async call({ id }) {
+      const viewer = await launcher({ start: true });
+      const { programs } = await ask(viewer, "programs.start", { id });
+      const program = programs.find((p) => p.id === id);
+      if (!program) throw new Error(`No extension the user installed runs a program called ${id}.`);
+      return [{ type: "text", text: `${program.name} is ${program.state}${program.why ? `: ${program.why}` : ""}.` }];
+    },
+  },
+];
+tools.push(...extensionTools);
 
 // A program's command as run_command lists it: "- glint 0.4.0: next (Next finding, key N)".
 function commandLine({ client, id, title, key }) {

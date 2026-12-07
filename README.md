@@ -133,11 +133,13 @@ you zoom into are meshed again more finely once the view settles.
   </picture>
 </p>
 
-GeometryView gives AI apps six tools: **open_model**, **get_structure**, **render_view** (any
+GeometryView gives AI apps these tools: **open_model**, **get_structure**, **render_view** (any
 view, style, section or part alone, with an [annotation layer](#build-on-it) if given),
 **open_in_viewer**, which shows you the model live, **view_folder**, a whole folder on one contact
 sheet with an index, and **run_command**, which runs the commands your own programs add to the
-viewer.
+viewer. **search_extensions** and **install_extension** find extensions and propose one, which you
+install, or don't, in the viewer; **list_programs** and **start_program** cover the programs they
+run.
 
 ```sh
 claude mcp add geometryview -- npx -y geometryview --mcp     # Claude Code

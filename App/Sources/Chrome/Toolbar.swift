@@ -45,6 +45,7 @@ final class Toolbar: StickerCard {
     )
     private let triangles = PillButton(icon: .triangles, help: "Show triangles (W)")
     private let shortcuts = PillButton(title: "?", style: .ghostly, help: "Shortcuts (?)")
+    private let extensions = PillButton(icon: .extensions, style: .ghostly, help: "Extensions")
     private let picture = PillButton(icon: .camera, help: "Copy or save a picture of the view")
     var onCopyPicture: (() -> Void)?
     var onSavePicture: (() -> Void)?
@@ -60,6 +61,7 @@ final class Toolbar: StickerCard {
 
     var onAction: ((GeoAction) -> Void)?
     var onShowShortcuts: (() -> Void)?
+    var onShowExtensions: (() -> Void)?
     var onShowLook: (() -> Void)?
     var onShowSection: (() -> Void)?
     /// Called to show or hide each triangle's sides.
@@ -109,6 +111,7 @@ final class Toolbar: StickerCard {
         }
         views.onPress = { [weak self] in self?.showViewsMenu() }
         shortcuts.onPress = { [weak self] in self?.onShowShortcuts?() }
+        extensions.onPress = { [weak self] in self?.onShowExtensions?() }
         look.onPress = { [weak self] in self?.onShowLook?() }
         cut.onPress = { [weak self] in self?.onShowSection?() }
         triangles.onPress = { [weak self] in self?.onTriangles?() }
@@ -126,7 +129,8 @@ final class Toolbar: StickerCard {
             [("hide", hide), ("ghost", ghost), ("isolate", isolate), ("showAll", showAll)],
             [("undo", undo), ("redo", redo)],
             [("seeThrough", seeThrough), ("triangles", triangles), ("section", cut), ("look", look),
-             ("projection", projection), ("views", views), ("fit", fit), ("picture", picture), ("shortcuts", shortcuts)],
+             ("projection", projection), ("views", views), ("fit", fit), ("picture", picture), ("shortcuts", shortcuts),
+             ("extensions", extensions)],
         ]
         var views: [NSView] = []
         for (group, members) in groups.enumerated() {
@@ -307,7 +311,7 @@ final class Toolbar: StickerCard {
 
     /// The order tools fold in, as kFoldRanks in toolbar-fold.js: lower first, a rank at a time.
     static let foldRanks: [String: Int] = [
-        "shortcuts": 0, "projection": 1, "triangles": 1, "views": 2, "picture": 2, "fit": 3,
+        "shortcuts": 0, "extensions": 0, "projection": 1, "triangles": 1, "views": 2, "picture": 2, "fit": 3,
         "open": 4, "connect": 4, "look": 5,
         "section": 6, "seeThrough": 7, "isolate": 8, "ghost": 9, "hide": 9, "undo": 10, "redo": 10,
         "showAll": 11,
@@ -422,6 +426,12 @@ final class Toolbar: StickerCard {
                     }
                 )
             case "shortcuts": items.append(row("shortcuts", nil, "Shortcuts") { [weak self] in self?.onShowShortcuts?() })
+            case "extensions":
+                items.append(
+                    row("extensions", .extensions, "Extensions") { [weak self] in
+                        self?.onShowExtensions?()
+                    }
+                )
             default:
                 if let button = programButtons.first(where: { $0.key == tool.key }) {
                     items.append(

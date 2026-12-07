@@ -595,6 +595,39 @@ enum Automation {
         report("styles chose Night studio")
     }
 
+    /// With `--programs-check`, as an AI app proposes a package: once the install sheet shows,
+    /// reports what it says and presses Install, as a person would (Launcher/test/app.test.mjs).
+    static func useProposal(_ sheet: ExtensionsSheet) {
+        guard checkingPrograms else {
+            return
+        }
+        Task {
+            for _ in 0..<200 {
+                try? await Task.sleep(for: .milliseconds(100))
+                let text =
+                    await sheet.evaluate(
+                        "return document.querySelector('.install-sheet')?.innerText ?? ''"
+                    ) as? String ?? ""
+                guard !text.isEmpty else {
+                    continue
+                }
+                let lines = text.split(whereSeparator: \.isNewline)
+                report("extensions sheet: " + lines.joined(separator: " | "))
+                if CommandLine.arguments.contains("--extensions-pictures"),
+                    let png = await sheet.snapshot()
+                {
+                    report("extensions sheet picture: " + png.base64EncodedString())
+                }
+                _ = await sheet.evaluate(
+                    "document.querySelector('.install-sheet .confirm').click()"
+                )
+                report("extensions sheet: pressed Install")
+                return
+            }
+            report("extensions sheet: never shown")
+        }
+    }
+
     /// Where the detail card's Copy puts an item's facts: during `--programs-check`, a pasteboard of
     /// the check's own, so a test run leaves the person's clipboard as it was.
     static var pasteboard: NSPasteboard {

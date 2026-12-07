@@ -322,7 +322,7 @@ private final class Relay: NSObject, WKScriptMessageHandler {
 }
 
 /// The host page's messages, each answered with text the page parses.
-private final class AppMessages: NSObject, WKScriptMessageHandlerWithReply {
+final class AppMessages: NSObject, WKScriptMessageHandlerWithReply {
     private let onMessage: @MainActor ([String: Any]) async -> String
 
     init(_ onMessage: @escaping @MainActor ([String: Any]) async -> String) {
@@ -342,7 +342,9 @@ private final class AppMessages: NSObject, WKScriptMessageHandlerWithReply {
 /// library, and the Mac's host pages, of extensions and of HTML panels; and the chrome's type, from
 /// Resources/Fonts, for panels.
 final class BundledFiles: NSObject, WKURLSchemeHandler {
-    private static let types = ["html": "text/html", "js": "text/javascript", "ttf": "font/ttf"]
+    private static let types = [
+        "html": "text/html", "js": "text/javascript", "css": "text/css", "ttf": "font/ttf",
+    ]
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
         let fonts = task.request.url?.path.hasPrefix("/fonts/") == true

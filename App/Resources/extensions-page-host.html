@@ -1,0 +1,41 @@
+<!doctype html>
+<!--
+  The Extensions page in the Mac app (ADR 0023, decision 8): the page's own
+  (Web/viewer/extensions-page.js) in a sheet of the window (App/Sources/Application/ExtensionsSheet.swift).
+  Its calls go to the app, which relays them to the launcher that keeps the person's packages on a
+  Mac, and answers with JSON text: {result} or {error}.
+-->
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src geometryview-extensions: 'unsafe-inline'; style-src geometryview-extensions: 'unsafe-inline'; font-src geometryview-extensions:; img-src geometryview-extensions: data:">
+<title>Extensions</title>
+<link rel="stylesheet" href="viewer.css">
+<style>
+  /* The sheet is the window's: the card fills it, with no backdrop or frame of its own. */
+  .sheet.extensions { position: absolute; inset: 0; background: none; }
+  .sheet.extensions .extensions-page { position: absolute; inset: 0; width: auto; height: auto; padding: 16px 20px;
+                                       border: 0; border-radius: 0; box-shadow: none; }
+  .sheet.extensions .install-sheet { border-radius: 0; }
+</style>
+<script type="module">
+  import { ExtensionsPage } from "./extensions-page.js";
+
+  const app = window.webkit.messageHandlers.launcher;
+  const backend = {
+    async call(method, params) {
+      const answer = JSON.parse(await app.postMessage({ method, params: params ?? {} }));
+      if (answer.error !== undefined) throw new Error(answer.error);
+      return answer.result;
+    },
+  };
+  const page = new ExtensionsPage({ backend, onClose: () => app.postMessage({ close: true }) });
+  document.body.append(page.element);
+  window.geometryViewExtensionsPage = {
+    open: (tab) => page.open(tab),
+    // An AI app's proposal: the install sheet, and the person's choice.
+    propose: (id, catalogue) => page.propose({ id, catalogue }),
+    shown: () => page.shown,
+  };
+  app.postMessage({ ready: true });
+</script>
+<body></body>

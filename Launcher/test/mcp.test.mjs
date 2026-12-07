@@ -60,10 +60,11 @@ test("it introduces itself in the client's protocol version", async () => {
   server.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
 });
 
-test("it lists its six tools with schemas", async () => {
+test("it lists its ten tools with schemas", async () => {
   const { result } = await call("tools/list", {});
   assert.deepEqual(result.tools.map((tool) => tool.name).sort(),
-                   ["get_structure", "open_in_viewer", "open_model", "render_view", "run_command", "view_folder"]);
+                   ["get_structure", "install_extension", "list_programs", "open_in_viewer", "open_model", "render_view",
+                    "run_command", "search_extensions", "start_program", "view_folder"]);
   for (const tool of result.tools) {
     assert.equal(tool.inputSchema.type, "object");
   }

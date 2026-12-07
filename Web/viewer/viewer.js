@@ -267,6 +267,7 @@ const toolbar = new Toolbar({
     }
   },
   onShortcuts: () => { shortcuts.element.hidden = false; },
+  onExtensions: () => openExtensionsPage(),
   onLook: () => toggleCard(lookCard),
   onSection: () => toggleCard(sectionCard),
   onTriangles: () => setTriangles(!trianglesShown),
@@ -1588,11 +1589,32 @@ window.webkit?.messageHandlers?.shell?.postMessage({ ready: true });
 
 // Opened by the launcher: take the AI app's requests.
 let handlers = null;
+let launcherBridge = null;
 if (params.has("token")) {
   const { connectBridge } = await import("./bridge.js");
   handlers = bridgeHandlers();
   const bridge = connectBridge(params.get("token"), handlers);
+  launcherBridge = bridge;
   sendProtocolEvent = (event, params) => bridge.emit(event, params);
+}
+
+// The Extensions page (extensions-page.js): the launcher's packages and catalogues where it opened
+// this page, else the page's own, kept in this browser (extensions-store.js). Loaded when first
+// opened.
+let extensionsPage = null;
+const pageManifests = new Map(); // the page's own packages, enabled, by id: their manifests
+async function theExtensionsPage() {
+  if (!extensionsPage) {
+    const { ExtensionsPage } = await import("./extensions-page.js");
+    const backend = launcherBridge ? { call: (method, params) => launcherBridge.call(method, params) }
+      : await (await import("./extensions-store.js")).pageBackend({ version: engine.version, onChange: () => runPagePackages() });
+    extensionsPage = new ExtensionsPage({ backend, onClose: () => canvas.focus() });
+    document.body.append(extensionsPage.element);
+  }
+  return extensionsPage;
+}
+async function openExtensionsPage(tab) {
+  (await theExtensionsPage()).open(tab);
 }
 
 // Extensions inside the viewer (extensions.js): their sessions are the launcher's, on a page it
@@ -1609,8 +1631,17 @@ if (params.has("token")) {
       connect = launcherConnection(params.get("token"));
     } else {
       handlers ??= bridgeHandlers();
-      connect = await pageHub({ request: handlersRequest(handlers), version: engine.version,
-                                events: (send) => { sendProtocolEvent = send; } });
+      const store = () => import("./extensions-store.js");
+      connect = await pageHub({
+        request: handlersRequest(handlers), version: engine.version, events: (send) => { sendProtocolEvent = send; },
+        // The packages this page keeps itself, by their manifests, read as it changes them.
+        packages: {
+          of: (id) => (pageManifests.has(id) ? { id, manifest: pageManifests.get(id) } : null),
+          read: async (id, path) => (await store()).readFile(id, path),
+        },
+        storage: { read: async (id) => (await store()).storage.read(id),
+                   write: async (id, values) => (await store()).storage.write(id, values) },
+      });
     }
     host = new ExtensionHost({ connect, safe: params.has("safe"),
                                onStopped: (name, why) => status.showExtensionStopped(name, why) });
@@ -1634,6 +1665,22 @@ if (params.has("token")) {
       await (await hostOf()).run(packages);
     },
   };
+  // Without a launcher, the packages this page keeps itself run, once there are some.
+  if (!params.has("token") && !params.has("safe") && !params.has("test")) {
+    const { anyInstalled } = await import("./extensions-store.js");
+    if (anyInstalled()) runPagePackages().catch((error) => console.warn("Extensions:", error.message));
+  }
+}
+
+// The page's own packages (extensions-store.js), run and listed as they are now.
+async function runPagePackages() {
+  const store = await import("./extensions-store.js");
+  const now = await store.manifests();
+  pageManifests.clear();
+  for (const [id, manifest] of now) pageManifests.set(id, manifest);
+  const { packages, styles } = await store.running();
+  window.geometryViewExtensions.styles(styles);
+  await window.geometryViewExtensions.run(packages);
 }
 
 if (params.get("test") === "import") runImportTest().catch((error) => post({ error: error.message }));
@@ -2106,6 +2153,13 @@ function bridgeHandlers() {
 
       // The person's packages' extensions, which run in the viewer the launcher's requests go to:
       // started and stopped to match. Answered at once: they start in turn.
+      // An AI app proposes a package: the person sees the install sheet, and chooses.
+      async "extensions.propose"({ id, catalogue }) {
+        if (typeof id !== "string" || !id) throw new Error("Which package: its id.");
+        const answer = await (await theExtensionsPage()).propose({ id, catalogue: typeof catalogue === "string" ? catalogue : null });
+        if (answer.installed) holdHint.notice(`${answer.name} ${answer.version} is installed.`);
+        return answer;
+      },
       "extensions.run"({ packages = [], styles = [] }) {
         window.geometryViewExtensions.styles(Array.isArray(styles) ? styles : []);
         window.geometryViewExtensions.run(Array.isArray(packages) ? packages : []).catch(() => {});

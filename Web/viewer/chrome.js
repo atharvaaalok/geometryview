@@ -463,7 +463,7 @@ export class Toolbar {
   #more;
   #triangles;
 
-  constructor({ onAction, onMode, onProjection, onShortcuts, onLook, onSection, onTriangles, onOpen, onConnect,
+  constructor({ onAction, onMode, onProjection, onShortcuts, onExtensions, onLook, onSection, onTriangles, onOpen, onConnect,
                 canConnect, onParts, onCopyPicture, onSavePicture }) {
     this.pick = segmented(["Face", "Body", "Part", "Triangle"], {
       help: "What a click selects (1, 2, 3, or 4 for a mesh's triangles)",
@@ -503,6 +503,7 @@ export class Toolbar {
                          help: onPhone ? "Parts and library" : "Show the sidebar (⌥S)", onPress: onParts });
     parts.classList.add("pane-pill");
     const shortcuts = pill({ title: "?", style: "ghostly", help: "Shortcuts (?)", onPress: onShortcuts });
+    const extensions = pill({ icon: icons.extensions, style: "ghostly", help: "Extensions", onPress: onExtensions });
     // A phone has the selection card's own buttons for these, and no keyboard.
     for (const button of [hide, ghost, isolate, shortcuts]) button.classList.add("desktop-only");
     this.#needSelection = [hide, ghost, isolate];
@@ -517,7 +518,7 @@ export class Toolbar {
       ["Copy picture (⌘C)", onCopyPicture], ["Save picture (⌘S)", onSavePicture],
     ].map(([title, press]) => el("button", { type: "button", role: "menuitem", text: title,
                                               onclick: () => { this.pictureMenu.hidden = true; press(); } })));
-    this.#handlers = { onAction, onProjection, onShortcuts, onLook, onSection, onTriangles, onOpen, onConnect,
+    this.#handlers = { onAction, onProjection, onShortcuts, onExtensions, onLook, onSection, onTriangles, onOpen, onConnect,
                        onCopyPicture, onSavePicture };
     this.#more = pill({ icon: icons.more, help: "More tools", onPress: () => this.#toggleMore() });
     this.#more.classList.add("folded");
@@ -530,7 +531,7 @@ export class Toolbar {
       [["undo", undo], ["redo", redo]],
       [["seeThrough", seeThrough], ["triangles", triangles], ["section", cut], ["look", look],
        ["projection", this.projection.element], ["views", views], ["fit", fit], ["picture", picture],
-       ["shortcuts", shortcuts]],
+       ["shortcuts", shortcuts], ["extensions", extensions]],
     ];
     const children = [];
     groups.forEach((tools, group) => {
@@ -632,6 +633,7 @@ export class Toolbar {
       picture: () => [row("camera", "Copy picture", h.onCopyPicture, { disabled: tool("picture").disabled }),
                       row(null, "Save picture", h.onSavePicture, { disabled: tool("picture").disabled })],
       shortcuts: () => [row(null, "Shortcuts", h.onShortcuts)],
+      extensions: () => [row("extensions", "Extensions", h.onExtensions)],
     };
     const items = this.#tools.filter((t) => this.#folded.has(t.key))
       .flatMap((t) => (t.rank !== undefined ? [row(t.icon, t.title, t.onPress)] : rows[t.key]?.() ?? []));

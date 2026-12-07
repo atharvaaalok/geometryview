@@ -28,6 +28,9 @@ protocol ProgramsHost: AnyObject {
     func hideHtml(owner: String, id: String?)
     func postHtml(owner: String, id: String, json: String)
     func clearHtml()
+    /// An AI app proposes a package (ADR 0023, decision 8): the install sheet on the Extensions
+    /// page, answered `{installed, version?}` once the person chose.
+    func proposeExtension(id: String, catalogue: String?) async throws -> [String: Any]
 }
 
 /// A program's commands that have keys, as the shortcuts sheet lists them.
@@ -76,6 +79,11 @@ final class Programs {
     var onPackages: (([[String: Any]]) -> Void)?
     /// The launcher's word on its packages' styles, `[{key, json}]`.
     var onStyles: (([[String: Any]]) -> Void)?
+    /// The Extensions page's calls on the launcher, waiting for its replies, by number.
+    private var calls: [Int: CheckedContinuation<String, Never>] = [:]
+    private var nextCall = 1
+    /// Why the last try to join the launcher failed, until the next.
+    private var joinFailure: String?
     /// In a check's run: when each hook ask went, and how long its answers took, in milliseconds.
     private var hooksAsked: [Int: Double] = [:]
     var hookAnswerMs: [Double] = []
@@ -167,10 +175,18 @@ final class Programs {
     private func left(_ reason: String) {
         let wasJoined = joined
         guard wasJoined else {
+            joinFailure = reason
             Automation.report("programs could not join: \(reason)")
             return  // what the app's own hub keeps stays
         }
         joined = false
+        let unanswered = calls
+        calls = [:]
+        for call in unanswered.values {
+            call.resume(
+                returning: Extensions.reply(error: "GeometryView's launcher went: \(reason)")
+            )
+        }
         hubChanged()
         Automation.report("programs left: \(reason)")
         onHubChanged?(false)
@@ -217,6 +233,14 @@ final class Programs {
                 Automation.report("programs joined")
                 onHubChanged?(true)
             }
+            return
+        }
+        // The launcher's reply to a call of the Extensions page's.
+        if message["method"] == nil, let call = message["reply"] as? Int {
+            let reply =
+                (message["error"] as? String).map { Extensions.reply(error: $0) }
+                ?? Extensions.reply(result: message["result"] ?? [String: Any]())
+            calls.removeValue(forKey: call)?.resume(returning: reply)
             return
         }
         // The launcher's word on its packages, which needs no answer.
@@ -344,6 +368,17 @@ final class Programs {
             }
             return (try? JSONSerialization.jsonObject(with: Data(report.utf8))) ?? [String: Any]()
 
+        case "extensions.propose":
+            guard let id = params["id"] as? String, !id.isEmpty else {
+                throw Self.invalid("Which package: its id.")
+            }
+            guard let host else {
+                throw Failure(code: -32004, message: "No window is open.")
+            }
+            return try await host.proposeExtension(
+                id: id,
+                catalogue: params["catalogue"] as? String
+            )
         case "html.show":
             // A program's HTML panel, as the hub checked and sized it.
             guard let owner = params["owner"] as? String, let id = params["id"] as? String,
@@ -1215,6 +1250,42 @@ final class Programs {
             (connection?.remoteObjectProxy as? NetworkService)?.send(text)
         } else {
             ownHub?(text)
+        }
+    }
+
+    // MARK: The launcher's calls, for the Extensions page
+
+    /// Calls `method` on the launcher, which keeps the person's packages on a Mac, for the
+    /// Extensions page (ExtensionsSheet.swift): its reply as JSON text, `{result}` or `{error}`.
+    /// Joins the launcher first, if one runs.
+    func callLauncher(_ method: String, _ params: [String: Any]) async -> String {
+        if !joined {
+            joinFailure = nil
+            join()
+            for _ in 0..<50 where !joined && joinFailure == nil {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard joined else {
+                return Extensions.reply(
+                    error: (joinFailure ?? "GeometryView's launcher did not answer.")
+                        + " On a Mac, it keeps your extensions: geometryview service on keeps one running."
+                )
+            }
+        }
+        let call = nextCall
+        nextCall += 1
+        // Downloading a package may take minutes; past 10, the page hears so.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(600))
+            self?.calls.removeValue(forKey: call)?.resume(
+                returning: Extensions.reply(
+                    error: "GeometryView's launcher did not answer \(method) in time."
+                )
+            )
+        }
+        return await withCheckedContinuation { continuation in
+            calls[call] = continuation
+            send(["call": call, "method": method, "params": params])
         }
     }
 

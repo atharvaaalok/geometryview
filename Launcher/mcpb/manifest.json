@@ -25,7 +25,11 @@
     { "name": "render_view", "description": "Render a picture: any view, style, parts alone, sections, triangles." },
     { "name": "view_folder", "description": "Picture a folder of models on one sheet, with an index." },
     { "name": "open_in_viewer", "description": "Show the model to you, in the app or the browser." },
-    { "name": "run_command", "description": "List and run the commands programs connected to the viewer offer." }
+    { "name": "run_command", "description": "List and run the commands programs connected to the viewer offer." },
+    { "name": "search_extensions", "description": "Find extensions in your catalogues." },
+    { "name": "install_extension", "description": "Propose an extension, which you install, or don't, in the viewer." },
+    { "name": "list_programs", "description": "List the programs your extensions run, and their state." },
+    { "name": "start_program", "description": "Start a program one of your extensions runs." }
   ],
   "compatibility": {
     "platforms": ["darwin", "win32", "linux"],

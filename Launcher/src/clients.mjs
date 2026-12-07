@@ -37,7 +37,7 @@ export class Clients extends hub.Sessions {
   /// extensions' storage. `packages` (packages.mjs) and `runner` (runner.mjs), where this launcher
   /// runs the person's packages.
   constructor({ bridge, token, version, grant, launch = async () => {}, launchApp = null, renderNative = null,
-                opened = () => {}, home = null, packages = null, runner = null }) {
+                opened = () => {}, home = null, packages = null, runner = null, methods = {} }) {
     let self = null;
     super({
       bridge, version, launch, renderNative, order: new ProgramOrder(home),
@@ -59,6 +59,7 @@ export class Clients extends hub.Sessions {
       },
       // The person's programs (the CLI, the MCP tools) list and start packages' programs.
       methods: runner ? {
+        ...methods,
         "programs.list": () => ({ programs: runner.list() }),
         "programs.start": (params) => {
           runner.start(String(params.id ?? ""));
