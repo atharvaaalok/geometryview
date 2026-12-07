@@ -87,6 +87,19 @@
         "icons": { "$ref": "#/$defs/names" }
       }
     },
+    "inside": {
+      "description": "Protocol 2, to an extension inside the viewer alone: its manifest's id and what the person granted it (protocol-2.md, \"Extensions inside the viewer\").",
+      "type": "object",
+      "required": ["id", "permissions"],
+      "properties": {
+        "id": { "type": "string" },
+        "permissions": {
+          "type": "object",
+          "required": ["network"],
+          "properties": { "network": { "$ref": "#/$defs/names" } }
+        }
+      }
+    },
     "hooks": {
       "description": "Protocol 2: the hook points programs may answer, and the time each answer has from outside, in milliseconds (protocol-2.md, \"Hooks\").",
       "type": "object",

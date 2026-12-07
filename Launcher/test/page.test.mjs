@@ -178,7 +178,8 @@ test("the page opens a STEP file, lists it and pictures it", { skip: !enabled },
 });
 
 // The page itself, over the DevTools protocol, for what only a person does: clicks and keys.
-async function devtools() {
+// The page the launcher opened, or, with `open`, a new tab at that URL.
+async function devtools({ open } = {}) {
   let port;
   for (let i = 0; i < 50 && !port; ++i) {
     try {
@@ -187,8 +188,10 @@ async function devtools() {
       await new Promise((done) => setTimeout(done, 100));
     }
   }
-  const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json());
-  const target = targets.find((t) => t.type === "page" && t.url.startsWith(viewer.url.split("/?")[0]));
+  const target = open
+    ? await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(open)}`, { method: "PUT" }).then((r) => r.json())
+    : (await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json()))
+        .find((t) => t.type === "page" && t.url.startsWith(viewer.url));
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail; });
   let next = 1;
@@ -233,7 +236,11 @@ async function devtools() {
   };
   // The pointer moved to (x, y), with no button down.
   const move = (x, y) => send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, buttons: 0 });
-  return { evaluate, until, key, click, move, close: () => socket.close() };
+  const close = async () => {
+    socket.close();
+    if (open) await fetch(`http://127.0.0.1:${port}/json/close/${target.id}`).catch(() => {});
+  };
+  return { evaluate, until, key, click, move, close };
 }
 
 test("the Annotations card lists the layers, focuses, hides and steps through them", { skip: !enabled }, async () => {
@@ -834,6 +841,160 @@ test("a program's commands and panel show in the Structure card; the person's cl
     await page.evaluate("delete window.__submits").catch(() => {});
     page.close();
     checker.close();
+  }
+});
+
+// An extension inside the viewer that says what its sandbox allows, in a panel of its own: its
+// origin, the page's storage, the network (`listed`, which its manifest names, and `other`, which
+// it doesn't), a file by path, WebAssembly, and a round trip to the viewer. Its toolbar button
+// adds a row, so a press is seen to reach it.
+const checksModule = (listed, other) => `
+export async function activate(viewer) {
+  const rows = [];
+  const put = (key, value) => rows.push({ kind: "value", key, value: String(value) });
+  put("protocol", viewer.welcome.protocol);
+  put("inside", viewer.welcome.inside?.id);
+  put("origin", self.origin);
+  try { indexedDB.open("library"); put("idb", "opened"); } catch (e) { put("idb", e.name); }
+  try { await navigator.storage.getDirectory(); put("opfs", "opened"); } catch (e) { put("opfs", e.name); }
+  try { await fetch(${JSON.stringify(other)} + "/no"); put("other", "reached"); } catch (e) { put("other", "refused"); }
+  try { put("listed", await (await fetch(${JSON.stringify(listed)} + "/yes")).text()); } catch (e) { put("listed", e.message); }
+  try { await viewer.request("open", { path: "/etc/hosts" }); put("open", "opened"); } catch (e) { put("open", e.code); }
+  try { await WebAssembly.instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])); put("wasm", "ran"); } catch (e) { put("wasm", e.name); }
+  const trips = [];
+  for (let i = 0; i < 21; ++i) { const t = performance.now(); await viewer.request("layers.list"); trips.push(performance.now() - t); }
+  put("trip", trips.sort((a, b) => a - b)[10].toFixed(1));
+  await viewer.request("commands.set", { commands: [{ id: "go", title: "Check again", toolbar: "check" }] });
+  await viewer.request("panels.set", { id: "checks", title: "Checks", rows });
+  viewer.on("command", ({ command }) => {
+    if (command === "go") viewer.request("panels.set", { id: "checks", title: "Checks",
+                                                         rows: [...rows, { kind: "value", key: "pressed", value: "yes" }] });
+  });
+}`;
+
+// Starts the checks extension in a page, and reads its panel and toolbar button.
+async function insideChecks(page, { listed, other }) {
+  await page.evaluate(`geometryViewExtensions.start(${JSON.stringify({
+    id: "dev.geometryview.checks", name: "checks", version: "1.0", module: checksModule(listed, other),
+    permissions: { network: [listed] } })})`);
+  const text = await page.until(`(() => {
+    const view = document.querySelector(".structure .programs-view");
+    return view && !view.hidden && /trip/.test(view.textContent) ? view.textContent : null;
+  })()`);
+  // The rows' keys and values, in order, as the view's text runs them together.
+  const keys = ["protocol", "inside", "origin", "idb", "opfs", "other", "listed", "open", "wasm", "trip"];
+  const values = {};
+  let at = text.indexOf("protocol");
+  keys.forEach((key, i) => {
+    const end = i + 1 < keys.length ? text.indexOf(keys[i + 1], at + key.length) : text.length;
+    values[key] = text.slice(at + key.length, end);
+    at = end;
+  });
+  const pill = await page.until(`(() => {
+    const b = document.querySelector(".toolbar .program");
+    if (!b || b.hidden) return null;
+    const r = b.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  })()`);
+  await page.click(pill.x, pill.y);
+  const pressed = await page.until(`/pressedyes/.test(document.querySelector(".structure .programs-view").textContent)`);
+  return { text, values, pressed };
+}
+
+// Two origins on this computer, an extension's manifest naming the first: each counts its visits.
+async function origins() {
+  const { createServer } = await import("node:http");
+  const visits = [];
+  const servers = await Promise.all([0, 1].map((n) => new Promise((done) => {
+    const server = createServer((request, response) => {
+      visits.push(`${n}${request.url}`);
+      response.writeHead(200, { "Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin",
+                                "Content-Type": "text/plain" });
+      response.end("reached");
+    });
+    server.listen(0, "127.0.0.1", () => done(server));
+  })));
+  const [listed, other] = servers.map((server) => `http://127.0.0.1:${server.address().port}`);
+  return { listed, other, visits, close: () => servers.forEach((server) => server.close()) };
+}
+
+test("an extension inside the viewer runs in a sandbox, through the launcher's hub, and is stopped when busy", { skip: !enabled }, async () => {
+  const page = await devtools();
+  const network = await origins();
+  try {
+    const { values, pressed } = await insideChecks(page, network);
+    assert.equal(values.protocol, "2.0");
+    assert.equal(values.inside, "dev.geometryview.checks");
+    assert.equal(values.origin, "null", "an opaque origin");
+    assert.equal(values.idb, "SecurityError", "none of the page's storage");
+    assert.equal(values.opfs, "SecurityError");
+    assert.equal(values.other, "refused");
+    assert.equal(values.listed, "reached");
+    assert.equal(values.open, "-32005", "no file by path");
+    assert.equal(values.wasm, "ran");
+    assert.ok(pressed, "its toolbar button reaches it");
+    assert.deepEqual(network.visits, ["0/yes"], "the network it may reach, and no other");
+    // Listed with the programs connected, as a program outside is.
+    assert.match(await page.evaluate(`document.querySelector(".masthead").textContent`), /checks 1\.0 is connec/);
+    process.stdout.write(`# inside: a request's round trip through the launcher's hub, median ${values.trip} ms\n`);
+
+    // Stopped, its session ends: its panel and button go with it.
+    await page.evaluate(`geometryViewExtensions.stop("dev.geometryview.checks")`);
+    assert.ok(await page.until(`document.querySelectorAll(".toolbar .program").length === 0`));
+    assert.ok(await page.until(`document.querySelector(".structure .programs-view").hidden`));
+
+    // A busy loop: stopped in its sixth second, and the person told.
+    const started = performance.now();
+    await page.evaluate(`geometryViewExtensions.start({ id: "dev.busy", name: "busy", version: "1.0",
+      module: "export function activate() { setTimeout(() => { for (;;) {} }, 100); }" })`);
+    const stopped = await new Promise(async (done) => {
+      for (const end = performance.now() + 9000; performance.now() < end;) {
+        const busy = (await page.evaluate("geometryViewExtensions.list()")).find((e) => e.id === "dev.busy");
+        if (busy?.state === "stopped") return done(busy);
+        await new Promise((wait) => setTimeout(wait, 100));
+      }
+      done(null);
+    });
+    const seconds = (performance.now() - started) / 1000;
+    assert.equal(stopped?.why, "It was busy for 5 seconds on end.");
+    assert.ok(seconds > 5 && seconds < 8, `${seconds} s`);
+    assert.match(await page.evaluate(`document.querySelector("section.card.status").textContent`),
+                 /busy was stoppedIt was busy for 5 seconds on end\./);
+  } finally {
+    await page.evaluate(`geometryViewExtensions.stop("dev.geometryview.checks"); geometryViewExtensions.stop("dev.busy")`)
+      .catch(() => {});
+    page.close();
+    network.close();
+  }
+});
+
+test("an extension inside a page with no launcher has the page's own hub", { skip: !enabled }, async () => {
+  const page = await devtools({ open: viewer.url.split("/?")[0] + "/" });
+  const network = await origins();
+  try {
+    await page.until(`typeof geometryViewExtensions === "object"`);
+    const { values, pressed } = await insideChecks(page, network);
+    assert.equal(values.protocol, "2.0");
+    assert.equal(values.origin, "null");
+    assert.equal(values.idb, "SecurityError");
+    assert.equal(values.other, "refused");
+    assert.equal(values.listed, "reached");
+    assert.equal(values.open, "-32005");
+    assert.ok(pressed);
+    process.stdout.write(`# inside: a request's round trip through the page's own hub, median ${values.trip} ms\n`);
+    // Safe mode: none runs.
+    const safe = await devtools({ open: viewer.url.split("/?")[0] + "/?safe" });
+    try {
+      await safe.until(`typeof geometryViewExtensions === "object"`);
+      const refused = await safe.evaluate(`geometryViewExtensions.start({ id: "dev.x", module: "export function activate() {}" })
+        .then(() => "ran", (e) => e.message)`);
+      assert.equal(refused, "Safe mode: no extension runs.");
+    } finally {
+      await safe.close();
+    }
+  } finally {
+    await page.close();
+    network.close();
   }
 });
 

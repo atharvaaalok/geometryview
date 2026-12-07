@@ -1,0 +1,74 @@
+<!doctype html>
+<!--
+  Where an extension inside the viewer runs (ADR 0023, decision 4; extensions.js): the page makes
+  one of these frames for each extension it runs, sandboxed with scripts alone, so the frame has an
+  origin of its own, opaque: none of the page's storage (the person's models and library), and none
+  of its document. The extension runs in a Worker the frame makes from a data: URL, which shares
+  the frame's origin and this policy: no network at all, and no script but what the page hands it.
+  It reaches the viewer through the port the page gives it, and the network through the page,
+  which allows the origins its manifest lists.
+
+  The frame also watches the Worker: one that doesn't answer for 5 seconds on end is stopped, and
+  the page told, so a busy loop never holds the person's viewer.
+
+  A Worker from a data: URL, a classic one, and the module from another data: URL, are what work
+  in Chrome and WebKit alike, with or without the page's cross-origin isolation (a blob: module
+  Worker doesn't start in an opaque origin; WebKit's doesn't under COEP).
+-->
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data:; worker-src data:; connect-src 'none'">
+<title>GeometryView extension</title>
+<script>
+"use strict";
+{
+  const kPingMs = 1000;
+  const kBusyMs = 5000;
+  let started = false;
+  let worker = null;
+  let watch = 0;
+  const tell = (message) => parent.postMessage(message, "*");
+  const stop = (message) => {
+    if (!worker) return;
+    clearInterval(watch);
+    worker.terminate();
+    worker = null;
+    tell(message);
+  };
+  addEventListener("message", (event) => {
+    if (event.source !== parent) return;
+    const { start, end } = event.data ?? {};
+    if (end) {
+      clearInterval(watch);
+      worker?.terminate();
+      worker = null;
+      return;
+    }
+    if (!start || started) return;
+    started = true;
+    const control = new MessageChannel();
+    let answered = performance.now();
+    let pinged = 0;
+    control.port1.onmessage = ({ data }) => {
+      if (data?.pong !== undefined) answered = performance.now();
+      else if (data?.failed !== undefined) stop({ failed: String(data.failed) });
+      else if (data?.ready) tell({ ready: true });
+    };
+    worker = new Worker(start.worker);
+    worker.onerror = (error) => {
+      error.preventDefault();
+      stop({ failed: String(error.message || "The extension's script failed to start.") });
+    };
+    worker.postMessage({ start: { port: start.port, control: control.port2, module: start.module,
+                                  welcome: start.welcome } },
+                       [start.port, control.port2]);
+    watch = setInterval(() => {
+      if (performance.now() - answered > kBusyMs) {
+        stop({ stopped: `It was busy for ${kBusyMs / 1000} seconds on end.` });
+        return;
+      }
+      control.port1.postMessage({ ping: ++pinged });
+    }, kPingMs);
+  });
+}
+</script>
