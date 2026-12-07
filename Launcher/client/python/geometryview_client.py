@@ -36,7 +36,11 @@ class ViewerError(Exception):
 
 
 def find_launcher(home=None):
-    """Where the launcher is, and its token: from run.json."""
+    """Where the launcher is, and its token: those the launcher gave a program it started
+    (GEOMETRYVIEW_PORT and GEOMETRYVIEW_TOKEN), or else run.json's."""
+    port, token = os.environ.get("GEOMETRYVIEW_PORT", ""), os.environ.get("GEOMETRYVIEW_TOKEN", "")
+    if port.isdigit() and token:
+        return int(port), token
     home = home or os.environ.get("GEOMETRYVIEW_HOME") or os.path.join(os.path.expanduser("~"), ".geometryview")
     try:
         with open(os.path.join(home, "run.json"), encoding="utf-8") as file:
@@ -181,7 +185,8 @@ class Viewer:
 
 
 def connect(home=None, port=None, token=None, client=None, protocols=(1,)):
-    """Connects to the launcher and says hello. `port` and `token` default to run.json's."""
+    """Connects to the launcher and says hello. `port` and `token` default to find_launcher's: a
+    program the launcher started is known by its package."""
     if port is None or token is None:
         port, token = find_launcher(home)
     viewer = Viewer(port)

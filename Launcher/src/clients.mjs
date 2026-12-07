@@ -4,11 +4,12 @@
 // run.json holds in `hello`, and may open a file by its path, in a page in the browser or in the
 // Mac app, whose network service joins at /viewer with the same token (ADR 0020, decision 11).
 // Pictures of other views from the Mac app are drawn by gcli. The person's order of programs is
-// kept in their home (order.mjs).
+// kept in their home (order.mjs), and so are packages (packages.mjs), what the programs the
+// launcher starts are (runner.mjs), and each extension's storage.
 
-import { timingSafeEqual } from "node:crypto";
-import { realpath, stat } from "node:fs/promises";
-import { basename, resolve } from "node:path";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
 import { ProgramOrder } from "./order.mjs";
 import { shared } from "./shared.mjs";
 
@@ -32,16 +33,56 @@ export class Clients extends hub.Sessions {
   /// `grant(path)` lets a page fetch a file; `launch()` opens a page when none is connected;
   /// `launchApp(target)`, on a Mac with the app, opens a file or URL in it, which grants its
   /// sandbox the file; `renderNative(path, view)` pictures a file with gcli, where it is built;
-  /// `opened(path, add)` hears of each file a client opened; `home` keeps the person's order.
+  /// `opened(path, add)` hears of each file a client opened; `home` keeps the person's order, and
+  /// extensions' storage. `packages` (packages.mjs) and `runner` (runner.mjs), where this launcher
+  /// runs the person's packages.
   constructor({ bridge, token, version, grant, launch = async () => {}, launchApp = null, renderNative = null,
-                opened = () => {}, home = null }) {
+                opened = () => {}, home = null, packages = null, runner = null }) {
     let self = null;
     super({
       bridge, version, launch, renderNative, order: new ProgramOrder(home),
-      authorise: (given) => sameToken(given, token),
+      authorise: (given) => {
+        if (sameToken(given, token)) return true;
+        const program = runner?.identify(given);
+        return program ? { program } : false;
+      },
+      packages: packages && {
+        of: (id) => {
+          const entry = packages.get(id);
+          return entry?.manifest && entry.enabled ? { id, manifest: entry.manifest } : null;
+        },
+        read: async (id, path) => packages.read(id, path),
+      },
+      storage: home && {
+        read: (id) => readStorage(home, id),
+        write: (id, values) => writeStorage(home, id, values),
+      },
+      // The person's programs (the CLI, the MCP tools) list and start packages' programs.
+      methods: runner ? {
+        "programs.list": () => ({ programs: runner.list() }),
+        "programs.start": (params) => {
+          runner.start(String(params.id ?? ""));
+          return { programs: runner.list() };
+        },
+        "programs.stop": (params) => {
+          runner.stop(String(params.id ?? ""));
+          return { programs: runner.list() };
+        },
+      } : {},
+      // Programs that start once a model is open hear of one.
+      watch: runner && {
+        events: () => (runner.list().some((p) => p.state === "waiting") ? ["model"] : []),
+        heard: (event, params) => {
+          if (event === "model" && params?.files?.length > 0) {
+            runner.modelOpened();
+            self?.watchChanged();
+          }
+        },
+      },
       open: async (params) => {
         await self.#openFile(params);
         opened(resolve(params.path), Boolean(params.add));
+        runner?.modelOpened();
       },
     });
     self = this;
@@ -123,4 +164,28 @@ export class Clients extends hub.Sessions {
     connection.onclose = () => {};
   }
 
+}
+
+// An extension's storage: ~/.geometryview/storage/<id>.json, its owner's alone.
+const storagePath = (home, id) => {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id)) throw new ProtocolError(Codes.InvalidParams, "That id keeps nothing.");
+  return join(home, "storage", `${id}.json`);
+};
+
+async function readStorage(home, id) {
+  try {
+    const kept = JSON.parse(await readFile(storagePath(home, id), "utf8"));
+    return kept && typeof kept === "object" && !Array.isArray(kept) ? kept : {};
+  } catch (error) {
+    if (error instanceof ProtocolError) throw error;
+    return {};
+  }
+}
+
+async function writeStorage(home, id, values) {
+  const path = storagePath(home, id);
+  await mkdir(join(home, "storage"), { recursive: true, mode: 0o700 });
+  const temporary = `${path}.${randomBytes(4).toString("hex")}.tmp`;
+  await writeFile(temporary, JSON.stringify(values), { mode: 0o600 });
+  await rename(temporary, path);
 }

@@ -1619,6 +1619,11 @@ if (params.has("token")) {
     start: async (extension) => (await hostOf()).start(extension),
     stop: async (id) => (await hostOf()).stop(id),
     list: () => host?.list() ?? [],
+    // The person's packages, as the launcher runs them in this page (ADR 0023, decision 7).
+    run: async (packages) => {
+      if (packages.length === 0 && !host) return; // none here, and none to stop
+      await (await hostOf()).run(packages);
+    },
   };
 }
 
@@ -2087,6 +2092,13 @@ function bridgeHandlers() {
       async "hooks.set"({ points = [] }) {
         engine.setHooks((points.includes("hover") ? Hooks.Hover : 0) | (points.includes("click") ? Hooks.Click : 0) |
                         (points.includes("card") ? Hooks.Card : 0));
+        return {};
+      },
+
+      // The person's packages' extensions, which run in the viewer the launcher's requests go to:
+      // started and stopped to match. Answered at once: they start in turn.
+      "extensions.run"({ packages = [] }) {
+        window.geometryViewExtensions.run(Array.isArray(packages) ? packages : []).catch(() => {});
         return {};
       },
 

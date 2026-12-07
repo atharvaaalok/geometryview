@@ -27,8 +27,11 @@ export class ViewerError extends Error {
   }
 }
 
-/// Where the launcher is, and its token: from run.json in `home`.
+/// Where the launcher is, and its token: those the launcher gave a program it started
+/// (GEOMETRYVIEW_PORT and GEOMETRYVIEW_TOKEN), or else run.json's in `home`.
 export function findLauncher(home = process.env.GEOMETRYVIEW_HOME ?? join(homedir(), ".geometryview")) {
+  const { GEOMETRYVIEW_PORT: port, GEOMETRYVIEW_TOKEN: token } = process.env;
+  if (port && token && /^[0-9]+$/.test(port)) return { port: Number(port), token, version: null };
   let run;
   try {
     run = JSON.parse(readFileSync(join(home, "run.json"), "utf8"));
@@ -242,7 +245,8 @@ export class Viewer {
   }
 }
 
-/// Connects to the launcher and says hello. `port` and `token` default to run.json's in `home`.
+/// Connects to the launcher and says hello. `port` and `token` default to findLauncher's: a
+/// program the launcher started is known by its package.
 export async function connect({ home, port, token, client = { name: "client" }, protocols = [1] } = {}) {
   if (port === undefined || token === undefined) ({ port, token } = findLauncher(home));
   const { socket, rest } = await openSocket(port, "/client");

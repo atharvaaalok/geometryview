@@ -87,6 +87,11 @@ window.geometryViewHost = {
   start: (extension) => host.start(extension),
   stop: (id) => host.stop(id),
   list: () => host.list(),
+  // The person's packages, as the launcher runs them here: in turn with moves between hubs.
+  run: (packages) => {
+    moving = moving.then(() => host.run(packages));
+    return moving;
+  },
   // The app joined the launcher, or left it: its extensions move to that hub, one move at a time.
   moveTo: (toLauncher) => {
     moving = moving.then(async () => host.moveTo(toLauncher ? launcherHub : await ownHub()));

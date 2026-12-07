@@ -390,6 +390,13 @@ final class MainWindow: NSWindow {
     }
 
     private func connect() {
+        // The person's packages, run here while the launcher's requests come here.
+        programs.onPackages = { [weak self] packages in
+            guard let self else {
+                return
+            }
+            Task { await self.extensions.run(packages) }
+        }
         htmlPanels.container = contentView
         htmlPanels.onMessage = { [weak self] owner, id, json in
             self?.programs.htmlMessage(owner: owner, id: id, json: json)

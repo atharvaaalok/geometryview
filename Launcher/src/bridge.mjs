@@ -10,6 +10,8 @@ export class Bridge {
   onevent = null;
   /// Called once a viewer connects, with nothing: to tell it again what it should send.
   onattach = null;
+  /// Called when the viewer requests go to may have changed: one connected, went, or was preferred.
+  onchange = null;
   #pages = [];
   #kinds = new WeakMap();
   #pending = new Map();
@@ -45,6 +47,7 @@ export class Bridge {
     };
     connection.onclose = () => {
       this.#pages = this.#pages.filter((page) => page !== connection);
+      this.onchange?.();
       for (const [id, pending] of this.#pending) {
         if (pending.page === connection) {
           this.#pending.delete(id);
@@ -55,6 +58,17 @@ export class Bridge {
     };
     for (const waiting of this.#waiting.filter((w) => !w.kind || w.kind === kind)) waiting.done(connection);
     this.onattach?.();
+    this.onchange?.();
+  }
+
+  /// The viewer requests go to, or null with none connected.
+  get newest() {
+    return this.#pages.at(-1) ?? null;
+  }
+
+  /// Tells one viewer something it needn't answer.
+  tell(page, method, params = {}) {
+    if (this.#pages.includes(page)) page.send(JSON.stringify({ method, params }));
   }
 
   get connected() { return this.#pages.length > 0; }
@@ -71,6 +85,7 @@ export class Bridge {
     const page = await this.page(timeoutMs, kind);
     this.#pages = [...this.#pages.filter((p) => p !== page), page];
     this.onattach?.();
+    this.onchange?.();
   }
 
   /// The newest viewer, of `kind` if given, waiting up to `timeoutMs` for one to connect.
