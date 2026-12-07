@@ -189,6 +189,11 @@ the npm page and each draft's weight. Its header says what the folder holds.
 
 ## Releasing
 
+0. **The branch, the changelog and the tag.** The release's work is on a branch, merged into `main`
+   with `git merge --no-ff -F <message>`: a merge commit whose body says what the release brings,
+   as its notes will. `CHANGELOG.md` gains the release's section, dated. The tag is annotated,
+   `git tag -a v<version> -m "GeometryView <version>"`, so it records who made it and when, and
+   `git describe` finds it.
 1. `node Launcher/scripts/pack.mjs --portable`, then `node Launcher/scripts/site.mjs` (packing
    empties `Launcher/dist`), for `geometryview.mcpb` and `geometryview-web.zip`; and
    `Tools/showcase/make.py release` for `things-that-come-in-sizes.zip`, the folder the README

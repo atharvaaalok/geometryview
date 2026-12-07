@@ -10,6 +10,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -961,4 +962,29 @@ TEST_CASE(
     REQUIRE(pinLabel != nullptr);
     const simd_float4 a = text->rect, b = pinLabel->rect;
     CHECK((a.z <= b.x || b.z <= a.x || a.w <= b.y || b.w <= a.y));
+}
+
+// The time ADR 0023, decision 6, gives for labels that follow the camera: 50,000 pins laid out each
+// frame as the view turns a degree a frame, with the history a live view keeps. Measured, not
+// checked, so it is skipped unless asked for, in a release build:
+//   geo_tests --no-skip --test-case="the label layout's time*"
+TEST_CASE("the label layout's time, at 5,000 and 50,000 pins, as the view turns" *
+          doctest::skip()) {
+    for (const u32 count : {5000u, 50000u}) {
+        const Marks marks = scatter(count, 1000.0);
+        LabelHistory history;
+        std::vector<double> times;
+        for (u32 frame = 0; frame < 120; ++frame) {
+            const LabelView view = looking(double(frame), 25, 1000.0, 1440, 900);
+            const auto from = std::chrono::steady_clock::now();
+            const LabelLayout layout = layoutLabels(marks, view, &history);
+            times.push_back(
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from)
+                    .count());
+            CHECK_FALSE(layout.hits.empty());
+        }
+        std::sort(times.begin(), times.end());
+        MESSAGE(count << " pins: median " << times[times.size() / 2] << " ms, 90th percentile "
+                      << times[times.size() * 9 / 10] << " ms, most " << times.back() << " ms");
+    }
 }
