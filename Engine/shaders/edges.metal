@@ -76,7 +76,7 @@ void edgeObject(object_data EdgePayload& payload [[payload]], mesh_grid_properti
         }
         if (kGhostLinePass) {
             return (style.ghostStyle & kGhostLines) != 0 &&
-                   (flags & (kStateGhost | kStateFaceGhost)) != 0;
+                   (flags & (kStateGhost | kStateFaceGhost | kStateFaded)) != 0;
         }
         if (style.crease > 0.0 || (flags & (kStateSelected | kStateFaceSelected)) != 0) {
             return true;
@@ -174,8 +174,10 @@ void edgeMesh(EdgeMesh out, object_data const EdgePayload& payload [[payload]],
     const uint flagsB = faceFlags(state, faceStates, faceB);
     const bool shownA = (flagsA & kStateHidden) == 0;
     const bool shownB = (flagsB & kStateHidden) == 0;
-    const bool solidA = shownA && (flagsA & kStateGhost) == 0;
-    const bool solidB = shownB && (flagsB & kStateGhost) == 0;
+    // A part faded by an opacity of its own has a ghost's lines, as it is drawn with the ghosts.
+    const bool faded = (state.flags & kStateFaded) != 0;
+    const bool solidA = shownA && !faded && (flagsA & kStateGhost) == 0;
+    const bool solidB = shownB && !faded && (flagsB & kStateGhost) == 0;
     const bool solid = solidA || solidB;
     // The rim of a hidden or ghosted face, the border of what it opened, is drawn even where the
     // faces meet smoothly; elsewhere a smooth edge is drawn only as a highlight.

@@ -96,6 +96,7 @@ struct Renderer::State {
     id<MTLBuffer> occurrenceStates, faceStates;
     u64 stateVersion = ~u64(0);
     bool hasGhosts = false;
+    bool hasFaded = false; // a part faded by an opacity of its own (kStateFaded)
     bool hasSelection = false; // a part or a face, whose edges a style without creases highlights
 
     // Each occurrence's look, and three palette texels per look.
@@ -618,12 +619,20 @@ struct Renderer::State {
             drawTwoSided(encoder);
         }
 
-        // Ghosts last, blended over everything opaque and writing no depth.
-        if (hasScene && hasGhosts) {
-            [encoder setRenderPipelineState:pipelines.ghost[physical][view.uniforms.ghostPickable]
-                                                           [section]];
+        // Ghosts last, blended over everything opaque and writing no depth; then the parts faded
+        // by an opacity of their own, as ghosts are drawn, but picked.
+        if (hasScene && (hasGhosts || hasFaded)) {
             [encoder setDepthStencilState:pipelines.depthTest];
-            drawSurfaces(encoder);
+            if (hasGhosts) {
+                [encoder
+                    setRenderPipelineState:pipelines.ghost[physical][view.uniforms.ghostPickable]
+                                                          [section]];
+                drawSurfaces(encoder);
+            }
+            if (hasFaded) {
+                [encoder setRenderPipelineState:pipelines.faded[physical][section]];
+                drawSurfaces(encoder);
+            }
             if ((style.ghostStyle & kGhostLines) != 0 && style.ghostLine > 0.0f && drawsEdges &&
                 !reducedDetail) {
                 drawEdges(encoder, true);
@@ -1051,11 +1060,13 @@ void Renderer::syncState(const model::FaceState& state) {
 
     // One sweep for what the passes need to know, and the parts a hidden or ghosted face opens.
     s.hasGhosts = false;
+    s.hasFaded = false;
     s.hasSelection = false;
     std::vector<u32> opened;
     for (u32 i = 0; i < words.size(); ++i) {
         const u32 flags = words[i].flags;
         s.hasGhosts = s.hasGhosts || (flags & (kStateGhost | kStateFaceGhost)) != 0;
+        s.hasFaded = s.hasFaded || ((flags & kStateFaded) != 0 && (flags & kStateHidden) == 0);
         s.hasSelection = s.hasSelection || (flags & (kStateSelected | kStateFaceSelected)) != 0;
         if ((flags & kStateOpened) != 0 && (flags & kStateHidden) == 0) {
             opened.push_back(i);

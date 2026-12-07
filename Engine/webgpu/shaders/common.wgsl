@@ -167,6 +167,9 @@ const kMaxSectionPlanes = 6u;
 
 const kStateHidden = 1u;
 const kStateGhost = 2u;
+// Occurrence only, in a composed copy: fainter by an opacity of its own, which its look holds; drawn
+// with the ghosts but picked (gpu_types.h).
+const kStateFaded = 256u;
 const kStateSelected = 4u;
 const kStateLit = 8u; // a composed copy's: an extension lights the part (ADR 0023)
 // A composed copy's: a drawing's mesh coloured by its field, its look saying where its values and

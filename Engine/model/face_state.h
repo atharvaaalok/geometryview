@@ -58,6 +58,10 @@ public:
     /// Marks a drawing's mesh coloured by its field (kStateField): for a composed copy, whose
     /// looks say where the field is. Neither undone nor summarised.
     void setField(u32 occurrence);
+    /// Fades an occurrence by an opacity of its own, which its look holds (kStateFaded): for a
+    /// composed copy, as an extension's appearance or a drawing's mesh gives it. Neither undone nor
+    /// summarised.
+    void setFaded(u32 occurrence);
 
     /// Sets `mask` on every occurrence whose entry in `keep` is 0, or that has none, in one pass:
     /// for a composed copy, as a focus's context hides or ghosts all but what it names.

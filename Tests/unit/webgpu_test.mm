@@ -1617,6 +1617,84 @@ TEST_CASE("the WebGPU renderer picks as Metal does") {
     }
 }
 
+// An extension's fade is no ghost: the pointer finds the faded part where it found it before, on
+// both renderers, so a hover answer that fades the part under the pointer leaves it there.
+TEST_CASE("the WebGPU renderer picks a part faded by an opacity of its own, as Metal does") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        Dawn dawn = makeDawn();
+        std::string error;
+        std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
+            dawn.instance, dawn.device, wgpu::TextureFormat::BGRA8Unorm, error);
+        REQUIRE_MESSAGE(web != nullptr, error);
+        std::unique_ptr<gpu::Renderer> metal =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(metal != nullptr);
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = kWidth;
+        options.height = kHeight;
+        options.overlay = false;
+        engine::OffscreenView plainFrame;
+        REQUIRE(engine::prepareOffscreen(*metal, openBlob(blob), options, plainFrame, error));
+        const std::vector<u8> plainImage = metal->renderOffscreen(plainFrame.view, nullptr);
+        std::vector<std::pair<int, int>> points;
+        std::vector<std::optional<u32>> plain;
+        for (int y = 30; y < int(kHeight); y += 60) {
+            for (int x = 30; x < int(kWidth); x += 60) {
+                points.emplace_back(x, y);
+                const auto hit = metal->readPixel(x, y, plainFrame.view.depth);
+                plain.push_back(hit ? std::optional<u32>(hit->id) : std::nullopt);
+            }
+        }
+
+        const std::string appearances =
+            R"([{"id": "fade", "items": [{"target": {"names": ["drive", "housing"]},
+                                          "opacity": 0.3}]}])";
+        options.appearances = appearances.data();
+        options.appearances_length = appearances.size();
+        engine::OffscreenView metalFrame, webFrame;
+        REQUIRE(engine::prepareOffscreen(*metal, openBlob(blob), options, metalFrame, error));
+        REQUIRE(engine::prepareOffscreen(*web, openBlob(blob), options, webFrame, error));
+        const std::vector<u8> faded = metal->renderOffscreen(metalFrame.view, nullptr);
+        wgpu::TextureDescriptor descriptor{};
+        descriptor.size = {kWidth, kHeight, 1};
+        descriptor.format = wgpu::TextureFormat::BGRA8Unorm;
+        descriptor.usage = wgpu::TextureUsage::RenderAttachment;
+        const wgpu::Texture target = dawn.device.CreateTexture(&descriptor);
+        web->setSamples(4);
+        u32 hits = 0;
+        for (usize k = 0; k < points.size(); ++k) {
+            const auto [x, y] = points[k];
+            CAPTURE(x);
+            CAPTURE(y);
+            const auto hit = metal->readPixel(x, y, metalFrame.view.depth);
+            CHECK(hit.has_value() == plain[k].has_value());
+            if (hit && plain[k]) {
+                CHECK(hit->id == *plain[k]);
+            }
+            web->readPixel(x, y, webFrame.view.depth);
+            for (int frame = 0; frame < 4; ++frame) {
+                web->render(target, webFrame.view);
+                dawn.instance.WaitAny(dawn.device.GetQueue().OnSubmittedWorkDone(
+                                          wgpu::CallbackMode::WaitAnyOnly,
+                                          [](wgpu::QueueWorkDoneStatus, wgpu::StringView) {}),
+                                      UINT64_MAX);
+            }
+            web->render(target, webFrame.view);
+            const auto got = web->readPixel(x, y, webFrame.view.depth);
+            CHECK(got.has_value() == plain[k].has_value());
+            if (got && plain[k]) {
+                CHECK(got->id == *plain[k]);
+                ++hits;
+            }
+        }
+        CHECK(hits > points.size() / 4);
+        // And it is drawn faded: the picture is not the plain one.
+        CHECK(faded != plainImage);
+        unlink(blob.c_str());
+    }
+}
+
 // A pointer that moves over a still view: no frame is drawn to take a probe where it went, so one
 // is copied out of the frame already drawn, and picks there as a drawn frame's would.
 TEST_CASE("the WebGPU renderer probes the frame already drawn where the pointer went") {

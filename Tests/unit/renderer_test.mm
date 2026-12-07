@@ -659,6 +659,58 @@ float luminance(const Stage& stage, const std::vector<u8>& bgra, u32 x, u32 y) {
 
 } // namespace
 
+// A part an extension fades, or a drawing's translucent mesh, is drawn with the ghosts but is no
+// ghost: the pointer still finds it, so a hover answer that fades the part under the pointer
+// leaves it there. Ghosted by the person too, it is a ghost at its opacity of one (ADR 0023).
+TEST_CASE("a part faded by an opacity of its own is drawn translucent and still picked") {
+    @autoreleasepool {
+        Stage stage(box());
+        const auto look = [&](u32 alpha) {
+            const std::array<u32, 3> palette = {(alpha << 24) | 0x29B8F4u, 0xFF1F9CD4u,
+                                                0xFF146D9Au};
+            const std::array<u16, 1> looks = {0};
+            stage.renderer->syncLooks(looks, palette);
+        };
+        const auto draw = [&](u32 alpha, u8 person, bool faded) {
+            look(alpha);
+            stage.state.clear(kStateGhost | kStateHidden);
+            if (person != 0) {
+                stage.state.set({0, model::Target::kWholeOccurrence}, person, true);
+            }
+            model::FaceState shown = stage.state;
+            if (faded) {
+                shown.setFaded(0);
+            }
+            stage.renderer->syncState(shown);
+            render::ViewState view = render::makeView(stage.camera, stage.viewport, stage.bounds);
+            std::vector<u8> pixels = stage.renderer->renderOffscreen(view);
+            return std::pair(std::move(pixels), visibleIds(stage, view));
+        };
+        const auto [paper, none] = draw(0xFF, kStateHidden, false);
+        const auto [plain, plainIds] = draw(0xFF, 0, false);
+        const auto [faded, fadedIds] = draw(0x80, 0, true);
+        const auto [ghost, ghostIds] = draw(0xFF, kStateGhost, false);
+        const auto [both, bothIds] = draw(0x80, kStateGhost, true);
+        CHECK(none.empty());
+        REQUIRE_FALSE(plainIds.empty());
+
+        // Faded, it is drawn fainter, and picked as it was.
+        CHECK(faded != plain);
+        CHECK(fadedIds == plainIds);
+        // A ghost is not picked; faded too, it is still a ghost, and fainter than one.
+        CHECK(ghostIds.empty());
+        CHECK(bothIds.empty());
+        const auto away = [&](const std::vector<u8>& pixels) {
+            return std::abs(luminance(stage, pixels, kWidth / 2, kHeight / 2) -
+                            luminance(stage, paper, kWidth / 2, kHeight / 2));
+        };
+        CHECK(away(plain) > away(faded));
+        CHECK(away(faded) > 0.0f);
+        CHECK(away(ghost) > away(both));
+        CHECK(away(both) > 0.0f);
+    }
+}
+
 // Ghosting a part as dashed lines only leaves it with no skin, but a face ghosted alone that way
 // would look exactly hidden: so it keeps a skin, whatever the ghost style.
 TEST_CASE("a face ghosted alone keeps a skin in every ghost style, so it never looks hidden") {

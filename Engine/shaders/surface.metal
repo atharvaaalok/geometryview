@@ -11,6 +11,10 @@ using namespace metal;
 
 // The ghost pass reuses every stage, with this constant choosing which faces it keeps.
 constant bool kGhostPass [[function_constant(0)]];
+// With the ghost pass, the parts faded by an opacity of their own (kStateFaded) and not ghosted,
+// drawn after the ghosts as they are, but writing pick ids: a faded part is picked as a solid one.
+// Without it, the ghost pass keeps only the ghosts.
+constant bool kFadedPass [[function_constant(15)]];
 // Studio light with metal and roughness, rather than three flat bands.
 constant bool kPhysical [[function_constant(1)]];
 // The cast shadow: every solid face flattened onto the ground along the light.
@@ -176,12 +180,15 @@ static inline bool passKeeps(uint flags) {
         return false;
     }
     if (kShadowPass) {
-        return (flags & kStateGhost) == 0; // ghosts cast no shadow
+        return (flags & (kStateGhost | kStateFaded)) == 0; // ghosts cast no shadow, nor fades
+    }
+    if (kGhostPass && kFadedPass) {
+        return (flags & kStateFaded) != 0 && (flags & kStateGhost) == 0;
     }
     if (kGhostPass) {
         return (flags & (kStateGhost | kStateFaceGhost)) != 0;
     }
-    return (flags & kStateGhost) == 0;
+    return (flags & (kStateGhost | kStateFaded)) == 0;
 }
 
 [[object, max_total_threads_per_threadgroup(1),
@@ -323,11 +330,14 @@ decodeVertex(const device Meshlet& m, const device GpuDefinition& definition,
         }
     }
     // Faces never share vertices, so moving all of a face's vertices to one point outside the view
-    // removes exactly that face, with no discard and no per-primitive data.
+    // removes exactly that face, with no discard and no per-primitive data. A faded part's faces
+    // are the faded pass's, but those the person ghosts, which are the ghost pass's.
     const bool ghost = (flags & kStateGhost) != 0;
+    const bool faded = (state.flags & kStateFaded) != 0 && !ghost;
     // While see-through fades the shell, opaque passes leave it out and the shell layers draw it.
     const bool fading = frame.seeThrough > 0.0;
-    bool dropped = (flags & kStateHidden) != 0 || ghost != kGhostPass;
+    bool dropped = (flags & kStateHidden) != 0 ||
+                   (kGhostPass ? (kFadedPass ? !faded : !ghost) : ghost || faded);
     if (kOccurrenceIds) {
         // Classifying draws one separate assembly at a time, without the shells already found,
         // and never an annotation's mesh.
@@ -772,19 +782,19 @@ static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant Fram
         // face ghosted on its own always has one. Hovered with the ghost tool held, it shows
         // enough to be clicked back.
         //
-        // A part an extension gives an opacity has it in its look, and keeps its colour.
+        // A part faded by an opacity of its own, an extension's or a drawing's, has it in its look,
+        // and keeps its colour. Ghosted by the person too, it is a ghost, at that opacity of one.
         const float own = float(texels.x >> 24) / 255.0;
-        const bool faded = own < 1.0;
-        if (!faded) {
+        if (!kFadedPass) {
             color = mix(color, style.sheetTop, 0.45);
         }
-        const bool skin =
-            faded || (style.ghostStyle & kGhostShell) != 0 || (in.flags & kFlagFaceGhost) != 0;
-        float alpha = faded ? own : skin ? style.ghostAlpha : 0.0;
+        const bool skin = kFadedPass || (style.ghostStyle & kGhostShell) != 0 ||
+                          (in.flags & kFlagFaceGhost) != 0;
+        float alpha = (kFadedPass ? 1.0 : skin ? style.ghostAlpha : 0.0) * own;
         if (hovered || litUp) {
             color = mix(color, style.hover, style.hoverAmount);
         }
-        if (hovered) {
+        if (hovered && !kFadedPass) {
             alpha = max(alpha, style.ghostAlpha) * 1.6;
         }
         // The tag says whether the skin dims what is behind; the cap bit is kept.

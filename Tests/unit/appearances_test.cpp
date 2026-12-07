@@ -208,7 +208,10 @@ TEST_CASE("what appearances give is written into a copy of the person's state") 
     apply(state, applied);
     const auto word = [&](u32 o) { return state.occurrenceWords()[o].flags; };
     CHECK((word(0) & kStateLit) != 0);
-    CHECK((word(1) & kStateGhost) != 0);
+    // Faded, which is no ghost: it is still picked, and what the person ghosts is theirs.
+    CHECK((word(1) & kStateFaded) != 0);
+    CHECK((word(1) & kStateGhost) == 0);
+    CHECK((word(0) & kStateFaded) == 0);
     CHECK((word(1) & kStateSelected) != 0); // the person's own kept
     CHECK((word(2) & kStateHidden) != 0);   // no opacity is hidden
     CHECK((word(3) & kStateHidden) != 0);

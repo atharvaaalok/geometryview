@@ -1389,11 +1389,10 @@ void Core::presentMeshes(model::FaceState& state) const {
             if (o < meshFieldOf_.size() && meshFieldOf_[o] != MeshFields::kNone) {
                 state.setField(u32(first + o));
             }
-            const u8 flag = mesh.opacity <= 0.0f  ? kStateHidden
-                            : mesh.opacity < 1.0f ? kStateGhost
-                                                  : 0;
-            if (flag != 0) {
-                state.set({u32(first + o), model::Target::kWholeOccurrence}, flag, true);
+            if (mesh.opacity <= 0.0f) {
+                state.set({u32(first + o), model::Target::kWholeOccurrence}, kStateHidden, true);
+            } else if (mesh.opacity < 1.0f) {
+                state.setFaded(u32(first + o));
             }
             continue;
         }

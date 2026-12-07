@@ -287,7 +287,9 @@ void apply(model::FaceState& state, const Applied& applied) {
         if (applied.alpha[o] == 0) {
             state.set({o, model::Target::kWholeOccurrence}, kStateHidden, true);
         } else if (applied.alpha[o] != kOpaque) {
-            state.set({o, model::Target::kWholeOccurrence}, kStateGhost, true);
+            // Fainter, as its look's alpha says, and still picked: a hover answer that fades the
+            // part under the pointer leaves it there. What the person ghosted stays a ghost.
+            state.setFaded(o);
         }
     }
     for (u32 o = 0; o < std::min<usize>(applied.flags.size(), count); ++o) {

@@ -163,6 +163,10 @@ enum StateFlags : uint32_t {
     // A closed part with a face hidden or ghosted is opened: its inside shows through the gap, so
     // it draws both sides, as an open surface does, and has no cap where a section cuts it.
     kStateOpened = kStateFaceHidden | kStateFaceGhost,
+    // Occurrence only, and only in a composed copy: fainter by an opacity of its own, which its
+    // look holds, as an extension's appearance or a drawing's mesh gives it. Drawn with the ghosts,
+    // blended, but picked as a solid part is; where the person ghosts it too, the two multiply.
+    kStateFaded = 1u << 8,
 };
 
 // Per occurrence: its own flags, and where its per-face bytes start. Occurrences with no face-level

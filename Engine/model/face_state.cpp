@@ -99,6 +99,13 @@ void FaceState::setField(u32 occurrence) {
     }
 }
 
+void FaceState::setFaded(u32 occurrence) {
+    if (occurrence < words_.size()) {
+        words_[occurrence].flags |= kStateFaded;
+        version_ = nextVersion();
+    }
+}
+
 void FaceState::setAllBut(std::span<const u8> keep, u8 mask) {
     mask &= kFaceFlags;
     for (usize o = 0; o < words_.size(); ++o) {

@@ -17,6 +17,10 @@
 
 // The ghost pass draws only ghosted faces, blended over everything opaque.
 override kGhostPass: bool = false;
+// With the ghost pass, the parts faded by an opacity of their own (kStateFaded) and not ghosted,
+// drawn after the ghosts as they are, but writing pick ids: a faded part is picked as a solid one.
+// Without it, the ghost pass keeps only the ghosts.
+override kFadedPass: bool = false;
 // Studio light with metal and roughness, rather than three flat bands.
 override kPhysical: bool = false;
 // The cast shadow: every solid face flattened onto the ground along the light.
@@ -167,11 +171,14 @@ fn pullVertex(index: u32) -> SurfaceVertex {
         out.id = slot.x + 1u;
     }
     // Faces never share vertices, so moving all of a face's vertices to one point outside the view
-    // removes exactly that face, with no discard.
+    // removes exactly that face, with no discard. A faded part's faces are the faded pass's, but
+    // those the person ghosts, which are the ghost pass's.
     let ghost = (flags & kStateGhost) != 0u;
+    let faded = (state.flags & kStateFaded) != 0u && !ghost;
     // While see-through fades the shell, opaque passes leave it out and the shell layers draw it.
     let fading = frame.seeThrough > 0.0;
-    var dropped = (flags & kStateHidden) != 0u || ghost != kGhostPass;
+    var dropped = (flags & kStateHidden) != 0u ||
+                  select(ghost || faded, select(!ghost, !faded, kFadedPass), kGhostPass);
     if (kOccurrenceIds) {
         // Classifying draws one separate assembly at a time, without the shells already found,
         // and never an annotation's mesh.
@@ -642,19 +649,19 @@ fn shade(in: SurfaceVertex, frontFacing: bool, depth: f32, lines: f32) -> Surfac
         // face ghosted on its own always has one. Hovered with the ghost tool held, it shows
         // enough to be clicked back.
         //
-        // A part an extension gives an opacity has it in its look, and keeps its colour.
+        // A part faded by an opacity of its own, an extension's or a drawing's, has it in its look,
+        // and keeps its colour. Ghosted by the person too, it is a ghost, at that opacity of one.
         let own = f32(texels.x >> 24u) / 255.0;
-        let faded = own < 1.0;
-        if (!faded) {
+        if (!kFadedPass) {
             color = mix(color, style.sheetTop, 0.45);
         }
-        let skin = faded || (style.ghostStyle & kGhostShell) != 0u ||
+        let skin = kFadedPass || (style.ghostStyle & kGhostShell) != 0u ||
                    (in.flags & kFlagFaceGhost) != 0u;
-        var alpha = select(select(0.0, style.ghostAlpha, skin), own, faded);
+        var alpha = select(select(0.0, style.ghostAlpha, skin), 1.0, kFadedPass) * own;
         if (hovered || litUp) {
             color = mix(color, style.hover, style.hoverAmount);
         }
-        if (hovered) {
+        if (hovered && !kFadedPass) {
             alpha = max(alpha, style.ghostAlpha) * 1.6;
         }
         // The tag says whether the skin dims what is behind; the cap bit is kept.

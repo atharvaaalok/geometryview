@@ -159,7 +159,7 @@ any of:
 |---|---|---|---|
 | `colour` (or `color`) | `#rrggbb`, drawn as a file's colour is, in every style; `#rrggbbaa`'s alpha is its opacity if none is given | ✓ | |
 | `tone` | The style's colour for a tone; a colour in the same item wins | ✓ | ✓ |
-| `opacity` | 0 to 1: fainter, in its own colour, as a ghost is drawn; 0 hides it | ✓ | |
+| `opacity` | 0 to 1: fainter, in its own colour, as a ghost is drawn, but still found by the pointer, as a ghost isn't; on a part the person ghosts, the ghost's opacity times this; 0 hides it | ✓ | |
 | `hidden` | `true` hides it; `false` undoes an earlier item's hiding, never the person's | ✓ | ✓ |
 | `lit` | `true` lights it as hover lights a part | ✓ | ✓ |
 
