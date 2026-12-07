@@ -103,24 +103,23 @@ bool packMeshes(const GeoRenderOptions& options, const annotate::Marks& marks,
     const u32 markFocus = drawing.markFocus;
     const u8 context = drawing.meshContext;
     for (const annotate::MarkMesh& mesh : marks.meshes) {
-        // A drawing's mesh at its own opacity, with none of the focus.
+        // A drawing's mesh at its own opacity, with none of the focus: see-through below 1, and
+        // clicked through, as a ghost (core.cpp).
         const bool drawn = marks.items[mesh.mark].layer == annotate::kDrawnLayer;
-        const u8 flag = drawn ? (mesh.opacity <= 0.0f ? kStateHidden : 0)
+        const u8 flag = drawn ? (mesh.opacity <= 0.0f  ? kStateHidden
+                                 : mesh.opacity < 1.0f ? kStateGhost
+                                                       : 0)
                         : annotate::shownNow(marks.items[mesh.mark], mesh.mark, markFocus) !=
                                 annotate::Shown::All
                             ? kStateHidden
                         : markFocus != mesh.mark + 1 ? context
                                                      : 0;
-        const bool faded = drawn && mesh.opacity > 0.0f && mesh.opacity < 1.0f;
         for (u32 p = 0; p < mesh.placements; ++p, ++o) {
             const usize at = o - (faces.size() - placements);
             const bool field =
                 at < fields.ofOccurrence.size() && fields.ofOccurrence[at] != MeshFields::kNone;
             if (flag != 0) {
                 state.set({o, model::Target::kWholeOccurrence}, flag, true);
-            }
-            if (faded) {
-                state.setFaded(o);
             }
             if (field) {
                 state.setField(o);

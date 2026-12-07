@@ -1389,10 +1389,14 @@ void Core::presentMeshes(model::FaceState& state) const {
             if (o < meshFieldOf_.size() && meshFieldOf_[o] != MeshFields::kNone) {
                 state.setField(u32(first + o));
             }
-            if (mesh.opacity <= 0.0f) {
-                state.set({u32(first + o), model::Target::kWholeOccurrence}, kStateHidden, true);
-            } else if (mesh.opacity < 1.0f) {
-                state.setFaded(u32(first + o));
+            // See-through below an opacity of 1, and clicked through to what lies behind, as a
+            // ghost is (protocol-2.md, "A mesh"): unlike a part faded by an appearance, which the
+            // pointer still finds.
+            const u8 flag = mesh.opacity <= 0.0f  ? kStateHidden
+                            : mesh.opacity < 1.0f ? kStateGhost
+                                                  : 0;
+            if (flag != 0) {
+                state.set({u32(first + o), model::Target::kWholeOccurrence}, flag, true);
             }
             continue;
         }

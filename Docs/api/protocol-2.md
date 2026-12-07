@@ -233,7 +233,8 @@ step").
 
 **A mesh** is drawn as the model's parts are: shaded, outlined in the style, cut by a section, in
 its colour or tone. Below an opacity of 1 it is see-through, and the pointer passes through it to
-what lies behind, as through a fainter part. It is none of the files' parts: it has no place in the
+what lies behind, as through a part the person ghosts (a part an appearance fades, the pointer
+still finds). It is none of the files' parts: it has no place in the
 tree, isn't framed or counted, and a click on it selects nothing. `width`, `pattern`,
 `hidden` and `lift` don't apply to it, and it can't be on the view. Its triangles are packed into
 pieces the renderer draws, beside the layers' meshes. Together they have room for 2,000,000 points,

@@ -782,15 +782,17 @@ static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant Fram
         // face ghosted on its own always has one. Hovered with the ghost tool held, it shows
         // enough to be clicked back.
         //
-        // A part faded by an opacity of its own, an extension's or a drawing's, has it in its look,
-        // and keeps its colour. Ghosted by the person too, it is a ghost, at that opacity of one.
+        // A part an extension fades by an opacity of its own has it in its look, and keeps its
+        // colour; ghosted by the person too, it is a ghost, at that opacity of one. A drawing's
+        // see-through mesh is a ghost, clicked through, drawn as its own look says.
         const float own = float(texels.x >> 24) / 255.0;
-        if (!kFadedPass) {
+        const bool ownLook = kFadedPass || ((in.flags & kFlagAnnotation) != 0 && own < 1.0);
+        if (!ownLook) {
             color = mix(color, style.sheetTop, 0.45);
         }
-        const bool skin = kFadedPass || (style.ghostStyle & kGhostShell) != 0 ||
-                          (in.flags & kFlagFaceGhost) != 0;
-        float alpha = (kFadedPass ? 1.0 : skin ? style.ghostAlpha : 0.0) * own;
+        const bool skin =
+            ownLook || (style.ghostStyle & kGhostShell) != 0 || (in.flags & kFlagFaceGhost) != 0;
+        float alpha = (ownLook ? 1.0 : skin ? style.ghostAlpha : 0.0) * own;
         if (hovered || litUp) {
             color = mix(color, style.hover, style.hoverAmount);
         }

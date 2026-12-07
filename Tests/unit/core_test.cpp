@@ -3494,13 +3494,14 @@ TEST_CASE("a drawing's meshes are packed with a layer's, in their own looks, non
     REQUIRE(rig.core.frame().has_value());
     REQUIRE(rig.renderer.looks.size() == 4);
     const auto drawnShown = [&] {
-        // Its colour, half as opaque, faded for the ghosts' pass; the other in its tone.
+        // Its colour, half as opaque, a ghost for the ghosts' pass, so clicks pass through it
+        // (protocol-2.md, "A mesh"); the other in its tone.
         const u32 green = rig.renderer.looks[2] & kLookIndex;
         REQUIRE(green * 3 < rig.renderer.paletteWords.size());
         const std::array<u32, 3> own =
             render::ownTexels(render::styleNamed(render::StyleName::Illustration), 0x00FF00u);
         CHECK(rig.renderer.paletteWords[green * 3] == ((own[0] & 0x00FFFFFFu) | 128u << 24));
-        CHECK((rig.renderer.words[2].flags & (kStateGhost | kStateFaded)) == kStateFaded);
+        CHECK((rig.renderer.words[2].flags & (kStateGhost | kStateFaded)) == kStateGhost);
         CHECK(rig.renderer.looks[3] ==
               rig.renderer.toneLooks + annotate::toneCode(annotate::Tone::Accent) - 1);
         CHECK(rig.renderer.words[3].flags == 0);

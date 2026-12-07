@@ -649,15 +649,17 @@ fn shade(in: SurfaceVertex, frontFacing: bool, depth: f32, lines: f32) -> Surfac
         // face ghosted on its own always has one. Hovered with the ghost tool held, it shows
         // enough to be clicked back.
         //
-        // A part faded by an opacity of its own, an extension's or a drawing's, has it in its look,
-        // and keeps its colour. Ghosted by the person too, it is a ghost, at that opacity of one.
+        // A part an extension fades by an opacity of its own has it in its look, and keeps its
+        // colour; ghosted by the person too, it is a ghost, at that opacity of one. A drawing's
+        // see-through mesh is a ghost, clicked through, drawn as its own look says.
         let own = f32(texels.x >> 24u) / 255.0;
-        if (!kFadedPass) {
+        let ownLook = kFadedPass || ((in.flags & kFlagAnnotation) != 0u && own < 1.0);
+        if (!ownLook) {
             color = mix(color, style.sheetTop, 0.45);
         }
-        let skin = kFadedPass || (style.ghostStyle & kGhostShell) != 0u ||
+        let skin = ownLook || (style.ghostStyle & kGhostShell) != 0u ||
                    (in.flags & kFlagFaceGhost) != 0u;
-        var alpha = select(select(0.0, style.ghostAlpha, skin), 1.0, kFadedPass) * own;
+        var alpha = select(select(0.0, style.ghostAlpha, skin), 1.0, ownLook) * own;
         if (hovered || litUp) {
             color = mix(color, style.hover, style.hoverAmount);
         }
