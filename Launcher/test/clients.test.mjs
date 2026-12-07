@@ -12,7 +12,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { connect, ViewerError } from "../client/index.mjs";
 import { readStorage, writeStorage } from "../src/clients.mjs";
-import { tools } from "../src/tools.mjs";
+import { findPart, tools } from "../src/tools.mjs";
 import { startViewer } from "../src/web.mjs";
 import { validate } from "./json-schema.mjs";
 
@@ -1292,4 +1292,31 @@ test("an extension's storage that can't be read is an error, and left as it is, 
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("measure_model names any part: by name, by path, the nth of a parent's parts of one name, or unnamed", () => {
+  const node = (name, kind, parent) => ({ name, kind, parent, bodies: [0, 1] });
+  const nodes = [
+    node("asm", "assembly", -1),       // 0
+    node("pin", "part", 0),            // 1
+    node("pin", "part", 0),            // 2
+    node("Plate", "part", 0),          // 3
+    node("", "part", 0),               // 4: an STL's part has no name
+    node("sub", "assembly", 0),        // 5
+    node("pin", "part", 5),            // 6
+  ];
+  assert.equal(findPart(nodes, "plate"), 3);
+  assert.equal(findPart(nodes, "(unnamed part)"), 4);
+  assert.equal(findPart(nodes, "asm/(unnamed part)"), 4);
+  assert.throws(() => findPart(nodes, "pin"), (error) => {
+    // Each path it suggests names one part.
+    const suggested = [...error.message.matchAll(/"([^"]+\/[^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(suggested, ["asm/pin[1]", "asm/pin[2]", "asm/sub/pin"]);
+    assert.deepEqual(suggested.map((path) => findPart(nodes, path)), [1, 2, 6]);
+    return true;
+  });
+  assert.throws(() => findPart(nodes, "asm/pin"), /2 parts are named "asm\/pin": name one by its path, as "asm\/pin\[1\]", "asm\/pin\[2\]"/);
+  assert.equal(findPart(nodes, "ASM/PIN[2]"), 2);
+  assert.equal(findPart(nodes, "pin[2]"), 2, "a step alone, as a name");
+  assert.throws(() => findPart(nodes, "asm/pin[3]"), /Nothing's path is/);
 });

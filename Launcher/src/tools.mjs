@@ -135,8 +135,11 @@ function annotate(nodes) {
   return { children, parts };
 }
 
+/// A node's name as the tools show it, and take it back: "(unnamed part)" for one with none.
+const shownName = (node) => node.name || `(unnamed ${node.kind})`;
+
 function describe(node, index, parts) {
-  const name = node.name || `(unnamed ${node.kind})`;
+  const name = shownName(node);
   const bodies = node.bodies[1] - node.bodies[0];
   if (node.kind === "assembly") {
     return `${name} — assembly, ${parts[index]} part${parts[index] === 1 ? "" : "s"}`;
@@ -204,11 +207,33 @@ const round = (value) => +value.toPrecision(4);
 
 // ---- Measures (measure_model) -------------------------------------------------------------------
 
-/// A part as an AI app names it: a name as get_structure lists it, or the names from the top down
-/// to it joined by "/", for one whose name others share. Its node, or a throw that says what to
-/// name instead.
+/// A part as an AI app names it: a name as get_structure lists it, or its path, the names from the
+/// top down joined by "/", a step "pin[2]" for the second of its parent's parts named pin. Its node,
+/// or a throw that says what to name instead, in paths that name each one.
 export function findPart(nodes, part) {
-  const label = (index) => pathOf(nodes, index).join("/");
+  const candidates = nodes.map((_, index) => index).filter((index) => nodes[index].kind !== "body" ||
+                                                                       nodes[nodes[index].parent]?.kind !== "part");
+  const children = new Map();
+  for (const index of candidates) {
+    const parent = nodes[index].parent;
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(index);
+  }
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+  // Its place among its parent's parts of its name, from 1, and how many share it.
+  const place = (index) => {
+    const named = (children.get(nodes[index].parent) ?? []).filter((i) => same(shownName(nodes[i]), shownName(nodes[index])));
+    return { n: named.indexOf(index) + 1, of: named.length };
+  };
+  const steps = (index) => {
+    const out = [];
+    for (let at = index; at >= 0; at = nodes[at].parent) out.push(at);
+    return out.reverse();
+  };
+  const label = (index) => steps(index).map((at) => {
+    const { n, of } = place(at);
+    return of > 1 ? `${shownName(nodes[at])}[${n}]` : shownName(nodes[at]);
+  }).join("/");
   const unique = (found, why) => {
     if (found.length === 1) return found[0];
     if (found.length === 0) throw new Error(why);
@@ -216,28 +241,24 @@ export function findPart(nodes, part) {
     throw new Error(`${found.length} parts are named "${part}": name one by its path, as ${shown}` +
                     `${found.length > 5 ? ", …" : ""}.`);
   };
-  const candidates = nodes.map((_, index) => index).filter((index) => nodes[index].kind !== "body" ||
-                                                                       nodes[nodes[index].parent]?.kind !== "part");
-  if (part.includes("/")) {
-    const steps = part.split("/");
+  if (part.includes("/") || /\[\d+\]$/.test(part)) {
+    const asked = part.split("/").map((step) => {
+      const match = /^(.*)\[(\d+)\]$/.exec(step);
+      return match ? { name: match[1], n: Number(match[2]) } : { name: step, n: null };
+    });
+    const whole = part.includes("/");
     const found = candidates.filter((index) => {
-      const path = pathOf(nodes, index);
-      return path.length === steps.length && path.every((name, k) => name.toLowerCase() === steps[k].toLowerCase());
+      const path = whole ? steps(index) : [index];
+      return path.length === asked.length && path.every((at, k) => same(shownName(nodes[at]), asked[k].name) &&
+                                                                   (asked[k].n === null || place(at).n === asked[k].n));
     });
     return unique(found, `Nothing's path is "${part}": get_structure lists the parts.`);
   }
-  const needle = part.toLowerCase();
-  const named = candidates.filter((index) => nodes[index].name.toLowerCase() === needle);
+  const named = candidates.filter((index) => same(shownName(nodes[index]), part));
   if (named.length > 0) return unique(named);
-  return unique(candidates.filter((index) => nodes[index].name.toLowerCase().includes(needle)),
+  const needle = part.toLowerCase();
+  return unique(candidates.filter((index) => shownName(nodes[index]).toLowerCase().includes(needle)),
                 `No part's name is or contains "${part}": get_structure lists them.`);
-}
-
-/// A node's names from the top down.
-function pathOf(nodes, index) {
-  const names = [];
-  for (let at = index; at >= 0; at = nodes[at].parent) names.push(nodes[at].name);
-  return names.reverse();
 }
 
 /// A node as a layer's target names it, by names: where siblings share a name, which of them,
@@ -327,7 +348,8 @@ export const tools = [
                  "area, centre, kind of surface such as plane or cylinder, and normal where flat), " +
                  "or the distance between two parts (their nearest points; 0 where they touch). " +
                  "Name parts as get_structure lists them; where parts share a name, give its path " +
-                 "of names from the top, joined by /. As exact as the triangles drawn: a curved " +
+                 "of names from the top, joined by /, with [n] for the nth of a parent's parts of " +
+                 "one name (\"asm/pin[2]\"). As exact as the triangles drawn: a curved " +
                  "face's area is a little under the true surface's.",
     inputSchema: {
       type: "object",
@@ -347,7 +369,7 @@ export const tools = [
       const nodes = native ? await readTree(blob) : await pageTree(file);
       const ask = (method, params) => (native ? measureBlob(blob, method, params) : pageMeasure(file, method, params));
       const roots = nodes.map((_, index) => index).filter((index) => nodes[index].parent < 0);
-      const nameOf = (index) => nodes[index].name || `(unnamed ${nodes[index].kind})`;
+      const nameOf = (index) => shownName(nodes[index]);
       if (measure === "size") {
         const asked = part === undefined ? roots : [findPart(nodes, part)];
         const { boxes } = await ask("scene.box", { nodes: asked });
