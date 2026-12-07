@@ -33,10 +33,11 @@ export function pathProblem(name) {
   return null;
 }
 
-/// The files in `bytes`, a zip: `[{ path, bytes }]`, folders left out. `inflate(bytes, size)`
-/// resolves with deflated `bytes` inflated, `size` bytes at most. Throws an Error saying why for a
-/// zip it refuses. Where every file is in one folder and the manifest (`root`) is in that folder,
-/// as in GitHub's archives, paths are taken from inside it.
+/// The files in `bytes`, a zip: `[{ path, bytes, mode }]`, folders left out; `mode` is the Unix
+/// permissions a zip made on Unix records, so a program stays runnable, else 0. `inflate(bytes,
+/// size)` resolves with deflated `bytes` inflated, `size` bytes at most. Throws an Error saying why
+/// for a zip it refuses. Where every file is in one folder and the manifest (`root`) is in that
+/// folder, as in GitHub's archives, paths are taken from inside it.
 export async function unzip(bytes, { inflate, files = kFiles, most = kBytes, root = null }) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const refuse = (why) => {
@@ -101,7 +102,7 @@ export async function unzip(bytes, { inflate, files = kFiles, most = kBytes, roo
     if (method !== 0 && method !== 8) refuse(`${name} is compressed in a way GeometryView doesn't read`);
     total += unpacked;
     if (total > most) refuse(`it unpacks to more than ${most >> 20} MB`);
-    entries.push({ name, method, crc, packed, unpacked, local });
+    entries.push({ name, method, crc, packed, unpacked, local, mode: mode & 0o777 });
   }
 
   const out = [];
@@ -124,14 +125,14 @@ export async function unzip(bytes, { inflate, files = kFiles, most = kBytes, roo
     }
     if (content.length !== entry.unpacked) refuse(`${entry.name} isn't the size its zip says`);
     if (crc32(content) !== entry.crc) refuse(`${entry.name} is damaged: its checksum doesn't match`);
-    out.push({ path: entry.name, bytes: content });
+    out.push({ path: entry.name, bytes: content, mode: entry.mode });
   }
 
   // GitHub's archives hold one folder: the package is inside it.
   if (root && !out.some((file) => file.path === root)) {
     const top = out[0]?.path.split("/")[0];
     if (top && out.every((file) => file.path.startsWith(`${top}/`)) && out.some((file) => file.path === `${top}/${root}`)) {
-      return out.map((file) => ({ path: file.path.slice(top.length + 1), bytes: file.bytes }));
+      return out.map((file) => ({ ...file, path: file.path.slice(top.length + 1) }));
     }
   }
   return out;

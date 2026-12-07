@@ -209,8 +209,8 @@ export async function verifySignature(bytes, signature, publisherKey) {
   }
 }
 
-/// A short, readable name for a publisher's key: its SHA-256's first 16 hex digits, in fours.
+/// A readable name for a publisher's key: its SHA-256's first 32 hex digits (128 bits), in fours.
 export async function keyFingerprint(publisherKey) {
   const hex = await sha256Hex(new TextEncoder().encode(publisherKey.trim()));
-  return hex.slice(0, 16).match(/.{4}/g).join(" ");
+  return hex.slice(0, 32).match(/.{4}/g).join(" ");
 }

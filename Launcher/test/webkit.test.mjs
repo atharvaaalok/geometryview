@@ -194,7 +194,7 @@ test("without a launcher, WebKit keeps packages itself: one found in a catalogue
       const r = {};
       r.found = (await call("extensions.search", { query: "dusk" })).results.map((e) => [e.id, e.catalogue.checked, e.runs]);
       const sheet = await call("extensions.prepare", { id: "com.example.dusk" });
-      r.signed = Boolean(sheet.signed && /^[0-9a-f]{4}( [0-9a-f]{4}){3}$/.test(sheet.signed.key));
+      r.signed = Boolean(sheet.signed && /^[0-9a-f]{4}( [0-9a-f]{4}){7}$/.test(sheet.signed.key));
       r.adds = sheet.contributes.styles;
       r.installed = (await call("extensions.install", { ticket: sheet.ticket })).installed.version;
       r.listed = (await call("extensions.list")).installed.map((e) => [e.id, e.enabled, e.signed]);

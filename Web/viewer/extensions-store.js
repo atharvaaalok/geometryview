@@ -7,10 +7,10 @@
 //
 // A page with nothing installed opens nothing: a count in localStorage says whether to.
 
-import { allowedUrl, checkCatalogue, kCatalogueBytes, kDefaultCatalogue, keyFingerprint, pickVersion,
-         searchCatalogues, sha256Hex, verifySignature } from "./api/catalogue.js";
-import { checkManifest, kManifestFile } from "./api/manifest.js";
-import { inflateInBrowser, unzip } from "./api/zip.js";
+import { allowedUrl, checkCatalogue, kCatalogueBytes, kDefaultCatalogue, pickVersion,
+         searchCatalogues } from "./api/catalogue.js";
+import { checkPackage, isUpdate, sheetFacts } from "./api/install.js";
+import { inflateInBrowser } from "./api/zip.js";
 
 const kDatabase = "geometryview-extensions";
 const kInstalledKey = "geometryview.extensions.installed";
@@ -70,6 +70,9 @@ async function inStore(name, mode, work) {
 
 const allPackages = () => inStore("packages", "readonly", (s) => s.getAll()).then((all) => all ?? []);
 const getPackage = (id) => inStore("packages", "readonly", (s) => s.get(id));
+// Where each package from a catalogue was installed from, and its key, kept after it is removed:
+// `{ id: { catalogue, key } }` (api/install.js).
+const allPins = () => inStore("kept", "readonly", (s) => s.get("pins")).then((pins) => pins ?? {});
 
 async function countInstalled() {
   const count = (await allPackages()).length;
@@ -215,7 +218,7 @@ export async function pageBackend({ version = null, onChange = () => {} } = {}) 
       if (!kept.catalogue) continue;
       const entry = (await source(kept.catalogue)).catalogue?.extensions.find((e) => e.id === kept.id);
       const pick = entry && pickVersion(entry, { version, platform: null });
-      if (pick && pick.version !== kept.manifest.version) {
+      if (pick && isUpdate(pick.version, kept.manifest.version)) {
         out.push({ id: kept.id, name: entry.name, installed: kept.manifest.version, version: pick.version, catalogue: kept.catalogue });
       }
     }
@@ -264,7 +267,7 @@ export async function pageBackend({ version = null, onChange = () => {} } = {}) 
             why: pick ? "" : "No version of it runs in a browser: it needs GeometryView's launcher on a computer.",
             permissions: pick?.permissions ?? entry.versions[0].permissions,
             installed: kept?.manifest.version ?? null,
-            update: Boolean(kept && pick && kept.catalogue === catalogue.url && kept.manifest.version !== pick.version),
+            update: Boolean(pick && kept?.catalogue === catalogue.url && isUpdate(pick.version, kept.manifest.version)),
           };
         }),
       };
@@ -286,66 +289,38 @@ export async function pageBackend({ version = null, onChange = () => {} } = {}) 
       if (!entry) throw new Error(`No catalogue lists ${id}.`);
       const pick = pickVersion(entry, { version, platform: null, wanted });
       if (!pick) throw new Error(`No version of ${entry.name} runs in a browser: it needs GeometryView's launcher on a computer.`);
-      const zip = pick.zip;
-      const bytes = await fetchBytes(zip.url, zip.size);
-      if (bytes.length !== zip.size) throw new Error(`${entry.name}'s package is ${bytes.length} bytes; its catalogue says ${zip.size}.`);
-      if ((await sha256Hex(bytes)) !== zip.sha256) {
-        throw new Error(`${entry.name}'s package isn't the one its catalogue lists: its SHA-256 doesn't match.`);
-      }
       const before = await getPackage(id);
-      let signed = null;
-      if (zip.signature) {
-        const signature = new TextDecoder().decode(await fetchBytes(zip.signature.url, 4096));
-        if (!(await verifySignature(bytes, signature, zip.signature.publisherKey))) {
-          throw new Error(`${entry.name}'s package isn't signed by the key its catalogue gives.`);
-        }
-        signed = { publisher: entry.publisher, key: await keyFingerprint(zip.signature.publisherKey) };
-      }
-      if (before?.publisherKey && before.publisherKey !== zip.signature?.publisherKey) {
-        throw new Error(`${entry.name} was signed by ${await keyFingerprint(before.publisherKey)} when it was installed; ` +
-                        `this version is ${zip.signature ? `signed by ${signed.key}` : "not signed"}. It is not installed.`);
-      }
-      const files = await unzip(bytes, { inflate: inflateInBrowser, root: kManifestFile });
-      const byPath = Object.fromEntries(files.map((file) => [file.path, file.bytes]));
-      let json;
-      try {
-        json = JSON.parse(new TextDecoder().decode(byPath[kManifestFile]));
-      } catch {
-        throw new Error(`${entry.name}'s package has no ${kManifestFile} at its root that reads as JSON.`);
-      }
-      const { manifest, problems } = checkManifest(json, { version });
-      if (!manifest) throw new Error(`${entry.name}'s manifest can't be used:\n  ${problems.join("\n  ")}`);
-      if (manifest.id !== id || manifest.version !== pick.version) {
-        throw new Error(`The package is ${manifest.id} ${manifest.version}; its catalogue says ${id} ${pick.version}.`);
-      }
+      const installed = before && { version: before.manifest.version, catalogue: before.catalogue,
+                                    publisherKey: before.publisherKey };
+      const passed = await checkPackage({ entry, pick, catalogue: url, version, wanted, installed,
+                                          pin: (await allPins())[id] ?? null, fetchBytes, inflate: inflateInBrowser });
+      const { manifest } = passed;
       if (!manifest.inside && manifest.contributes.styles.length === 0) {
         throw new Error(`${manifest.name} runs a program on a computer: it needs GeometryView's launcher there.`);
       }
-      for (const path of [manifest.inside?.module, ...manifest.contributes.panels.map((p) => p.page),
-                          ...manifest.contributes.styles].filter(Boolean)) {
-        if (!byPath[path]) throw new Error(`${manifest.name}'s manifest names ${path}, which its package doesn't have.`);
-      }
       const ticket = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
-      prepared.set(ticket, { manifest, files: byPath, catalogue: url, publisherKey: zip.signature?.publisherKey ?? null,
-                             at: Date.now() });
+      prepared.set(ticket, { manifest, files: Object.fromEntries(passed.files.map((file) => [file.path, file.bytes])),
+                             catalogue: url, publisherKey: passed.publisherKey, fresh: passed.fresh, at: Date.now() });
       return {
-        ticket, id, name: manifest.name, publisher: manifest.publisher, version: manifest.version,
-        description: manifest.description, homepage: manifest.homepage ?? "", license: manifest.license ?? "",
-        catalogue: { url, name: fetched.get(url)?.name || url, checked: checked(url) }, permissions: manifest.permissions,
-        runs: { inside: Boolean(manifest.inside), outside: false },
-        contributes: { commands: manifest.contributes.commands.length, panels: manifest.contributes.panels.length,
-                       styles: manifest.contributes.styles.length, hooks: manifest.contributes.hooks },
-        signed, installed: before?.manifest.version ?? null, bytes: bytes.length,
+        ticket,
+        ...sheetFacts(passed, { catalogue: { url, name: fetched.get(url)?.name || url, checked: checked(url) },
+                                installed }),
       };
     },
     "extensions.install": async ({ ticket }) => {
       const waiting = prepared.get(ticket);
       if (!waiting) throw new Error("That package isn't waiting to be installed: it was installed, cancelled, or waited too long.");
       prepared.delete(ticket);
-      const before = await getPackage(waiting.manifest.id);
-      const kept = { id: waiting.manifest.id, manifest: waiting.manifest, files: waiting.files,
+      const { id } = waiting.manifest;
+      const before = await getPackage(id);
+      const kept = { id, manifest: waiting.manifest, files: waiting.files,
                      enabled: before ? before.enabled : true, catalogue: waiting.catalogue, publisherKey: waiting.publisherKey };
       await inStore("packages", "readwrite", (s) => s.put(kept));
+      const pins = await allPins();
+      await inStore("kept", "readwrite", (s) => s.put({ ...pins, [id]: { catalogue: waiting.catalogue,
+                                                                        key: waiting.publisherKey } }, "pins"));
+      // Installed before from elsewhere, or by another key: it starts again.
+      if (waiting.fresh) await inStore("storage", "readwrite", (s) => s.delete(id));
       await changed();
       return { installed: summary(kept) };
     },

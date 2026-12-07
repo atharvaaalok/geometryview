@@ -4,7 +4,7 @@
 // end, from a server on this computer, its size, SHA-256 and signature checked.
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -161,6 +161,86 @@ const catalogueOf = (base, packages) => JSON.stringify({
   })),
 });
 
+test("a program from a catalogue stays runnable; it never goes back, reaches no local address, and starts again from elsewhere", async () => {
+  const home = mkdtempSync(join(tmpdir(), "geometryview-catalogues-"));
+  const files = {};
+  const server = await serve(files);
+  try {
+    const packages = new Packages(home, { version: kVersion });
+    const catalogues = new Catalogues({ home, packages, version: kVersion, platform: "darwin-arm64",
+                                        defaultCatalogue: `${server.url}/default.json` });
+    const tool = (version, more = {}) => zip([
+      { path: "geometryview-extension.json", text: JSON.stringify(manifestOf("com.example.tool", version, {
+        outside: { "darwin-arm64": { command: "bin/tool", args: ["--serve"], start: "asked" } }, ...more })) },
+      { path: "bin/tool", text: "#!/bin/sh\necho hello\n", mode: 0o100755 },
+      { path: "notes.txt", text: "not a program" },
+    ]);
+    const offer = (url, version, bytes = tool(version)) => {
+      files[`/com.example.tool-${version}.zip`] = Buffer.from(bytes);
+      files[url] = catalogueOf(server.url, [{ id: "com.example.tool", version, zip: bytes }]);
+    };
+
+    // Its program keeps the mode its zip gives it, and the sheet says what it runs.
+    offer("/default.json", "1.1.0");
+    const sheet = await catalogues.prepare({ id: "com.example.tool" });
+    assert.deepEqual(sheet.runs.outside, { command: "bin/tool", args: ["--serve"], start: "asked" });
+    const lines = (await import(shared("api/install.js"))).sheetLines(sheet);
+    assert.ok(lines.includes("Runs a program on this computer: bin/tool --serve"), lines.join("\n"));
+    assert.ok(lines.some((line) => /read and change your files and reach the network/.test(line)));
+    assert.ok(lines.includes("It starts when you start it"));
+    const entry = await catalogues.install(sheet.ticket);
+    assert.equal(statSync(join(entry.folder, "bin", "tool")).mode & 0o777, 0o700, "runnable, its owner's alone");
+    assert.equal(statSync(join(entry.folder, "notes.txt")).mode & 0o777, 0o600);
+
+    // An older version is never an update, nor installed unless asked for by name.
+    offer("/default.json", "1.0.0");
+    await catalogues.list({ fresh: true });
+    assert.deepEqual(await catalogues.updates(), []);
+    assert.equal((await catalogues.search("tool"))[0].update, false);
+    await assert.rejects(catalogues.prepare({ id: "com.example.tool" }), /1\.1\.0 is installed: newer than 1\.0\.0/);
+    catalogues.cancel((await catalogues.prepare({ id: "com.example.tool", version: "1.0.0" })).ticket);
+
+    // A package from a catalogue may not reach this computer or its network.
+    const { localOrigin } = await import(shared("api/install.js"));
+    for (const origin of ["http://[::1]:8000", "https://[fd00::1]", "https://[fe80::1]", "https://10.0.0.1", "https://172.20.0.1",
+                          "https://169.254.169.254", "https://printer.local", "https://app.localhost", "not a url"]) {
+      assert.equal(localOrigin(origin), true, origin);
+    }
+    for (const origin of ["https://example.com", "https://fdexample.com", "https://172.32.0.1", "https://8.8.8.8"]) {
+      assert.equal(localOrigin(origin), false, origin);
+    }
+    for (const origin of ["http://127.0.0.1:9000", "http://localhost:47700", "https://192.168.1.4", "https://printer.local"]) {
+      offer("/default.json", "1.2.0", tool("1.2.0", { permissions: { network: [origin] } }));
+      await catalogues.list({ fresh: true });
+      await assert.rejects(catalogues.prepare({ id: "com.example.tool" }), /on this computer or its network/, origin);
+    }
+
+    // Removed, then installed again from another catalogue: it starts again, and the sheet says so.
+    const stored = join(home, "storage", "com.example.tool.json");
+    mkdirSync(join(home, "storage"), { recursive: true });
+    writeFileSync(stored, JSON.stringify({ token: "kept" }));
+    packages.remove("com.example.tool");
+    offer("/default.json", "1.1.0");
+    await catalogues.list({ fresh: true });
+    const same = await catalogues.prepare({ id: "com.example.tool" });
+    assert.deepEqual(same.changes, [], "the same catalogue: what it kept stays");
+    await catalogues.install(same.ticket);
+    assert.ok(existsSync(stored));
+    packages.remove("com.example.tool");
+    offer("/other.json", "1.1.0");
+    await catalogues.add(`${server.url}/other.json`);
+    const other = await catalogues.prepare({ id: "com.example.tool", catalogue: `${server.url}/other.json` });
+    assert.match(other.changes[0], /installed before from .*default\.json, not this catalogue/);
+    assert.ok((await import(shared("api/install.js"))).sheetLines(other).includes("What it kept before is cleared."));
+    await catalogues.install(other.ticket);
+    assert.equal(existsSync(stored), false, "what it kept went with the catalogue it came from");
+    catalogues.close();
+  } finally {
+    server.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("a package is installed from a catalogue in two steps, its size, SHA-256 and signature checked", async () => {
   const home = mkdtempSync(join(tmpdir(), "geometryview-catalogues-"));
   const files = {};
@@ -184,15 +264,16 @@ test("a package is installed from a catalogue in two steps, its size, SHA-256 an
     assert.equal(sheet.contributes.styles, 1);
     assert.equal(sheet.signed, null);
     assert.equal(packages.get("com.example.dusk"), null);
-    const entry = catalogues.install(sheet.ticket);
+    const entry = await catalogues.install(sheet.ticket);
     assert.equal(entry.version, "1.0.0");
     assert.equal(entry.catalogue, `${server.url}/default.json`);
     assert.equal(readFileSync(join(entry.folder, "dusk.json"), "utf8"), style);
-    assert.throws(() => catalogues.install(sheet.ticket), /isn't waiting/);
-    // Cancelled, a prepared package leaves nothing.
-    const again = await catalogues.prepare({ id: "com.example.dusk" });
+    await assert.rejects(catalogues.install(sheet.ticket), /isn't waiting/);
+    // Prepared, nothing is unpacked before the person chooses; cancelled, nothing is left.
+    const again = await catalogues.prepare({ id: "com.example.dusk", version: "1.0.0" });
+    assert.deepEqual(readdirSync(join(home, "extensions")).filter((name) => name.startsWith(".incoming-")), []);
     catalogues.cancel(again.ticket);
-    assert.equal(existsSync(join(home, "extensions", `.incoming-${again.ticket}`)), false);
+    await assert.rejects(catalogues.install(again.ticket), /isn't waiting/);
 
     // Another catalogue, not GeometryView's: marked so; a package that isn't what it lists, refused.
     const tampered = stylePackage("com.example.other", "1.0.0");
@@ -214,8 +295,8 @@ test("a package is installed from a catalogue in two steps, its size, SHA-256 an
     files["/default.json"] = catalogueOf(server.url, [{ id: "com.example.signed", version: "1.0.0", zip: signed, signature }]);
     await catalogues.list({ fresh: true });
     const signedSheet = await catalogues.prepare({ id: "com.example.signed" });
-    assert.match(signedSheet.signed.key, /^[0-9a-f]{4} [0-9a-f]{4} [0-9a-f]{4} [0-9a-f]{4}$/);
-    assert.equal(catalogues.install(signedSheet.ticket).publisherKey, publisherKey);
+    assert.match(signedSheet.signed.key, /^[0-9a-f]{4}( [0-9a-f]{4}){7}$/, "128 bits of the key's hash");
+    assert.equal((await catalogues.install(signedSheet.ticket)).publisherKey, publisherKey);
     files["/signed-1.sig"] = sign(null, Buffer.from("other bytes"), privateKey).toString("base64");
     await assert.rejects(catalogues.prepare({ id: "com.example.signed" }), /isn't signed by the key/);
     const unsigned = stylePackage("com.example.signed", "1.1.0");
@@ -375,7 +456,7 @@ test("the CLI searches, shows the install sheet and asks; updates what came from
     assert.match((await run(["search", "dusk"])).out, /^com\.example\.dusk {2}1\.0\.0 {2}Name of com\.example\.dusk, by Example\n/);
     const declined = await run(["install", "com.example.dusk"]);
     assert.equal(declined.code, 1);
-    assert.match(declined.out, /From Local\n {2}Not signed\n[^]*Adds styles: 1\nNot installed\.\n$/);
+    assert.match(declined.out, /From Local\n {2}Not signed\n {2}Runs no code\n {2}Adds 1 style\nNot installed\.\n$/);
     assert.equal(new Packages(home, { version: kVersion }).get("com.example.dusk"), null);
     assert.match((await run(["install", "com.example.dusk"], true)).out, /Installed Name of com\.example\.dusk 1\.0\.0\./);
 
@@ -390,6 +471,11 @@ test("the CLI searches, shows the install sheet and asks; updates what came from
     const updated = await run(["update", "--yes"]);
     assert.match(updated.out, /Replaces 1\.0\.0, installed now\nInstalled Name of com\.example\.dusk 1\.1\.0\./);
     assert.match((await run(["update"])).out, /up to date/);
+    // An older version only by name.
+    files["/default.json"] = catalogueOf(server.url, [{ id: "com.example.dusk", version: "1.0.0", zip: one }]);
+    assert.match((await run(["update"])).out, /up to date/);
+    assert.match((await run(["install", "com.example.dusk", "--yes"])).err, /1\.1\.0 is installed: newer than 1\.0\.0/);
+    assert.match((await run(["install", "com.example.dusk", "1.0.0", "--yes"])).out, /Replaces 1\.1\.0, installed now\nInstalled Name of com\.example\.dusk 1\.0\.0\./);
     assert.match((await run(["catalogue", "remove", `${server.url}/theirs.json`])).out, /What you installed from it stays/);
   } finally {
     await server.close();
@@ -477,7 +563,7 @@ test("GeometryView's own catalogue is in step with its examples, and installs ea
     for (const { id } of found) {
       const sheet = await catalogues.prepare({ id });
       assert.equal(sheet.catalogue.name, "GeometryView");
-      catalogues.install(sheet.ticket);
+      await catalogues.install(sheet.ticket);
       assert.deepEqual(packages.get(id).problems, []);
       assert.equal(packages.get(id).catalogue, `${raw}geometryview-catalogue.json`);
     }

@@ -1462,7 +1462,8 @@ test("the Extensions page: a package found, installed through its sheet, disable
     const sheet = await page.until(`__ext.sheetText()`);
     assert.match(sheet, /Install Two styles 1\.0\.0\?/);
     assert.match(sheet, /From\s+GeometryView examples/);
-    assert.match(sheet, /Runs nothing/);
+    assert.match(sheet, /Runs no code/);
+    assert.equal(await page.evaluate("document.activeElement?.textContent"), "Cancel", "a stray Return installs nothing");
     assert.match(sheet, /Adds 2 styles/);
     assert.doesNotMatch(sheet, /Not checked/);
     assert.equal(viewer.packages.get(id), null);

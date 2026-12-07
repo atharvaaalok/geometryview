@@ -61,8 +61,8 @@ export class Clients extends hub.Sessions {
       methods: runner ? {
         ...methods,
         "programs.list": () => ({ programs: runner.list() }),
-        "programs.start": (params) => {
-          runner.start(String(params.id ?? ""));
+        "programs.start": async (params) => {
+          await runner.start(String(params.id ?? ""));
           return { programs: runner.list() };
         },
         "programs.stop": (params) => {

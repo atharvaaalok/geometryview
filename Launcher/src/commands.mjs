@@ -2,7 +2,7 @@
 // decision 7):
 //
 //   geometryview extensions add <folder> [--link] | list | enable <id> | disable <id> | remove <id>
-//   geometryview extensions search [words] | install <id> [--catalogue <url>] [--yes] | update [<id>]
+//   geometryview extensions search [words] | install <id> [<version>] [--catalogue <url>] [--yes] | update [<id>]
 //   geometryview extensions catalogues | catalogue add <url> | catalogue remove <url>
 //   geometryview programs add <description.json> | list | start <id> | stop <id> | remove <id>
 //   geometryview service on | off | status
@@ -21,6 +21,7 @@ import { kVersion } from "./web.mjs";
 
 const { outsideFor, platformKey } = await import(shared("api/manifest.js"));
 const { kDefaultCatalogue } = await import(shared("api/catalogue.js"));
+const { sheetLines } = await import(shared("api/install.js"));
 
 const kHere = platformKey(process.platform, process.arch);
 
@@ -30,18 +31,16 @@ function described(entry, home) {
   const lines = [`${manifest.name} ${manifest.version} (${manifest.id}), by ${manifest.publisher}` +
                  `${entry.linked ? `, linked from ${Packages.shown(entry.folder, home)}` : ""}`];
   if (manifest.description) lines.push(`  ${manifest.description}`);
-  if (manifest.inside) lines.push(`  Runs inside the viewer, sandboxed: ${manifest.inside.module}`);
   const outside = outsideFor(manifest, kHere);
-  if (outside) {
-    const when = { enabled: "while it is enabled", model: "once a model is open", asked: "when asked" }[outside.start];
-    lines.push(`  Runs a program on this computer, ${when}: ${[outside.command, ...outside.args].join(" ")}`);
-  } else if (manifest.outside) {
-    lines.push(`  Its program has no build for ${kHere}.`);
+  for (const line of sheetLines({
+    runs: { inside: Boolean(manifest.inside), outside: outside && { command: outside.command, args: outside.args, start: outside.start } },
+    permissions: manifest.permissions,
+    contributes: { commands: manifest.contributes.commands.length, panels: manifest.contributes.panels.length,
+                   styles: manifest.contributes.styles.length, hooks: manifest.contributes.hooks },
+  })) {
+    lines.push(`  ${line}`);
   }
-  const network = manifest.permissions.network;
-  lines.push(`  Its code in the viewer may reach: ${network.length > 0 ? network.join(", ") : "nothing on the network"}`);
-  if (manifest.contributes.hooks.length > 0) lines.push(`  May answer, in place of the viewer: ${manifest.contributes.hooks.join(", ")}`);
-  if (manifest.contributes.styles.length > 0) lines.push(`  Adds styles: ${manifest.contributes.styles.length}`);
+  if (!outside && manifest.outside) lines.push(`  Its program has no build for ${kHere}.`);
   return lines.join("\n");
 }
 
@@ -63,13 +62,8 @@ function sheet(prepared) {
   const lines = [`${prepared.name} ${prepared.version} (${prepared.id}), by ${prepared.publisher}`];
   if (prepared.description) lines.push(`  ${prepared.description}`);
   lines.push(`  From ${prepared.catalogue.name}${prepared.catalogue.checked ? "" : ": Not checked by GeometryView"}`);
-  lines.push(prepared.signed ? `  Signed by ${prepared.signed.publisher}, key ${prepared.signed.key}` : "  Not signed");
-  if (prepared.runs.inside) lines.push("  Runs inside the viewer, sandboxed");
-  if (prepared.runs.outside) lines.push("  Runs a program on this computer, as your own programs run");
-  const network = prepared.permissions.network;
-  lines.push(`  Its code in the viewer may reach: ${network.length > 0 ? network.join(", ") : "nothing on the network"}`);
-  if (prepared.contributes.hooks.length > 0) lines.push(`  May answer, in place of the viewer: ${prepared.contributes.hooks.join(", ")}`);
-  if (prepared.contributes.styles > 0) lines.push(`  Adds styles: ${prepared.contributes.styles}`);
+  lines.push(prepared.signed ? `  Signed with key ${prepared.signed.key}` : "  Not signed");
+  for (const line of sheetLines(prepared)) lines.push(`  ${line}`);
   if (prepared.installed) lines.push(`  Replaces ${prepared.installed}, installed now`);
   return lines.join("\n");
 }
@@ -87,7 +81,7 @@ async function askInTerminal(question) {
 
 const usage = {
   extensions: "usage: geometryview extensions add <folder> [--link] | list | enable <id> | disable <id> | remove <id>\n" +
-              "       geometryview extensions search [words] | install <id> [--catalogue <url>] [--yes] | update [<id>]\n" +
+              "       geometryview extensions search [words] | install <id> [<version>] [--catalogue <url>] [--yes] | update [<id>]\n" +
               "       geometryview extensions catalogues | catalogue add <url> | catalogue remove <url>",
   programs: "usage: geometryview programs add <description.json> | list | start <id> | stop <id> | remove <id>",
   service: "usage: geometryview service on | off | status",
@@ -137,7 +131,7 @@ export async function command(group, args, { out = process.stdout, err = process
         say("Not installed.");
         return false;
       }
-      catalogues.install(prepared.ticket);
+      await catalogues.install(prepared.ticket);
       say(`Installed ${prepared.name} ${prepared.version}.`);
       return true;
     };
@@ -176,7 +170,9 @@ export async function command(group, args, { out = process.stdout, err = process
       }
       if (verb === "install") {
         if (!id) return fail(usage.extensions);
-        return (await install(id)) ? 0 : 1;
+        // A version by name, which may be older than the one installed.
+        const wanted = rest.find((arg, i) => i > rest.indexOf(id) && !arg.startsWith("-") && rest[i - 1] !== "--catalogue");
+        return (await install(id, wanted ?? null)) ? 0 : 1;
       }
       // update
       const updates = (await catalogues.updates()).filter((u) => !id || u.id === id);

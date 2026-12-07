@@ -7,29 +7,10 @@
 // GeometryView vouches for nothing it didn't check: a catalogue other than its own, and each entry
 // from one, is marked "Not checked by GeometryView", and the install sheet says so before Install.
 
+import { sheetLines } from "./api/install.js";
 import { el, pill, segmented } from "./ui.js";
 
 const kUnchecked = "Not checked by GeometryView";
-
-// What a package may do, as lines for the person: what runs, where it may reach, what it adds.
-function abilities({ runs, permissions, contributes }) {
-  const lines = [];
-  if (runs?.inside) lines.push("Runs inside the viewer, sandboxed");
-  if (runs?.outside) lines.push("Runs a program on this computer, as your own programs run");
-  if (!runs?.inside && !runs?.outside) lines.push("Runs nothing");
-  const network = permissions?.network ?? [];
-  lines.push(network.length > 0 ? `May reach ${network.join(", ")}` : "Reaches nothing on the network");
-  if (contributes) {
-    const adds = [
-      contributes.commands > 0 ? `${contributes.commands} command${contributes.commands === 1 ? "" : "s"}` : "",
-      contributes.panels > 0 ? `${contributes.panels} panel${contributes.panels === 1 ? "" : "s"}` : "",
-      contributes.styles > 0 ? `${contributes.styles} style${contributes.styles === 1 ? "" : "s"}` : "",
-    ].filter(Boolean);
-    if (adds.length > 0) lines.push(`Adds ${adds.join(", ")}`);
-    if (contributes.hooks?.length > 0) lines.push(`May answer, in place of the viewer: ${contributes.hooks.join(", ")}`);
-  }
-  return lines;
-}
 
 const mark = (text, kind = "") => el(`span.mark${kind ? `.${kind}` : ""}`, { text });
 
@@ -216,7 +197,7 @@ export class ExtensionsPage {
       fact("From", entry.linked ? "A folder on this computer, linked" : "Added by you");
     }
     if (entry.kind === "installed") fact("Signed", entry.signed ? "Yes: updates must be signed by the same key" : "No");
-    fact("Does", el("ul.abilities", {}, abilities(entry).map((line) => el("li", { text: line }))));
+    fact("Does", el("ul.abilities", {}, sheetLines(entry).map((line) => el("li", { text: line }))));
     if (entry.program) fact("Its program", entry.program.why ? `${entry.program.state}: ${entry.program.why}` : entry.program.state);
     if (entry.problems?.length > 0) fact("Can't run", el("ul.abilities", {}, entry.problems.map((p) => el("li", { text: p }))));
     if (entry.homepage) fact("Homepage", el("a", { href: entry.homepage, target: "_blank", rel: "noreferrer noopener", text: entry.homepage }));
@@ -279,7 +260,8 @@ export class ExtensionsPage {
     const chosen = await new Promise((resolve) => {
       this.#sheet = { prepared, resolve };
       this.#card.append(this.#sheetElement(prepared, proposed));
-      this.#card.querySelector(".install-sheet .confirm")?.focus();
+      // Cancel has the focus, so a stray Return installs nothing.
+      this.#card.querySelector(".install-sheet .cancel")?.focus();
     });
     if (!chosen) {
       await this.#call("extensions.cancel", { ticket: prepared.ticket }).catch(() => {});
@@ -308,15 +290,19 @@ export class ExtensionsPage {
           el("dt", { text: "From" }),
           el("dd", {}, [prepared.catalogue.name, unchecked ? mark(kUnchecked, "unchecked") : null]),
           el("dt", { text: "Signed" }),
-          el("dd", { text: prepared.signed ? `by ${prepared.signed.publisher}, key ${prepared.signed.key}` : "No" }),
+          el("dd", { text: prepared.signed ? `With key ${prepared.signed.key}` : "No" }),
           el("dt", { text: "Does" }),
-          el("dd", {}, [el("ul.abilities", {}, abilities(prepared).map((line) => el("li", { text: line })))]),
+          el("dd", {}, [el("ul.abilities", {}, sheetLines(prepared).map((line) => el("li", { text: line })))]),
           ...(prepared.installed ? [el("dt", { text: "Replaces" }), el("dd", { text: prepared.installed })] : []),
         ]),
         unchecked ? el("p.warning", { text: `${kUnchecked}: what it does is its publisher's to answer for. ` +
                                             "Install it only if you trust them." }) : null,
         el("div.actions", {}, [
-          pill({ title: "Cancel", style: "ghostly", onPress: () => this.#closeSheet(false) }),
+          (() => {
+            const cancel = pill({ title: "Cancel", style: "ghostly", onPress: () => this.#closeSheet(false) });
+            cancel.classList.add("cancel");
+            return cancel;
+          })(),
           (() => {
             const confirm = pill({ title: prepared.installed ? "Update" : "Install", onPress: () => this.#closeSheet(true) });
             confirm.classList.add("confirm");

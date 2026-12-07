@@ -12,23 +12,36 @@ import { inflateRawSync } from "node:zlib";
 import { kManifestFile } from "./packages.mjs";
 import { shared } from "./shared.mjs";
 
-const { allowedUrl, checkCatalogue, kCatalogueBytes, kDefaultCatalogue, keyFingerprint, pickVersion,
-        searchCatalogues, sha256Hex, verifySignature } = await import(shared("api/catalogue.js"));
-const { checkManifest, outsideFor } = await import(shared("api/manifest.js"));
+const { allowedUrl, checkCatalogue, kCatalogueBytes, kDefaultCatalogue, pickVersion, searchCatalogues } =
+  await import(shared("api/catalogue.js"));
+const { outsideFor } = await import(shared("api/manifest.js"));
 const { unzip } = await import(shared("api/zip.js"));
+const { checkPackage, isUpdate, sheetFacts } = await import(shared("api/install.js"));
 
 const kFreshMs = 10 * 60_000; // a catalogue is fetched again after this, or when asked
 const kPreparedMs = 15 * 60_000; // a prepared package waits this long for the person
 const kCatalogues = 32;
 const kTimeoutMs = 30_000;
 
-/// Reads `url` whole, `most` bytes at most, following redirects to https alone. Throws with why.
+/// Reads `url` whole, `most` bytes at most, following up to five redirects, each checked before it
+/// is followed: to https alone. Throws with why.
 export async function fetchBytes(url, most, { fetch = globalThis.fetch, timeoutMs = kTimeoutMs } = {}) {
   if (!allowedUrl(url)) throw new Error(`${url} isn't https, or http on this computer.`);
-  const answer = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(timeoutMs),
-                                    headers: { accept: "application/json, application/zip, */*" } });
-  if (!allowedUrl(answer.url || url)) throw new Error(`${url} sent it on to ${answer.url}, which isn't https.`);
-  if (!answer.ok) throw new Error(`${url} answered ${answer.status}.`);
+  const signal = AbortSignal.timeout(timeoutMs);
+  let at = url;
+  let answer;
+  for (let hop = 0; ; ++hop) {
+    answer = await fetch(at, { redirect: "manual", signal, headers: { accept: "application/json, application/zip, */*" } });
+    if (answer.status < 300 || answer.status >= 400 || answer.status === 304) break;
+    const next = answer.headers.get("location");
+    await answer.body?.cancel();
+    if (!next) throw new Error(`${at} answered ${answer.status} with nowhere to go.`);
+    const target = new URL(next, at).href;
+    if (!allowedUrl(target)) throw new Error(`${url} sent it on to ${target}, which isn't https.`);
+    if (hop >= 4) throw new Error(`${url} sent it on more than five times.`);
+    at = target;
+  }
+  if (!answer.ok) throw new Error(`${at} answered ${answer.status}.`);
   const declared = Number(answer.headers.get("content-length"));
   if (declared > most) throw new Error(`${url} is ${declared} bytes, more than ${most}.`);
   const parts = [];
@@ -51,7 +64,7 @@ export class Catalogues {
   #fetch;
   #default;
   #fetched = new Map(); // url to { at, name, catalogue, problems, left, error }
-  #prepared = new Map(); // ticket to { folder, id, version, catalogue, publisherKey, at }
+  #prepared = new Map(); // ticket to { bytes, id, version, catalogue, publisherKey, fresh, at }
 
   /// `packages` is the launcher's Packages; `version` GeometryView's; `platform` this computer's,
   /// as manifests name them. `defaultCatalogue` is GeometryView's own, or null for none, as in
@@ -182,7 +195,7 @@ export class Catalogues {
       why: pick ? "" : `No version of it runs here: GeometryView ${this.#version} on ${this.#platform}.`,
       permissions: pick?.permissions ?? entry.versions[0].permissions,
       installed: installed?.version ?? null,
-      update: Boolean(installed && pick && installed.catalogue === catalogue.url && installed.version !== pick.version),
+      update: Boolean(pick && installed?.catalogue === catalogue.url && isUpdate(pick.version, installed.version)),
     };
   }
 
@@ -194,7 +207,7 @@ export class Catalogues {
       const source = await this.#source(installed.catalogue);
       const entry = source.catalogue?.extensions.find((e) => e.id === installed.id);
       const pick = entry && pickVersion(entry, { version: this.#version, platform: this.#platform });
-      if (pick && pick.version !== installed.version) {
+      if (pick && isUpdate(pick.version, installed.version)) {
         out.push({ id: installed.id, name: entry.name, installed: installed.version, version: pick.version,
                    catalogue: installed.catalogue });
       }
@@ -202,10 +215,9 @@ export class Catalogues {
     return out;
   }
 
-  /// Downloads `id` from the catalogue at `catalogue` (or the first that lists it), checks it and
-  /// unpacks it to wait for the person. Returns what the install sheet shows: `{ ticket, id, name,
-  /// publisher, version, description, catalogue, checked, permissions, runs: { inside, outside },
-  /// contributes, signed, installed }`, the permissions the manifest's own. Throws with why.
+  /// Downloads `id` from the catalogue at `catalogue` (or the first that lists it), checks it
+  /// (Web/viewer/api/install.js) and keeps it to wait for the person, unpacked only at Install.
+  /// Returns what the install sheet shows: a `ticket` and `sheetFacts`'s. Throws with why.
   async prepare({ id, catalogue = null, version = null }) {
     this.#expire();
     let url = catalogue;
@@ -226,85 +238,51 @@ export class Catalogues {
       throw new Error(`No version of ${entry.name}${version ? ` ${version}` : ""} runs here: GeometryView ` +
                       `${this.#version} on ${this.#platform}.`);
     }
-    const zip = pick.zip;
-    const bytes = await fetchBytes(zip.url, zip.size, { fetch: this.#fetch, timeoutMs: 5 * 60_000 });
-    if (bytes.length !== zip.size) throw new Error(`${entry.name}'s package is ${bytes.length} bytes; its catalogue says ${zip.size}.`);
-    if ((await sha256Hex(bytes)) !== zip.sha256) {
-      throw new Error(`${entry.name}'s package isn't the one its catalogue lists: its SHA-256 doesn't match.`);
-    }
-    // A signature, where there is one, is checked; a package signed before is signed by the same
-    // key again.
-    const before = this.#packages.get(id);
-    let signed = null;
-    if (zip.signature) {
-      const signature = new TextDecoder().decode(await fetchBytes(zip.signature.url, 4096, { fetch: this.#fetch }));
-      if (!(await verifySignature(bytes, signature, zip.signature.publisherKey))) {
-        throw new Error(`${entry.name}'s package isn't signed by the key its catalogue gives.`);
-      }
-      signed = { publisher: entry.publisher, key: await keyFingerprint(zip.signature.publisherKey) };
-    }
-    if (before?.publisherKey && before.publisherKey !== zip.signature?.publisherKey) {
-      throw new Error(`${entry.name} was signed by ${await keyFingerprint(before.publisherKey)} when it was installed; ` +
-                      `this version is ${zip.signature ? `signed by ${signed.key}` : "not signed"}. It is not installed.`);
-    }
-    const files = await unzip(bytes, { inflate, root: kManifestFile });
-    const manifestFile = files.find((file) => file.path === kManifestFile);
-    if (!manifestFile) throw new Error(`${entry.name}'s package has no ${kManifestFile} at its root.`);
-    let json;
-    try {
-      json = JSON.parse(new TextDecoder().decode(manifestFile.bytes));
-    } catch {
-      throw new Error(`${entry.name}'s ${kManifestFile} isn't JSON.`);
-    }
-    const { manifest, problems } = checkManifest(json, { version: this.#version });
-    if (!manifest) throw new Error(`${entry.name}'s manifest can't be used:\n  ${problems.join("\n  ")}`);
-    if (manifest.id !== id || manifest.version !== pick.version) {
-      throw new Error(`The package is ${manifest.id} ${manifest.version}; its catalogue says ${id} ${pick.version}.`);
-    }
+    const installed = this.#packages.get(id);
+    const checked = await checkPackage({
+      entry, pick, catalogue: url, version: this.#version, wanted: version, installed,
+      pin: this.#packages.pin(id),
+      fetchBytes: (at, most) => fetchBytes(at, most, { fetch: this.#fetch, timeoutMs: 5 * 60_000 }),
+      inflate,
+    });
+    // Kept as downloaded, and unpacked only once the person chooses Install.
     const ticket = randomBytes(12).toString("hex");
-    const folder = join(this.#home, "extensions", `.incoming-${ticket}`);
-    try {
-      for (const file of files) {
-        const path = join(folder, ...file.path.split("/"));
-        mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-        writeFileSync(path, file.bytes, { mode: 0o600 });
-      }
-    } catch (error) {
-      rmSync(folder, { recursive: true, force: true });
-      throw error;
-    }
-    this.#prepared.set(ticket, { folder, id, version: manifest.version, catalogue: url,
-                                 publisherKey: zip.signature?.publisherKey ?? null, at: Date.now() });
+    this.#prepared.set(ticket, { bytes: checked.bytes, id, version: checked.manifest.version, catalogue: url,
+                                 publisherKey: checked.publisherKey, fresh: checked.fresh, at: Date.now() });
     return {
-      ticket, id, name: manifest.name, publisher: manifest.publisher, version: manifest.version,
-      description: manifest.description, homepage: manifest.homepage ?? "", license: manifest.license ?? "",
-      catalogue: { url, name: this.#fetched.get(url)?.name || url, checked: this.checked(url) },
-      permissions: manifest.permissions,
-      runs: { inside: Boolean(manifest.inside), outside: Boolean(manifest.outside) },
-      contributes: { commands: manifest.contributes.commands.length, panels: manifest.contributes.panels.length,
-                     styles: manifest.contributes.styles.length, hooks: manifest.contributes.hooks },
-      signed, installed: before?.version ?? null, bytes: bytes.length,
+      ticket,
+      ...sheetFacts(checked, { catalogue: { url, name: this.#fetched.get(url)?.name || url, checked: this.checked(url) },
+                               platform: this.#platform, installed }),
     };
   }
 
-  /// Installs what `prepare` got under `ticket`, as the person chose. Returns its entry.
-  install(ticket) {
+  /// Installs what `prepare` got under `ticket`, as the person chose: unpacked then, each file only
+  /// its owner's, a program still runnable. One installed before from elsewhere starts again, what
+  /// it kept cleared. Returns its entry.
+  async install(ticket) {
     this.#expire();
     const prepared = this.#prepared.get(ticket);
     if (!prepared) throw new Error("That package isn't waiting to be installed: it was installed, cancelled, or waited too long.");
     this.#prepared.delete(ticket);
+    const files = await unzip(prepared.bytes, { inflate, root: kManifestFile });
+    const folder = join(this.#home, "extensions", `.incoming-${randomBytes(12).toString("hex")}`);
     try {
-      return this.#packages.add(prepared.folder, { from: { catalogue: prepared.catalogue, publisherKey: prepared.publisherKey } });
+      for (const file of files) {
+        const path = join(folder, ...file.path.split("/"));
+        mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+        writeFileSync(path, file.bytes, { mode: file.mode & 0o111 ? 0o700 : 0o600 });
+      }
+      const entry = this.#packages.add(folder, { from: { catalogue: prepared.catalogue, publisherKey: prepared.publisherKey } });
+      if (prepared.fresh) rmSync(join(this.#home, "storage", `${prepared.id}.json`), { force: true });
+      return entry;
     } finally {
-      rmSync(prepared.folder, { recursive: true, force: true });
+      rmSync(folder, { recursive: true, force: true });
     }
   }
 
   /// Forgets what `prepare` got under `ticket`, as the person cancelled.
   cancel(ticket) {
-    const prepared = this.#prepared.get(ticket);
     this.#prepared.delete(ticket);
-    if (prepared) rmSync(prepared.folder, { recursive: true, force: true });
   }
 
   #expire() {
@@ -329,7 +307,10 @@ export function installedSummary(entry, { catalogues, runner = null, platform })
     linked: entry.linked, problems: entry.problems,
     catalogue: entry.catalogue ? { url: entry.catalogue, checked: catalogues.checked(entry.catalogue) } : null,
     signed: Boolean(entry.publisherKey), permissions: manifest?.permissions ?? { network: [] },
-    runs: { inside: Boolean(manifest?.inside), outside: Boolean(manifest && outsideFor(manifest, platform)) },
+    runs: { inside: Boolean(manifest?.inside), outside: (() => {
+      const outside = manifest && outsideFor(manifest, platform);
+      return outside ? { command: outside.command, args: outside.args ?? [], start: outside.start ?? "enabled" } : false;
+    })() },
     contributes: manifest ? { commands: manifest.contributes.commands.length, panels: manifest.contributes.panels.length,
                               styles: manifest.contributes.styles.length, hooks: manifest.contributes.hooks } : null,
     program: program ? { state: program.state, why: program.why } : null,
@@ -354,7 +335,7 @@ export function extensionCalls({ packages, catalogues, runner = null, platform }
       id: id(params), catalogue: typeof params.catalogue === "string" ? params.catalogue : null,
       version: typeof params.version === "string" ? params.version : null,
     }),
-    "extensions.install": (params) => ({ installed: summary(catalogues.install(String(params.ticket ?? ""))) }),
+    "extensions.install": async (params) => ({ installed: summary(await catalogues.install(String(params.ticket ?? ""))) }),
     "extensions.cancel": (params) => {
       catalogues.cancel(String(params.ticket ?? ""));
       return {};

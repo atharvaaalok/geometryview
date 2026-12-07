@@ -48,6 +48,13 @@ function installedOf(kept) {
     entry && typeof entry === "object" && typeof entry.version === "string"));
 }
 
+// Where each package from a catalogue was installed from: `{ id: { catalogue, key } }`.
+function pinsOf(kept) {
+  const pins = kept.pins && typeof kept.pins === "object" && !Array.isArray(kept.pins) ? kept.pins : {};
+  return Object.fromEntries(Object.entries(pins).filter(([, pin]) =>
+    pin && typeof pin === "object" && typeof pin.catalogue === "string" && (pin.key === null || typeof pin.key === "string")));
+}
+
 // The files of a package's folder, checked: regular files and folders alone, no links, nothing
 // past the limits. Returns their paths, relative, with / between folders.
 function filesOf(folder) {
@@ -194,12 +201,22 @@ export class Packages {
                 ...(origin?.publisherKey ? { publisherKey: origin.publisherKey } : {}) };
     }
     installed[manifest.id] = entry;
-    writeKept(this.#home, { ...readKept(this.#home), installed });
+    // Where one from a catalogue came from, and its key, are kept after it is removed: installed
+    // again from elsewhere, it starts again (catalogues.mjs).
+    const pins = pinsOf(kept);
+    if (origin?.catalogue) pins[manifest.id] = { catalogue: origin.catalogue, key: origin.publisherKey ?? null };
+    writeKept(this.#home, { ...readKept(this.#home), installed, ...(Object.keys(pins).length > 0 ? { pins } : {}) });
     // Its other versions' copies go, once this one is the one installed.
     if (was && !was.folder && (link || was.version !== manifest.version)) {
       rmSync(join(this.folder, manifest.id, was.version), { recursive: true, force: true });
     }
     return this.#entry(manifest.id, entry);
+  }
+
+  /// Where the package `id` was last installed from a catalogue, and by which key:
+  /// `{ catalogue, key }`, kept after it is removed; or null.
+  pin(id) {
+    return pinsOf(readKept(this.#home))[id] ?? null;
   }
 
   /// Takes a package away: its copy, or, if linked, only its record; its storage stays, as the

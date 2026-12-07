@@ -100,7 +100,13 @@ geometryview programs remove com.example.linter
 says.
 - **In its environment:** `GEOMETRYVIEW_PROGRAM` (its id), `GEOMETRYVIEW_TOKEN` (a token of its
   own), `GEOMETRYVIEW_PORT` and `GEOMETRYVIEW_HOME`. The JavaScript and Python libraries' `connect`
-  read them first, so a program started this way needn't read `run.json`.
+  read them first, so a program started this way needn't read `run.json`. A program from a
+  catalogue is given what programs need of the launcher's environment besides (`PATH`, `HOME`,
+  `USER`, `SHELL`, `LANG` and `LC_*`, `TZ`, `TMPDIR`, `TERM`, and Windows' own), and none of the
+  person's other variables, their tokens and keys; one linked from the person's folder, all.
+- **Its command** is `node` (the launcher's own), a file in the package, which must be runnable,
+  or a name on the `PATH`. One that can't be run or can't start is `failed` at once, saying why,
+  and isn't started again.
 - **The hub knows it by its token,** whatever name it says: its hooks, panels, storage and files
   are its package's. `welcome.package` says `{id, version}`.
 - **Its output** goes to `~/.geometryview/logs/<id>.log`, 4 MB at most a run.
