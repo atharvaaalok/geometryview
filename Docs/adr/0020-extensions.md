@@ -1,6 +1,8 @@
 # ADR 0020: Extensions: annotations, clients, and what stays out
 
-Status: accepted (2026-12-04). E0 of the extensions plan. The reference is in `Docs/api/`.
+Status: accepted (2026-12-04), and partly replaced by [ADR 0023](0023-extensions-v2.md) (2026-12-06):
+its decisions 3 ("the document says what, never how"), 12, 13 and 14 are 0023's now; the rest
+stand. E0 of the extensions plan. The reference is in `Docs/api/`.
 
 ## Context
 
@@ -78,6 +80,7 @@ It also shows what goes wrong when the work lives in one front end:
   page's, which is why ADR 0008 put the view aids in Metal.
 
 **3. The document says what, never how.**
+*Replaced by ADR 0023, decisions 1 and 2: an extension may say how, with explicit looks. Layers still say what.*
 - **Top level:**
   - `schema`, `id` and `title`;
   - `model`: `name`, and optionally `bytes` and `hash`, the XXH3-128 of the file that the cache
@@ -579,6 +582,7 @@ It also shows what goes wrong when the work lives in one front end:
   number is one counter.
 
 **12. Commands and panels are declared, not coded.**
+*Replaced by ADR 0023, decision 5: declared panels stay, and HTML panels join them.*
 - **A client can declare panels.** A panel's rows are headings, text, keys and values, lists,
   toggles, buttons and choices. There is no text input in version 1.
   - The core lays panels out as display-list items (ADR 0018).
@@ -657,6 +661,7 @@ It also shows what goes wrong when the work lives in one front end:
   the schema and the launcher. **The guide:** `Docs/EXTENDING.md`.
 
 **13. Not in version 1.**
+*Replaced by ADR 0023, decisions 2 and 4: code in the viewer, drawing and hooks are version 2's.*
 - **Code in the page.**
   - When it comes, a module runs in a Worker, with no DOM. It speaks the same JSON-RPC over
     `postMessage`, declares its UI, and asks for permissions in a manifest.
@@ -673,6 +678,7 @@ It also shows what goes wrong when the work lives in one front end:
   choosing the best view, and triangle targets.
 
 **14. What stays out.**
+*Replaced by ADR 0023, decision 10, which no longer keeps out HTML, styles or colours.*
 - **Domain concepts:** rules, lint levels, fixes, simulation units, review workflows. The tones are
   general emphasis, and the item list is a list of items.
 - **An extension's own** HTML, styles, colours or fonts.

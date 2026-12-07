@@ -19,9 +19,10 @@ extension has been built on them.
 | **A catalogue** | A list of packages at an address, which the person adds to the Extensions page to find and install them. | [api/catalogues.md](api/catalogues.md), [schema](api/catalogue-1.schema.json) |
 
 With nothing given, GeometryView decides how everything looks, in every style, on every surface:
-the browser, the iPhone, the Mac app, `gcli` and the pictures AI apps get. A layer says what, never
-how. A program or a package on version 2 may say how as well, where it asks to. Whatever it gives,
-the engine draws everything in 3D: no code of yours runs as a frame is drawn.
+the browser, the iPhone, the Mac app, `gcli` and the pictures AI apps get. A layer says what to
+show, and GeometryView how. A program or a package on version 2 may say how as well, with looks of
+its own, where it asks to. Whatever it gives, the engine draws everything in 3D: no code of yours
+runs as a frame is drawn.
 
 ## A layer, the quickest way in
 
@@ -88,11 +89,96 @@ viewer.on("pick", (pick) => console.log(pick.name, pick.point));
 await viewer.subscribe(["pick"]);
 ```
 
+**Version 2** is version 1 and more: offer `[2, 1]`, and draw on the model and the view, colour
+its parts, measure it, and answer hover, clicks and the card
+([api/protocol-2.md](api/protocol-2.md)).
+
+```js
+const viewer = await connect({ protocols: [2, 1], client: { name: "my-tool", version: "1.0.0" } });
+if (viewer.welcome.protocol.startsWith("2.")) {
+  await viewer.request("appearance.set", { id: "hot", items: [{ target: { part: "#41" }, colour: "#d03030" }] });
+  await viewer.request("draw.set", { id: "probe", look: { tone: "caution", width: 2 },
+    items: [{ kind: "line", points: [[0, 0, 0], [40, 0, 0]] }, { kind: "text", at: [40, 0, 0], text: "40 mm" }] });
+}
+```
+
 **Types:** [`client/index.d.mts`](../Launcher/client/index.d.mts) types the client, every method's
 params and result, every event, the layer, and commands and panels, for TypeScript and for editors.
 
 **Python** (3.9 or later, no dependencies):
 [`client/python/geometryview_client.py`](../Launcher/client/python/geometryview_client.py).
+
+## Your first extension, step by step
+
+An extension the person adds is a package: a folder with a manifest. This one runs inside the
+viewer, on every surface, and draws the model's size along each axis when its toolbar button is
+pressed.
+
+**1. The manifest,** `size/geometryview-extension.json` ([api/packages.md](api/packages.md)):
+
+```json
+{
+  "schema": "geometryview.extension/1",
+  "id": "com.example.size",
+  "name": "Size",
+  "publisher": "Example",
+  "version": "0.1.0",
+  "description": "The model's size along each axis, drawn on it.",
+  "engines": { "geometryview": ">=0.11.0", "api": [2] },
+  "inside": { "module": "size.mjs" },
+  "contributes": { "commands": [{ "id": "size", "title": "Show the size", "toolbar": "scope" }] }
+}
+```
+
+**2. The module,** `size/size.mjs`: one file that exports `activate(viewer)`. `viewer` is the client
+a program gets from `connect()`, speaking version 2.
+
+```js
+export async function activate(viewer) {
+  await viewer.request("commands.set", { commands: [{ id: "size", title: "Show the size", toolbar: "scope" }] });
+  viewer.on("command", async ({ command }) => {
+    if (command !== "size") return;
+    const model = await viewer.request("describe").catch(() => null); // none open: nothing to draw
+    if (!model) return;
+    const { min, max } = model;
+    const along = (axis) => {
+      const to = [...min];
+      to[axis] = max[axis];
+      return [{ kind: "line", points: [min, to] },
+              { kind: "text", at: to, text: `${(max[axis] - min[axis]).toFixed(1)} mm`, layout: "service" }];
+    };
+    await viewer.request("draw.set", { id: "size", look: { tone: "reference", width: 1.5 },
+                                       items: [...along(0), ...along(1), ...along(2)] });
+  });
+}
+```
+
+**3. Add it, linked,** so the viewer reads it where it is as you change it:
+
+```sh
+geometryview extensions add ./size --link
+geometryview                              # or reload the viewer, if it is open
+```
+
+Open a model and press the toolbar's new button. After a change to `size.mjs`, reload the viewer.
+Without a launcher, the page's console runs one too: `geometryViewExtensions.start({id, name,
+version, module})`, with `module` the file's text.
+
+**4. Go further:**
+- **A panel of its own:** an HTML page in the package, listed in `contributes.panels` and shown by
+  `html.show {id}` ([api/protocol-2.md](api/protocol-2.md), "HTML panels").
+- **Hover, clicks and the card:** list the points in `contributes.hooks`, ask for them with
+  `hooks.set`, and answer `hook.hover` with `viewer.handle` ("Hooks").
+- **The network:** list the origins in `permissions.network`; `fetch` reaches those alone.
+- **A program beside it,** in any language: `outside` in the manifest, which the launcher starts
+  and stops ([api/packages.md](api/packages.md), "Programs"). It connects as any program does, and
+  the hub knows it by its package.
+- **Its own settings:** `storage.get` and `storage.set`, kept by the viewer for it alone.
+
+**5. Share it** from a catalogue: a JSON file at an address, listing the package's zip with its
+SHA-256, and signed if you like ([api/catalogues.md](api/catalogues.md)). The person adds the
+catalogue on the Extensions page, or with `geometryview extensions catalogue add <url>`, and
+installs from it; the install sheet shows them what it asks for first.
 
 ## The examples
 
@@ -107,6 +193,14 @@ from:
 
 They are tested as a person runs them, against a launcher and a page
 ([`Launcher/test/examples.test.mjs`](../Launcher/test/examples.test.mjs)).
+
+**Packages,** in [`Docs/api/examples/extensions/`](api/examples/extensions), both in GeometryView's
+own catalogue:
+
+| Example | What it shows |
+|---|---|
+| `simulation` | **A simulation viewer, inside the viewer.** Heat over a plate under the model: a mesh of its own coloured through a colour map, with a legend; time steps that send only the values; its controls in an HTML panel. Built on `api/2` alone. |
+| `styles` | **Two styles, as data:** a package that runs nothing. |
 
 ## Checking a layer
 
@@ -212,9 +306,14 @@ picture's report.
 | Annotation layers: the reference and the schema | [api/annotations-1.md](api/annotations-1.md), [api/annotations-1.schema.json](api/annotations-1.schema.json) |
 | Example layers, one for each kind of tool | [api/examples](api/examples) |
 | The protocol: methods, events, commands and panels, limits | [api/protocol-1.md](api/protocol-1.md) |
+| Version 2: the scene, appearances, drawings, hooks, HTML panels, extensions inside the viewer | [api/protocol-2.md](api/protocol-2.md) |
 | What a viewer says it can do, when a program connects | [api/welcome-1.schema.json](api/welcome-1.schema.json) |
+| Packages: the manifest, programs, storage | [api/packages.md](api/packages.md), [api/manifest-1.schema.json](api/manifest-1.schema.json) |
+| Catalogues, signing, the Extensions page | [api/catalogues.md](api/catalogues.md), [api/catalogue-1.schema.json](api/catalogue-1.schema.json) |
+| Styles | [api/style-1.schema.json](api/style-1.schema.json) |
+| Example packages | [api/examples/extensions](api/examples/extensions) |
 | The Node client and its types | [Launcher/client](../Launcher/client) |
 | The Python client | [Launcher/client/python](../Launcher/client/python) |
 | Example programs | [Launcher/client/examples](../Launcher/client/examples) |
 | The checker | `gcli annotate-check`, [Tools/gcli/annotate_check.mm](../Tools/gcli/annotate_check.mm) |
-| Why it is built this way | [ADR 0020](adr/0020-extensions.md) |
+| Why it is built this way | [ADR 0020](adr/0020-extensions.md), [ADR 0023](adr/0023-extensions-v2.md) |

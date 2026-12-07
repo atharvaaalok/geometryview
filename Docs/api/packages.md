@@ -44,9 +44,10 @@ A folder with a manifest at its root, `geometryview-extension.json`
 - **`inside.module`:** one ES module the viewer runs in its sandbox, on every surface
   ([protocol-2.md](protocol-2.md), "Extensions inside the viewer").
 - **`outside`:** a program per platform (`darwin-arm64`, `darwin-x64`, `linux-x64`,
-  `linux-arm64`, `win32-x64`, or `any`), which the launcher starts (below). `command` is a file in the
-  package, or `node`, the launcher's own Node. `start` is `enabled` (the default: while the
-  package is enabled), `model` (once a model is open) or `asked` (when the person starts it).
+  `linux-arm64`, `win32-x64`, or `any`), which the launcher starts (below). `command` is `node`,
+  the launcher's own Node; a path with a `/`, a file in the package; or a name, looked for on the
+  `PATH` the launcher was started with. `start` is `enabled` (the default: while the package is
+  enabled), `model` (once a model is open) or `asked` (when the person starts it).
 - **`permissions.network`:** the origins the extension may reach, https, or http on this
   computer. Nothing else is asked for: a program outside runs as the person's programs do.
 - **`contributes`:** what it adds.
@@ -67,7 +68,7 @@ Two examples, each a package:
 
 ```sh
 geometryview extensions add ./heat            # a copy, kept by GeometryView
-geometryview extensions add ./heat --link     # the folder where it is: changes show at once
+geometryview extensions add ./heat --link     # the folder where it is, for developing one
 geometryview extensions list
 geometryview extensions disable com.example.heat
 geometryview extensions enable com.example.heat
@@ -77,7 +78,10 @@ geometryview extensions remove com.example.heat
 - **A copy** goes to `~/.geometryview/extensions/<id>/<version>/`. One with the same id is
   replaced. Links in it are refused; so are more than 20,000 files, 512 MB, and a manifest naming a
   file the package doesn't hold. `.git` and `.DS_Store` are left out.
-- **A link** is for developing one: the package is read where it is, each time.
+- **A link** is for developing one: the package is read where it is, each time it starts. A change
+  shows when it starts again: reload the viewer for its module, panels and styles, and
+  `geometryview programs stop` then `start` for its program. A change to its manifest is read when
+  `extensions.json` next changes (`disable` then `enable` does it), or the launcher starts.
 - **`~/.geometryview/extensions.json`** records what is added: each package's version, whether it
   is enabled, where a linked one is, and the catalogue one came from, with its publisher's key. A running launcher sees it change, and starts and stops
   what it runs to match: nothing needs restarting.

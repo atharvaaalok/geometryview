@@ -33,6 +33,10 @@ const enabled = process.env.GEOMETRYVIEW_E2E === "1" && existsSync(chromePath) &
 
 let viewer, chrome, profile, launcherHome, catalogues;
 
+// An example package's manifest, as Docs/api/examples/extensions has it.
+const exampleManifest = (folder) => JSON.parse(readFileSync(
+  new URL(`../../Docs/api/examples/extensions/${folder}/geometryview-extension.json`, import.meta.url), "utf8"));
+
 // Catalogues on this computer, as GeometryView's own and another's, which pages read across
 // origins: the examples as packages, and a style of someone else's.
 async function serveCatalogues() {
@@ -1423,6 +1427,58 @@ test("the simulation viewer example, a package: added, it runs in the page; its 
   }
 });
 
+test("EXTENDING.md's first extension runs as the guide writes it: added linked, its button draws the model's size", { skip: !enabled }, async () => {
+  // The guide's manifest and module, as printed.
+  const guide = readFileSync(new URL("../../Docs/EXTENDING.md", import.meta.url), "utf8");
+  const block = (heading, fence) => {
+    const at = guide.indexOf(heading);
+    assert.ok(at >= 0, heading);
+    const start = guide.indexOf(`\`\`\`${fence}\n`, at) + fence.length + 4;
+    return guide.slice(start, guide.indexOf("\n```", start) + 1);
+  };
+  const manifest = block("**1. The manifest,**", "json");
+  const { id } = JSON.parse(manifest);
+  const folder = mkdtempSync(join(tmpdir(), "geometryview-guide-"));
+  writeFileSync(join(folder, "geometryview-extension.json"), manifest);
+  writeFileSync(join(folder, "size.mjs"), block("**2. The module,**", "js"));
+  const page = await devtools();
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "reader" } });
+  try {
+    await client.request("open", { path: model });
+    viewer.packages.add(folder, { link: true });
+    const button = await page.until(`(() => {
+      const b = [...document.querySelectorAll(".toolbar .program")].find((e) => /Show the size/.test(e.title || e.getAttribute("aria-label")));
+      if (!b || b.classList.contains("folded")) return null;
+      const r = b.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    })()`);
+    assert.ok(button, "its button shows");
+    const before = (await client.request("picture")).png;
+    await page.click(button.x, button.y);
+    let after = before;
+    for (const end = Date.now() + 5000; after === before && Date.now() < end;) {
+      await new Promise((done) => setTimeout(done, 100));
+      after = (await client.request("picture")).png;
+    }
+    assert.notEqual(after, before, "the size is drawn");
+    if (process.env.GEOMETRYVIEW_SHOTS) writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "guide-size.png"), await page.screenshot());
+    // Removed, it stops, and what it drew goes with it.
+    viewer.packages.remove(id);
+    assert.ok(await page.until(`document.querySelectorAll(".toolbar .program").length === 0`), "its button goes");
+    let gone = after;
+    for (const end = Date.now() + 5000; gone !== before && Date.now() < end;) {
+      await new Promise((done) => setTimeout(done, 100));
+      gone = (await client.request("picture")).png;
+    }
+    assert.equal(gone, before, "its drawing goes");
+  } finally {
+    viewer.packages.remove(id);
+    rmSync(folder, { recursive: true, force: true });
+    client.close();
+    page.close();
+  }
+});
+
 test("a package's styles show in the look card; one chosen, the view is drawn in it", { skip: !enabled }, async () => {
   const page = await devtools();
   const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "watcher" } });
@@ -1441,6 +1497,9 @@ test("a package's styles show in the look card; one chosen, the view is drawn in
       }
       return last;
     };
+    // From Illustration, whatever an earlier picture left the view in (an AI app's pictures on the
+    // page are drawn in the person's view).
+    await page.evaluate(`${button("Illustration")}.click()`);
     const before = await settled();
     viewer.packages.add(fileURLToPath(new URL("../../Docs/api/examples/extensions/styles", import.meta.url)));
     const names = await page.until(`(() => {
@@ -1468,7 +1527,12 @@ test("a package's styles show in the look card; one chosen, the view is drawn in
     await page.evaluate(`${button("Metal")}.click()`);
     assert.equal(JSON.parse(await page.evaluate(`localStorage.getItem("look")`)).custom, undefined);
     await page.evaluate(`${button("Illustration")}.click()`);
-    assert.equal(await settled(), before);
+    const back = await settled();
+    if (process.env.GEOMETRYVIEW_SHOTS && back !== before) {
+      writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "style-before.png"), Buffer.from(before, "base64"));
+      writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "style-back.png"), Buffer.from(back, "base64"));
+    }
+    assert.equal(back, before);
   } finally {
     viewer.packages.remove(id);
     client.close();
@@ -1522,7 +1586,7 @@ test("the Extensions page: a package found, installed through its sheet, disable
     assert.ok(await page.until(`document.querySelector(".extensions-page .entry h3")?.textContent === "Two styles"`));
     await page.evaluate(`__ext.press("Install…")`);
     const sheet = await page.until(`__ext.sheetText()`);
-    assert.match(sheet, /Install Two styles 1\.0\.0\?/);
+    assert.ok(sheet.startsWith(`Install Two styles ${exampleManifest("styles").version}?`), sheet);
     assert.match(sheet, /From\s+GeometryView examples/);
     assert.match(sheet, /Runs no code/);
     assert.equal(await page.evaluate("document.activeElement?.textContent"), "Cancel", "a stray Return installs nothing");
@@ -1533,7 +1597,8 @@ test("the Extensions page: a package found, installed through its sheet, disable
       ? page.screenshot().then((png) => writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, name), png)) : null);
     await shot("extensions-sheet.png");
     await page.evaluate(`document.querySelector(".install-sheet .confirm").click()`);
-    assert.ok(await page.until(`__ext.status() === "Two styles 1.0.0 is installed."`), await page.evaluate("__ext.status()"));
+    assert.ok(await page.until(`__ext.status() === "Two styles ${exampleManifest("styles").version} is installed."`),
+              await page.evaluate("__ext.status()"));
     assert.equal(viewer.packages.get(id).catalogue, catalogues.default);
     assert.deepEqual(await page.until(`__ext.lookStyles().length === 2 && __ext.lookStyles()`), ["Sepia print", "Night studio"]);
 
@@ -1631,9 +1696,10 @@ test("without a launcher, the page keeps packages itself: installed from a catal
       await page.evaluate(`__ext.press("Install…")`);
       const sheet = await page.until(`__ext.sheetText()`);
       // Not GeometryView's own here: the page's default is a catalogue for developing one.
-      assert.match(sheet, new RegExp(`Install ${name} 1\\.0\\.0\\?`));
+      const { version } = exampleManifest(words);
+      assert.ok(sheet.startsWith(`Install ${name} ${version}?`), sheet);
       await page.evaluate(`document.querySelector(".install-sheet .confirm").click()`);
-      assert.ok(await page.until(`__ext.status() === "${name} 1.0.0 is installed."`), await page.evaluate("__ext.status()"));
+      assert.ok(await page.until(`__ext.status() === "${name} ${version} is installed."`), await page.evaluate("__ext.status()"));
     }
     const runs = `geometryViewExtensions.list().some((e) => e.id === "${simulation}" && e.packaged)`;
     assert.ok(await page.until(runs), JSON.stringify(await page.evaluate("geometryViewExtensions.list()")));

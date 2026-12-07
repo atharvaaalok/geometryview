@@ -2,9 +2,10 @@
 
 Status: **accepted** (2026-12-06), with the person's answers to its six questions (the last
 section). It replaces ADR 0020's decisions 3 ("what, never how"), 12, 13 and 14, and moves ADR
-0022's features into the kit (decision 6). Outlines of the reference are in `Docs/api/drafts/`:
-`extensions-2.md`, `manifest-1.schema.json` and `catalogue-1.schema.json`; each milestone makes its
-part of them the reference.
+0022's features into the kit (decision 6). Built in 0.11 as far as the milestones say: the
+reference is [protocol-2.md](../api/protocol-2.md), [packages.md](../api/packages.md),
+[catalogues.md](../api/catalogues.md) and their schemas, and what isn't built yet is listed after
+the milestones, with the shapes it was outlined in.
 
 ## Context
 
@@ -703,20 +704,56 @@ pin looks if they want them.
 
 | | Milestone | Brings |
 |---|---|---|
-| X0 | This ADR, and its drafts in `Docs/api/drafts/` made the reference | |
-| X1 | The kit split: the annotate code onto a capability layer and hook points, no visible change; the layer check keeps the kit to them | Proves the split |
-| X2 | `api/2` Appearance and Drawing with explicit looks; colour maps and a legend; the cost of replacing a large mesh each time step | The linter's asks, outside |
+| X0 | This ADR, and its drafts made the reference | Built: the drafts became the reference documents above, and went |
+| X1 | The kit split: the annotate code onto a capability layer and hook points, no visible change; the layer check keeps the kit to them | Built, but for four capabilities the kit still calls privately (below) |
+| X2 | `api/2` Appearance and Drawing with explicit looks; colour maps and a legend; the cost of replacing a large mesh each time step | Built: appearances, drawings of lines, points, text, meshes and legends, colour maps; not images, nor a drawn mesh's own edges |
 | X3 | Hooks, from outside; the person's order | Built: hover, click, card, toolbar; the order in the Programs view |
 | X4 | The inside runtime on the page and the iPhone: a frame with an opaque origin per extension, its Worker inside; permissions | Built: the sandbox, one hub a viewer, network origins, budgets, safe mode |
 | X5 | The Mac runtime: the spike (a hover's round trip within 4 ms, start cost, memory), then the hidden WKWebView, or JavaScriptCore if it doesn't fit | Built: WebKit, the app with the network and the helpers behind an offline service; both hubs |
 | X6 | HTML panels; the simulation viewer example, in JavaScript on `api/2` | Built: panels sandboxed off the network, on every surface; the simulation viewer |
-| X7 | Packages, styles as data, programs started from the viewer, the login item | Built: the CLI, the runner, storage, packages inside the newest viewer, styles on the page and the Mac; the login item tested in a scratch home |
+| X7 | Packages, styles as data, programs started from the viewer, the login item | Built: the CLI, the runner, storage, packages inside the newest viewer, styles on the page and the Mac; the login item tested in a scratch home. Not a program's commands before it runs (below) |
 | X8 | Catalogues, the Extensions page (the hosted site's included), MCP | Built: the page on every surface, the install sheet, signatures, the browser's own packages, the CLI and MCP |
-| X9 | The default catalogue: GeometryView's examples; the linter once it publishes | Built: the examples, made by `Tools/catalogue.mjs`, live once pushed; the linter when it publishes |
+| X9 | The default catalogue: GeometryView's examples; the linter once it publishes | Built: the examples, made by `Tools/catalogue.mjs` and checked in CI; others' entries when the first publishes (below) |
 | X10 | The geometry queries: `scene.box`, `scene.faces`, `scene.at`, `scene.distance`, `scene.mesh`; surface kinds recorded at import; `gcli measure` and MCP's `measure_model` | Built (decision 2, "Built (X10)") |
 
 Each lands on Metal and WebGPU, the Mac app and the page (and with it the iPhone), `gcli` and MCP
 together, as ADR 0020's milestones did.
+
+### Not built yet (as of 0.11.2)
+
+Each is planned in the shape it was outlined in, which may still change when it is built. A
+viewer offers none of them, and its capability report lists none.
+
+- **Text, the label layout service as a call:** `labels.layout {pins: [{at, label, tone or
+  colour}]}` answers `{id}`, laid out with every other label on the view each frame, as the kit's
+  are; `labels.clear {id}`. The kit uses the service; no extension can yet.
+- **Extra views:** `views.set {id, rect?, corner?, camera or {at, size}, caption?}`, drawn by the
+  engine as a detail view is; `views.clear {id}`.
+- **Events:** `pointer {kind: down, move or up, x, y, buttons, modifiers}`, `move` only while
+  subscribed and at most once a frame; `key {key, modifiers}`, for keys it declared; `frame
+  {time}`, at most once a drawn frame, only while subscribed.
+- **Hooks:** `hook.contextMenu {under}`, answered `{items: [{command, title}]}` and added to the
+  viewer's.
+- **Drawing:** images; a drawn mesh's own edges and outline, and one drawn without a cap where the
+  section cuts it.
+- **The kit's last private calls (X1):** detail views, the others stepping back while one is in
+  focus, hovering its own marks, and framing with a turn. Each becomes a method of `api/2`; then the
+  layer check keeps the kit to them.
+- **A program's commands before it runs (X7):** a package's commands show once its program has
+  connected and declared them. Showing them from its manifest, and starting the program when one is
+  pressed (a Run button), is planned for 0.12, with a `when` that shows a command only while files
+  of a kind are open.
+- **The Mac app on its own (X5, X7):** it joins a launcher when sent `geometryview://connect`;
+  joining a running one by itself, and keeping inside-only extensions and styles in its own store
+  when there is none, are planned for 0.12.
+- **The person's hook order (X3):** kept in the launcher's `extensions.json`, the page's storage
+  and the Mac app's settings; one store for each store of packages is planned for 0.12.
+- **Others' catalogue entries (X9):** `Tools/catalogue.mjs` writes the examples alone; entries of
+  other publishers, each with its URL and SHA-256 checked, come when the first publishes.
+- **Memory budgets:** no browser measures a Worker's memory, so it is not limited (decision 9).
+- **Reserved manifest fields:** `icon`, `readme`, `engines.api` and `contributes.settings` are
+  checked when a package is installed (an `icon` or `readme` must be a file of the package) but not
+  yet used: no page shows the icon, the readme or the settings.
 
 ## The questions, settled (the person, 2026-12-06)
 
