@@ -7,6 +7,8 @@
 // The page shows these in its side column or a sheet (viewer.js); the Mac app shows each in a
 // web view of its own (App/Resources/extension-panel-host.html), so the frames are the same.
 
+import { frameSource } from "./frames.js";
+
 /// The viewer's look, as CSS variables a panel's page may use (Docs/api/protocol-2.md, "HTML
 /// panels"): the chrome's colours, its type and its sizes, the same on every surface.
 export const kPanelTheme = Object.freeze({
@@ -72,7 +74,7 @@ export class HtmlPanel {
       frame.contentWindow.postMessage({ start: { html: String(html), title, theme, fonts: given, port: channel.port2 } },
                                       "*", [channel.port2]);
     }, { once: true });
-    frame.src = wrapper;
+    frameSource(frame, wrapper);
     this.element = frame;
     this.#frame = frame;
     this.#port = channel.port1;

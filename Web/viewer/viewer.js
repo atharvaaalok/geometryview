@@ -3225,7 +3225,9 @@ async function runExtensionsTest() {
     for (let at = 0; at < text.length; at += 900) rows.push({ kind: "text", text: text.slice(at, at + 900) });
     await viewer.request("panels.set", { id: "r", title: "R", rows });
   }`;
-  const report = { firstMs };
+  // How the page is isolated: by its headers, or, served as GitHub Pages serves it, by its worker.
+  const report = { firstMs, isolated: { headers: self.crossOriginIsolated && !navigator.serviceWorker?.controller,
+                                        worker: self.crossOriginIsolated && !!navigator.serviceWorker?.controller } };
 
   // Its sandbox: an origin of its own, none of the page's storage, no network but what it lists,
   // nothing a program outside alone may do, and WebAssembly.
