@@ -871,6 +871,7 @@ std::optional<u32> Core::documentOf(u64 token) const {
 }
 
 void Core::closeAll() {
+    abandonQueries(); // they read the documents closing
     for (const OpenDocument& document : documents_) {
         host_.cancelImport(document.token);
     }

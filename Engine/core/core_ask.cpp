@@ -200,7 +200,11 @@ void Core::answerPicks() {
             return;
         }
         heldPicks_.erase(heldPicks_.begin());
-        emit(GeoEventAnswer, answer->c_str(), 0, GEO_NO_NODE, pick.ask, u32(GeoAskPick));
+        if (pick.query) {
+            normalOfPick(pick.ask, *answer);
+        } else {
+            emit(GeoEventAnswer, answer->c_str(), 0, GEO_NO_NODE, pick.ask, u32(GeoAskPick));
+        }
     }
 }
 

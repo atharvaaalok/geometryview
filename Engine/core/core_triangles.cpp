@@ -357,6 +357,9 @@ model::PickedTriangle* Core::describedTriangle(const model::TriangleRef& ref, bo
 }
 
 void Core::bytesRead(u64 read, std::optional<std::span<const u8>> bytes) {
+    if (queryBytes(read, bytes)) {
+        return; // a geometry query's
+    }
     const auto at = std::find_if(triangleReads_.begin(), triangleReads_.end(),
                                  [&](const TriangleRead& r) { return r.read == read; });
     if (at == triangleReads_.end()) {

@@ -850,6 +850,16 @@ EMSCRIPTEN_KEEPALIVE void geo_web_ask(u32 ask, u32 question, double x, double y)
     }
 }
 
+EMSCRIPTEN_KEEPALIVE void geo_web_query(u32 ask, const char* method, const char* params,
+                                        u32 length) {
+    if (web.core) {
+        web.core->query(ask, method, {params, length});
+        if (web.core->pendingPick()) {
+            startLoop();
+        }
+    }
+}
+
 EMSCRIPTEN_KEEPALIVE void geo_web_set_reports(u32 reports) {
     if (web.core) {
         web.core->setReports(reports);
