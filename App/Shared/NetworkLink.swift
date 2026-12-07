@@ -13,6 +13,9 @@ import Foundation
     func send(_ text: String)
     /// Leaves the launcher.
     func leave()
+    /// Watches the run folder's run.json (nil: ~/.geometryview): while no launcher is joined, the
+    /// app is told each time it appears or changes, as a launcher starts (0.12).
+    func watch(folder: String?)
     /// Fetches for an extension inside the app (ADR 0023, X5): `request` is JSON, `{url, method,
     /// headers: [[name, value]], body (base64 or null), origins}`; the reply is JSON, `{status,
     /// statusText, headers, body (base64)}` or `{error}`. Only to an origin of `origins` (https,
@@ -38,6 +41,8 @@ import Foundation
     func sessionReceived(_ session: Int, _ text: String)
     /// An extension's session closed.
     func sessionClosed(_ session: Int)
+    /// A launcher's run.json appeared or changed while none was joined: one may have started.
+    func launcherStarted()
 }
 
 enum NetworkLink {

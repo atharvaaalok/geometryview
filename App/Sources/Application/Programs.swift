@@ -89,6 +89,9 @@ final class Programs {
     private var nextCall = 1
     /// Why the last try to join the launcher failed, until the next.
     private var joinFailure: String?
+    /// Whether the app joins a launcher whenever one runs: once a file opened, or the Extensions
+    /// page did (0.12). Until then, nothing of the network service starts for it.
+    private var wantsLauncher = false
     /// In a check's run: when each hook ask went, and how long its answers took, in milliseconds.
     private var hooksAsked: [Int: Double] = [:]
     var hookAnswerMs: [Double] = []
@@ -145,6 +148,32 @@ final class Programs {
         }
     }
 
+    /// The person opened a file, or the Extensions page: from now on the app joins the launcher
+    /// that runs on this computer, now and whenever one starts (its network service watches for
+    /// it). Without one, nothing is said: the app's own hub serves.
+    func wantLauncher() {
+        // A check's run joins as it is told to, never the person's launcher: only `--join-check`
+        // joins by itself, the launcher its GEOMETRYVIEW_HOME names.
+        let folder = ProcessInfo.processInfo.environment["GEOMETRYVIEW_HOME"]
+        if Automation.isRunning, !Automation.checkingJoin || folder == nil {
+            return
+        }
+        if !wantsLauncher {
+            wantsLauncher = true
+            ((connection ?? connect()).remoteObjectProxy as? NetworkService)?.watch(folder: folder)
+        }
+        if !joined {
+            join()
+        }
+    }
+
+    // The network service saw a launcher's run.json appear or change.
+    private func launcherStarted() {
+        if wantsLauncher, !joined {
+            join()
+        }
+    }
+
     private func connect() -> NSXPCConnection {
         let connection = NSXPCConnection(serviceName: NetworkLink.serviceName)
         connection.remoteObjectInterface = NetworkLink.interface()
@@ -154,7 +183,8 @@ final class Programs {
             left: { [weak self] reason in Task { @MainActor [self] in self?.left(reason) } },
             session: { [weak self] session, text in
                 Task { @MainActor [self] in self?.onSession?(session, text) }
-            }
+            },
+            started: { [weak self] in Task { @MainActor [self] in self?.launcherStarted() } }
         )
         connection.invalidationHandler = { [weak self] in
             Task { @MainActor [self] in
@@ -1481,15 +1511,22 @@ private final class ViewerEndpoint: NSObject, NetworkViewer, Sendable {
     private let onReceived: @Sendable (String) -> Void
     private let onLeft: @Sendable (String) -> Void
     private let onSession: @Sendable (Int, String?) -> Void
+    private let onStarted: @Sendable () -> Void
 
     init(
         received: @escaping @Sendable (String) -> Void,
         left: @escaping @Sendable (String) -> Void,
-        session: @escaping @Sendable (Int, String?) -> Void
+        session: @escaping @Sendable (Int, String?) -> Void,
+        started: @escaping @Sendable () -> Void
     ) {
         onReceived = received
         onLeft = left
         onSession = session
+        onStarted = started
+    }
+
+    func launcherStarted() {
+        onStarted()
     }
 
     func received(_ text: String) {

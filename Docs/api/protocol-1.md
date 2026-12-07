@@ -47,6 +47,9 @@ clients. They take layers as files.
 **On the Mac:** the Mac app is a viewer behind the launcher, as the page is. Clients see no
 difference, except where this section says.
 - **How it joins:**
+  - By itself (0.12): once the person opens a file in the app, or its Extensions page, it joins
+    the launcher running on this computer, and any that starts later: its network service watches
+    run.json. Without one it says nothing, and serves its own extensions.
   - When a client opens a file in the app and the app hasn't joined, the launcher opens
     `geometryview://connect` with it.
   - The app's network service then connects to `ws://127.0.0.1:<port>/viewer` with run.json's token,

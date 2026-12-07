@@ -17,6 +17,7 @@ enum Automation {
             "--snapshot", "--chrome-check", "--chrome-layout", "--exercise", "--gallery-check",
             "--gallery-layout", "--gallery-walk", "--gallery-settle", "--gallery-poster",
             "--gallery-watch", "--network-probe", "--programs-check", "--extensions-check",
+            "--join-check",
         ]
         return CommandLine.arguments.contains(where: flags.contains)
     }()
@@ -547,6 +548,9 @@ enum Automation {
 
     /// Whether this run is `--programs-check`'s.
     static var checkingPrograms: Bool { CommandLine.arguments.contains("--programs-check") }
+    /// With `--join-check`, the app joins a launcher by itself as the person's does, which other
+    /// checks' runs never do: the launcher they are pointed at starts after it.
+    static var checkingJoin: Bool { CommandLine.arguments.contains("--join-check") }
 
     /// With `--programs-check`, once a program answers hover and clicks: moves the pointer to the
     /// middle of the clear area and clicks there, as a person would, so the program is asked both

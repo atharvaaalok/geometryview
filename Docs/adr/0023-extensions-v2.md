@@ -748,13 +748,14 @@ viewer offers none of them, and its capability report lists none.
 - **The kit's last private calls (X1):** detail views, the others stepping back while one is in
   focus, hovering its own marks, and framing with a turn. Each becomes a method of `api/2`; then the
   layer check keeps the kit to them.
-- **A program's commands before it runs (X7):** a package's commands show once its program has
-  connected and declared them. Showing them from its manifest, and starting the program when one is
-  pressed (a Run button), is planned for 0.12, with a `when` that shows a command only while files
-  of a kind are open.
-- **The Mac app on its own (X5, X7):** it joins a launcher when sent `geometryview://connect`;
-  joining a running one by itself, and keeping inside-only extensions and styles in its own store
-  when there is none, are planned for 0.12.
+- **A program's commands before it runs (X7):** built in 0.12. A package's manifest commands show
+  before its program runs, under the package's name, those with a `when` only while files of its
+  kinds are open; pressing one starts the program and gives it the command once it has declared it
+  (packages.md). Each program's state, and Start or Stop, show in the Programs view and on the
+  Extensions page.
+- **The Mac app on its own (X5, X7):** it joins a running launcher by itself from 0.12, once a file
+  or the Extensions page opens, and one that starts later. Keeping inside-only extensions and styles
+  in its own store when there is none is planned for 0.12.
 - **The person's hook order (X3):** kept in the launcher's `extensions.json`, the page's storage
   and the Mac app's settings; one store for each store of packages is planned for 0.12.
 - **Others' catalogue entries (X9):** `Tools/catalogue.mjs` writes the examples alone; entries of

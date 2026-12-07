@@ -25,6 +25,7 @@ final class ExtensionsSheet: NSObject {
 
     /// Shows the page, on `tab`: "installed", "find" or "catalogues".
     func show(tab: String = "installed") async {
+        programs.wantLauncher()
         await present()
         _ = try? await web?.callAsyncJavaScript(
             "geometryViewExtensionsPage.open(tab)",

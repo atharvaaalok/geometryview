@@ -581,3 +581,27 @@ test("a program drives the Mac app through the launcher, and hears what happens 
   await Promise.race([gone, new Promise((_, fail) => setTimeout(() => fail(new Error("not disconnected")), 5000))]);
   assert.ok(await until(() => said().trimEnd().endsWith("programs listed:"), 5000), said().slice(-400));
 });
+
+test("the Mac app joins a launcher by itself once a file is open, one that starts later too", { skip: !enabled }, async () => {
+  // No launcher at first: the app opens its file on its own hub, and says so quietly.
+  await viewer.close();
+  const said = join(folder, "join.log");
+  writeFileSync(said, "");
+  const text = () => readFileSync(said, "utf8");
+  const fresh = join(folder, "join.step");
+  copyFileSync(model, fresh);
+  try {
+    await run("open", ["-n", "-a", copy, "--env", `GEOMETRYVIEW_HOME=${home}`, "--stdout", said, "--stderr", said,
+                       fresh, "--args", "--join-check"]);
+    assert.ok(await until(() => /^programs could not join: GeometryView isn't running/m.test(text()), 60_000), text());
+    // A launcher starts: the app, told by its network service, joins it, and is its viewer.
+    viewer = await startViewer({ home, runFile: true });
+    assert.ok(await until(() => /^programs joined$/m.test(text()), 15_000), text());
+    assert.ok(await until(() => viewer.bridge.kind === "mac", 5000));
+    const program = await connect({ home, client: { name: "joined" } });
+    assert.deepEqual((await program.request("describe")).names, ["join.step"]);
+    program.close();
+  } finally {
+    await quit();
+  }
+});

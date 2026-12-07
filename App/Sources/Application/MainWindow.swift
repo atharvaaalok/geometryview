@@ -166,8 +166,17 @@ final class MainWindow: NSWindow {
         }
         center()
         if let area = widest?.visibleFrame {
-            let size = NSSize(width: min(3000, area.width - 80), height: min(1200, area.height - 80))
-            setFrame(NSRect(origin: NSPoint(x: area.midX - size.width / 2, y: area.midY - size.height / 2), size: size), display: false)
+            let size = NSSize(
+                width: min(3000, area.width - 80),
+                height: min(1200, area.height - 80)
+            )
+            setFrame(
+                NSRect(
+                    origin: NSPoint(x: area.midX - size.width / 2, y: area.midY - size.height / 2),
+                    size: size
+                ),
+                display: false
+            )
         }
 
         contentView = makeLayout()
@@ -674,6 +683,8 @@ final class MainWindow: NSWindow {
 
     private func add(_ url: URL, replacing: Bool) {
         opensStarted += 1
+        // A launcher on this computer, now or later, hears of it and serves its programs here.
+        programs.wantLauncher()
         // A part opened from anywhere shows, over the gallery if that was up: Back returns to it.
         if inGallery {
             keepGallery()

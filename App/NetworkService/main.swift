@@ -82,6 +82,40 @@ final class Link: NSObject, NetworkService, URLSessionWebSocketDelegate, @unchec
         queue.async { [self] in leaveNow() }
     }
 
+    /// The run.json watched, and what it was when last looked at: its inode, size and time.
+    private var watching: DispatchSourceTimer?
+    private var lastSeen: String?
+
+    func watch(folder: String?) {
+        queue.async { [self] in
+            guard watching == nil else {
+                return
+            }
+            let run = (folder.map { URL(fileURLWithPath: $0) } ?? Self.home())
+                .appendingPathComponent("run.json")
+            // Looked at every two seconds: a stat, as a launcher writes it once as it starts. The
+            // folder may not be there yet, which a watch of it couldn't wait for.
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now(), repeating: .seconds(2), leeway: .milliseconds(500))
+            timer.setEventHandler { [weak self] in self?.look(at: run) }
+            timer.resume()
+            watching = timer
+        }
+    }
+
+    private func look(at run: URL) {
+        var info = stat()
+        let seen =
+            stat(run.path, &info) == 0
+            ? "\(info.st_ino) \(info.st_size) \(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec)"
+            : nil
+        defer { lastSeen = seen }
+        guard let seen, seen != lastSeen, task == nil else {
+            return
+        }
+        viewer?.launcherStarted()
+    }
+
     private func leaveNow() {
         // Extensions' sessions go with the link, unsaid: the app, told it left, starts them again
         // on its own hub, which it couldn't if each were said to have closed first.
