@@ -593,7 +593,16 @@ static inline float capDepth(float4 position, constant FrameUniforms& frame, flo
 }
 
 static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant FrameUniforms& frame,
-                           constant StyleUniforms& style, const device uint* palette, float lines);
+                           constant StyleUniforms& style, const device uint* palette, float lines,
+                           float hatch);
+
+// A cut's hatching at a fragment, or 0 without a section. It reads screen derivatives, so it is
+// taken first, where every pixel of a quad runs it: after a discard they are undefined, and the
+// lines broke into dashes that changed from run to run.
+static inline float cutHatch(SurfaceFragmentIn in, constant FrameUniforms& frame,
+                             constant StyleUniforms& style) {
+    return kSection ? capHatch(in.position.xy, (in.flags >> 8) & 0xFFu, frame, style) : 0.0;
+}
 
 // How much ink a pixel takes from its triangle's sides, from where it lies in the triangle: its
 // distance in pixels to each side, and the triangle's width across that side, which says how
@@ -627,6 +636,7 @@ fragment SurfaceOutput surfaceFragment(SurfaceFragmentIn in [[stage_in]],
                                        [[texture(kTexturePickDepths), function_constant(kPeel)]]) {
     // Taken first, where every pixel of a quad runs it, since it reads screen derivatives.
     const float lines = kTriangleLines ? triangleInk(bary, style) : 0.0;
+    const float hatch = cutHatch(in, frame, style);
     if (kPeel) {
         // Only what lies behind the front surface, and belongs to another part, is kept.
         const uint2 p = uint2(in.position.xy);
@@ -635,7 +645,7 @@ fragment SurfaceOutput surfaceFragment(SurfaceFragmentIn in [[stage_in]],
             discard_fragment();
         }
     }
-    return shade(in, frontFacing, frame, style, palette, lines);
+    return shade(in, frontFacing, frame, style, palette, lines, hatch);
 }
 
 // Counts the closed surfaces behind the cut at each sample, each part's apart: every surface
@@ -677,23 +687,23 @@ fragment CapOutput capFragment(SurfaceFragmentIn in [[stage_in]],
                                constant FrameUniforms& frame [[buffer(kBufferFrame)]],
                                constant StyleUniforms& style [[buffer(kBufferStyle)]],
                                const device uint* palette [[buffer(kBufferPalette)]]) {
+    const float hatch = cutHatch(in, frame, style);
     // Its own count, the parts' or the meshes', ends with its own code.
     const bool mesh = (in.flags & kFlagAnnotation) != 0;
     const uint own = parityCode(in.flags);
     if ((code & (mesh ? 0xFF00u : 0x00FFu)) != own || !entryKept(in.position.xy, frame)) {
         discard_fragment();
     }
-    const SurfaceOutput s = shade(in, frontFacing, frame, style, palette, 0.0);
+    const SurfaceOutput s = shade(in, frontFacing, frame, style, palette, 0.0, hatch);
     const float depth = capDepth(in.position, frame, mesh ? kMeshCapDepthShare : kCapDepthShare);
     return {s.color, s.id, depth, s.tags, depth};
 }
 
 static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant FrameUniforms& frame,
-                           constant StyleUniforms& style, const device uint* palette, float lines) {
+                           constant StyleUniforms& style, const device uint* palette, float lines,
+                           float hatch) {
     const uint flags = in.flags & 0x07u; // state, without the shell, face ghost and open bits
     uint tag = (in.flags >> 8) & 0xFFu;
-    // Computed before any branch, since hatch width comes from screen derivatives.
-    const float hatch = kSection ? capHatch(in.position.xy, tag, frame, style) : 0.0;
     const uint look = in.flags >> 16;
     const bool selected = (flags & kStateSelected) != 0;
     const uint3 texels =
