@@ -122,6 +122,9 @@ bool BlobStream::writeModel(const ModelData& model) {
     segment.reserve<u32>(SectionKind::DefinitionSources, model.definitionSources.size());
     segment.reserve<BodyFaces>(SectionKind::BodyFaces, model.bodyFaces.size());
     segment.reserve<u32>(SectionKind::FaceIds, model.faceIds.size());
+    if (!model.faceKinds.empty()) {
+        segment.reserve<u8>(SectionKind::FaceKinds, model.faceKinds.size());
+    }
     segment.allocate();
     segment.copy<ModelInfo>(SectionKind::ModelInfo, {&model.info, 1});
     segment.copy<DefinitionInfo>(SectionKind::DefinitionInfos, model.definitions);
@@ -132,6 +135,9 @@ bool BlobStream::writeModel(const ModelData& model) {
     segment.copy<u32>(SectionKind::DefinitionSources, model.definitionSources);
     segment.copy<BodyFaces>(SectionKind::BodyFaces, model.bodyFaces);
     segment.copy<u32>(SectionKind::FaceIds, model.faceIds);
+    if (!model.faceKinds.empty()) {
+        segment.copy<u8>(SectionKind::FaceKinds, model.faceKinds);
+    }
 
     const std::vector<u8>& bytes = segment.bytes();
     if (!writeAll(bytes.data(), bytes.size(), offset_)) {

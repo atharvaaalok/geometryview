@@ -420,6 +420,20 @@ final class EngineHandle {
         geo_engine_ask(engine, ask, question, x, y)
     }
 
+    /// A geometry query (ADR 0023, X10): `method` with its params as JSON, answered by `.answer`
+    /// with `ask`: its result, or {"error": {"code", "message"}}.
+    func query(_ ask: UInt32, method: String, params: Data) {
+        params.withUnsafeBytes { bytes in
+            geo_engine_query(
+                engine,
+                ask,
+                method,
+                bytes.baseAddress?.assumingMemoryBound(to: CChar.self),
+                bytes.count
+            )
+        }
+    }
+
     /// The reports programs asked for (GeoReport bits), which cost nothing while none are.
     func setReports(_ reports: UInt32) {
         geo_engine_set_reports(engine, reports)

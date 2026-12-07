@@ -159,6 +159,7 @@ struct Command {
         ClearDrawings,
         SetAppearance,    // as SetDrawing, its `drawing`
         AnswerHook,       // as SetDrawing, its `drawing`, the ask's number its request
+        Query,            // as SetDrawing, its `drawing`: the method its owner, the ask its request
         SetStyleData,     // as SetDrawing, its `drawing`: a style's JSON, or none
         SetHooks,         // its `reports`, as GeoHook bits
         ClearAppearances, // as ClearDrawings, its `clear`
@@ -312,6 +313,7 @@ struct GeoEngine final : engine::Host {
         case Command::Kind::SetDrawing:
         case Command::Kind::SetAppearance:
         case Command::Kind::AnswerHook:
+        case Command::Kind::Query:
         case Command::Kind::SetStyleData:
             std::free(command.drawing.owner);
             std::free(command.drawing.bytes);
@@ -641,6 +643,12 @@ struct GeoEngine final : engine::Host {
             case Command::Kind::AnswerHook:
                 core->answerHook(command->drawing.owner, command->drawing.request,
                                  {command->drawing.bytes, command->drawing.length});
+                std::free(command->drawing.owner);
+                std::free(command->drawing.bytes);
+                break;
+            case Command::Kind::Query:
+                core->query(command->drawing.request, command->drawing.owner,
+                            {command->drawing.bytes, command->drawing.length});
                 std::free(command->drawing.owner);
                 std::free(command->drawing.bytes);
                 break;
@@ -1362,6 +1370,11 @@ void geo_engine_ask(GeoEngine* engine, uint32_t ask, GeoQuestion question, doubl
     command.kind = Command::Kind::Ask;
     command.ask = {ask, question, x, y};
     engine->post(command);
+}
+
+void geo_engine_query(GeoEngine* engine, uint32_t ask, const char* method, const char* params,
+                      size_t length) {
+    postOwned(engine, Command::Kind::Query, method, ask, params, length);
 }
 
 void geo_engine_set_programs(GeoEngine* engine, const char* json, size_t length) {

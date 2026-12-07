@@ -106,6 +106,16 @@ bool validateModel(const SegmentView& view, std::string& error) {
             return false;
         }
     }
+    if (!view.faceKinds.empty()) {
+        u64 faces = 0;
+        for (const DefinitionInfo& info : view.definitionInfos) {
+            faces += info.faceCount;
+        }
+        if (faces != view.faceKinds.size()) {
+            error = "A model's surface kinds do not match its faces.";
+            return false;
+        }
+    }
     return validateSources(view, error);
 }
 
@@ -164,6 +174,13 @@ bool validateDefinition(const SegmentView& view, const DefinitionRecord& d, std:
 }
 
 } // namespace
+
+std::string_view surfaceKindName(u8 kind) {
+    static constexpr std::string_view kNames[] = {"",        "plane",  "cylinder",   "cone",
+                                                  "sphere",  "torus",  "revolution", "extrusion",
+                                                  "bspline", "offset", "other"};
+    return kind < std::size(kNames) ? kNames[kind] : std::string_view();
+}
 
 bool SegmentView::facesAreSurfaces() const {
     if ((modelFlags() & (kModelSurfaceFaces | kModelSourceIds)) != 0) {
@@ -287,7 +304,8 @@ bool parseSegmentParts(const SegmentHeader& header, u64 size, const SectionBytes
         read(SectionKind::DefinitionSources, view.definitionSources) &&
         read(SectionKind::BodyFaces, view.bodyFaces) && read(SectionKind::FaceIds, view.faceIds) &&
         read(SectionKind::TriangleSources, view.triangleSources) &&
-        read(SectionKind::VertexSources, view.vertexSources);
+        read(SectionKind::VertexSources, view.vertexSources) &&
+        read(SectionKind::FaceKinds, view.faceKinds);
     if (!sections || !validateModel(view, error)) {
         return false;
     }

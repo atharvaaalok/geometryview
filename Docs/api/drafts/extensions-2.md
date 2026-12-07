@@ -20,6 +20,9 @@ The capability report gains `groups` (those of the table below the viewer offers
 
 ## Scene
 
+Built in X10, with `scene.mesh` besides: [protocol-2.md](../protocol-2.md)'s Scene section is the
+reference.
+
 | Method | Params | Result |
 |---|---|---|
 | `describe`, `structure` | As version 1 | As version 1 |

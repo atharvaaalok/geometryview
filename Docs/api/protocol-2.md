@@ -7,6 +7,10 @@ Its groups land milestone by milestone. This page says what a viewer offers now,
 
 **What is in it so far:**
 - everything version 1 has: the same methods, events, limits and errors;
+- **Scene:** `scene.box`, `scene.faces`, `scene.mesh`, `scene.distance` and `scene.at`. The
+  model's geometry measured as it is drawn: boxes from its points, each face's area, centre and
+  normal, a part's triangles to colour, how far apart two things are, and the surface's normal
+  under a point (below).
 - **Appearance:** `appearance.set` and `appearance.clear`. The model's own parts and faces in a
   colour or a tone, fainter, hidden or lit, over the person's state (below).
 - **Drawing:** `draw.set` and `draw.clear`. Lines, points, text and meshes on the model or on the
@@ -39,6 +43,8 @@ A client that speaks both says so, newest first:
 adds:
 - `groups`: the groups it offers, of `scene`, `appearance`, `drawing`, `text`, `views`, `events`,
   `hooks`, `ui`, `pictures` and `storage`;
+- `scene`: the geometry queries it answers, and the most triangles one reads:
+  `{"queries": ["scene.box", …], "triangles": 4000000}`;
 - `appearance`: what appearances may give: `most` appearances a session, and what a part and a face
   may each be given;
 - `drawing`: what drawings may be: `most` drawings a session, the item kinds, point shapes, hidden
@@ -46,11 +52,90 @@ adds:
 - `hooks`: the hook points a program may answer, and the time each answer has from outside, in
   milliseconds: `{"points": ["hover", "click", "card"], "budgetMs": {"hover": 50, "click": 200,
   "card": 200}}`;
-- `methods`: version 1's, `appearance.set`, `appearance.clear`, `draw.set`, `draw.clear` and
-  `hooks.set`;
+- `methods`: version 1's, the `scene` queries, `appearance.set`, `appearance.clear`, `draw.set`,
+  `draw.clear`, `hooks.set`, and the HTML panels';
 - `events`: version 1's, and `hooks.off`.
 
 A client that offers only `[1]` speaks version 1, and can't call version 2's methods (`-32601`).
+
+## Scene
+
+The geometry queries measure the model as it is drawn: the triangles the viewer shows, in
+millimetres, in the files' frame, each part where its placement puts it. The viewer reads each
+body's triangles from its cache when asked, and keeps nothing once it answers. On the page, they
+are read from the copy of the cache file the browser keeps (below). Without a viewer, `gcli measure
+<cache file> <method> [params]` answers the same, all but `scene.at`, and an AI app's
+`measure_model` tool asks them in its words.
+
+| Method | Params | Result |
+|---|---|---|
+| `scene.box` | `{nodes, document?}` | `{boxes: [{document, node, min, max, exact}]}` |
+| `scene.faces` | `{node, document?}` | `{document, node, faces: [{face, area, center, normal?, kind?}]}` |
+| `scene.mesh` | `{node, document?, encoding?}` | `{document, node, positions, triangles, faces, faceIds}` |
+| `scene.distance` | `{a, b}` | `{distance, from, to}` |
+| `scene.at` | `{x, y}` | `pick`'s result, and `normal` |
+
+`node` is a node's number, as `structure` and `pick` give them; `document` is the open file's
+place, from 0, and the first if it isn't given.
+
+**`scene.box`** gives each node's box: the box of its points, placed. A node names its whole
+subtree. Where its geometry hasn't arrived yet, or it would take more than the triangles a query
+may read, its box is the looser one its parts' boxes make, and `exact` is `false`. A node with
+nothing to measure has `min` and `max` null.
+
+**`scene.faces`** measures each face of one body: a body's node, or a part's that has one body.
+
+```json
+{ "document": 0, "node": 12, "faces": [
+    { "face": "#203", "area": 412.5, "center": [10, 4.2, 30], "normal": [0, 0, 1] },
+    { "face": "#204", "area": 96.1, "center": [12, 0, 18.5] } ] }
+```
+
+- `face` names it as layers do: `"#id"`, the file's id, where the file keeps them (a STEP file);
+  else its number in the body (an STL file's regions).
+- `area` is in square millimetres, and `center` the middle of its triangles, by area.
+- `normal` is there where the face is flat: every point's normal within a thousandth of a radian
+  of the others'.
+- `kind`, where the file says, is the surface's: `plane`, `cylinder`, `cone`, `sphere`, `torus`,
+  `revolution`, `extrusion`, `bspline`, `offset` or `other`. A STEP file says; an STL file
+  doesn't. A file imported by a version before the queries leaves it out until it is imported
+  again.
+
+**`scene.mesh`** gives a node's triangles, placed, to colour by values of a program's own and show
+again as a `draw.set` mesh. `positions` is x, y, z for each point; `triangles`, three points each;
+`faces`, each triangle's index into `faceIds`, which names each face as `{node, face}`, the body's
+node and the face as `scene.faces` names it. A point on two faces is there twice. With
+`"encoding": "base64"`, `positions` is the base64 of little-endian float32s, and `triangles` and
+`faces` of uint32s: a third the size of JSON's numbers.
+
+**`scene.distance`** gives how far apart two targets are, named as layers name them, each with
+`document` for a file other than the first; with `faces`, those faces alone. `from` is the nearest
+point on `a`, and `to` on `b`. Where they touch or cross, `distance` is 0, and `from` and `to` are a
+point they share.
+
+```json
+{ "a": { "names": ["drive", "gear"] }, "b": { "part": "#41", "faces": ["#880"] } }
+→ { "distance": 1.75, "from": [10, 2, 3], "to": [11.75, 2, 3] }
+```
+
+**`scene.at`** is `pick` (in points from the view's top left), and, where the point is on a part,
+`normal`: the surface's there, pointing out of the face, blended from its triangle's corners as
+the view lights it.
+
+**How exact:** each answer is as exact as the triangles drawn: a curved face's area is a little
+less than the surface's, and a distance between curved faces may be off by as much as the
+triangles stray from the surface. The finest triangles the viewer can read are used: on the page,
+those of the cache file it keeps, which may be coarser than those it draws once the view is
+refined.
+
+**Limits and errors:**
+- A query reads at most 4,000,000 triangles (the report's `scene.triangles`): past it, `-32002`,
+  with how many it would read. `scene.box` answers past it with looser boxes instead.
+- An answer is at most 16 MB: past it, `-32002`; ask for less, or for a mesh in base64.
+- A node or target that names nothing, or a body asked of a part of several: `-32602`.
+- No model open: `-32004`.
+- A body whose geometry hasn't arrived, or a page with no copy of its cache file to read, as when
+  the browser keeps no storage for it: `-32005`.
 
 ## Appearance
 

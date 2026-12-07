@@ -273,6 +273,26 @@ export async function readTree(blob) {
   return JSON.parse(stdout);
 }
 
+/// A geometry query of a cache file, as `gcli measure` answers it (Docs/api/protocol-2.md,
+/// "Scene"): its result, or a throw with the protocol's code and message.
+export async function measureBlob(blob, method, params) {
+  const { gcli } = binaries();
+  let stdout;
+  try {
+    ({ stdout } = await run(gcli, ["measure", blob, method, JSON.stringify(params)], { maxBuffer: 64 << 20 }));
+  } catch (error) {
+    let answer = null;
+    try {
+      answer = JSON.parse(error.stdout ?? "");
+    } catch {
+      // not an answer: gcli itself failed
+    }
+    if (answer?.error) throw Object.assign(new Error(answer.error.message), { code: answer.error.code });
+    throw error;
+  }
+  return JSON.parse(stdout);
+}
+
 /// Faces, triangles, area, signed volume and the bounding box.
 export async function readStats(blob) {
   const { gcli } = binaries();

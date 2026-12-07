@@ -189,6 +189,61 @@ base, and the iPhone, with no launcher, has no packages until X8.
   text on the view: 128 abutting strokes of the map's colours, an outline, ticks and values. It
   needs nothing new from the renderers, and it reads as drawn in the style, wobble included.
 
+**Planned (X10, the geometry queries; 2026-12-06, after X9):** the Scene row's queries, which no
+milestone had taken. The survey behind it: on the Mac every cached byte is a mapping the CPU can
+read; on the page a body's vertices and triangles go to the GPU alone, its meshlets and face records
+stay in memory, and the kept cache file can be read again by range, as triangle mode reads a
+triangle's number. Nothing records a face's surface kind, area or normal; a pick has a point and no
+normal; there is no spatial index on the CPU.
+- **The methods,** in the Scene group, answered by every `api/2` hub, inside and out:
+
+  | Method | Params | Result |
+  |---|---|---|
+  | `scene.box` | `{document?, nodes}` | `{boxes: [{node, min, max, exact}]}`: each node's box as drawn, from its bodies' points. Past the budget, the box of its bodies' boxes, `exact: false`. |
+  | `scene.faces` | `{document?, node}`, a node that places one body | `{faces: [{face, area, center, normal?, kind?}]}`. `face` as layers name it (`"#id"`, or its number where the file keeps no ids); `area` in the model's units squared; `center` weighted by area; `normal` where the face is flat; `kind` where the file says. |
+  | `scene.at` | `{x, y}` in points | As `pick`, with `normal`: the surface's at the point, from the triangle under it. |
+  | `scene.distance` | `{a, b}`, two targets as layers name them | `{distance, from, to}`, the nearest points; `0` where they touch or cross. |
+  | `scene.mesh` | `{document?, node, encoding?}` | `{positions, triangles, faces, faceIds}`, placed: flat, as `draw.set`'s meshes take them, so a program can colour a part by a field without its own mesh. `faces` gives each triangle's face, an index into `faceIds`. `encoding: "base64"` sends the numbers as little-endian float32 and u32. |
+- **One reader of triangles, in the model layer,** shared by the core and `gcli`. It decodes a
+  body's points, normals, faces and triangles from its segment's records. On the Mac, and in `gcli`,
+  they are read where they are mapped. On the page the core reads the body's ranges of the kept
+  cache file through the host's `readBytes`, a few reads a body, and lets them go with the answer.
+  Nothing is held between questions, so nothing costs while no one asks.
+- **The finest level a surface can read:** the Mac reads a refined body's own triangles; the page,
+  whose refinements live on the GPU alone, reads the level its cache keeps. A page with no kept
+  cache (no storage, or still importing) answers `-32005`, saying why.
+- **Surface kinds are recorded at import,** one byte a face, in a new section of the model segment
+  that older readers skip and the page keeps in memory: plane, cylinder, cone, sphere, torus,
+  revolution, extrusion, B-spline, offset, other. A cache written before has none, and its answers
+  leave `kind` out until the file is imported again; STL files have none.
+- **Distance by branch and bound** over the meshlets' bounding spheres, exact triangle to triangle
+  within the nearest; no index is built or kept.
+- **Budgets:** an answer reads at most 4,000,000 triangles, the drawing room's, and is at most a
+  message's 16 MB; past either, `-32002`, naming which.
+- **Everywhere at once:** the Mac app and the page (with it the iPhone), inside extensions, `gcli
+  measure` for pictures' callers, and an MCP tool, `measure_model`, for AI apps: a part's size, a
+  face's area, the distance between two parts.
+
+*Built (X10):* as planned, with these differences.
+- **Where the code is.** The reader and the measures are in the model layer (`model/body_mesh`,
+  `model/measure`). Reading a query's params and writing its answer is `core/scene_queries`, over a
+  `scene::Scene`: the core uses it for programs, adding the page's reads and `scene.at`'s pick, and
+  `gcli measure` uses it for its command line.
+- **Distance.** A bounding volume hierarchy over each side's triangles, split at the median, four
+  triangles a leaf, is built for the question and dropped with it. The nearest pairs of boxes are
+  searched first, and exact triangle-to-triangle distances are taken in double. Meshlets' spheres
+  were looser than the triangles' own boxes.
+- **The page's reads.** A fresh import's segments now carry their place in the cache file kept, as
+  a streamed one's did, so a body the GPU alone holds is read back from it.
+- **Surface kinds** come from the STEP index when the model is written: the last reference of each
+  face is its surface, and a trimmed surface counts as its basis. The names are `plane`,
+  `cylinder`, `cone`, `sphere`, `torus`, `revolution`, `extrusion`, `bspline`, `offset` and
+  `other`. A file that only OCCT's whole-file reader can read leaves them out, since its worker
+  reports no kinds.
+- **Numbers** are written as floats, the precision the records hold.
+- **`measure_model`** names parts as `get_structure` lists them, or by a path of names where they
+  share one. It answers in text: a size, the largest faces, or a distance with its nearest points.
+
 ### 3. Hooks replace a default, within limits
 
 A hook point has a default, which the kit or the core gives. An extension that registers for it
@@ -634,6 +689,7 @@ pin looks if they want them.
 | X7 | Packages, styles as data, programs started from the viewer, the login item | Built: the CLI, the runner, storage, packages inside the newest viewer, styles on the page and the Mac; the login item tested in a scratch home |
 | X8 | Catalogues, the Extensions page (the hosted site's included), MCP | Built: the page on every surface, the install sheet, signatures, the browser's own packages, the CLI and MCP |
 | X9 | The default catalogue: GeometryView's examples; the linter once it publishes | Built: the examples, made by `Tools/catalogue.mjs`, live once pushed; the linter when it publishes |
+| X10 | The geometry queries: `scene.box`, `scene.faces`, `scene.at`, `scene.distance`, `scene.mesh`; surface kinds recorded at import; `gcli measure` and MCP's `measure_model` | Built (decision 2, "Built (X10)") |
 
 Each lands on Metal and WebGPU, the Mac app and the page (and with it the iPhone), `gcli` and MCP
 together, as ADR 0020's milestones did.

@@ -118,21 +118,22 @@ async function warm(size) {
 }
 
 // Posts each segment the importer has written since the last call, so the page shows the model
-// while it imports.
-function postSegments(step) {
+// while it imports. With `kept`, each says where it is in the cache file kept, so what the GPU
+// alone holds can be read again from there (the geometry queries).
+function postSegments(step, kept = false) {
   const place = step._malloc(16);
   while (step._step_take_segment(place)) {
     const [offset, size] = new Float64Array(step.HEAPF64.buffer, place, 2);
     const pointer = step._step_read(offset, size);
     if (pointer === 0) break;
     const bytes = step.HEAPU8.slice(pointer, pointer + size);
-    self.postMessage({ type: "segment", bytes }, [bytes.buffer]);
+    self.postMessage({ type: "segment", bytes, ...(kept ? { offset } : {}) }, [bytes.buffer]);
   }
   step._free(place);
 }
 
 // Hands the supervisor's slices to the pool until every one is answered.
-function mesh(step, slots, progressive) {
+function mesh(step, slots, progressive, kept = false) {
   const total = step._step_jobs();
   let replies = 0;
   const replacing = new Set();
@@ -201,7 +202,7 @@ function mesh(step, slots, progressive) {
           step.HEAPU8.set(payload, pointer);
           step._step_reply(id, answer.status, answer.faces, answer.unmapped, answer.unmeshed,
                            answer.read, answer.transfer, answer.mesh);
-          if (progressive) postSegments(step);
+          if (progressive) postSegments(step, kept);
           replies += 1;
           slot.heapMB = answer.heapMB;
           // A worker whose allocation failed is full, and its memory never shrinks.
@@ -376,11 +377,11 @@ self.onmessage = async ({ data }) => {
     } else {
       if (step._step_begin() !== 0) throw new Error(step.UTF8ToString(step._step_error()));
       self.postMessage({ type: "progress", done: 0, total: step._step_jobs() });
-      if (data.progressive) postSegments(step); // the model, written by step_begin
+      if (data.progressive) postSegments(step, true); // the model, written by step_begin
       await warm(data.workers);
-      slices = await mesh(step, pool, data.progressive);
+      slices = await mesh(step, pool, data.progressive, true);
       if (step._step_finish() !== 0) throw new Error(step.UTF8ToString(step._step_error()));
-      if (data.progressive) postSegments(step);
+      if (data.progressive) postSegments(step, true);
     }
     const blob = step.HEAPU8.subarray(step._step_blob(), step._step_blob() + step._step_blob_size());
     const stats = new Float64Array(step.HEAPF64.buffer, step._step_stats(), 17);

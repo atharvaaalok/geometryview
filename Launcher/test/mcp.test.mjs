@@ -60,11 +60,11 @@ test("it introduces itself in the client's protocol version", async () => {
   server.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
 });
 
-test("it lists its ten tools with schemas", async () => {
+test("it lists its eleven tools with schemas", async () => {
   const { result } = await call("tools/list", {});
   assert.deepEqual(result.tools.map((tool) => tool.name).sort(),
-                   ["get_structure", "install_extension", "list_programs", "open_in_viewer", "open_model", "render_view",
-                    "run_command", "search_extensions", "start_program", "view_folder"]);
+                   ["get_structure", "install_extension", "list_programs", "measure_model", "open_in_viewer", "open_model",
+                    "render_view", "run_command", "search_extensions", "start_program", "view_folder"]);
   for (const tool of result.tools) {
     assert.equal(tool.inputSchema.type, "object");
   }
@@ -214,6 +214,41 @@ test("it opens a model, lists its parts and pictures one alone", { skip: !exists
   });
   assert.equal(placeAlone.result.isError, true);
   assert.match(placeAlone.result.content[0].text, /pass focus too/);
+});
+
+test("it measures a part's size, its faces, and how far apart two parts are", { skip: !existsSync(model) },
+     async () => {
+  const measure = async (args) => {
+    const { result } = await call("tools/call", { name: "measure_model", arguments: { path: model, ...args } });
+    return result;
+  };
+  // The shaft: 15 across and 18.7 long, from its own points.
+  const shaft = await measure({ part: "shaft" });
+  assert.notEqual(shaft.isError, true, shaft.content[0].text);
+  assert.match(shaft.content[0].text, /^shaft: 15 × 15 × 18\.7 mm, from \[-7\.5, -7\.5, 5\.4\]/);
+  // The whole model, with nothing named.
+  assert.match((await measure({})).content[0].text, /^outrunner_tmotor_u: 87\.\d+ × 87\.\d+ × 29\.1 mm/);
+
+  // Its faces, the largest first, each with its surface's kind where the cache keeps them (one
+  // imported before they were kept doesn't): the round ones curved, the ends flat.
+  const faces = (await measure({ measure: "faces", part: "shaft" })).content[0].text;
+  assert.match(faces, /^shaft: 7 faces, 1600\.\d mm² in all( \(\d+ (cylinder|plane), \d+ (cylinder|plane)\))?\./);
+  assert.match(faces, /\n#\d+( cylinder)?: 880\.\d+ mm², centre \[0, 0, 14\.75\]\n/);
+  assert.match(faces, /\n#\d+( plane)?: 171\.\d+ mm², centre \[0, 0, 5\.4\], normal \[0, 0, -1\]\n/);
+
+  // A name two parts share is named by its path.
+  const shared = await measure({ measure: "faces", part: "outer_ring" });
+  assert.equal(shared.isError, true);
+  assert.match(shared.content[0].text, /2 parts are named "outer_ring": name one by its path, as "outrunner_tmotor_u\/bearing_upper\/outer_ring"/);
+  const ring = await measure({ measure: "faces", part: "outrunner_tmotor_u/bearing_upper/outer_ring" });
+  assert.notEqual(ring.isError, true, ring.content[0].text);
+
+  // The two bearings, 3.6 apart; the magnets, on the rotor's core.
+  const apart = (await measure({ measure: "distance", part: "bearing_upper", to: "bearing_lower" })).content[0].text;
+  assert.match(apart, /^bearing_upper and bearing_lower are 3\.6 mm apart: nearest at \[/);
+  const magnets = await measure({ measure: "distance", part: "magnets", to: "rotor_core" });
+  assert.match(magnets.content[0].text, /magnets and rotor_core (touch|are [\d.e-]+ mm apart)/);
+  assert.equal((await measure({ measure: "faces", part: "magnets" })).isError, true, "42 bodies are not one");
 });
 
 test("it pictures a folder on one sheet, with a numbered index", { skip: !existsSync(model) }, async () => {

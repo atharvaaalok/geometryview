@@ -850,6 +850,16 @@ EMSCRIPTEN_KEEPALIVE void geo_web_ask(u32 ask, u32 question, double x, double y)
     }
 }
 
+EMSCRIPTEN_KEEPALIVE void geo_web_query(u32 ask, const char* method, const char* params,
+                                        u32 length) {
+    if (web.core) {
+        web.core->query(ask, method, {params, length});
+        if (web.core->pendingPick()) {
+            startLoop();
+        }
+    }
+}
+
 EMSCRIPTEN_KEEPALIVE void geo_web_set_reports(u32 reports) {
     if (web.core) {
         web.core->setReports(reports);
@@ -970,15 +980,18 @@ EMSCRIPTEN_KEEPALIVE int geo_web_stream_chunk(double token, const u8* bytes, u32
 }
 
 /// One whole segment of a file being imported for `token`, as the importer wrote it, so the model
-/// shows while it imports. Returns 1 to go on, 0 if the import was cancelled, -1 if the segment
-/// proved invalid, which ends the import.
-EMSCRIPTEN_KEEPALIVE int geo_web_import_segment(double token, const u8* bytes, u32 size) {
+/// shows while it imports; `offset`, where it is in the cache file kept, or -1 if it isn't kept.
+/// Returns 1 to go on, 0 if the import was cancelled, -1 if the segment proved invalid, which ends
+/// the import.
+EMSCRIPTEN_KEEPALIVE int geo_web_import_segment(double token, const u8* bytes, u32 size,
+                                                double offset) {
     const auto found = web.streams.find(u64(token));
     if (found == web.streams.end()) {
         return 0;
     }
     std::string error;
-    if (!found->second.reader->takeSegment({bytes, size}, error)) {
+    const u64 at = offset >= 0.0 ? u64(offset) : scene::Segment::kUnknownOffset;
+    if (!found->second.reader->takeSegment({bytes, size}, error, at)) {
         web.streams.erase(found);
         web.core->importFinished(u64(token), {false, false, error, ""});
         return -1;

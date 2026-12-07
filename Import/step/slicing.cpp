@@ -184,6 +184,53 @@ void addMergedFaces(const Part21& index, const Structure& structure, const Defin
               });
 }
 
+// The kind of surface a face lies on: an ADVANCED_FACE's or FACE_SURFACE's geometry is its last
+// reference. A trimmed surface is its basis's kind; one the importer doesn't know is Other.
+format::SurfaceKind surfaceKindOf(const Part21& index, u32 face) {
+    using format::SurfaceKind;
+    std::span<const u32> refs = index.refsOf(face);
+    if (refs.empty() || refs.back() == kNoRecord) {
+        return SurfaceKind::Unknown;
+    }
+    u32 surface = refs.back();
+    for (int depth = 0; depth < 4 && index.kinds[surface] == Kind::RECTANGULAR_TRIMMED_SURFACE;
+         ++depth) {
+        refs = index.refsOf(surface);
+        if (refs.empty() || refs.front() == kNoRecord) {
+            return SurfaceKind::Other;
+        }
+        surface = refs.front(); // its basis
+    }
+    switch (index.kinds[surface]) {
+    case Kind::PLANE:
+        return SurfaceKind::Plane;
+    case Kind::CYLINDRICAL_SURFACE:
+        return SurfaceKind::Cylinder;
+    case Kind::CONICAL_SURFACE:
+        return SurfaceKind::Cone;
+    case Kind::SPHERICAL_SURFACE:
+        return SurfaceKind::Sphere;
+    case Kind::TOROIDAL_SURFACE:
+    case Kind::DEGENERATE_TOROIDAL_SURFACE:
+        return SurfaceKind::Torus;
+    case Kind::SURFACE_OF_REVOLUTION:
+        return SurfaceKind::Revolution;
+    case Kind::SURFACE_OF_LINEAR_EXTRUSION:
+        return SurfaceKind::Extrusion;
+    case Kind::B_SPLINE_SURFACE:
+    case Kind::B_SPLINE_SURFACE_WITH_KNOTS:
+    case Kind::BEZIER_SURFACE:
+    case Kind::QUASI_UNIFORM_SURFACE:
+    case Kind::RATIONAL_B_SPLINE_SURFACE:
+    case Kind::UNIFORM_SURFACE:
+        return SurfaceKind::BSpline;
+    case Kind::OFFSET_SURFACE:
+        return SurfaceKind::Offset;
+    default:
+        return SurfaceKind::Other;
+    }
+}
+
 ModelData modelFrom(const Part21& index, const Structure& structure,
                     const Definitions& definitions) {
     ModelData model;
@@ -227,6 +274,11 @@ ModelData modelFrom(const Part21& index, const Structure& structure,
         model.definitionSources.push_back(index.ids[structure.bodies[d.body].record]);
     }
     addMergedFaces(index, structure, definitions, model);
+    // Each face's surface, in the faces' own order: the geometry's face numbers.
+    model.faceKinds.reserve(definitions.faces.size());
+    for (const FaceUse& face : definitions.faces) {
+        model.faceKinds.push_back(u8(surfaceKindOf(index, face.record)));
+    }
     return model;
 }
 

@@ -147,6 +147,10 @@ public:
     std::optional<std::pair<double, double>> pendingPick() const;
     /// Which reports are made (GeoReport bits); none, as at first, makes none.
     void setReports(u32 reports);
+    /// A geometry query (geo_engine_query; ADR 0023, X10): `method` with its params as JSON,
+    /// answered as GeoEventAnswer with GeoAskQuery as its total, with its result or {"error":
+    /// {"code", "message"}}. What it needs of a cache file not in memory is read first.
+    void query(u32 ask, std::string_view method, std::string_view params);
 
     // ---- Hooks programs answer (core_hooks.cpp)
     /// Which hook points programs answer (GeoHook bits), in place of the viewer's defaults.
@@ -393,9 +397,30 @@ private:
     struct HeldPick {
         u32 ask;
         double x, y;
-        u64 since; // the frame it waits for: the one owed when it was asked, if any
+        u64 since;          // the frame it waits for: the one owed when it was asked, if any
+        bool query = false; // scene.at's: answered with the surface's normal at the point
     };
     std::vector<HeldPick> heldPicks_;
+
+    // ---- Geometry queries (core_queries.cpp): each waiting on the bytes of the bodies it reads.
+    struct Query;
+    struct QueryRead {
+        u64 read = 0;
+        std::shared_ptr<Query> query;
+        u32 body = 0;
+        u32 range = 0; // points, high bits, triangles or faces
+    };
+    std::vector<std::shared_ptr<Query>> queries_;
+    std::vector<QueryRead> queryReads_;
+    void readQueryBodies(const std::shared_ptr<Query>& query);
+    /// Takes bytes a query read; false if `read` was not one of its.
+    bool queryBytes(u64 read, std::optional<std::span<const u8>> bytes);
+    void finishQuery(Query& query);
+    void answerQuery(Query& query, const std::string& answer);
+    /// scene.at, once its pick is in: the surface's normal added to it.
+    void normalOfPick(u32 ask, const std::string& pick);
+    /// Answers every query waiting, as what they read from closes.
+    void abandonQueries();
 
     // Triangle mode (ADR 0021; core_triangles.cpp). A ray test asked of the renderer, waiting for
     // its answer: one at a time, a newer replacing it.

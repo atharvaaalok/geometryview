@@ -53,6 +53,15 @@
         "sectionPlanes": { "type": "integer", "minimum": 0 }
       }
     },
+    "scene": {
+      "description": "Protocol 2: the geometry queries this viewer answers, and the most triangles one reads (protocol-2.md, \"Scene\").",
+      "type": "object",
+      "required": ["queries", "triangles"],
+      "properties": {
+        "queries": { "$ref": "#/$defs/names" },
+        "triangles": { "type": "integer", "minimum": 1 }
+      }
+    },
     "appearance": {
       "description": "Protocol 2: what appearances may give (protocol-2.md, \"Appearance\").",
       "type": "object",

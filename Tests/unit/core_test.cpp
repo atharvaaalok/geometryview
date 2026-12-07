@@ -2975,6 +2975,94 @@ TEST_CASE(
           std::array{double(bounds->max.x), double(bounds->max.y), double(bounds->max.z)});
 }
 
+TEST_CASE("geometry queries: boxes, faces, meshes, distances and the normal under a point") {
+    Rig rig;
+    rig.core.resize(800, 600, 2.0f);
+    rig.openTwoMeshes(); // two copies of a unit square in z = 0, made of two triangles
+    const auto query = [&](u32 ask, std::string_view method, std::string_view params) {
+        rig.core.query(ask, method, params);
+        REQUIRE(!rig.host.answers.empty());
+        CHECK(rig.host.answers.back().ask == ask);
+        CHECK(rig.host.answers.back().question == GeoAskQuery);
+        return rig.host.answers.back().json;
+    };
+    const auto code = [](const std::string& json) {
+        json::Value value;
+        std::string error;
+        REQUIRE(json::parse(json, value, error));
+        return value["error"]["code"].asNumber();
+    };
+
+    // A box from the points drawn, exact.
+    std::string box = query(1, "scene.box", R"({"nodes": [0]})");
+    CHECK(box.find("\"exact\": true") != std::string::npos);
+    CHECK(vectorAfter(box, "min") == std::array{0.0, 0.0, 0.0});
+    CHECK(vectorAfter(box, "max") == std::array{1.0, 1.0, 0.0});
+
+    // Its faces: one, flat, its area 1 and its centre the middle.
+    const std::string faces = query(2, "scene.faces", R"({"node": 0})");
+    CHECK(numberAfter(faces, "area") == doctest::Approx(1.0));
+    CHECK(vectorAfter(faces, "center") == std::array{0.5, 0.5, 0.0});
+    CHECK(vectorAfter(faces, "normal")[2] == doctest::Approx(1.0));
+
+    // Its mesh, placed, in JSON and base64.
+    const std::string mesh = query(3, "scene.mesh", R"({"node": 0})");
+    json::Value value;
+    std::string error;
+    REQUIRE(json::parse(mesh, value, error));
+    CHECK(value["positions"].size() % 3 == 0);
+    CHECK(value["triangles"].size() == 6);
+    CHECK(value["faces"].size() == 2);
+    CHECK(value["faceIds"].size() == 1);
+    const std::string packed = query(4, "scene.mesh", R"({"node": 0, "encoding": "base64"})");
+    REQUIRE(json::parse(packed, value, error));
+    CHECK(value["encoding"].asString() == "base64");
+    CHECK(value["triangles"].asString().size() == 4 * ((6 * 4 + 2) / 3));
+
+    // The two copies touch: 0 apart, at a point they share.
+    std::string distance =
+        query(5, "scene.distance", R"({"a": {"names": []}, "b": {"document": 1, "names": []}})");
+    CHECK(numberAfter(distance, "distance") == 0.0);
+
+    // Errors: as the protocol numbers them.
+    CHECK(code(query(6, "scene.box", R"({"nodes": [9]})")) == -32602);
+    CHECK(code(query(7, "scene.box", R"({})")) == -32602);
+    CHECK(code(query(8, "scene.what", R"({})")) == -32601);
+    CHECK(code(query(9, "scene.faces", R"({"node": 0, "document": 5})")) == -32602);
+    CHECK(code(query(10, "scene.distance",
+                     R"({"a": {"names": ["nothing"]}, "b": {"names": []}})")) == -32602);
+    CHECK(code(query(11, "scene.box", "[")) == -32602);
+
+    // The normal under a point: a pick, with the surface's normal added.
+    rig.renderer.pixel = render::PixelHit{1, 10.0};
+    while (rig.core.frame()) {
+    }
+    const std::string at = query(12, "scene.at", R"({"x": 100, "y": 100})");
+    CHECK(at.find("\"face\": 0") != std::string::npos);
+    CHECK(std::abs(vectorAfter(at, "normal")[2]) == doctest::Approx(1.0));
+    rig.renderer.pixel.reset();
+    CHECK(query(13, "scene.at", R"({"x": 100, "y": 100})") == "{}");
+    CHECK(code(query(14, "scene.at", R"({"x": 100})")) == -32602);
+
+    // With nothing open, no model.
+    rig.core.close();
+    CHECK(code(query(15, "scene.box", R"({"nodes": [0]})")) == -32004);
+}
+
+TEST_CASE("geometry queries before a body's geometry arrives: a loose box, and not yet") {
+    Rig rig;
+    rig.core.resize(800, 600, 2.0f);
+    rig.open(); // a model with no geometry
+    rig.core.query(1, "scene.box", R"({"nodes": [2]})");
+    const std::string box = rig.host.answers.back().json;
+    CHECK(box.find("\"exact\": false") != std::string::npos);
+    rig.core.query(2, "scene.faces", R"({"node": 2})");
+    CHECK(rig.host.answers.back().json.find("\"code\": -32005") != std::string::npos);
+    // A part of two bodies is not one body to measure.
+    rig.core.query(3, "scene.faces", R"({"node": 1})");
+    CHECK(rig.host.answers.back().json.find("\"code\": -32602") != std::string::npos);
+}
+
 TEST_CASE("reports cost nothing until asked for: the camera once a frame it moves, and clicks") {
     Rig rig;
     rig.core.resize(800, 600, 2.0f);

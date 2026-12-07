@@ -499,17 +499,27 @@ uint32_t geo_tone_swatch(GeoStyle style, uint32_t tone);
 ///   XXH3-128 of the file's contents)}]}, each that has finished opening.
 /// - GeoAskScene: {"faces", "triangles", "min": [x, y, z], "max": [x, y, z]}, of everything open;
 ///   the box is all zeros while nothing is.
+/// - GeoAskQuery is never asked here: it is the question geo_engine_query's answers give.
 typedef enum GeoQuestion {
     GeoAskCamera = 0,
     GeoAskPick = 1,
     GeoAskSelection = 2,
     GeoAskFiles = 3,
     GeoAskScene = 4,
+    GeoAskQuery = 5,
 } GeoQuestion;
 
 /// Asks a question, answered by GeoEventAnswer with `ask` as its done. A pick waits for the frame
 /// that shows what is at its point, if it must.
 void geo_engine_ask(GeoEngine* engine, uint32_t ask, GeoQuestion question, double x, double y);
+
+/// A geometry query (ADR 0023, X10; Docs/api/protocol-2.md, "Scene"): `method` is scene.box,
+/// scene.faces, scene.mesh, scene.distance or scene.at, and `params` its params, JSON of `length`
+/// bytes. Answered by GeoEventAnswer with `ask` as its done and GeoAskQuery as its total: the
+/// result, or {"error": {"code", "message"}} with the protocol's code. What it needs of a cache
+/// file that is not in memory is read first, through the host; a pick, at the frame that shows it.
+void geo_engine_query(GeoEngine* engine, uint32_t ask, const char* method, const char* params,
+                      size_t length);
 
 /// Reports made as things happen, which cost nothing until asked for.
 typedef enum GeoReport {

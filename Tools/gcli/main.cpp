@@ -1,12 +1,15 @@
 // gcli: the headless command-line front end used for rendering, benchmarks and tests.
 #include "annotate_check.h"
+#include "base/fmt.h"
 #include "base/time.h"
+#include "core/scene_queries.h"
 #include "engine.h"
 #include "format/blob.h"
 #include "import.h"
 #include "library_command.h"
 #include "render_command.h"
 #include "scene/facts.h"
+#include "scene/scene.h"
 #include "sheet.h"
 
 #include <algorithm>
@@ -364,6 +367,53 @@ int treeCommand(const char* path) {
     return 1;
 }
 
+// A geometry query of a cache file (ADR 0023, X10; Docs/api/protocol-2.md, "Scene"): `method`
+// with its params as JSON, answered as the viewer answers programs, the file opened as document 0.
+// Prints the result, or {"error": {"code", "message"}} and fails. scene.at, which picks in a view,
+// is not offered: gcli has none.
+int measureCommand(const char* path, std::string_view method, std::string_view params) {
+    const auto fail = [](const std::string& answer) {
+        std::println("{}", answer);
+        return 1;
+    };
+    const int fd = ::open(path, O_RDONLY);
+    std::vector<std::shared_ptr<scene::Segment>> segments;
+    std::string error;
+    if (fd < 0 || !scene::openCacheFile(fd, segments, error)) {
+        if (fd >= 0) {
+            close(fd);
+        }
+        return fail(engine::queryError(-32004, fmt("{} is not a cache file: {}", path, error)));
+    }
+    close(fd); // the segments keep their mappings
+    scene::Scene scene;
+    scene::Document& document = scene.document(scene.addDocument());
+    for (const std::shared_ptr<scene::Segment>& segment : segments) {
+        if (!document.add(segment, error)) {
+            return fail(engine::queryError(-32004, error));
+        }
+    }
+    engine::SceneQuery query;
+    if (!engine::readQuery(scene, method, params, query, error)) {
+        return fail(error);
+    }
+    if (query.kind == engine::SceneQuery::Kind::At) {
+        return fail(engine::queryError(-32005, "gcli has no view to pick in."));
+    }
+    for (engine::SceneQuery::Body& body : query.bodies) {
+        std::optional<model::BodyRanges> ranges;
+        if (!engine::findBody(scene, body, ranges, error)) {
+            return fail(error);
+        }
+        if (!body.ready) {
+            return fail(engine::queryError(-32005, "Its triangles are not in memory."));
+        }
+    }
+    const std::string answer = engine::answerSceneQuery(scene, query);
+    std::println("{}", answer);
+    return answer.starts_with("{\"error\"") ? 1 : 0;
+}
+
 } // namespace
 
 int main(int argc, const char** argv) {
@@ -387,6 +437,9 @@ int main(int argc, const char** argv) {
     if (command == "tree" && argc == 3) {
         return treeCommand(argv[2]);
     }
+    if (command == "measure" && (argc == 4 || argc == 5)) {
+        return measureCommand(argv[2], argv[3], argc == 5 ? argv[4] : "{}");
+    }
     if (command == "sheet") {
         return gcli::sheetCommand(argc, argv);
     }
@@ -402,6 +455,8 @@ int main(int argc, const char** argv) {
     std::println(stderr, "       gcli stats <blob>");
     std::println(stderr, "       gcli facts <blob>");
     std::println(stderr, "       gcli tree <blob>");
+    std::println(stderr, "       gcli measure <blob> scene.box|scene.faces|scene.mesh|"
+                         "scene.distance [params-json]");
     std::println(stderr, "       gcli render <metallib> <blob> <png> [width height azimuth "
                          "elevation ortho|perspective style colour section plain|overlay "
                          "isolate triangles | --flags]");

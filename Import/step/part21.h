@@ -21,6 +21,9 @@ inline constexpr u32 kNoRecord = 0xFFFFFFFF;
     X(ADVANCED_FACE)                                                                               \
     X(AXIS1_PLACEMENT)                                                                             \
     X(AXIS2_PLACEMENT_3D)                                                                          \
+    X(B_SPLINE_SURFACE)                                                                            \
+    X(B_SPLINE_SURFACE_WITH_KNOTS)                                                                 \
+    X(BEZIER_SURFACE)                                                                              \
     X(BREP_WITH_VOIDS)                                                                             \
     X(CARTESIAN_POINT)                                                                             \
     X(CARTESIAN_TRANSFORMATION_OPERATOR_3D)                                                        \
@@ -29,11 +32,14 @@ inline constexpr u32 kNoRecord = 0xFFFFFFFF;
     X(COLOUR_RGB)                                                                                  \
     X(COMPLEX_TRIANGULATED_FACE)                                                                   \
     X(COMPLEX_TRIANGULATED_SURFACE_SET)                                                            \
+    X(CONICAL_SURFACE)                                                                             \
     X(CONNECTED_FACE_SET)                                                                          \
     X(CONSTRUCTIVE_GEOMETRY_REPRESENTATION)                                                        \
     X(CONSTRUCTIVE_GEOMETRY_REPRESENTATION_RELATIONSHIP)                                           \
     X(CONTEXT_DEPENDENT_SHAPE_REPRESENTATION)                                                      \
     X(CONVERSION_BASED_UNIT)                                                                       \
+    X(CYLINDRICAL_SURFACE)                                                                         \
+    X(DEGENERATE_TOROIDAL_SURFACE)                                                                 \
     X(DIRECTION)                                                                                   \
     X(DRAUGHTING_PRE_DEFINED_COLOUR)                                                               \
     X(EDGE_BASED_WIREFRAME_SHAPE_REPRESENTATION)                                                   \
@@ -57,11 +63,13 @@ inline constexpr u32 kNoRecord = 0xFFFFFFFF;
     X(MAPPED_ITEM)                                                                                 \
     X(NAMED_UNIT)                                                                                  \
     X(NEXT_ASSEMBLY_USAGE_OCCURRENCE)                                                              \
+    X(OFFSET_SURFACE)                                                                              \
     X(OPEN_SHELL)                                                                                  \
     X(ORIENTED_CLOSED_SHELL)                                                                       \
     X(ORIENTED_FACE)                                                                               \
     X(ORIENTED_OPEN_SHELL)                                                                         \
     X(OVER_RIDING_STYLED_ITEM)                                                                     \
+    X(PLANE)                                                                                       \
     X(PRESENTATION_STYLE_ASSIGNMENT)                                                               \
     X(PRESENTATION_STYLE_BY_CONTEXT)                                                               \
     X(PRODUCT)                                                                                     \
@@ -70,6 +78,9 @@ inline constexpr u32 kNoRecord = 0xFFFFFFFF;
     X(PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE)                                          \
     X(PRODUCT_DEFINITION_SHAPE)                                                                    \
     X(PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS)                                                \
+    X(QUASI_UNIFORM_SURFACE)                                                                       \
+    X(RATIONAL_B_SPLINE_SURFACE)                                                                   \
+    X(RECTANGULAR_TRIMMED_SURFACE)                                                                 \
     X(REPRESENTATION)                                                                              \
     X(REPRESENTATION_MAP)                                                                          \
     X(REPRESENTATION_RELATIONSHIP)                                                                 \
@@ -82,6 +93,7 @@ inline constexpr u32 kNoRecord = 0xFFFFFFFF;
     X(SI_UNIT)                                                                                     \
     X(SPHERICAL_SURFACE)                                                                           \
     X(STYLED_ITEM)                                                                                 \
+    X(SURFACE_OF_LINEAR_EXTRUSION)                                                                 \
     X(SURFACE_OF_REVOLUTION)                                                                       \
     X(SURFACE_SIDE_STYLE)                                                                          \
     X(SURFACE_STYLE_FILL_AREA)                                                                     \
@@ -96,6 +108,7 @@ inline constexpr u32 kNoRecord = 0xFFFFFFFF;
     X(TOROIDAL_SURFACE)                                                                            \
     X(TRIANGULATED_FACE)                                                                           \
     X(TRIANGULATED_SURFACE_SET)                                                                    \
+    X(UNIFORM_SURFACE)                                                                             \
     X(VERTEX_POINT)
 
 enum class Kind : u16 {

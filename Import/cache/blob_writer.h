@@ -24,6 +24,8 @@ struct ModelData {
     std::vector<u32> definitionSources;
     std::vector<format::BodyFaces> bodyFaces;
     std::vector<u32> faceIds;
+    // Each face's format::SurfaceKind, definition by definition; empty where the file says none.
+    std::vector<u8> faceKinds;
 };
 
 /// Told about each segment once it is safely in the file.
