@@ -112,25 +112,93 @@ const libraryStore = new LibraryStore({ backend: params.get("backend") ?? undefi
 const status = new StatusCard({ onOpen: () => chooseFile(false), onConnect: () => connectFolder(),
                                 canConnect: libraryStore.canConnect, phone });
 document.body.append(status.element);
-// Packs an annotation layer's meshes in an import worker of their own, ended afterwards, as an STL
-// file's is: { done, a promise of the cache file's bytes, and cancel }.
+// Packs the meshes the engine asks for, an annotation layer's and the programs' drawings', in one
+// import worker kept for them while they keep coming, a request at a time: { done, a promise of
+// the cache file's bytes, and cancel }. What the last few requests made is kept, so meshes shown
+// again as they were, a focus stepped back to or a drawing set again, aren't packed again.
+const meshPacks = { worker: null, idle: 0, turn: Promise.resolve(), kept: new Map(), packed: 0 };
+const kKeptPacks = 8;
+const kKeptPackBytes = 64 * 1024 * 1024;
+const kPackWorkerIdleMs = 60_000;
+
+function endPackWorker() {
+  clearTimeout(meshPacks.idle);
+  meshPacks.worker?.terminate();
+  meshPacks.worker = null;
+}
+
+// The request's SHA-256, where the page may work one out; null, and nothing kept, where not.
+async function packKey(request) {
+  if (!globalThis.crypto?.subtle) return null;
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", request));
+  return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function keepPack(key, blob) {
+  if (!key || blob.length > kKeptPackBytes / 4) return;
+  meshPacks.kept.set(key, blob);
+  let bytes = 0;
+  for (const kept of meshPacks.kept.values()) bytes += kept.length;
+  for (const [oldest, kept] of meshPacks.kept) {
+    if (meshPacks.kept.size <= kKeptPacks && bytes <= kKeptPackBytes) break;
+    meshPacks.kept.delete(oldest);
+    bytes -= kept.length;
+  }
+}
+
 function packMeshes(request) {
-  const worker = new Worker(new URL("./import-worker.js", import.meta.url), { type: "module" });
-  let fail;
-  const done = new Promise((resolve, reject) => {
-    fail = reject;
-    worker.onmessage = ({ data }) => {
-      worker.terminate();
-      if (data.type === "done") resolve(data.blob);
-      else reject(new Error(data.message));
-    };
-    worker.onerror = (event) => {
-      worker.terminate();
-      reject(new Error(event.message ?? "The importer failed."));
-    };
-  });
-  worker.postMessage({ type: "meshes", bytes: request }, [request.buffer]);
-  return { done, cancel: () => { worker.terminate(); fail(new Error("cancelled")); } };
+  let cancelled = false;
+  let running = null;
+  const done = (async () => {
+    const key = await packKey(request);
+    const kept = key && meshPacks.kept.get(key);
+    if (kept) {
+      meshPacks.kept.delete(key);
+      meshPacks.kept.set(key, kept);
+      return kept;
+    }
+    // One request at a time: the worker answers the one it was given.
+    const before = meshPacks.turn;
+    let next;
+    meshPacks.turn = new Promise((resolve) => { next = resolve; });
+    try {
+      await before;
+      if (cancelled) throw new Error("cancelled");
+      clearTimeout(meshPacks.idle);
+      meshPacks.worker ??= new Worker(new URL("./import-worker.js", import.meta.url), { type: "module" });
+      const worker = meshPacks.worker;
+      const blob = await new Promise((resolve, reject) => {
+        running = reject;
+        worker.onmessage = ({ data }) => {
+          if (data.type === "done") resolve(data.blob);
+          else reject(new Error(data.message));
+        };
+        worker.onerror = (event) => {
+          endPackWorker();
+          reject(new Error(event.message ?? "The importer failed."));
+        };
+        worker.postMessage({ type: "meshes", bytes: request }, [request.buffer]);
+      });
+      meshPacks.packed += 1;
+      keepPack(key, blob);
+      return blob;
+    } finally {
+      running = null;
+      if (meshPacks.worker) meshPacks.idle = setTimeout(endPackWorker, kPackWorkerIdleMs);
+      next();
+    }
+  })();
+  return {
+    done,
+    cancel: () => {
+      cancelled = true;
+      // Packing can't be stopped where it is: the worker goes, and the next request starts another.
+      if (running) {
+        endPackWorker();
+        running(new Error("cancelled"));
+      }
+    },
+  };
 }
 
 // The engine may speak while it starts, before the chrome below exists to listen.
@@ -170,6 +238,8 @@ function webgpuAdvice() {
   return navigator.gpu ? "" : " Open it in a current Chrome, Edge or Safari.";
 }
 window.geometryView = engine; // for the console and the shell's checks
+// How many mesh requests were packed, and how many packs are kept, for the page's tests.
+window.geometryViewMeshPacks = () => ({ packed: meshPacks.packed, kept: meshPacks.kept.size });
 // The picture Copy and Save would make, its size and bytes, and with data, the PNG as a data URL:
 // for the page's checks.
 window.geometryViewPicture = async ({ data = false } = {}) => {
