@@ -2,7 +2,7 @@
 // the page's own service worker adds (isolation-worker.js). Extensions inside the viewer run there
 // as everywhere: the frames they run and show panels in, whose navigations no service worker sees,
 // are made from their pages' text (frames.js), or the browser blocks them for want of COEP. The
-// page's scripted check of extensions (viewer.js, test=extensions) runs on the gearbox it imports,
+// page's scripted check of extensions (self-tests.js, test=extensions) runs on the gearbox it imports,
 // and posts its report here.
 //
 // It needs Chrome and WebGPU, so it runs only with GEOMETRYVIEW_E2E=1, as page.test.mjs does.
