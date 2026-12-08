@@ -1,30 +1,27 @@
 #!/usr/bin/env node
-// GeometryView's own catalogue (ADR 0023, decision 8; Docs/api/catalogues.md): the examples, each
-// a zip in catalogue/, listed in geometryview-catalogue.json at the repository's root, which the
-// viewer reads from GitHub's raw files (readable from any page, as the hosted site and the iPhone
-// need).
+// GeometryView's own extensions, the examples (ADR 0023, decision 8; Docs/api/catalogues.md): each
+// packed as a zip in catalogue/, served from this repository's raw files, and listed in GeometryView's
+// catalogue, which github.com/geometryview/catalogue keeps, one file of entries/ for each, beside
+// everyone else's.
 //
-//   node Tools/catalogue.mjs           packs any example whose version is new, and writes the list
-//   node Tools/catalogue.mjs --check   says whether both are in step with the examples, and
-//                                      downloads each listed package to check it; exits 1 if not
+//   node Tools/catalogue.mjs                  packs any example whose version is new
+//   node Tools/catalogue.mjs --into <folder>  and writes each example's entry into a copy of the
+//                                             catalogue's repository, to commit there
+//   node Tools/catalogue.mjs --check          says whether every example's version is packed and
+//                                             listed in the catalogue as published; exits 1 if not
 //
 // A version once packed is never packed again: an example changed under the same version is
 // refused, as its zip's SHA-256 is what viewers checked. Zips store their files uncompressed, with
 // no times, so the same files make the same bytes on any computer and any Node.
 //
-// Other publishers' extensions are listed after the examples, as catalogue/listed.json gives them:
-// a JSON array of catalogue entries (Docs/api/catalogue-1.schema.json's `extensions`), each
-// package hosted by its publisher. Each is checked as the catalogue's schema says; --check
-// downloads every version's package for every platform it lists, and checks it as an install
-// would: its size and SHA-256, its signature if it has one, and its manifest.
+// geometryview-catalogue.json, at the repository's root, is where viewers before 0.13.1 read the
+// catalogue: .github/workflows/catalogue-mirror.yml keeps it a copy of the published one.
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { inflateRawSync } from "node:zlib";
-import { checkCatalogue } from "../Web/viewer/api/catalogue.js";
-import { checkPackage } from "../Web/viewer/api/install.js";
+import { kDefaultCatalogue } from "../Web/viewer/api/catalogue.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const kRaw = "https://raw.githubusercontent.com/atharvaaalok/geometryview/main";
@@ -105,8 +102,9 @@ function folderFiles(folder) {
   return files;
 }
 
-/// The catalogue as the examples make it now: `{ json, zips: [{ file, bytes, fresh }], problems }`,
-/// `fresh` for a version not yet packed. `problems` lists examples changed under a packed version.
+/// The examples as packed now: `{ entries, zips: [{ file, bytes, fresh }], problems }`, `entries`
+/// their catalogue entries, every version packed, newest first; `fresh` for a version not yet
+/// packed. `problems` lists examples changed under a packed version.
 export function build(at = root) {
   const problems = [];
   const zips = [];
@@ -143,70 +141,7 @@ export function build(at = root) {
       })),
     });
   }
-  // Others' extensions, after the examples, as listed.json gives them.
-  const listed = listedEntries(at, problems);
-  for (const entry of listed) {
-    if (extensions.some((e) => e.id === entry.id)) problems.push(`catalogue/listed.json lists ${entry.id} twice, or an example's id.`);
-    else extensions.push(entry);
-  }
-  const json = {
-    schema: "geometryview.catalogue/1",
-    name: "GeometryView",
-    owner: "GeometryView",
-    homepage: "https://github.com/atharvaaalok/geometryview",
-    extensions,
-  };
-  return { json: `${JSON.stringify(json, null, 2)}\n`, zips, problems, listed };
-}
-
-// catalogue/listed.json's entries, as written, once the catalogue's checks take every one whole;
-// what is wrong with any goes on `problems`.
-function listedEntries(at, problems) {
-  const file = join(at, "catalogue", "listed.json");
-  if (!existsSync(file)) return [];
-  let entries;
-  try {
-    entries = JSON.parse(readFileSync(file, "utf8"));
-  } catch (error) {
-    problems.push(`catalogue/listed.json can't be read: ${error.message}`);
-    return [];
-  }
-  if (!Array.isArray(entries)) {
-    problems.push("catalogue/listed.json is a list of catalogue entries.");
-    return [];
-  }
-  const { catalogue, problems: wrong, left } = checkCatalogue({ schema: "geometryview.catalogue/1", name: "Listed",
-                                                                 extensions: entries });
-  problems.push(...wrong.map((p) => `catalogue/listed.json: ${p}`));
-  if (!catalogue || left > 0) return [];
-  return entries;
-}
-
-/// Downloads each listed entry's every package and checks it as an install would: its size, its
-/// SHA-256, its signature if it has one, and its manifest. Resolves to what is wrong, if anything.
-export async function checkListed(entries, { fetch = globalThis.fetch } = {}) {
-  const problems = [];
-  const fetchBytes = async (url, most) => {
-    const response = await fetch(url, { redirect: "follow" });
-    if (!response.ok) throw new Error(`${url} answered ${response.status}.`);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.length > most) throw new Error(`${url} is larger than its entry says.`);
-    return bytes;
-  };
-  const inflate = async (bytes, size) => new Uint8Array(inflateRawSync(bytes, { maxOutputLength: Math.max(size, 1) }));
-  for (const entry of entries) {
-    for (const version of entry.versions) {
-      for (const [platform, zip] of Object.entries(version.packages)) {
-        try {
-          await checkPackage({ entry, pick: { ...version, zip, platform }, catalogue: "listed", fetchBytes, inflate,
-                               version: null });
-        } catch (error) {
-          problems.push(`${entry.id} ${version.version} (${platform}): ${error.message}`);
-        }
-      }
-    }
-  }
-  return problems;
+  return { entries: extensions, zips, problems };
 }
 
 // The manifest in one of our stored zips.
@@ -227,33 +162,46 @@ function compare(a, b) {
   return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
 }
 
+// Each example's entry as the published catalogue lists it, or what is wrong.
+async function unpublished(entries, { fetch = globalThis.fetch } = {}) {
+  const response = await fetch(kDefaultCatalogue, { cache: "no-store" });
+  if (!response.ok) return [`${kDefaultCatalogue} answered ${response.status}.`];
+  const published = new Map(((await response.json()).extensions ?? []).map((e) => [e.id, e]));
+  return entries.filter((e) => JSON.stringify(published.get(e.id)) !== JSON.stringify(e))
+    .map((e) => `${e.id} ${e.versions[0].version} isn't listed as packed in ${kDefaultCatalogue}`);
+}
+
+const entryText = (entry) => `${JSON.stringify(entry, null, 2)}\n`;
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { json, zips, problems } = build();
-  const listed = join(root, "geometryview-catalogue.json");
+  const { entries, zips, problems } = build();
   if (problems.length > 0) {
     console.error(problems.join("\n"));
     process.exit(1);
   }
   if (process.argv.includes("--check")) {
-    const stale = zips.filter((z) => z.fresh).map((z) => `catalogue/${z.file} isn't packed`);
-    if (!existsSync(listed) || readFileSync(listed, "utf8") !== json) stale.push("geometryview-catalogue.json is out of step");
-    const wrong = await checkListed(build().listed);
-    if (wrong.length > 0) {
-      console.error(wrong.join("\n"));
-      process.exit(1);
-    }
+    const stale = zips.filter((z) => z.fresh).map((z) => `catalogue/${z.file} isn't packed: run node Tools/catalogue.mjs`);
+    stale.push(...(await unpublished(entries)).map((p) => `${p}: node Tools/catalogue.mjs --into <a copy of ` +
+                                                       "github.com/geometryview/catalogue>, and commit it there"));
     if (stale.length > 0) {
-      console.error(`${stale.join("\n")}\nRun node Tools/catalogue.mjs.`);
+      console.error(stale.join("\n"));
       process.exit(1);
     }
-    console.log("The catalogue is in step with the examples.");
+    console.log("Every example is packed and listed.");
   } else {
     mkdirSync(join(root, "catalogue"), { recursive: true });
     for (const zip of zips.filter((z) => z.fresh)) {
       writeFileSync(join(root, "catalogue", zip.file), zip.bytes);
       console.log(`packed catalogue/${zip.file}`);
     }
-    writeFileSync(listed, json);
-    console.log("wrote geometryview-catalogue.json");
+    const into = process.argv.indexOf("--into");
+    if (into > 0 && process.argv[into + 1]) {
+      const folder = join(resolve(process.argv[into + 1]), "entries");
+      mkdirSync(folder, { recursive: true });
+      for (const entry of entries) {
+        writeFileSync(join(folder, `${entry.id}.json`), entryText(entry));
+        console.log(`wrote ${join(folder, `${entry.id}.json`)}`);
+      }
+    }
   }
 }

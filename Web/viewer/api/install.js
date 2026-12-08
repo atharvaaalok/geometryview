@@ -10,7 +10,7 @@
 // - A package from a catalogue reaches no address on this computer or its network: only one the
 //   person adds from a folder of their own may.
 
-import { keyFingerprint, sha256Hex, verifySignature } from "./catalogue.js";
+import { catalogueAddress, keyFingerprint, sha256Hex, verifySignature } from "./catalogue.js";
 import { checkManifest, compareVersions, kManifestFile, namedOnPath, outsideFor } from "./manifest.js";
 import { unzip } from "./zip.js";
 
@@ -108,7 +108,7 @@ export async function checkPackage({ entry, pick, catalogue, fetchBytes, inflate
   // Installed before, from elsewhere or by another key: it starts again.
   const before = pin ?? (installed ? { catalogue: installed.catalogue, key: installed.publisherKey } : null);
   const changes = [];
-  if (before && before.catalogue && before.catalogue !== catalogue) {
+  if (before && before.catalogue && catalogueAddress(before.catalogue) !== catalogueAddress(catalogue)) {
     changes.push(`It was installed before from ${before.catalogue}, not this catalogue.`);
   }
   if (before?.key && before.key !== publisherKey) {

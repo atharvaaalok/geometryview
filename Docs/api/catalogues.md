@@ -87,19 +87,29 @@ SHA-256.
 ## GeometryView's catalogue, and others
 
 - **GeometryView's own,**
-  `https://raw.githubusercontent.com/atharvaaalok/geometryview/main/geometryview-catalogue.json`,
-  is every person's, and the only one GeometryView checks: its examples, and packages it has
-  looked at. `node Tools/catalogue.mjs` makes it from the examples, each zip in `catalogue/`,
+  `https://raw.githubusercontent.com/atharvaaalok/geometryview/main/geometryview-catalogue.json`
+  until 0.13.1 and `https://raw.githubusercontent.com/geometryview/catalogue/main/catalogue.json`
+  since, is every person's, and the only one GeometryView checks: its examples, and packages it
+  has looked at. Everything in it is shown at
+  [geometryview.github.io/extensions](https://geometryview.github.io/extensions/), each with a
+  link, `?extension=<id>`, that opens the viewer's Extensions page on it.
+- **It has a repository of its own,** [geometryview/catalogue](https://github.com/geometryview/catalogue):
+  one file for each extension, `entries/<id>.json`, made into `catalogue.json` there on every merge.
+  To be listed, a publisher adds its entry in a pull request: a catalogue entry, its package hosted
+  by its publisher at an https URL, with its size and SHA-256 (and a signature, if signed). Each
+  pull request's entry is read as viewers read it, and each package new to the catalogue is
+  downloaded and checked as an install would check it: its size and SHA-256, its signature, and
+  its manifest, whose id and version must be the entry's, and whose program must be a file it
+  holds or `node`, never a name on the `PATH`. A new version is a new entry in `versions`, newest
+  first; one already listed never changes. Every week, every package listed is checked again.
+- **Its address before 0.13.1** is kept a copy of it, by `.github/workflows/catalogue-mirror.yml`,
+  for the viewers that read it there. What was installed from it is GeometryView's own catalogue's
+  at either address: updated from it, and kept as it was, not started again.
+- **GeometryView's examples** are packed by `node Tools/catalogue.mjs`, each zip in `catalogue/`,
   stored uncompressed so the same files make the same bytes; a version once packed is never packed
-  again, so an example that changes takes a new version.
-- **Others' packages it has looked at** are listed after the examples, as `catalogue/listed.json`
-  gives them (0.12): a JSON array of catalogue entries, each package hosted by its publisher at an
-  https URL, with its size and SHA-256 (and a signature, if signed). To be listed, a publisher
-  proposes its entry there in a pull request. `node Tools/catalogue.mjs --check`, which CI runs,
-  checks each entry as a catalogue's are, and downloads every package it lists to check it as an
-  install would: its size and SHA-256, its signature, and its manifest, whose id and version must
-  be the entry's, and whose program must be a file it holds or `node`, never a name on the `PATH`.
-  A new version is a new entry in `versions`, newest first; one already listed never changes.
+  again, so an example that changes takes a new version. `--into <a copy of the catalogue's
+  repository>` writes their entries there, and `--check`, which CI runs, says whether each is
+  packed and listed.
 - **The person adds others** by their URL, on the Extensions page or with the CLI, 32 at most.
   Each is marked **Not checked by GeometryView**, and so is each of its entries, in the list, on
   the entry's page and on the install sheet: what it lists is its owner's to answer for.

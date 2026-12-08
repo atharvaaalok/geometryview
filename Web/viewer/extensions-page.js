@@ -73,6 +73,23 @@ export class ExtensionsPage {
     if (tab === "find") this.#search.focus();
   }
 
+  /// Opens the page on `id`'s entry in the person's catalogues, as a link to it asks
+  /// (`?extension=<id>`): its page, where the person installs it or doesn't; Find, searching for
+  /// it, if no catalogue lists it.
+  async show(id) {
+    this.open("find");
+    this.#search.value = id;
+    this.#query = id;
+    try {
+      const { results } = await this.#call("extensions.search", { query: id });
+      const entry = results.find((r) => r.id === id);
+      if (entry && this.#query === id) return this.#open({ ...entry, kind: "found" });
+    } catch {
+      // Find says why, as it renders.
+    }
+    return this.#render();
+  }
+
   close() {
     if (this.#sheet) this.#closeSheet(false);
     this.element.hidden = true;

@@ -12,7 +12,7 @@ import { inflateRawSync } from "node:zlib";
 import { kManifestFile } from "./packages.mjs";
 import { shared } from "./shared.mjs";
 
-const { allowedUrl, checkCatalogue, kCatalogueBytes, kDefaultCatalogue, pickVersion, searchCatalogues } =
+const { allowedUrl, catalogueAddress, checkCatalogue, kCatalogueBytes, kDefaultCatalogue, pickVersion, searchCatalogues } =
   await import(shared("api/catalogue.js"));
 const { outsideFor } = await import(shared("api/manifest.js"));
 const { unzip } = await import(shared("api/zip.js"));
@@ -153,8 +153,9 @@ export class Catalogues {
   }
 
   /// Adds a catalogue the person gives, once it reads as one. Returns its entry in list().
-  async add(url) {
-    if (!allowedUrl(url)) throw new Error("A catalogue is at an https URL, or http on this computer.");
+  async add(given) {
+    if (!allowedUrl(given)) throw new Error("A catalogue is at an https URL, or http on this computer.");
+    const url = catalogueAddress(given); // GeometryView's own, by the address it had, is already the person's
     const source = await this.#source(url, { fresh: true });
     if (!source.catalogue) throw new Error(`${url} can't be added: ${source.error}`);
     const added = this.#added().filter((u) => u !== url);

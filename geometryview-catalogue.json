@@ -2,7 +2,7 @@
   "schema": "geometryview.catalogue/1",
   "name": "GeometryView",
   "owner": "GeometryView",
-  "homepage": "https://github.com/atharvaaalok/geometryview",
+  "homepage": "https://geometryview.github.io/extensions/",
   "extensions": [
     {
       "id": "com.aalok.geometryview.styles",

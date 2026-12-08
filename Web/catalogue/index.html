@@ -1,0 +1,45 @@
+<!doctype html>
+<!-- The hosted site's gallery of extensions, at /extensions/: every one GeometryView's catalogue
+     lists (catalogue.js). Launcher/scripts/site.mjs puts it there; nothing else serves it. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src https: http://localhost:* http://127.0.0.1:*; base-uri 'none'; form-action 'none'">
+<title>Extensions for GeometryView</title>
+<meta name="description" content="Every extension in GeometryView's catalogue: styles, checkers, simulation viewers and more, for the STEP and STL viewer.">
+<link rel="icon" href="../icons/icon-32.png" sizes="32x32" type="image/png">
+<link rel="stylesheet" href="catalogue.css">
+<script type="module" src="catalogue.js"></script>
+</head>
+<body>
+<header>
+  <p class="brand"><a href="../">GeometryView</a></p>
+  <h1>Extensions</h1>
+  <p class="lead">Everything in GeometryView's catalogue. Every GeometryView viewer lists these on its
+    Extensions page: in the browser, in the Mac app and on the iPhone.</p>
+  <nav>
+    <a class="pill" href="../">Open GeometryView</a>
+    <a class="pill ghostly" href="https://github.com/atharvaaalok/geometryview/blob/main/Docs/EXTENDING.md">Write one</a>
+    <a class="pill ghostly" href="https://github.com/geometryview/catalogue#listing-your-extension">List yours</a>
+  </nav>
+  <input class="search" type="search" placeholder="Search the extensions" aria-label="Search the extensions" spellcheck="false">
+  <p class="status" role="status">Reading the catalogue…</p>
+</header>
+<main>
+  <ul class="cards"></ul>
+  <section class="how">
+    <h2>Installing one</h2>
+    <ul>
+      <li><strong>In your browser:</strong> press <em>Open in GeometryView</em>, then Install. Nothing is
+        installed until you press it, and the sheet first says what the extension runs and reaches.</li>
+      <li><strong>In the Mac app:</strong> GeometryView ▸ Extensions… (⇧⌘X), then Find.</li>
+      <li><strong>From the command line:</strong> <code>npx geometryview extensions install</code> and its id.</li>
+      <li><strong>Extensions that run a program</strong> on your computer need GeometryView's launcher,
+        <code>npx geometryview</code>, which the Mac app joins by itself.</li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>

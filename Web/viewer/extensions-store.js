@@ -7,7 +7,7 @@
 //
 // A page with nothing installed opens nothing: a count in localStorage says whether to.
 
-import { allowedUrl, checkCatalogue, kCatalogueBytes, kDefaultCatalogue, pickVersion,
+import { allowedUrl, catalogueAddress, checkCatalogue, kCatalogueBytes, kDefaultCatalogue, pickVersion,
          searchCatalogues } from "./api/catalogue.js";
 import { checkPackage, isUpdate, sheetFacts } from "./api/install.js";
 import { inflateInBrowser } from "./api/zip.js";
@@ -68,11 +68,14 @@ async function inStore(name, mode, work) {
   });
 }
 
-const allPackages = () => inStore("packages", "readonly", (s) => s.getAll()).then((all) => all ?? []);
-const getPackage = (id) => inStore("packages", "readonly", (s) => s.get(id));
+// Each as kept, its catalogue by the address it has now (api/catalogue.js, catalogueAddress).
+const asKept = (kept) => (kept?.catalogue ? { ...kept, catalogue: catalogueAddress(kept.catalogue) } : kept);
+const allPackages = () => inStore("packages", "readonly", (s) => s.getAll()).then((all) => (all ?? []).map(asKept));
+const getPackage = (id) => inStore("packages", "readonly", (s) => s.get(id)).then(asKept);
 // Where each package from a catalogue was installed from, and its key, kept after it is removed:
 // `{ id: { catalogue, key } }` (api/install.js).
-const allPins = () => inStore("kept", "readonly", (s) => s.get("pins")).then((pins) => pins ?? {});
+const allPins = () => inStore("kept", "readonly", (s) => s.get("pins")).then((pins) =>
+  Object.fromEntries(Object.entries(pins ?? {}).map(([id, pin]) => [id, asKept(pin)])));
 
 async function countInstalled() {
   const count = (await allPackages()).length;
@@ -232,8 +235,9 @@ export async function pageBackend({ version = null, onChange = () => {} } = {}) 
   const calls = {
     "extensions.list": async () => ({ installed: (await allPackages()).map(summary), updates: await updates() }),
     "extensions.catalogues": async ({ fresh }) => ({ catalogues: await list({ fresh: fresh === true }) }),
-    "extensions.addCatalogue": async ({ url }) => {
-      if (!allowedUrl(url)) throw new Error("A catalogue is at an https URL, or http on this computer.");
+    "extensions.addCatalogue": async ({ url: given }) => {
+      if (!allowedUrl(given)) throw new Error("A catalogue is at an https URL, or http on this computer.");
+      const url = catalogueAddress(given); // GeometryView's own, by the address it had, is already the person's
       const read = await source(url, { fresh: true });
       if (!read.catalogue) throw new Error(`${url} can't be added: ${read.error}`);
       const kept = (await added()).filter((u) => u !== url);

@@ -12,6 +12,7 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep 
 import { shared } from "./shared.mjs";
 
 const { checkManifest, kManifestFile, namedOnPath, outsideFor, platformKey } = await import(shared("api/manifest.js"));
+const { catalogueAddress } = await import(shared("api/catalogue.js"));
 export { kManifestFile };
 
 const kMostFiles = 20_000;
@@ -74,7 +75,8 @@ function installedOf(kept) {
 function pinsOf(kept) {
   const pins = kept.pins && typeof kept.pins === "object" && !Array.isArray(kept.pins) ? kept.pins : {};
   return Object.fromEntries(Object.entries(pins).filter(([, pin]) =>
-    pin && typeof pin === "object" && typeof pin.catalogue === "string" && (pin.key === null || typeof pin.key === "string")));
+    pin && typeof pin === "object" && typeof pin.catalogue === "string" && (pin.key === null || typeof pin.key === "string"))
+    .map(([id, pin]) => [id, { ...pin, catalogue: catalogueAddress(pin.catalogue) }]));
 }
 
 // The files of a package's folder, checked: regular files and folders alone, no links, nothing
@@ -167,7 +169,7 @@ export class Packages {
       ? Object.fromEntries(Object.entries(entry.paths).filter(([, path]) => typeof path === "string" && isAbsolute(path))) : {};
     return { id, version: manifest?.version ?? entry.version, enabled: entry.enabled !== false,
              linked: typeof entry.folder === "string", folder, manifest: problems.length === 0 ? manifest : null,
-             problems, catalogue: typeof entry.catalogue === "string" ? entry.catalogue : null,
+             problems, catalogue: typeof entry.catalogue === "string" ? catalogueAddress(entry.catalogue) : null,
              publisherKey: typeof entry.publisherKey === "string" ? entry.publisherKey : null, paths };
   }
 

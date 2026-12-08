@@ -1720,6 +1720,13 @@ async function runPagePackages() {
   await window.geometryViewExtensions.run(packages);
 }
 
+// A link to an extension, `?extension=<id>`, as the hosted site's gallery gives one: the
+// Extensions page, on its entry in the person's catalogues, where they install it or don't.
+if (/^[a-z0-9-]+(\.[a-z0-9-]+){1,7}$/.test(params.get("extension") ?? "")) {
+  theExtensionsPage().then((page) => page.show(params.get("extension")))
+    .catch((error) => console.warn("Extensions:", error.message));
+}
+
 // The scripted checks (self-tests.js), run once the page is up, only when asked for.
 selfTests?.then((checks) => checks.runCheck(params.get("test")));
 

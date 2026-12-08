@@ -18,7 +18,7 @@ import { Packages } from "../src/packages.mjs";
 import { shared } from "../src/shared.mjs";
 import { startViewer } from "../src/web.mjs";
 
-const { checkCatalogue, pickVersion, searchCatalogues, sha256Hex } = await import(shared("api/catalogue.js"));
+const { checkCatalogue, kDefaultCatalogue, pickVersion, searchCatalogues, sha256Hex } = await import(shared("api/catalogue.js"));
 const { pathProblem, unzip } = await import(shared("api/zip.js"));
 const { version: kVersion } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
@@ -550,28 +550,33 @@ test("any bytes unzip to safe paths or are refused with a reason; any JSON is a 
   }
 });
 
-test("GeometryView's own catalogue is in step with its examples, and installs each of them", async () => {
+test("GeometryView's own examples are packed, listed as published, and install from its catalogue", async () => {
   const repository = new URL("../../", import.meta.url);
   const { build } = await import(new URL("Tools/catalogue.mjs", repository));
-  const { json, zips, problems } = build();
+  const { entries, zips, problems } = build();
   assert.deepEqual(problems, []);
   assert.deepEqual(zips.filter((z) => z.fresh).map((z) => z.file), [], "every example's version is packed: node Tools/catalogue.mjs");
+  // The copy viewers before 0.13.1 read (.github/workflows/catalogue-mirror.yml) is the catalogue as
+  // published, which lists each example as packed.
   const listed = readFileSync(new URL("geometryview-catalogue.json", repository), "utf8");
-  assert.equal(listed, json, "geometryview-catalogue.json is in step: node Tools/catalogue.mjs");
   const read = checkCatalogue(JSON.parse(listed));
   assert.deepEqual(read.problems, []);
+  const published = new Map(JSON.parse(listed).extensions.map((e) => [e.id, e]));
+  for (const entry of entries) {
+    assert.deepEqual(published.get(entry.id), entry, `${entry.id}: node Tools/catalogue.mjs --into <github.com/geometryview/catalogue>`);
+  }
 
-  // Its raw files, as GitHub serves them once pushed, answered from this repository.
+  // The catalogue at its address, and the examples' zips at theirs, answered from this repository.
   const raw = "https://raw.githubusercontent.com/atharvaaalok/geometryview/main/";
   const fetch = async (url) => {
-    if (!url.startsWith(raw)) return new Response(null, { status: 404 });
-    const bytes = readFileSync(new URL(url.slice(raw.length), repository));
+    const at = url === kDefaultCatalogue ? "geometryview-catalogue.json" : url.startsWith(raw) ? url.slice(raw.length) : null;
+    if (!at) return new Response(null, { status: 404 });
+    const bytes = readFileSync(new URL(at, repository));
     return new Response(bytes, { headers: { "content-length": String(bytes.length) } });
   };
   const home = mkdtempSync(join(tmpdir(), "geometryview-default-"));
   const packages = new Packages(home, { version: kVersion });
-  const catalogues = new Catalogues({ home, packages, version: kVersion, platform: "darwin-arm64", fetch,
-                                      defaultCatalogue: `${raw}geometryview-catalogue.json` });
+  const catalogues = new Catalogues({ home, packages, version: kVersion, platform: "darwin-arm64", fetch });
   try {
     const found = await catalogues.search("");
     assert.deepEqual(found.map((r) => [r.id, r.catalogue.checked, r.runs]).sort(),
@@ -581,7 +586,7 @@ test("GeometryView's own catalogue is in step with its examples, and installs ea
       assert.equal(sheet.catalogue.name, "GeometryView");
       await catalogues.install(sheet.ticket);
       assert.deepEqual(packages.get(id).problems, []);
-      assert.equal(packages.get(id).catalogue, `${raw}geometryview-catalogue.json`);
+      assert.equal(packages.get(id).catalogue, kDefaultCatalogue);
     }
     assert.ok(packages.get("com.aalok.geometryview.simulation").manifest.inside);
     assert.equal(packages.get("com.aalok.geometryview.styles").manifest.contributes.styles.length, 2);
@@ -591,55 +596,55 @@ test("GeometryView's own catalogue is in step with its examples, and installs ea
   }
 });
 
-test("others' extensions join GeometryView's catalogue from catalogue/listed.json, each package checked as an install would", async () => {
-  const repository = new URL("../../", import.meta.url);
-  const { build, checkListed } = await import(new URL("Tools/catalogue.mjs", repository));
-  // The repository's examples and their zips, with a listed.json beside them.
-  const at = mkdtempSync(join(tmpdir(), "geometryview-listed-"));
-  cpSync(new URL("Docs/api/examples/extensions", repository), join(at, "Docs/api/examples/extensions"), { recursive: true });
-  cpSync(new URL("catalogue", repository), join(at, "catalogue"), { recursive: true });
-  const manifestOf = (id, version, more = {}) => ({ schema: "geometryview.extension/1", id, name: "Glint", publisher: "Someone",
-    version, description: "Checks a design.", engines: { geometryview: ">=0.12.0", api: [2] }, ...more });
-  const good = Buffer.from(zip([
-    { path: "geometryview-extension.json", text: JSON.stringify(manifestOf("com.example.glint", "1.0.0", {
-      outside: { "darwin-arm64": { command: "bin/glint", start: "asked" } } })) },
-    { path: "bin/glint", text: "#!/bin/sh\n", mode: 0o100755 },
-  ]));
-  const named = Buffer.from(zip([{ path: "geometryview-extension.json", text: JSON.stringify(manifestOf("com.example.named", "1.0.0", {
-    outside: { any: { command: "glint" } } })) }]));
-  const server = await serve({ "/glint.zip": good, "/named.zip": named });
-  const entry = (id, file, bytes, sha256 = createHash("sha256").update(bytes).digest("hex")) => ({
-    id, name: "Glint", publisher: "Someone", description: "Checks a design.", keywords: ["lint"],
-    versions: [{ version: "1.0.0", engines: { geometryview: ">=0.12.0" }, permissions: { network: [] },
-                 packages: { "darwin-arm64": { url: `${server.url}/${file}`, size: bytes.length, sha256 } } }],
-  });
+test("what was installed from GeometryView's catalogue at its former address is still from it: updated from it, " +
+     "what it kept kept", async () => {
+  const former = "https://raw.githubusercontent.com/atharvaaalok/geometryview/main/geometryview-catalogue.json";
+  const manifestOf = (version) => JSON.stringify({ schema: "geometryview.extension/1", id: "com.example.tint", name: "Tint",
+    publisher: "Someone", version, description: "A style.", engines: { geometryview: ">=0.10.0", api: [2] },
+    contributes: { styles: ["tint.json"] } });
+  const style = JSON.stringify({ schema: "geometryview.style/1", name: "Tint", base: "clay" });
+  const zips = Object.fromEntries(["1.0.0", "1.1.0"].map((v) => [v, Buffer.from(zip([
+    { path: "geometryview-extension.json", text: manifestOf(v) }, { path: "tint.json", text: style }]))]));
+  const versionOf = (v) => ({ version: v, engines: { geometryview: ">=0.10.0" }, permissions: { network: [] },
+    packages: { any: { url: `https://example.com/tint-${v}.zip`, size: zips[v].length,
+                       sha256: createHash("sha256").update(zips[v]).digest("hex") } } });
+  const catalogueOf = (versions) => JSON.stringify({ schema: "geometryview.catalogue/1", name: "GeometryView", extensions: [
+    { id: "com.example.tint", name: "Tint", publisher: "Someone", description: "A style.", versions: versions.map(versionOf) }] });
+  const files = { [former]: catalogueOf(["1.0.0"]), [kDefaultCatalogue]: catalogueOf(["1.1.0", "1.0.0"]),
+                  "https://example.com/tint-1.0.0.zip": zips["1.0.0"], "https://example.com/tint-1.1.0.zip": zips["1.1.0"] };
+  const fetch = async (url) => (files[url] === undefined ? new Response(null, { status: 404 })
+    : new Response(files[url], { headers: { "content-length": String(Buffer.byteLength(files[url])) } }));
+  const home = mkdtempSync(join(tmpdir(), "geometryview-former-"));
+  const packages = new Packages(home, { version: kVersion });
   try {
-    // Listed after the examples, as written.
-    const listed = [entry("com.example.glint", "glint.zip", good)];
-    writeFileSync(join(at, "catalogue/listed.json"), JSON.stringify(listed));
-    const built = build(at);
-    assert.deepEqual(built.problems, []);
-    const catalogue = JSON.parse(built.json);
-    assert.deepEqual(catalogue.extensions.map((e) => e.id),
-                     ["com.aalok.geometryview.styles", "com.aalok.geometryview.simulation", "com.example.glint"]);
-    assert.deepEqual(catalogue.extensions.at(-1), listed[0]);
-    assert.deepEqual(await checkListed(built.listed), []);
+    // Installed by a viewer before 0.13.1, from the address it read then; and kept something.
+    const before = new Catalogues({ home, packages, version: kVersion, platform: "darwin-arm64", fetch, defaultCatalogue: former });
+    await before.install((await before.prepare({ id: "com.example.tint" })).ticket);
+    before.close();
+    const kept = JSON.parse(readFileSync(join(home, "extensions.json"), "utf8"));
+    assert.equal(kept.installed["com.example.tint"].catalogue, former);
+    mkdirSync(join(home, "storage"), { recursive: true });
+    writeFileSync(join(home, "storage/com.example.tint.json"), JSON.stringify({ chosen: "warm" }));
 
-    // A package not as its entry says, or one that runs a name on the PATH, is refused.
-    const wrong = await checkListed([entry("com.example.glint", "glint.zip", good, "0".repeat(64)),
-                                     entry("com.example.named", "named.zip", named), entry("com.example.gone", "gone.zip", good)]);
-    assert.equal(wrong.length, 3, wrong.join("\n"));
-    assert.match(wrong[0], /^com\.example\.glint 1\.0\.0 \(darwin-arm64\): .*SHA-256 doesn't match/);
-    assert.match(wrong[1], /runs glint from the PATH/);
-    assert.match(wrong[2], /answered 404/);
-
-    // An entry the catalogue's checks refuse, or an example's id, is a problem, and nothing is listed.
-    writeFileSync(join(at, "catalogue/listed.json"), JSON.stringify([{ id: "com.example.bad", name: "Bad" }]));
-    assert.ok(build(at).problems.some((p) => p.startsWith("catalogue/listed.json: ")), build(at).problems.join("\n"));
-    writeFileSync(join(at, "catalogue/listed.json"), JSON.stringify([{ ...listed[0], id: "com.aalok.geometryview.styles" }]));
-    assert.match(build(at).problems.join("\n"), /lists com\.aalok\.geometryview\.styles twice, or an example's id/);
+    // Now: GeometryView's own, checked, offering the update; installed as one, what it kept kept.
+    const catalogues = new Catalogues({ home, packages, version: kVersion, platform: "darwin-arm64", fetch });
+    try {
+      assert.equal(packages.get("com.example.tint").catalogue, kDefaultCatalogue);
+      assert.deepEqual(await catalogues.updates(), [{ id: "com.example.tint", name: "Tint", installed: "1.0.0",
+                                                      version: "1.1.0", catalogue: kDefaultCatalogue }]);
+      const sheet = await catalogues.prepare({ id: "com.example.tint" });
+      assert.equal(sheet.catalogue.checked, true);
+      assert.deepEqual(sheet.changes ?? [], []);
+      await catalogues.install(sheet.ticket);
+      assert.equal(packages.get("com.example.tint").version, "1.1.0");
+      assert.deepEqual(JSON.parse(readFileSync(join(home, "storage/com.example.tint.json"), "utf8")), { chosen: "warm" });
+      // Given again by its former address, it is the person's already, not another catalogue.
+      assert.equal((await catalogues.add(former)).url, kDefaultCatalogue);
+      assert.deepEqual(catalogues.urls(), [kDefaultCatalogue]);
+    } finally {
+      catalogues.close();
+    }
   } finally {
-    await server.close();
-    rmSync(at, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
   }
 });

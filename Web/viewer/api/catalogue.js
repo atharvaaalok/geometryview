@@ -7,9 +7,17 @@
 import { compareVersions, kPlatforms, parseVersion, satisfies } from "./manifest.js";
 
 export const kCatalogueSchema = "geometryview.catalogue/1";
-/// GeometryView's own, checked by it: its examples, and others it has looked at.
-export const kDefaultCatalogue =
-  "https://raw.githubusercontent.com/atharvaaalok/geometryview/main/geometryview-catalogue.json";
+/// GeometryView's own, checked by it: its examples, and others it has looked at
+/// (github.com/geometryview/catalogue).
+export const kDefaultCatalogue = "https://raw.githubusercontent.com/geometryview/catalogue/main/catalogue.json";
+/// Where GeometryView's own was before 0.13.1, kept in step with it for the viewers that read it.
+const kFormerDefaults = ["https://raw.githubusercontent.com/atharvaaalok/geometryview/main/geometryview-catalogue.json"];
+
+/// A catalogue's address as an install or a pin keeps it: GeometryView's own, by any address it
+/// had, is its address now, so what was installed from it is updated from it, and is still its.
+export function catalogueAddress(url) {
+  return kFormerDefaults.includes(url) ? kDefaultCatalogue : url;
+}
 /// A catalogue's file at most, and its entries.
 export const kCatalogueBytes = 4 << 20;
 const kEntries = 10000;

@@ -302,7 +302,7 @@ carries it, signed and notarized, as `geometryview-native-mac.zip`. The launcher
 `~/.geometryview/native`, and uses it only if it is the launcher's own version:
 
 ```sh
-curl -fL https://github.com/atharvaaalok/geometryview/releases/download/v0.13.0/geometryview-native-mac.zip -o /tmp/geometryview-native.zip
+curl -fL https://github.com/atharvaaalok/geometryview/releases/download/v0.13.1/geometryview-native-mac.zip -o /tmp/geometryview-native.zip
 ditto -x -k /tmp/geometryview-native.zip ~/.geometryview
 ```
 
@@ -398,6 +398,7 @@ picture's report.
 | What a viewer says it can do, when a program connects | [api/welcome-1.schema.json](api/welcome-1.schema.json) |
 | Packages: the manifest, programs, storage | [api/packages.md](api/packages.md), [api/manifest-1.schema.json](api/manifest-1.schema.json) |
 | Catalogues, signing, the Extensions page | [api/catalogues.md](api/catalogues.md), [api/catalogue-1.schema.json](api/catalogue-1.schema.json) |
+| Every extension GeometryView lists, and listing yours | [geometryview.github.io/extensions](https://geometryview.github.io/extensions/), [geometryview/catalogue](https://github.com/geometryview/catalogue) |
 | Styles | [api/style-1.schema.json](api/style-1.schema.json) |
 | Example packages | [api/examples/extensions](api/examples/extensions) |
 | The Node client and its types | [Launcher/client](../Launcher/client) |

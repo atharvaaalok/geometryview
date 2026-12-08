@@ -1,6 +1,6 @@
-// Assembles the hosted viewer, as GitHub Pages serves it: the viewer's files (scripts/web.mjs), and
-// models to try in samples/, listed in samples/index.json, which the page offers on its first
-// page. Zips it all into dist/geometryview-web.zip, which a release carries and the Pages workflow
+// Assembles the hosted viewer, as GitHub Pages serves it: the viewer's files (scripts/web.mjs), the
+// gallery of extensions in extensions/, and models to try in samples/, listed in samples/index.json,
+// which the page offers on its first page. Zips it all into dist/geometryview-web.zip, which a release carries and the Pages workflow
 // deploys. The models are GeometryView's own showcase (Tools/showcase/make.py writes them into
 // build/showcase), or come from GEOMETRYVIEW_SHOWCASE.
 // Each is published under a plain name: the string its header names it by (FILE_NAME), which is
@@ -38,6 +38,8 @@ const kSamples = [
 execFileSync(process.execPath, [join(launcher, "scripts/web.mjs")], { stdio: "inherit" });
 rmSync(site, { recursive: true, force: true });
 cpSync(join(launcher, "web"), site, { recursive: true });
+// The gallery of extensions, at /extensions/, on the hosted site alone (Web/catalogue).
+cpSync(join(launcher, "../Web/catalogue"), join(site, "extensions"), { recursive: true });
 mkdirSync(join(site, "samples"));
 const samples = kSamples.map(({ from, root, ...sample }) => {
   const to = join(site, "samples", sample.file);
