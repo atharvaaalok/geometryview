@@ -1,7 +1,8 @@
-// gcli annotate-check: an annotation layer held, in every picture its users might see it in, to
-// what GeometryView holds its own layers to (Docs/EXTENDING.md):
+// gcli annotate-check: an annotation layer, or an extension's drawings, held, in every picture its
+// users might see it in, to what GeometryView holds its own layers to (Docs/EXTENDING.md):
 //
-//   - every target resolves, nothing is skipped, and every label's characters can be drawn;
+//   - every target, and every drawn item's frame, resolves, nothing is skipped, and every label's
+//     characters can be drawn;
 //   - in each picture, no pin, label or count lies over another or over the view cube or scale
 //     bar, none leaves the view, no leader crosses another, and every pin on the view is drawn or
 //     counted;
@@ -11,14 +12,16 @@
 //     view;
 //   - each picture looks as the one approved, when a folder of approved pictures is given.
 //
-//   gcli annotate-check <layer.json> <model> [--golden DIR [--approve] [--layouts-only]]
-//       [--out DIR] [--json] [--directions iso,back] [--styles all] [--projections
-//       ortho,perspective]
+//   gcli annotate-check [<layer.json>] <model> [--drawings FILE] [--golden DIR [--approve]
+//       [--layouts-only]] [--out DIR] [--json] [--directions iso,back] [--styles all]
+//       [--projections ortho,perspective]
 //       [--sizes 960x600,390x844] [--ratios 1,2] [--focus 12|all|none|id,...]
 //       [--context quiet|glass|hidden] [--colour C] [--plain] [--shaders P] [--worker P]
 //
-// The model is a STEP or STL file, imported for the run, or a cache file. The pictures are drawn
-// as the live view draws: with the view cube and scale bar, unless --plain.
+// The model is a STEP or STL file, imported for the run, or a cache file. The drawings are a JSON
+// list of draw.set params, as a session sends them (protocol-2.md, "Drawing"), or one alone; with
+// them, the layer may be left out. The pictures are drawn as the live view draws: with the view
+// cube and scale bar, unless --plain.
 #include "annotate_check.h"
 
 #include "render_command.h"
@@ -79,7 +82,7 @@ struct Size {
 };
 
 struct Options {
-    std::string layerPath, model, golden, out, shaders, worker, colour;
+    std::string layerPath, model, golden, out, shaders, worker, colour, drawingsPath;
     bool approve = false, json = false, overlay = true;
     bool layoutsOnly = false; // keeps and compares the labels' layouts alone, not the pictures
     std::vector<Direction> directions;
@@ -144,6 +147,8 @@ bool parseOptions(int argc, const char** argv, Options& o, std::string& error) {
         const std::string_view value = argv[++i];
         if (flag == "--golden") {
             o.golden = value;
+        } else if (flag == "--drawings") {
+            o.drawingsPath = value;
         } else if (flag == "--out") {
             o.out = value;
         } else if (flag == "--shaders") {
@@ -177,12 +182,15 @@ bool parseOptions(int argc, const char** argv, Options& o, std::string& error) {
             return false;
         }
     }
-    if (positional.size() != 2) {
-        error = "give a layer and a model";
+    if (positional.size() == 1 && !o.drawingsPath.empty()) {
+        o.model = positional[0];
+    } else if (positional.size() == 2) {
+        o.layerPath = positional[0];
+        o.model = positional[1];
+    } else {
+        error = "give a layer and a model, or a model and --drawings";
         return false;
     }
-    o.layerPath = positional[0];
-    o.model = positional[1];
     if (o.approve && o.golden.empty()) {
         error = "--approve needs --golden DIR, the folder to keep the approved pictures in";
         return false;
@@ -538,6 +546,26 @@ std::vector<std::string> reportProblems(const json::Value& report) {
     return out;
 }
 
+// What the drawings' reports say is wrong with them: items whose frame didn't resolve, items
+// skipped as they were read, and text with characters drawn as question marks.
+std::vector<std::string> drawingProblems(const json::Value& reports) {
+    std::vector<std::string> out;
+    for (const json::Value& d : reports.items()) {
+        const std::string id = d["drawing"].isString() ? d["drawing"].asString() : "?";
+        const std::pair<const char*, const char*> lists[] = {
+            {"problems", "whose frame didn't resolve"},
+            {"skipped", "skipped as it was read"},
+            {"missingGlyphs", "with characters drawn as ?"}};
+        for (const auto& [key, words] : lists) {
+            if (const usize n = d[key].size(); n > 0) {
+                out.push_back(
+                    std::format("drawing {}: {} item{} {}", id, n, n == 1 ? "" : "s", words));
+            }
+        }
+    }
+    return out;
+}
+
 // What one picture's measure of its labels says is wrong.
 void layoutProblems(Cell& cell) {
     const json::Value& l = cell.layout;
@@ -585,8 +613,9 @@ int usage(const std::string& error) {
         std::println(stderr, "gcli annotate-check: {}", error);
     }
     std::println(stderr,
-                 "usage: gcli annotate-check <layer.json> <model> [--golden DIR [--approve] "
-                 "[--layouts-only]] [--out DIR] [--json] [--directions iso,back] [--styles all] "
+                 "usage: gcli annotate-check [<layer.json>] <model> [--drawings FILE] [--golden "
+                 "DIR [--approve] [--layouts-only]] [--out DIR] [--json] [--directions iso,back] "
+                 "[--styles all] "
                  "[--projections ortho,perspective] [--sizes 960x600,390x844] [--ratios 1,2] "
                  "[--focus 12|all|none|id,...] [--context quiet|glass|hidden] [--colour C] "
                  "[--plain] [--shaders P] [--worker P]");
@@ -601,13 +630,28 @@ int annotateCheckCommand(int argc, const char** argv) {
     if (!parseOptions(argc, argv, o, error)) {
         return usage(error);
     }
-    std::string layer;
-    {
+    std::string layer, drawings;
+    if (!o.layerPath.empty()) {
         std::vector<u8> bytes;
         if (!readFile(o.layerPath, bytes)) {
             return usage("could not read " + o.layerPath);
         }
         layer.assign(bytes.begin(), bytes.end());
+    }
+    if (!o.drawingsPath.empty()) {
+        std::vector<u8> bytes;
+        if (!readFile(o.drawingsPath, bytes)) {
+            return usage("could not read " + o.drawingsPath);
+        }
+        drawings.assign(bytes.begin(), bytes.end());
+        json::Value given;
+        std::string why;
+        if (!json::parse(drawings, given, why) || !(given.isArray() || given.isObject())) {
+            return usage(o.drawingsPath + " is not a list of draw.set params, or one: " + why);
+        }
+        if (given.isObject()) {
+            drawings = "[" + drawings + "]";
+        }
     }
     const auto start = std::chrono::steady_clock::now();
     std::string blob;
@@ -631,6 +675,12 @@ int annotateCheckCommand(int argc, const char** argv) {
         for (const std::string_view id : commaList(o.focus)) {
             focused.emplace_back(id);
         }
+    }
+    if (layer.empty() && !focused.empty()) {
+        if (temporary) {
+            unlink(blob.c_str());
+        }
+        return usage("--focus focuses a layer's items: give a layer");
     }
 
     std::error_code code;
@@ -668,13 +718,15 @@ int annotateCheckCommand(int argc, const char** argv) {
     }
 
     std::vector<Cell> cells = matrix(o, focused);
-    json::Value report;
-    bool reported = false;
+    json::Value report, drawingReports;
+    bool reported = false, drawingsReported = false;
     usize failed = 0, compared = 0, approved = 0;
     for (Cell& cell : cells)
         @autoreleasepool {
-            cell.options.annotations = layer.data();
+            cell.options.annotations = layer.empty() ? nullptr : layer.data();
             cell.options.annotations_length = layer.size();
+            cell.options.drawings = drawings.empty() ? nullptr : drawings.data();
+            cell.options.drawings_length = drawings.size();
             cell.options.focus = cell.focus.empty() ? nullptr : cell.focus.c_str();
             cell.options.pack_meshes = packMeshesInProcess;
             GeoThumbnail picture{};
@@ -690,6 +742,10 @@ int annotateCheckCommand(int argc, const char** argv) {
                 if (!reported && picture.annotation_report != nullptr &&
                     json::parse(picture.annotation_report, report, why)) {
                     reported = report.isObject(); // "null" is no report, which fails below
+                }
+                if (!drawingsReported && picture.drawing_report != nullptr &&
+                    json::parse(picture.drawing_report, drawingReports, why)) {
+                    drawingsReported = drawingReports.isArray();
                 }
                 if (picture.layout_report != nullptr) {
                     json::parse(picture.layout_report, cell.layout, why);
@@ -764,9 +820,17 @@ int annotateCheckCommand(int argc, const char** argv) {
         file << "}\n";
     }
 
-    const std::vector<std::string> whole =
-        reported ? reportProblems(report)
-                 : std::vector<std::string>{"the layer was not reported on"};
+    std::vector<std::string> whole;
+    if (!layer.empty()) {
+        whole = reported ? reportProblems(report)
+                         : std::vector<std::string>{"the layer was not reported on"};
+    }
+    if (!drawings.empty()) {
+        const std::vector<std::string> drawn =
+            drawingsReported ? drawingProblems(drawingReports)
+                             : std::vector<std::string>{"the drawings were not reported on"};
+        whole.insert(whole.end(), drawn.begin(), drawn.end());
+    }
     const double seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     const bool passed = failed == 0 && whole.empty();
@@ -785,6 +849,9 @@ int annotateCheckCommand(int argc, const char** argv) {
         }
         result.set("problems", problems);
         result.set("report", report);
+        if (!drawings.empty()) {
+            result.set("drawings", drawingReports);
+        }
         json::Value list = json::Value::array();
         for (const Cell& cell : cells) {
             json::Value c = json::Value::object();
@@ -819,13 +886,20 @@ int annotateCheckCommand(int argc, const char** argv) {
         }
         std::println("");
     }
-    const json::Value& targets = report["targets"];
-    std::println("layer {}: {} items, {} targets resolved{}",
-                 report["layer"].isString() ? report["layer"].asString() : o.layerPath,
-                 report["items"].asNumber(), targets["ok"].asNumber(),
-                 whole.empty() ? ", nothing skipped, every character drawn" : "");
+    if (!layer.empty()) {
+        const json::Value& targets = report["targets"];
+        std::println("layer {}: {} items, {} targets resolved{}",
+                     report["layer"].isString() ? report["layer"].asString() : o.layerPath,
+                     report["items"].asNumber(), targets["ok"].asNumber(),
+                     whole.empty() ? ", nothing skipped, every character drawn" : "");
+    }
+    for (const json::Value& d : drawingReports.items()) {
+        std::println("drawing {}: {} items, {} drawn",
+                     d["drawing"].isString() ? d["drawing"].asString() : "?", d["items"].asNumber(),
+                     d["drawn"].asNumber());
+    }
     for (const std::string& p : whole) {
-        std::println("FAIL  the layer: {}", p);
+        std::println("FAIL  {}", p.starts_with("drawing") ? p : "the layer: " + p);
     }
     std::println("{} pictures ({} focused), {} failed; {} in {:.1f} s; pictures in {}",
                  cells.size(), focused.size() * o.sizes.size(), failed,

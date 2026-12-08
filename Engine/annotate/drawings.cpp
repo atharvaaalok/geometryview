@@ -22,6 +22,10 @@ constexpr usize kMaxStringBytes = 4 * 4096;
 constexpr u32 kMaxTextCharacters = 1000;
 constexpr float kMaxPoints = 1000.0f; // a width, size, lift, offset or dash, in points
 constexpr u32 kMaxDashes = 8;
+constexpr u32 kMaxGlyphsListed = 1000; // items the report lists with characters the labels lack
+// How far a legend's bar sits below its top with a title, in ems: the title's box, halo and
+// descenders, clear of the top value's.
+constexpr float kLegendTitle = 1.8f;
 
 // A look's fields as one item or the drawing's `look` gives them, each where given.
 struct LookPatch {
@@ -1120,6 +1124,20 @@ std::string Drawings::set(std::string owner, Drawing drawing, const scene::Scene
     if (!problems.empty()) {
         report += ", \"problems\": [" + problems + "]";
     }
+    // Text the labels can't draw all of: characters their atlas lacks, drawn as question marks.
+    std::string lacking;
+    for (u32 i = 0, listed = 0; i < drawing.items.size() && listed < kMaxGlyphsListed; ++i) {
+        u32 count = 0;
+        for (const u32 c : render::codePoints(drawing.items[i].text)) {
+            count += render::labelCell(c) ? 0 : 1;
+        }
+        if (count > 0) {
+            lacking += fmt("{}{{\"item\": {}, \"count\": {}}}", listed++ > 0 ? ", " : "", i, count);
+        }
+    }
+    if (!lacking.empty()) {
+        report += ", \"missingGlyphs\": [" + lacking + "]";
+    }
     if (!drawing.skipped.empty()) {
         report += ", \"skipped\": [";
         for (usize k = 0; k < drawing.skipped.size(); ++k) {
@@ -1356,7 +1374,8 @@ void Drawings::build(const scene::Scene& scene, Marks& marks, std::vector<DrawnI
                 const float em = item.size > 0.0f ? item.size : kLabelPoints;
                 const float width = item.bar[0], length = item.bar[1];
                 const float x0 = float(item.points[0][0]);
-                const float y0 = float(item.points[0][1]) + (item.text.empty() ? 0.0f : 1.6f * em);
+                const float y0 =
+                    float(item.points[0][1]) + (item.text.empty() ? 0.0f : kLegendTitle * em);
                 // Where a value t of the way along the map falls on the bar's middle line.
                 const auto along = [&](float t) {
                     return item.across

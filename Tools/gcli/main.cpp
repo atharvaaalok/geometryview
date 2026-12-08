@@ -466,7 +466,7 @@ int main(int argc, const char** argv) {
     std::println(stderr,
                  "       gcli sheet <metallib> <png> [--cell 192] [--columns N] [--style S] "
                  "[--colour C] [--same-scale] [--title text] < tiles.jsonl");
-    std::println(stderr, "       gcli annotate-check <layer.json> <model> [--golden DIR "
-                         "[--approve]] [--flags]");
+    std::println(stderr, "       gcli annotate-check [<layer.json>] <model> [--drawings FILE] "
+                         "[--golden DIR [--approve]] [--flags]");
     return 2;
 }

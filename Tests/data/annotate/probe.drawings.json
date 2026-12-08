@@ -1,0 +1,23 @@
+[
+  {
+    "id": "findings",
+    "look": { "colour": "#c03a2b", "width": 2 },
+    "items": [
+      { "kind": "line", "points": [[-60, 30, 0], [60, 30, 0]], "offset": 12, "pattern": "dashed" },
+      { "kind": "point", "at": [0, 0, 0], "shape": "diamond", "size": 8 },
+      { "kind": "text", "at": [0, 0, 0], "text": "Thin wall 1.8 mm", "layout": "service" },
+      { "kind": "text", "at": [-60, -30, -30], "text": "Sharp edge", "layout": "service", "tone": "accent" },
+      { "kind": "text", "at": [60, 30, 0], "text": "Check draft", "layout": "service" },
+      { "kind": "text", "at": [0, 30, 0], "text": "0.42 mm", "offset": [0, -14] },
+      { "kind": "dimension", "from": [-60, -30, 0], "to": [60, -30, 0], "offset": 24 }
+    ]
+  },
+  {
+    "id": "key",
+    "items": [
+      { "kind": "text", "anchor": "view", "at": [16, 20], "text": "Probe: 3 findings", "align": "start", "size": 13 },
+      { "kind": "legend", "at": [16, 48], "map": "viridis", "range": [0, 350], "title": "Wall (mm)", "ticks": 5,
+        "bar": [10, 120] }
+    ]
+  }
+]

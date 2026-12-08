@@ -86,6 +86,7 @@ LayoutProblems checkLayout(const Marks& marks, const LabelView& view, const Labe
     problems.hash = hash;
     problems.values = layout.values;
     problems.crowded = layout.crowded;
+    problems.outside = layout.offView;
     const float x0 = float(view.insets.left), y0 = float(view.insets.top),
                 x1 = float(view.viewport.width - view.insets.right),
                 y1 = float(view.viewport.height - view.insets.bottom);
@@ -193,16 +194,25 @@ LayoutProblems checkLayout(const Marks& marks, const LabelView& view, const Labe
         if (cut) {
             continue;
         }
-        // A pin by the cube or the scale bar is left out.
-        const bool byKept = std::any_of(kept.begin(), kept.end(), [&](const simd_float4& r) {
-            return contains(r, simd_make_float2(px, py), reach + 1);
-        });
+        // A pin by the cube or the scale bar, or by a drawing's fixed text with its halo, is left
+        // out.
+        const auto by = [&](const simd_float4& r, float slack) {
+            return contains(r, simd_make_float2(px, py), slack);
+        };
+        const float haloed = reach + kHaloPoints * view.pixelsPerPoint + 1;
+        const bool byKept = std::any_of(kept.begin(), kept.end(),
+                                        [&](const simd_float4& r) { return by(r, reach + 1); }) ||
+                            std::any_of(hits.begin(), hits.end(), [&](const LabelHit& h) {
+                                return h.fixed && by(h.rect, haloed);
+                            });
         inside += !byKept && !underFocus && px >= x0 + reach + 1 && px <= x1 - reach - 1 &&
                   py >= y0 + reach + 1 && py <= y1 - reach - 1;
         near += px >= x0 + reach - 1 && px <= x1 - reach + 1 && py >= y0 + reach - 1 &&
                 py <= y1 - reach + 1;
     }
-    problems.missing = inside > counted ? inside - counted : 0;
+    // A count by a drawing's fixed text is left out with its pins, as the layout says.
+    const u32 accounted = counted + layout.underText;
+    problems.missing = inside > accounted ? inside - accounted : 0;
     problems.stray = counted > near ? counted - near : 0;
     // A dimension's value on a detail view's ring.
     for (const simd_float4& box : layout.valueBoxes) {

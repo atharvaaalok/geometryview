@@ -276,14 +276,26 @@ own catalogue:
 | `simulation` | **A simulation viewer, inside the viewer.** Heat over a plate under the model: a mesh of its own coloured through a colour map, with a legend; time steps that send only the values; its controls in an HTML panel. Built on `api/2` alone. |
 | `styles` | **Two styles, as data:** a package that runs nothing. |
 
-## Checking a layer
+## Checking a layer or drawings
 
-`gcli annotate-check` holds a layer to what GeometryView holds its own to, in every picture its
-users might see it in. `geometryview annotate-check` runs the same.
+`gcli annotate-check` holds a layer, or a program's drawings, to what GeometryView holds its own
+layers to, in every picture its users might see it in. `geometryview annotate-check` runs the same.
 
 ```sh
 geometryview annotate-check review.annotations.json bracket.step --golden approved/
+geometryview annotate-check bracket.step --drawings findings.json --golden approved/
 ```
+
+**Drawings** (`--drawings FILE`) are a JSON list of `draw.set` params, as a program sends them
+([protocol-2.md](api/protocol-2.md), "Drawing"), or one alone. With them the layer may be left out;
+given both, the drawings are drawn over the layer, as the viewer draws them. Their fixed text,
+their service text and their dimensions' values are checked as a layer's labels are:
+- **Fixed text** lies just where it was put, so it fails the layout check where it lies over
+  another, over the view cube or scale bar, or off the view: on the view, wholly off it too, as at
+  a phone's width. Pins keep clear of it: one under it is left out, as one under the cube is.
+- **Their reports** fail the run where an item's frame didn't resolve, an item was skipped as it
+  was read, or a text has characters drawn as `?`.
+- `--focus` focuses a layer's items, so it needs a layer.
 
 **It needs GeometryView's native engine,** on a Mac with Apple silicon and macOS 26. Each release
 carries it, signed and notarized, as `geometryview-native-mac.zip`. The launcher looks for it in
@@ -304,8 +316,8 @@ matrix of views, then checks each picture:
 
 | Check | Fails when |
 |---|---|
-| **Targets** | A target is missing, ambiguous, stale or unsupported; something in the layer was skipped as it was read; a label has characters drawn as `?`; the layer was made for another version of the model. Checked once, for the layer. |
-| **Layout** | A pin, label or count lies over another, or over the view cube or scale bar; one is off the view; a leader crosses another, or crosses anything but its own pin and label; a pin on the view is neither drawn nor counted; a dimension's value whose line's middle is on the view finds no room. |
+| **Targets** | A target is missing, ambiguous, stale or unsupported; something in the layer was skipped as it was read; a label has characters drawn as `?`; the layer was made for another version of the model. For drawings, as their reports say (above). Checked once, for the layer and the drawings. |
+| **Layout** | A pin, label, count or drawing's text lies over another, or over the view cube or scale bar; one is off the view; a leader crosses another, or crosses anything but its own pin and label; a pin on the view is neither drawn nor counted; a dimension's value whose line's middle is on the view finds no room. |
 | **Steadiness** | Turning the view round once, a degree a frame, as a person turns it: a label goes back where it was within 10 frames, or moves more than 4 times; or a frame of the turn fails the layout check. The focused label never hides, so it moves where it must; it may never go back and forth. |
 | **Focus** | A focused item's pin isn't drawn alone, with its label; one of its own dimensions' values is left out; or under three quarters of what it names is on the view. |
 | **Approved** | With `--golden`, the picture looks different from the approved one, or its labels are laid out differently. |
@@ -335,12 +347,14 @@ with them:
   WebAssembly, catches it.
 - **`--layouts-only`** keeps and compares the layouts alone: the pictures, on paper with a grain,
   are about 250 KB each. GeometryView's own checks keep these
-  ([`Tests/golden/annotate-check`](../Tests/golden/annotate-check)).
+  ([`Tests/golden/annotate-check`](../Tests/golden/annotate-check)), for two layers, and for a
+  program's drawings alone and over a layer
+  ([`probe.drawings.json`](../Tests/data/annotate/probe.drawings.json)).
 
 **What it writes.** Every picture goes to `--out DIR` (a folder in the temporary folder unless
 given), and beside each that failed against its approved picture, `<name>.diff.png`: the approved
 picture faint, what changed in red. It prints a line a picture and a summary; `--json` prints one
-JSON object instead, with every picture's measures. It exits 0 when everything passed, 1 when
+JSON object instead, with every picture's measures and the drawings' reports. It exits 0 when everything passed, 1 when
 something failed, and 2 for a usage error.
 
 **Cost.** The default matrix with a layer of four items, each focused, is 104 pictures: about

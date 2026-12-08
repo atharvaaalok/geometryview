@@ -183,6 +183,13 @@ base, and the iPhone, with no launcher, has no packages until X8.
   its two ends on screen square to it, toward the side facing up the screen, as the layout sets the
   value. A turning view sends nothing again. A line's `offset` uses the same bits on each stroke.
 
+**As built (0.13, checking drawings):** `annotate-check --drawings` draws a list of `draw.set`
+params, alone or over a layer, through the same pictures (`GeoRenderOptions.drawings`), and the
+layout check measures their text with the layer's labels. Fixed text is a hit of its own
+(`LabelHit.fixed`): pins whose disc would touch it, and counts, wider, are left out, as by the view
+cube, and text put on the view wholly off it is outside. The picture returns the drawings' reports
+(`GeoThumbnail.drawing_report`), which now list text with characters the atlas lacks.
+
 **As built (X2, fields):**
 - **Fields are on drawn meshes, not on the model's parts.** A part's packed vertices are welded,
   split at creases, reordered and copied between meshlets, and a refinement replaces them, so

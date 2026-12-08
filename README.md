@@ -213,7 +213,8 @@ may reach first, and an AI app can only propose one. `geometryview extensions` d
 a terminal, and adds a folder of your own.
 
 A layer looks the same on every surface, in every style, and in the pictures AI apps get.
-`geometryview annotate-check` checks one in every view, style and size its users might see it in.
+`geometryview annotate-check` checks one, or a program's drawings, in every view, style and size its
+users might see it in.
 
 **Start with [Docs/EXTENDING.md](Docs/EXTENDING.md):** the guide, the examples, and the references
 for layers, the protocol, packages and catalogues. They are previews, and may change until the

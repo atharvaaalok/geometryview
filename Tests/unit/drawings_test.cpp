@@ -1,6 +1,7 @@
 // Extensions' drawings (ADR 0023, decision 2, "Drawing"; annotate/drawings.h): draw.set's params
 // read with a common look and items' own over it, what can't be drawn skipped and said, limits
 // refusing the whole, and the items built into marks with their explicit looks, after the kit's.
+#include "annotate/check.h"
 #include "annotate/drawings.h"
 #include "base/fmt.h"
 #include "render/colour_maps.h"
@@ -488,7 +489,32 @@ TEST_CASE("a legend: a bar of its map on the view, its ticks' values and its tit
     const MarkSegment& lowest = marks.segments[0];
     CHECK(lowest.color == render::colourAt(*render::namedColourMap("inferno"), 0.5f / 128.0f));
     CHECK(lowest.a.y > lowest.b.y);
-    CHECK(lowest.a.y == doctest::Approx(20.0 + 1.6 * 11.0 + 160.0));
+    CHECK(lowest.a.y == doctest::Approx(20.0 + 1.8 * 11.0 + 160.0));
+}
+
+TEST_CASE(
+    "a legend's title stands clear of its top value; text the labels can't draw is reported") {
+    const scene::Scene scene;
+    Drawings drawings;
+    const std::string report = drawings.set("c1", read(R"j({"id": "d", "items": [
+        {"kind": "legend", "at": [10, 20], "map": "viridis", "range": [0, 350],
+         "title": "Wall (mm)", "ticks": 5, "bar": [10, 120]},
+        {"kind": "text", "at": [200, 20], "text": "A \u6f22 \u5b57", "anchor": "view"},
+        {"kind": "text", "at": [200, 60], "text": "Plain", "anchor": "view"}]})j"),
+                                            scene);
+    CHECK(report == R"({"drawing": "d", "items": 3, "drawn": 3, )"
+                    R"("missingGlyphs": [{"item": 1, "count": 2}]})");
+    Marks marks;
+    std::vector<DrawnItem> items;
+    drawings.build(scene, marks, items);
+    LabelView view;
+    view.viewport = {800, 400};
+    view.pixelsPerPoint = 2.0f;
+    const LabelLayout laid = layoutLabels(marks, view);
+    CHECK(laid.missing == 2);
+    const LayoutProblems problems = checkLayout(marks, view, laid);
+    CHECK(problems.labels == 8); // five values, the title and two texts
+    CHECK(problems.clean());
 }
 
 TEST_CASE("a legend's values are short, and a drawing has 16 legends at most") {

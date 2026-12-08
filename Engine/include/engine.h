@@ -840,9 +840,9 @@ typedef struct GeoRenderOptions {
     // `unsupported`.
     int (*pack_meshes)(const uint8_t* request, size_t size, void* context);
     void* pack_meshes_context;
-    // Measures the annotation layer's labels in the picture (GeoThumbnail.layout_report): what
-    // overlaps, leaves the clear area or crosses, the focus's place, and, asked for, how steadily
-    // the labels hold while the view turns round once.
+    // Measures the labels in the picture, the annotation layer's and the drawings'
+    // (GeoThumbnail.layout_report): what overlaps, leaves the clear area or crosses, the focus's
+    // place, and, asked for, how steadily the labels hold while the view turns round once.
     GeoLayoutCheck check_layout;
     // Drawings to show over the look and the layer (ADR 0023; Docs/api/protocol-2.md, "Drawing"):
     // `drawings_length` bytes of a JSON list of draw.set params, or null for none.
@@ -883,6 +883,9 @@ typedef struct GeoThumbnail {
     char* annotation_report;
     // What GeoRenderOptions.check_layout measured, as JSON (Docs/EXTENDING.md), or null.
     char* layout_report;
+    // The drawings' reports, as a JSON list of what draw.set answers for each (protocol-2.md, "The
+    // report"), or null if none were given.
+    char* drawing_report;
 } GeoThumbnail;
 
 /// Returns null if the device cannot run the renderer, printing why.

@@ -191,9 +191,12 @@ bool prepareOffscreen(render::Backend& backend,
             return false;
         }
         annotate::Drawings drawings;
+        out.drawingReport = "[";
         for (annotate::Drawing& drawing : given) {
-            drawings.set("picture", std::move(drawing), out.scene);
+            out.drawingReport += out.drawingReport.size() > 1 ? ", " : "";
+            out.drawingReport += drawings.set("picture", std::move(drawing), out.scene);
         }
+        out.drawingReport += "]";
         std::vector<annotate::DrawnItem> items;
         drawings.build(out.scene, picture.marks, items);
     }
@@ -359,7 +362,8 @@ bool prepareOffscreen(render::Backend& backend,
             render::detailFrame(out.view, detail->camera, detail->rect, marks.reach(bounds));
     }
     const annotate::LabelLayout labels = annotate::layoutLabels(marks, labelView);
-    if (options.check_layout != GeoLayoutCheckNone && options.annotations != nullptr) {
+    if (options.check_layout != GeoLayoutCheckNone &&
+        (options.annotations != nullptr || options.drawings != nullptr)) {
         const annotate::LayoutProblems problems = annotate::checkLayout(marks, labelView, labels);
         std::optional<annotate::Steadiness> steadiness;
         if (options.check_layout == GeoLayoutCheckSteadiness) {

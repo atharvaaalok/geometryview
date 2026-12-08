@@ -27,6 +27,10 @@ What extensions still couldn't build.
   item's label as hovered; `camera.frame` takes `turn`, and `camera.back` goes back to the view
   the first such framing left. The built-in annotations use these and nothing else an extension
   can't: the layer check holds them to it.
+- **`annotate-check --drawings`:** a program's drawings, alone or over a layer, held in every view,
+  style and size to the label layout's checks: fixed text over another, over the cube or off the
+  view, service text and values as a layer's. A drawing's report now lists text with characters
+  drawn as `?` (`missingGlyphs`).
 - **Pointer and key events** (protocol 2.2): a session subscribed to `pointer` hears each press,
   release and move (a move at most once a frame) in the view, with the buttons, modifiers and what
   is under it; one subscribed to `key` hears the letters and digits nothing else takes.
@@ -35,6 +39,8 @@ What extensions still couldn't build.
 
 - **Hover no longer blinks** at a face's edge while a program answers it: the answer shown stays
   until the next.
+- **Pins keep clear of a drawing's fixed text,** as the protocol said: a pin, or a count, under it
+  is left out, as under the view cube. A legend's title no longer touches its top value.
 
 ### Changed
 

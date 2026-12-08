@@ -339,7 +339,8 @@ written in four figures, or three with a power of ten past 10⁵ or below 10⁻�
 the legend the field's `map` and `range`: a field without a range has none to share.
 - **`fixed`** (the default): just where it is put. `offset` moves it, `[right, down]` in points, and
   `align` sets which of its ends is at the point: `start`, `middle` (the default) or `end`. `size` is
-  its height in points. Pins, labels and values that the layout service places keep clear of it.
+  its height in points. Labels and values that the layout service places keep clear of it, and a
+  pin under it is left out, as under the view cube.
 - **`service`:** the label layout service places it, as layers' pins are placed. It gets a pin at
   the point, a label kept clear of the others, a leader, and counts where many crowd. It stays
   steady as the view turns. Text on the view can't use it.
@@ -407,6 +408,7 @@ quality.
 ```json
 { "drawing": "probe", "items": 5, "drawn": 4,
   "problems": [{ "item": 3, "status": "missing", … }],
+  "missingGlyphs": [{ "item": 4, "count": 2 }],
   "skipped": ["Item 2: its colour is not \"#rrggbb\" or \"#rrggbbaa\"."] }
 ```
 
@@ -414,6 +416,11 @@ quality.
 - **`skipped`:** items that can't be drawn, each with why. The rest are drawn, and the skipped keep
   their place, so the items' numbers stay the drawing's.
 - **`problems`:** items whose `frame` didn't resolve, as layers' reports give a target's.
+- **`missingGlyphs`** (0.13): items whose text has characters the labels' atlas lacks, drawn as
+  `?`, and how many; the first 1,000 such items.
+- **Checking a drawing:** `geometryview annotate-check model.step --drawings drawings.json` draws
+  a list of these params in every view, style and size, and holds their text to the label
+  layout's checks ([EXTENDING.md](../EXTENDING.md), "Checking a layer or drawings").
 - **A drawing that can't be read at all is refused:** `-32602`, saying why. A drawing without an id
   or items, past a limit, or not JSON is refused this way.
 

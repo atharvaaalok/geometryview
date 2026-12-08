@@ -18,7 +18,6 @@ constexpr float kGapPoints = 3.0f;    // between a value and its line, a label a
 constexpr float kCrowdLeave = 1.3f;   // a pin in a count leaves it only this much farther apart
 constexpr float kLeaderEms = 1.6f;    // a leader's length, beyond the label's gap
 constexpr float kLeaderPoints = 0.4f; // half a leader's width
-constexpr float kHaloPoints = 1.0f;   // the halo round a shape
 constexpr float kCountEms = 0.82f;    // a count's digits, to the labels' text
 constexpr float kCapHeight = 0.698f;  // Plex Mono's, in ems: digits stand this high
 constexpr float kSteppedBack = 0.3f;  // the alpha of other items' labels while one is focused
@@ -410,7 +409,8 @@ struct Inks {
 
 bool LabelLayout::operator==(const LabelLayout& other) const {
     return missing == other.missing && values == other.values && crowded == other.crowded &&
-           crowdedFocus == other.crowdedFocus && glyphs.size() == other.glyphs.size() &&
+           crowdedFocus == other.crowdedFocus && offView == other.offView &&
+           underText == other.underText && glyphs.size() == other.glyphs.size() &&
            (glyphs.empty() || std::memcmp(glyphs.data(), other.glyphs.data(),
                                           glyphs.size() * sizeof(LabelGlyph)) == 0);
 }
@@ -636,6 +636,7 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         u32 ink, halo;
     };
     std::vector<Text> texts;
+    std::vector<Rect> fixedBoxes; // drawings' fixed text, which pins and counts keep clear of
     // Drawings' fixed text, where it was put, whatever is near: what is laid out below keeps clear
     // of it.
     for (const MarkLabel& label : marks.labels) {
@@ -663,14 +664,22 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         const Rect box{centre.x - half - kEdgeRoom * em, centre.y - capHalf - kEdgeRoom * em,
                        centre.x + half + kEdgeRoom * em, centre.y + capHalf + kDescent * em};
         if (box.x1 < 0.0f || box.y1 < 0.0f || box.x0 > width || box.y0 > height) {
+            out.offView += label.onView ? 1 : 0; // one in the model is off with its point
             continue;
         }
         taken.add(box);
+        fixedBoxes.push_back(box);
+        // Pins keep clear of it too: one whose disc and halo would touch it is left out, as one
+        // under the cube is.
+        const float clearing = s.pin + s.halo;
+        kept.push_back(
+            {box.x0 - clearing, box.y0 - clearing, box.x1 + clearing, box.y1 + clearing});
         // Stepped back while another drawn item is focused, but on the view.
         const float alpha = label.opacity * (label.onView ? 1.0f : alphaOf(label.mark));
         texts.push_back({label.text, centre, em, inkOf(label.color, label.tone, alpha),
                          inks.sheet(centre.y, alpha)});
-        out.hits.push_back({box.rect(), label.mark, 1, Aabb{label.at, label.at}, true});
+        out.hits.push_back(
+            {box.rect(), label.mark, 1, Aabb{label.at, label.at}, true, 0.0f, 1, true});
     }
 
     // Pins on the view, in rank: the focused item's, the hovered one's, then by tone, strongest
@@ -876,6 +885,14 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
     for (u32 k = 0; k < spots.size(); ++k) {
         if (spots[k].head == k) {
             const float radius = radiusOf(spots[k].members);
+            // A count is wider than a pin: one whose disc would touch a drawing's fixed text is
+            // left out, with its pins, as a pin under it is.
+            const Rect disc = around(spots[k].at, radius + s.halo);
+            if (radius > s.pin && std::any_of(fixedBoxes.begin(), fixedBoxes.end(),
+                                              [&](const Rect& r) { return r.overlaps(disc); })) {
+                out.underText += spots[k].pins;
+                continue;
+            }
             drawn.push_back({k, taken.add(around(spots[k].at, radius + 0.5f * s.gap)), radius});
         }
     }
