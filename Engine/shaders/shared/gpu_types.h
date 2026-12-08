@@ -269,6 +269,9 @@ enum MarkFlags : uint32_t {
     kMarkToneColor = 1u << 14,
     // With kMarkOwn: anchored on the view, a and b in points from its top left, over the model.
     kMarkView = 1u << 15,
+    // With kMarkOwn, in place of kMarkHideIdle: a dimension's line or arrow, drawn outside where
+    // its line is too short on screen for its arrows inside (DimensionArrows).
+    kMarkDimension = 1u << 11,
     // With kMarkOwn: it stands off its points on screen (MarkStand), square to the line from a to
     // b, toward the side facing up the screen, by its offset: a dimension's, or a line's.
     kMarkStandShift = 16, // MarkStand, two bits
@@ -304,6 +307,16 @@ enum MarkLookBits : uint32_t {
     kMarkDotMask = 0x3u << 18,
     kMarkBiasShift = 20, // toward the eye, in quarter points, twelve bits
     kMarkBiasMask = 0xFFFu << 20,
+};
+
+// A dimension's arrows (kStrokeArrow), in points: each kArrowPoints long, turned 18 degrees either
+// side of its line. Two fit inside a line at least kArrowsInsidePoints long on screen, with room
+// between them; in a shorter one, a drawing's go outside it, pointing in, and its line runs on
+// kDimensionStubPoints past each (kMarkDimension).
+enum DimensionArrows : uint32_t {
+    kArrowPoints = 9,
+    kArrowsInsidePoints = 22,
+    kDimensionStubPoints = 6,
 };
 
 // How an own mark shows where the model hides it.
@@ -343,9 +356,12 @@ struct MarkPattern {
     simd_float4 on0; // the first two stretches: start, end, start, end
     simd_float4 on1; // the next two; an end at or before its start is none
     uint32_t flags;  // kStrokeNone << kMarkStrokeShift, as a segment's
-    float period;    // points
-    uint32_t pad0;
-    uint32_t pad1;
+    float period;    // points; 0 for none, solid
+    // A dimension's side (protocol-2.md, "A dimension"): a unit direction in the world, which it
+    // stands off toward on screen in place of up, as two snorm16 each: x and y, then z and 1. All
+    // 0 for none.
+    uint32_t sideXY;
+    uint32_t sideZ;
 };
 #if !defined(__METAL_VERSION__)
 static_assert(sizeof(MarkPattern) == sizeof(MarkSegment) &&

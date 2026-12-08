@@ -124,12 +124,36 @@ struct LabelLayout {
     u32 detailGlyphs = 0;
     /// The boxes of the dimensions' values drawn, left, top, right, bottom, pixels.
     std::vector<simd_float4> valueBoxes;
+    /// For each of valueBoxes: its dimension's place among the marks' texts, and the box its
+    /// characters' ink takes, without halo or descenders: their advance across, the digits'
+    /// height.
+    std::vector<u32> valueTexts;
+    std::vector<simd_float4> valueInks;
+    /// The ink of each label laid out beside its pin, as valueInks.
+    std::vector<simd_float4> labelInks;
 
     /// The same glyphs: what the renderer would draw.
     bool operator==(const LabelLayout& other) const;
     /// What is under a pixel, the top one; none if nothing is.
     const LabelHit* hitAt(float x, float y) const;
 };
+
+/// A dimension's line on the view, as the shaders draw it (protocol-2.md, "A dimension"), in
+/// pixels from the view's top left.
+struct DimensionOnView {
+    simd_float2 from, to; // its points
+    simd_float2 middle;   // their middle
+    /// Square to the line, a unit: the side a positive offset stands it off toward, the one facing
+    /// up the screen; straight up where it is seen end on.
+    simd_float2 across;
+    simd_float2 line;     // its line's middle, standing off by its offset
+    float span = 0.0f;    // its line's length
+    bool outside = false; // its arrows outside its line, which runs on past them (MarkText)
+};
+
+/// Where `text`'s dimension stands in `view`; none where its middle or its points are behind the
+/// eye.
+std::optional<DimensionOnView> dimensionOnView(const MarkText& text, const LabelView& view);
 
 /// The labels of `marks` for a view. Nothing for marks with no pins or text. With `history`, each
 /// label keeps its place while it can, and the history moves on a frame.

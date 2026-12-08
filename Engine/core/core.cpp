@@ -748,7 +748,7 @@ void Core::setTriangleLines(bool shown) {
     requestFrame();
 }
 
-// Your section replaces the focused item's, which you can then move.
+// Your section replaces the focused item's, which you can then move, and a session's.
 void Core::setSection(const GeoSection& section) {
     section_ = {};
     for (int axis = 0; axis < 3; ++axis) {
@@ -757,6 +757,7 @@ void Core::setSection(const GeoSection& section) {
         section_.flip[axis] = section.flip[axis];
     }
     focusSection_ = {};
+    ownerSection_.reset();
     requestFrame();
 }
 
@@ -767,6 +768,7 @@ void Core::setSectionPlanes(std::span<const GeoPlane> planes) {
                           simd_make_double3(plane.normal[0], plane.normal[1], plane.normal[2]));
     }
     focusSection_ = {};
+    ownerSection_.reset();
     requestFrame();
 }
 
@@ -937,6 +939,7 @@ void Core::closeAll() {
     markPressed_ = 0;
     faceReads_.clear();
     focusSection_ = {};
+    ownerSection_.reset();
     extraView_.reset();
     ownerViews_.clear();
     ownerFocus_.reset();
@@ -2165,7 +2168,11 @@ render::ViewState Core::frameView() const {
     view.uniforms.hoverHides = tool_ == GeoToolHide ? 1 : 0;
     view.uniforms.aoRadius = float(0.025 * simd_length(bounds_.max - bounds_.min));
     view.uniforms.aoSamples = 12;
-    render::applySection(focusSection_.any() ? focusSection_ : section_, bounds_, view.uniforms);
+    // The focused item's section, else a session's, else yours.
+    render::applySection(focusSection_.any() ? focusSection_
+                         : ownerSection_     ? ownerSection_->section
+                                             : section_,
+                         bounds_, view.uniforms);
     view.uniforms.seeThrough = seeThrough_;
     // Nothing to cast a shadow, so none: the sheet would otherwise read a mask no pass wrote, and
     // the Mac's empty window came out shadow blue where the page's is paper.

@@ -671,6 +671,93 @@ TEST_CASE("extensions' drawings match their golden images") {
     }
 }
 
+// Dimensions and arrows drawn over the drive, beside parts in the style's quiet look (protocol
+// 2.3): a value on the far side, short spans with their arrows outside, a side given in the model,
+// and arrows on lines. In Technical and a light style, and from behind, where the side still holds.
+// Each is drawn twice, alike to the pixel.
+TEST_CASE("extensions' dimensions and arrows match their golden images") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::string drawings = test::driveDrawnDimensions();
+        const std::string appearances = test::driveQuiet();
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = kWidth;
+        options.height = kHeight;
+        options.overlay = false;
+        options.look.color_mode = GeoColorParts;
+        options.drawings = drawings.data();
+        options.drawings_length = drawings.size();
+        options.appearances = appearances.data();
+        options.appearances_length = appearances.size();
+        const auto twice = [&](const std::string& name) {
+            CAPTURE(name);
+            std::vector<u8> drawn[2];
+            for (int n = 0; n < 2; ++n) {
+                const std::string rendered = (fs::temp_directory_path() / name).string();
+                REQUIRE(geo_render_blob_to_png(GEO_TEST_SHADER_LIBRARY, blob.c_str(),
+                                               rendered.c_str(), &options));
+                u32 w = 0, h = 0;
+                drawn[n] = readPng(rendered, w, h);
+                REQUIRE(!drawn[n].empty());
+                fs::remove(rendered);
+            }
+            CHECK(drawn[0] == drawn[1]);
+            checkGolden(blob, name, options);
+        };
+        for (const auto& [style, name] : {std::pair{GeoStyleTechnical, "technical"},
+                                          std::pair{GeoStyleIllustration, "illustration"}}) {
+            options.look.style = style;
+            options.look.cast_shadow = geo_style_casts_shadow(style);
+            twice(std::format("drawings-dimensions-{}.png", name));
+        }
+        options.azimuth_degrees = 215.0;
+        twice("drawings-dimensions-behind.png");
+        unlink(blob.c_str());
+    }
+}
+
+// A short dimension on the housing's front, which comes toward the eye to the right: its line runs
+// on past its arrows outside, and both ends are seen, as the face they lie on is. Drawn hidden
+// where the model hides it, it draws as much as drawn over the model.
+TEST_CASE("a short dimension's arrows outside are seen where its face is") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = kWidth;
+        options.height = kHeight;
+        options.overlay = false;
+        options.look.style = GeoStyleTechnical;
+        options.look.cast_shadow = false;
+        const auto red = [&](const char* hidden) {
+            const std::string drawings = std::format(
+                R"([{{"id": "short", "items": [{{"kind": "dimension", "from": [30, 0, 3],
+                    "to": [32, 0, 3], "colour": "#ff0000", "hidden": "{}"}}]}}])",
+                hidden);
+            options.drawings = drawings.data();
+            options.drawings_length = drawings.size();
+            const std::string rendered =
+                (fs::temp_directory_path() / "short-dimension.png").string();
+            REQUIRE(geo_render_blob_to_png(GEO_TEST_SHADER_LIBRARY, blob.c_str(), rendered.c_str(),
+                                           &options));
+            u32 w = 0, h = 0;
+            const std::vector<u8> pixels = readPng(rendered, w, h);
+            fs::remove(rendered);
+            usize count = 0;
+            for (usize p = 0; p + 3 < pixels.size(); p += 4) { // BGRA
+                count += pixels[p + 2] > 180 && pixels[p + 1] < 90 && pixels[p] < 90 ? 1 : 0;
+            }
+            return count;
+        };
+        const usize over = red("over");
+        const usize seen = red("hide");
+        CAPTURE(over);
+        CAPTURE(seen);
+        REQUIRE(over > 100);
+        CHECK(double(seen) > 0.95 * double(over));
+        unlink(blob.c_str());
+    }
+}
+
 // Extensions' appearances over the drive: colours of their own, fainter, lit, hidden, toned, and a
 // face toned and lit, in a light style, a technical one and a dark one, and cut.
 TEST_CASE("extensions' appearances match their golden images") {

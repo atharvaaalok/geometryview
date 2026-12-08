@@ -85,6 +85,9 @@ public:
     /// CPU-visible memory: the part itself, without its cast shadow or the outer half of its
     /// outline. Nothing if it drew none.
     std::optional<std::array<u32, 4>> drawnBounds() const;
+    /// The most recent frame's pick ids, a row at a time, as many as its pixels; none if it kept
+    /// none.
+    std::vector<u32> drawnIds() const;
 
     /// Lets go of the scene, waiting for the GPU, so a renderer kept for many files holds none of
     /// them between renders.

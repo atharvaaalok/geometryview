@@ -168,9 +168,6 @@ test("requests go to the page; with none, nothing is open", async () => {
     viewer.bridge.attach(page.connection);
     assert.deepEqual(await client.request("describe"), { names: ["rotor.stl"] });
     assert.deepEqual(await client.request("camera.get"), { projection: "orthographic" });
-    await client.request("section", { planes: [{ point: [0, 0, 0], normal: [0, 0, 1] }] });
-    assert.deepEqual(page.asked.at(-1), { method: "section",
-                                          params: { planes: [{ point: [0, 0, 0], normal: [0, 0, 1] }] } });
     // The page's errors keep their codes.
     const failing = fakePage({ "api.describe": () => {
       throw Object.assign(new Error("No model is open."), { code: -32004 });
@@ -179,6 +176,26 @@ test("requests go to the page; with none, nothing is open", async () => {
     await assert.rejects(client.request("describe"), (error) => error.code === -32004);
     failing.detach();
     page.detach();
+    // A section is the session's own (2.3): the viewer shows it while it lives, and is told when
+    // it goes. Version 1's is the person's.
+    const cutting = fakePage();
+    viewer.bridge.attach(cutting.connection);
+    const sections = () => cutting.asked.filter((a) => a.method === "section");
+    const two = await connect({ home, protocols: [2, 1] });
+    try {
+      await two.request("section", { planes: [{ point: [0, 0, 0], normal: [0, 0, 1] }] });
+      const { owner } = sections().at(-1).params;
+      assert.match(owner, /^c\d+$/);
+      assert.deepEqual(sections().at(-1).params, { planes: [{ point: [0, 0, 0], normal: [0, 0, 1] }], owner });
+      await client.request("section", { planes: [] });
+      assert.deepEqual(sections().at(-1).params, { planes: [] });
+      two.close();
+      assert.ok(await until(() => cutting.asked.some((a) => a.method === "present" &&
+                                                              a.params.owner === owner && a.params.method === "clear")));
+    } finally {
+      two.close();
+      cutting.detach();
+    }
   } finally {
     client.close();
   }
@@ -356,7 +373,7 @@ test("protocol 2: drawings are their session's own, heard of by it alone, and go
     assert.equal(old.welcome.protocol, "1.2");
     assert.equal(old.welcome.groups, undefined);
     assert.ok(!old.welcome.methods.includes("draw.set"));
-    assert.equal(one.welcome.protocol, "2.2");
+    assert.equal(one.welcome.protocol, "2.3");
     assert.deepEqual(validate(welcomeSchema, one.welcome), []);
     assert.ok(one.welcome.groups.includes("drawing"));
     assert.ok(one.welcome.methods.includes("draw.set") && one.welcome.methods.includes("layers.set"));
@@ -467,8 +484,9 @@ test("protocol 2: appearances are their session's own, the last set wins, and th
   try {
     assert.ok(!old.welcome.methods.includes("appearance.set"));
     assert.ok(one.welcome.groups.includes("appearance"));
-    assert.deepEqual(one.welcome.appearance, { most: 64, parts: ["colour", "tone", "opacity", "hidden", "lit"],
-                                               faces: ["tone", "hidden", "lit"] });
+    assert.deepEqual(one.welcome.appearance, {
+      most: 64, parts: ["colour", "tone", "opacity", "quiet", "hidden", "lit"], faces: ["tone", "hidden", "lit"],
+    });
     await assert.rejects(old.request("appearance.set", { id: "a", items: [] }), (error) => error.code === -32601);
 
     // Each session's is its own; the report as the viewer gave it, less whose it is.
@@ -806,6 +824,12 @@ test("protocol 2: hooks are asked of their programs in the person's order; late 
     assert.deepEqual(cards, [{ selection, focus: { layer: "review", item: "a" } }]);
     assert.deepEqual(answers()[8], { ask: 15, owner: answers()[8].owner, answer: {
       rows: [{ kind: "value", key: "Mass", value: "12 g" }], title: "Bolt", program: "hooks-second" } });
+
+    // The default and a show: the viewer keeps its own hover, and shows that as well.
+    second.handle("hook.hover", () => ({ default: true, show: [{ target: { part: "#7" }, tone: "note" }] }));
+    page.emit("hook.ask", { ask: 16, point: "hover", under: {} });
+    assert.ok(await until(() => answers().length === 10));
+    assert.deepEqual(answers()[9].answer, { show: [{ target: { part: "#7" }, tone: "note" }], default: true });
 
     // When its programs go, the viewer is told no hook is answered, and asks none.
     second.close();
@@ -1386,7 +1410,7 @@ test("an extension inside a page the launcher opened: its session at /inside, wi
     // Hello says what it is: no token, since the page vouched for it.
     const hello = await ask(1, "hello", { protocols: [2, 1], client: { name: "checks", version: "1.0" },
                                           inside: { id: "dev.checks", permissions: { network: ["https://a.example", 7] } } });
-    assert.equal(hello.result.protocol, "2.2");
+    assert.equal(hello.result.protocol, "2.3");
     assert.deepEqual(hello.result.inside, { id: "dev.checks", permissions: { network: ["https://a.example"] } });
     assert.ok(await until(() => viewer.clients.sessions.some((s) => s.name === "checks")), "listed as connected");
     // No file by path, and none of the others' commands, which are the AI app's to list and run:

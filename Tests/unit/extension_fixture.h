@@ -90,6 +90,37 @@ inline std::string driveDrawings() {
          "title": "Height", "ticks": 3, "bar": [5, 52], "direction": "right", "size": 7}]}])";
 }
 
+// Dimensions and arrows over the drive (protocol 2.3): one standing off below its line, its value
+// on the far side; three too short for their arrows inside, drawn outside, the value beside, one on
+// a face that comes toward the eye; one standing off to a side given in the model, outward from any
+// view; and lines with arrows at their start, their end and both.
+inline std::string driveDrawnDimensions() {
+    return R"([{"id": "dimensions", "items": [
+        {"kind": "dimension", "from": [0, 0, 0], "to": [40, 0, 0], "offset": -10,
+         "colour": "#6040a0"},
+        {"kind": "dimension", "from": [16, 4, 26], "to": [22, 4, 26], "offset": 16,
+         "tone": "accent"},
+        {"kind": "dimension", "from": [36, 2, 6], "to": [36, 2, 10], "offset": 14,
+         "colour": "#d03030"},
+        {"kind": "dimension", "from": [8, 0, 3], "to": [10, 0, 3], "colour": "#208040",
+         "hidden": "hide"},
+        {"kind": "dimension", "from": [40, 0, 6], "to": [40, 30, 6], "offset": 8,
+         "side": [1, 0, 0], "colour": "#106080"},
+        {"kind": "line", "points": [[-8, -4, 0], [-8, -4, 16]], "arrows": "end",
+         "colour": "#d03030", "width": 2},
+        {"kind": "line", "points": [[44, 34, 0], [44, 34, 16], [30, 34, 16]], "arrows": "start",
+         "tone": "critical"},
+        {"kind": "line", "points": [[24, 30, 22], [40, 30, 22]], "arrows": "both",
+         "colour": "#2060c0"}]}])";
+}
+
+// The style's quiet look on the housing and the widget, beside dimensions.
+inline std::string driveQuiet() {
+    return R"([{"id": "quiet", "items": [
+        {"target": {"names": ["drive", "housing"]}, "quiet": true},
+        {"target": {"names": ["drive", "widget"]}, "quiet": true}]}])";
+}
+
 // Fields over the drive, keyed by legends on the view: two wavy sheets above it, one through a
 // perceptual map and one through colours of the drawing's own, a legend up the view with its title
 // and one across it at given values.

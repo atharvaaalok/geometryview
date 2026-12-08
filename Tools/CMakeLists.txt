@@ -54,6 +54,13 @@ if(TARGET geometryview-occt-worker)
                  --drawings "${CMAKE_SOURCE_DIR}/Tests/data/annotate/probe.drawings.json"
                  --golden "${CMAKE_SOURCE_DIR}/Tests/golden/annotate-check/drawings"
                  --layouts-only --out "${CMAKE_BINARY_DIR}/annotate-check/drawings")
+    # Dimensions standing off either side of what they measure, upright and level, some too
+    # short for their arrows or their values: each value clear of its points, the lines and the
+    # model's outline, and no arrows crossing.
+    add_test(NAME annotate_check_dimensions
+             COMMAND gcli annotate-check "${CMAKE_SOURCE_DIR}/Tests/data/groove_block.step"
+                 --drawings "${CMAKE_SOURCE_DIR}/Tests/data/annotate/dimensions.drawings.json"
+                 --out "${CMAKE_BINARY_DIR}/annotate-check/dimensions")
     add_test(NAME annotate_check_review_drawings
              COMMAND gcli annotate-check
                  "${CMAKE_SOURCE_DIR}/Tests/data/annotate/review.annotations.json"

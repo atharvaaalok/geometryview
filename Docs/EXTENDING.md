@@ -293,6 +293,10 @@ their service text and their dimensions' values are checked as a layer's labels 
 - **Fixed text** lies just where it was put, so it fails the layout check where it lies over
   another, over the view cube or scale bar, or off the view: on the view, wholly off it too, as at
   a phone's width. Pins keep clear of it: one under it is left out, as one under the cube is.
+- **Their dimensions** fail it where two arrows cross in a line too short for them, where a value
+  lies between its line and what it measures, or where a value lies over a line or the model's
+  outline. Labels fail it where they lie over a line. Labels and values keep clear of drawings'
+  dimensions' lines; drawings' other lines are only checked.
 - **Their reports** fail the run where an item's frame didn't resolve, an item was skipped as it
   was read, or a text has characters drawn as `?`.
 - `--focus` focuses a layer's items, so it needs a layer.
@@ -317,7 +321,7 @@ matrix of views, then checks each picture:
 | Check | Fails when |
 |---|---|
 | **Targets** | A target is missing, ambiguous, stale or unsupported; something in the layer was skipped as it was read; a label has characters drawn as `?`; the layer was made for another version of the model. For drawings, as their reports say (above). Checked once, for the layer and the drawings. |
-| **Layout** | A pin, label, count or drawing's text lies over another, or over the view cube or scale bar; one is off the view; a leader crosses another, or crosses anything but its own pin and label; a pin on the view is neither drawn nor counted; a dimension's value whose line's middle is on the view finds no room. |
+| **Layout** | A pin, label, count or drawing's text lies over another, or over the view cube or scale bar; one is off the view; a leader crosses another, or crosses anything but its own pin and label; a pin on the view is neither drawn nor counted; a dimension's value whose line's middle is on the view finds no room. A label lies over a line; for drawings' dimensions, as above. |
 | **Steadiness** | Turning the view round once, a degree a frame, as a person turns it: a label goes back where it was within 10 frames, or moves more than 4 times; or a frame of the turn fails the layout check. The focused label never hides, so it moves where it must; it may never go back and forth. |
 | **Focus** | A focused item's pin isn't drawn alone, with its label; one of its own dimensions' values is left out; or under three quarters of what it names is on the view. |
 | **Approved** | With `--golden`, the picture looks different from the approved one, or its labels are laid out differently. |
@@ -366,13 +370,17 @@ something failed, and 2 for a usage error.
 
 ```json
 {"labels": 5, "pins": 5, "counts": 0, "values": 2, "hash": "4dbb737deaf487dd", "overlaps": 0,
- "outside": 0, "crossings": 0, "missing": 0, "stray": 0, "crowded": 0,
+ "outside": 0, "crossings": 0, "missing": 0, "stray": 0, "crowded": 0, "crossedArrows": 0,
+ "valuesInside": 0,
  "steadiness": {"frames": 360, "mostMoves": 3, "focusMoves": 0, "backAndForth": 0, "unclean": 0},
- "focus": {"pinned": true, "shown": true, "onView": 1.000, "valuesLeftOut": 0, "seen": true}}
+ "focus": {"pinned": true, "shown": true, "onView": 1.000, "valuesLeftOut": 0, "seen": true},
+ "valuesOverStrokes": 0, "labelsOverStrokes": 0, "valuesOverOutline": 0}
 ```
 
 `missing` counts pins left out; `values` the dimensions' values drawn, and `crowded` those whose
-line's middle is on the view that found no room. `gcli render --check-layout` prints it with the
+line's middle is on the view that found no room. `crossedArrows` and `valuesInside` count drawings'
+dimensions as above. The last three are measured on the picture's pixels: values over a line or the
+model's outline, and labels over a line. `gcli render --check-layout` prints it with the
 picture's report.
 
 ## Making a layer read well

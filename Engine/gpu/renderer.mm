@@ -1167,6 +1167,20 @@ std::optional<std::array<u32, 4>> Renderer::drawnBounds() const {
     return std::array<u32, 4>{left, top, right - left, bottom - top};
 }
 
+std::vector<u32> Renderer::drawnIds() const {
+    const Targets& t = state_->targets;
+    if (!t.pickIdBuffer) {
+        return {};
+    }
+    std::vector<u32> ids(usize(t.width) * t.height);
+    const auto* rows = static_cast<const u8*>(t.pickIdBuffer.contents);
+    for (u32 y = 0; y < t.height; ++y) {
+        std::memcpy(ids.data() + usize(y) * t.width, rows + usize(y) * t.pickIdRowBytes,
+                    usize(t.width) * sizeof(u32));
+    }
+    return ids;
+}
+
 void Renderer::releaseScene() {
     State& s = *state_;
     s.tables.sync(s.context, s.retirement, scene::Scene{});

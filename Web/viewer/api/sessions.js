@@ -19,7 +19,7 @@ import { fileKind } from "./kinds.js";
 import { viewOf } from "./view.js";
 
 export const kProtocol = "1.2";
-export const kProtocol2 = "2.2";
+export const kProtocol2 = "2.3";
 const kMessageBytes = 16 << 20;
 const kRequestsPerSecond = 1000;
 const kOutstanding = 64; // requests a session may have waiting at once
@@ -85,9 +85,10 @@ const kStorageKeyLength = 128;
 
 // A drawing as the viewer keeps it, for pictures drawn elsewhere: a mesh given by its id alone has
 // the positions and triangles it had in the drawing's `last` version, as the engine gives it them.
-// Whether a session shows views, or a focus or hover of its own (0.13), to clear when it goes.
+// Whether a session shows views, or a focus, hover or section of its own (0.13, 2.3), to clear
+// when it goes.
 function presents(session) {
-  return session.views.size > 0 || session.focus !== null || session.hover !== null;
+  return session.views.size > 0 || session.focus !== null || session.hover !== null || session.sectioned === true;
 }
 
 // Version 2's methods, said so to a session that spoke version 1.
@@ -222,7 +223,7 @@ export function welcome(version, surface = "browser", protocol = 1, viewer = ver
       scene: { queries: kSceneQueries, triangles: kSceneTriangles },
       appearance: {
         most: kAppearancesPerSession,
-        parts: ["colour", "tone", "opacity", "hidden", "lit"],
+        parts: ["colour", "tone", "opacity", "quiet", "hidden", "lit"],
         faces: ["tone", "hidden", "lit"],
       },
       drawing: {
@@ -968,8 +969,14 @@ export class Sessions {
 
       case "camera.get":
       case "camera.set":
-      case "section":
         return this.#page(method, params);
+
+      // A session's section (2.3): the viewer shows it in place of the person's while it lives,
+      // until they change theirs.
+      case "section":
+        if (session.protocol < 2) return this.#page(method, params);
+        session.sectioned = true;
+        return this.#page(method, { ...params, owner: this.#owner(session) });
 
       // Back to the view the first framing with turn left, turning about everything again.
       case "camera.back":
@@ -1565,7 +1572,8 @@ export class Sessions {
   }
 
   // The viewer asks what to do at a hook point: every program that answers it, at once, as the
-  // viewer waits for them all together. The answer, or `default` if all passed, goes back.
+  // viewer waits for them all together. The answer, or `default` if all passed, goes back. A
+  // hover's `default` with a show is an answer: the viewer's own hover, and the show too (2.3).
   async #hookAsk({ ask, point, for: owners, ...asked } = {}, viewer = null) {
     if (!kHookPoints.includes(point) || !Number.isInteger(ask)) return;
     const asking = this.#hookOwners(point).filter((s) => this.#asksOf(s, point, owners, asked));
@@ -1593,6 +1601,7 @@ export class Sessions {
   // `default`, once all before it have passed, or haven't answered as the viewer's time runs out:
   // `{session, reply}`, or null if all pass.
   #firstAnswer(asking, point, asked) {
+    const answers = (reply) => reply.default !== true || (point === "hover" && Array.isArray(reply.show));
     return new Promise((resolve) => {
       const replies = asking.map(() => undefined); // undefined while awaited; null for none
       let late = false;
@@ -1603,7 +1612,7 @@ export class Sessions {
       const choose = () => {
         for (let i = 0; i < asking.length; ++i) {
           if (replies[i] === undefined && !late) return;
-          if (replies[i] && replies[i].default !== true) return settle({ session: asking[i], reply: replies[i] });
+          if (replies[i] && answers(replies[i])) return settle({ session: asking[i], reply: replies[i] });
         }
         if (replies.every((reply) => reply !== undefined)) settle(null);
       };
@@ -1628,7 +1637,9 @@ export class Sessions {
 
   // A program's answer, as the viewer takes it: what it shows, selects, or puts in the card.
   #hookAnswer(session, point, reply) {
-    if (point === "hover") return Array.isArray(reply.show) ? { show: reply.show } : {};
+    if (point === "hover") {
+      return Array.isArray(reply.show) ? { show: reply.show, ...(reply.default === true ? { default: true } : {}) } : {};
+    }
     if (point === "click") return Array.isArray(reply.select) ? { select: reply.select } : {};
     if (!Array.isArray(reply.rows)) return {};
     return { rows: reply.rows, ...(typeof reply.title === "string" ? { title: reply.title } : {}),

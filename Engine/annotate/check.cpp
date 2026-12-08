@@ -11,6 +11,11 @@
 namespace geo::annotate {
 namespace {
 
+// Whether the item at `mark` among the marks' items is a drawing's (ADR 0023).
+bool drawnItem(const Marks& marks, u32 mark) {
+    return mark < marks.items.size() && marks.items[mark].layer == kDrawnLayer;
+}
+
 bool overlap(simd_float4 a, simd_float4 b) {
     return a.x < b.z && b.x < a.z && a.y < b.w && b.y < a.w;
 }
@@ -220,6 +225,41 @@ LayoutProblems checkLayout(const Marks& marks, const LabelView& view, const Labe
             ++problems.outside;
         }
     }
+    // Drawings' dimensions whose middle is on the view: two arrows drawn inside a line too short
+    // for them cross into a blob.
+    for (const MarkText& text : marks.texts) {
+        if (!drawnItem(marks, text.mark)) {
+            continue;
+        }
+        const Vec3 middle = (text.from + text.to) * 0.5;
+        const bool cutAway = std::any_of(
+            view.sectionPlanes.begin(), view.sectionPlanes.end(), [&](const simd_float4& plane) {
+                return middle.x * plane.x + middle.y * plane.y + middle.z * plane.z + plane.w > 0.0;
+            });
+        const std::optional<DimensionOnView> on = dimensionOnView(text, view);
+        if (cutAway || !on || !contains(clear, on->middle, 0.0f)) {
+            continue;
+        }
+        if (!text.outside && on->span < float(kArrowsInsidePoints) * view.pixelsPerPoint) {
+            ++problems.crossedArrows;
+        }
+    }
+    // A value standing off with its line goes on the line's far side from its points: between
+    // them, it lies over what it measures.
+    for (usize v = 0; v < layout.valueInks.size() && v < layout.valueTexts.size(); ++v) {
+        const MarkText& text = marks.texts[layout.valueTexts[v]];
+        const std::optional<DimensionOnView> on = dimensionOnView(text, view);
+        if (text.offset == 0.0f || !on || !drawnItem(marks, text.mark)) {
+            continue;
+        }
+        const simd_float4 ink = layout.valueInks[v];
+        const simd_float2 centre = {(ink.x + ink.z) / 2, (ink.y + ink.w) / 2};
+        const simd_float2 far = on->across * (text.offset < 0.0f ? -1.0f : 1.0f);
+        const simd_float2 out = centre - on->line;
+        if (out.x * far.x + out.y * far.y < -0.5f) {
+            ++problems.valuesInside;
+        }
+    }
     // Leaders: from their pin's edge to their label's, crossing nothing but their own two, nor a
     // detail view's ring unless they start within it. A detail view's own lines are not leaders.
     std::vector<std::pair<simd_float2, simd_float2>> leaders;
@@ -343,9 +383,9 @@ std::string layoutProblemsJson(const LayoutProblems& p, const Steadiness* s, con
     std::string json =
         fmt("{{\"labels\": {}, \"pins\": {}, \"counts\": {}, \"values\": {}, \"hash\": \"{}\", "
             "\"overlaps\": {}, \"outside\": {}, \"crossings\": {}, \"missing\": {}, "
-            "\"stray\": {}, \"crowded\": {}",
+            "\"stray\": {}, \"crowded\": {}, \"crossedArrows\": {}, \"valuesInside\": {}",
             p.labels, p.pins, p.counts, p.values, hash, p.overlaps, p.outside, p.crossings,
-            p.missing, p.stray, p.crowded);
+            p.missing, p.stray, p.crowded, p.crossedArrows, p.valuesInside);
     if (s != nullptr) {
         json += fmt(", \"steadiness\": {{\"frames\": {}, \"mostMoves\": {}, \"focusMoves\": {}, "
                     "\"backAndForth\": {}, \"unclean\": {}}}",
@@ -357,6 +397,79 @@ std::string layoutProblemsJson(const LayoutProblems& p, const Steadiness* s, con
                     f->pinned, f->shown, f->onView, f->valuesLeftOut, f->seen());
     }
     return json + "}";
+}
+
+InkBoxes inkBoxes(const Marks& marks, const LabelLayout& layout) {
+    InkBoxes out;
+    for (usize v = 0; v < layout.valueInks.size() && v < layout.valueTexts.size(); ++v) {
+        if (drawnItem(marks, marks.texts[layout.valueTexts[v]].mark)) {
+            out.values.push_back(layout.valueInks[v]);
+        }
+    }
+    out.labels = layout.labelInks;
+    return out;
+}
+
+InkProblems checkInk(const InkBoxes& boxes, std::span<const u32> ids, u32 width, u32 height,
+                     const std::function<u32(u32)>& partOf) {
+    InkProblems problems;
+    if (ids.size() < usize(width) * height) {
+        return problems;
+    }
+    const auto at = [&](u32 x, u32 y) { return ids[usize(y) * width + x]; };
+    const auto stroke = [](u32 id) { return id >= kMarkIdBase && id < kCubeIdBase; };
+    // The pixels a box covers whole, its edges' part-covered ones aside.
+    const auto pixels = [&](simd_float4 box, auto&& each) {
+        const u32 x0 = u32(std::clamp(std::ceil(box.x), 0.0f, float(width)));
+        const u32 y0 = u32(std::clamp(std::ceil(box.y), 0.0f, float(height)));
+        const u32 x1 = u32(std::clamp(std::floor(box.z), 0.0f, float(width)));
+        const u32 y1 = u32(std::clamp(std::floor(box.w), 0.0f, float(height)));
+        for (u32 y = y0; y < y1; ++y) {
+            for (u32 x = x0; x < x1; ++x) {
+                if (each(x, y)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    const auto overStroke = [&](u32 x, u32 y) { return stroke(at(x, y)); };
+    // Where the model meets the sheet, or one part another: two pixels side by side, neither a
+    // stroke's, of different parts, the sheet's being none.
+    const auto part = [&](u32 id) { return id == 0 ? 0u : partOf(id); };
+    const auto onOutline = [&](u32 x, u32 y) {
+        const auto plain = [&](u32 id) { return id < kMarkIdBase; }; // the model's, or the sheet's
+        if (!plain(at(x, y))) {
+            return false;
+        }
+        const u32 mine = part(at(x, y));
+        for (const auto [dx, dy] :
+             {std::pair{1, 0}, std::pair{-1, 0}, std::pair{0, 1}, std::pair{0, -1}}) {
+            const u32 nx = u32(i64(x) + dx), ny = u32(i64(y) + dy); // past the edge, a large one
+            if (nx < width && ny < height && plain(at(nx, ny)) && part(at(nx, ny)) != mine) {
+                return true;
+            }
+        }
+        return false;
+    };
+    for (const simd_float4& box : boxes.values) {
+        problems.valuesOverStrokes += pixels(box, overStroke) ? 1 : 0;
+        problems.valuesOverOutline += pixels(box, onOutline) ? 1 : 0;
+    }
+    for (const simd_float4& box : boxes.labels) {
+        problems.labelsOverStrokes += pixels(box, overStroke) ? 1 : 0;
+    }
+    return problems;
+}
+
+std::string withInkProblems(std::string json, const InkProblems& p) {
+    if (json.empty() || json.back() != '}') {
+        return json;
+    }
+    json.pop_back();
+    return json + fmt(", \"valuesOverStrokes\": {}, \"labelsOverStrokes\": {}, "
+                      "\"valuesOverOutline\": {}}}",
+                      p.valuesOverStrokes, p.labelsOverStrokes, p.valuesOverOutline);
 }
 
 } // namespace geo::annotate

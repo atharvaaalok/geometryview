@@ -193,7 +193,27 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
         const float2 span0 = screenB - screenA;
         const float length0 = length(span0);
         float2 n = length0 > 1e-4 ? float2(-span0.y, span0.x) / length0 : float2(0.0, 1.0);
-        if (dot(n, float2(-0.2, 0.98)) < 0.0) {
+        // Toward a dimension's side, where it gives one: which way it lies on screen at its
+        // middle, pixels a unit, while it lies more than about a degree off the line and off the
+        // line of sight; else up.
+        float2 side = float2(0.0);
+        float seen = 0.0;
+        if ((s.look & kMarkPatternMask) != 0 && length0 > 1e-4) {
+            const device MarkPattern& given =
+                *(const device MarkPattern*)&marks[(s.look & kMarkPatternMask) - 1];
+            const float2 zGiven = unpack_snorm2x16_to_float(given.sideZ);
+            if (zGiven.y > 0.5) {
+                const float4 d = frame.viewProjection *
+                                 float4(unpack_snorm2x16_to_float(given.sideXY), zGiven.x, 0.0);
+                const float4 m = frame.viewProjection * float4(0.5 * (s.a.xyz + s.b.xyz), 1.0);
+                side = (d.xy * m.w - m.xy * d.w) / (m.w * m.w) * halfViewport;
+                seen = 0.02 * length0 / max(distance(s.a.xyz, s.b.xyz), 1e-12);
+            }
+        }
+        const float reach = length(side);
+        const bool sided =
+            reach > seen && seen > 0.0 && abs(dot(side, span0)) < 0.9998 * reach * length0;
+        if (sided ? dot(n, side) < 0.0 : dot(n, float2(-0.2, 0.98)) < 0.0) {
             n = -n;
         }
         const float offset = float(as_type<int>(s.flags) >> kMarkOffsetShift) * 0.25 * pt;
@@ -233,6 +253,10 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
     const float2 span = screenB - screenA;
     const float spanLength = length(span);
     const float endOn = 2.0 * pt; // an axis shorter than this on screen is seen end on
+    // A drawing's dimension too short on screen for its arrows inside: they go outside it,
+    // pointing in, and its line runs on past them.
+    const bool outside =
+        own && (s.flags & kMarkDimension) != 0 && spanLength < float(kArrowsInsidePoints) * pt;
     Pattern pattern = builtInPattern(kSolid);
     uint dotShape = 0;
     if (stroke == kStrokeLine) {
@@ -247,7 +271,13 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
                 *(const device MarkPattern*)&marks[(s.look & kMarkPatternMask) - 1];
             pattern = {given.on0, given.on1, given.period};
         }
-        screenAlong = onView || extension;
+        screenAlong = onView || extension || outside;
+        if (outside) {
+            const float2 d = spanLength > 1e-4 ? span / spanLength : float2(1.0, 0.0);
+            const float past = float(kArrowPoints + kDimensionStubPoints) * pt;
+            p0 = screenA - d * past;
+            p1 = screenB + d * past;
+        }
     } else if (stroke == kStrokeDot) {
         // A shape about a, `width` across, with a pixel more each way for its soft edge.
         const float reach = 0.5 * width + 1.0;
@@ -279,13 +309,15 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
         p1 = screenA + d * reach;
         width = min(width, base);
     } else if (stroke == kStrokeArrow) {
-        // From the tip back toward the other end, turned 18 degrees to one side.
-        const float2 back = spanLength > 1e-4 ? span / spanLength : float2(1.0, 0.0);
+        // From the tip back toward the other end, turned 18 degrees to one side; outside, away
+        // from it.
+        const float2 toward = spanLength > 1e-4 ? span / spanLength : float2(1.0, 0.0);
+        const float2 back = outside ? -toward : toward;
         const float turn = second ? -0.3142 : 0.3142;
         const float2 d = float2(back.x * cos(turn) - back.y * sin(turn),
                                 back.x * sin(turn) + back.y * cos(turn));
         p0 = screenA;
-        p1 = screenA + d * 9.0 * pt;
+        p1 = screenA + d * float(kArrowPoints) * pt;
         width = min(width, base);
     } else {
         return v;
@@ -334,7 +366,14 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
     const float2 wobble = wobbleOffset(pixel, style);
     q -= float2(wobble.x, -wobble.y);
     const float4 clip = aboutA || dotShape != 0 ? clipA : mix(clipA, clipB, t);
-    v.position = float4(q / halfViewport * clip.w, clip.z, clip.w);
+    // Outside a short dimension, its arrows and the line run on past them are as deep as the line
+    // would be there, so they show where the face it lies on does.
+    float depth = clip.z / clip.w;
+    if (outside && spanLength > 1e-4) {
+        const float u = dot(q - screenA, span) / (spanLength * spanLength);
+        depth = saturate(mix(clipA.z / clipA.w, clipB.z / clipB.w, u));
+    }
+    v.position = float4(q / halfViewport * clip.w, depth * clip.w, clip.w);
     v.across = side * halfWidth;
     v.along = screenAlong || aboutA || dotShape != 0
                   ? t * lineLength

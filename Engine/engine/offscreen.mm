@@ -132,6 +132,16 @@ bool geo_thumbnailer_render(GeoThumbnailer* thumbnailer, const char* blob_path,
         std::vector<u8> pixels =
             renderer.renderOffscreen(frame.view, options->overlay ? &frame.overlay : nullptr,
                                      frame.detail ? &*frame.detail : nullptr);
+        if (!frame.layoutReport.empty()) {
+            // What only the pixels show: labels and values over strokes, values over the
+            // model's outline.
+            const annotate::InkProblems ink = annotate::checkInk(
+                frame.inks, renderer.drawnIds(), drawn.width, drawn.height, [&](u32 id) {
+                    const std::optional<scene::PickTarget> target = frame.scene.resolve(id);
+                    return target ? target->globalOccurrence + 1 : 0u;
+                });
+            frame.layoutReport = annotate::withInkProblems(std::move(frame.layoutReport), ink);
+        }
         if (n > 1) {
             pixels = averaged(pixels, drawn.width, drawn.height, n);
         }

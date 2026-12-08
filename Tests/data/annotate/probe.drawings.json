@@ -3,7 +3,7 @@
     "id": "findings",
     "look": { "colour": "#c03a2b", "width": 2 },
     "items": [
-      { "kind": "line", "points": [[-60, 30, 0], [60, 30, 0]], "offset": 12, "pattern": "dashed" },
+      { "kind": "line", "points": [[-30, 30, 0], [30, 30, 0]], "offset": 12, "pattern": "dashed" },
       { "kind": "point", "at": [0, 0, 0], "shape": "diamond", "size": 8 },
       { "kind": "text", "at": [0, 0, 0], "text": "Thin wall 1.8 mm", "layout": "service" },
       { "kind": "text", "at": [-60, -30, -30], "text": "Sharp edge", "layout": "service", "tone": "accent" },

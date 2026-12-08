@@ -40,7 +40,7 @@ A client that speaks both says so, newest first:
   "params": { "token": "…", "protocols": [2, 1], "client": { "name": "sim", "version": "0.1.0" } } }
 ```
 
-**The viewer picks the newest it speaks.** Its capability report then says `"protocol": "2.2"`, and
+**The viewer picks the newest it speaks.** Its capability report then says `"protocol": "2.3"`, and
 adds:
 - `groups`: the groups it offers this session, of `scene`, `appearance`, `drawing`, `text`, `views`,
   `events`, `hooks`, `ui`, `pictures` and `storage` (`storage` to an extension or program known by
@@ -182,6 +182,7 @@ any of:
 | `opacity` | 0 to 1: fainter, in its own colour, as a ghost is drawn, but still found by the pointer, as a ghost isn't; on a part the person ghosts, the ghost's opacity times this; 0 hides it | ✓ | |
 | `hidden` | `true` hides it; `false` undoes an earlier item's hiding, never the person's | ✓ | ✓ |
 | `lit` | `true` lights it as hover lights a part; `"#rrggbb"`, in that colour rather than the style's (0.13) | ✓ | ✓ |
+| `quiet` | `true`: the style's quiet look, as the kit draws the parts beside a focus; `false`: the part's own look again, over an earlier item's; a colour or tone in the same item wins (2.3) | ✓ | |
 
 An item that gives a face a colour or an opacity is skipped, and said. **Lit colours:** seven
 can show at once; past them, parts are lit in the style's colour. A face lit in a colour takes it
@@ -238,12 +239,12 @@ session that set it: only that session can replace or clear it, or hear of its i
 
 | Kind | Fields | Draws |
 |---|---|---|
-| `line` | `points`: two or more; `closed`: back to the first; `offset` (below, "A dimension") | Strokes between the points |
+| `line` | `points`: two or more; `closed`: back to the first; `offset` (below, "A dimension"); `arrows`: `start`, `end` or `both` (2.3) | Strokes between the points, an arrow at the ends `arrows` names |
 | `point` | `at`; `shape`: `disc` (the default), `square`, `diamond` or `cross`; `size` in points: 6, or 10 for a cross | A dot, or a cross. It stands off a face by half its size, so one on a face shows whole. |
 | `text` | `at`; `text`: 1 to 1,000 characters; `layout`, `size`, `offset`, `align` (below) | Text, on the engine's atlas |
-| `mesh` | `positions`: `x, y, z` a point, flat, three points or more; `triangles`: three indices into them a triangle, counter-clockwise seen from outside; `cap`, `outline`, `edges` (below) | A surface in the model, drawn as parts are (below) |
-| `legend` | `at`: `[x, y]` on the view; `range`; `map`, `title`, `ticks`, `bar`, `direction` (below) | A key to a colour map: a bar of its colours, ticked, with values and a title |
-| `dimension` | `from`, `to`: points in the model; `offset`, `text`, `size` (below) | A dimension line between them, an arrow at each end, its value beside it |
+| `mesh` | `positions`: `x, y, z` a point, flat, three points or more; `triangles`: three indices into them a triangle, counter-clockwise seen from outside; `cap`, `outline`, `edges`, `field` (below) | A surface in the model, drawn as parts are (below) |
+| `legend` | `at`: `[x, y]` on the view; `range`; `map`, `title`, `ticks`, `bar`, `direction`, `size` (below) | A key to a colour map: a bar of its colours, ticked, with values and a title |
+| `dimension` | `from`, `to`: points in the model; `offset`, `text`, `size`, `side` (below) | A dimension line between them, an arrow at each end, its value beside it |
 
 **An item's `id`**, if it has one, is 1 to 64 letters, digits and `. _ : -`, another than its
 drawing's other items'. A mesh with an id keeps its points: drawn again by its id alone, with no
@@ -323,15 +324,31 @@ A phantom, a part where it could be, is see-through, open where cut, and lined i
   toward the side facing up the screen; a negative offset, the other way. An extension line runs
   out from each point, from a small gap off it to just past the line. Without an offset, the line
   is drawn between the points, with no extension lines.
-- **Its value** is `text`, or the distance between its points in the model's units, in four
-  figures. The label service sets it beside its line on the side facing up the screen, as the
-  kit's dimensions are set, with no pin. Where it can't fit, it goes on the other side, or slides
-  in from the view's edge, or is left out, the line still drawn. `size` is its height in points.
+- **Its side (2.3)** is a direction in the model, `[x, y, z]`: given, the line stands off toward it
+  as each frame sees it, in place of up the screen, so turning the view doesn't swing it across
+  what it measures. A negative offset still goes the other way. Seen end on, or along the line, the
+  side says nothing, and up the screen decides. It is three finite numbers, not all 0, at least a
+  degree off the line.
+- **Its value** is `text`, or the distance between its points in the model's units: four
+  significant figures, no trailing zeros, no unit (`120`, `12.5`, `0.3333`), or three with a power
+  of ten past 10⁵ or below 10⁻³. `text` is drawn as given, in place of it. `size` is its height in
+  points.
+- **Where its value goes:** the label service sets it beside its line on the line's far side from
+  its points, as the kit's dimensions are set, with no pin: above a line standing off up, below one
+  standing off down (2.3; before, always up the screen), and up the screen without an offset. Where
+  it can't fit, it goes on the near side, or slides in from the view's edge, or is left out, the
+  line still drawn. It never goes over its own line.
+- **A short span (2.3)**, under 22 points on the screen, has its arrows outside, pointing in, and
+  its line runs on 6 points past each arrow, as on a drawing. Its value goes between the points if
+  it fits, else beside the line, in line past an arrow.
 - **Its look is its own:** colour or tone, opacity and width are its line's, its arrows' and its
   value's. `pattern`, `hidden` and `lift` are its line's.
+- **It can't be on the view:** text there is placed where it is put.
 - **A line stands off its points too,** given an `offset`: each of its strokes square to itself on
   the screen, so a line along a part's edge can be drawn beside it, not on it.
-- **It can't be on the view:** text there is placed where it is put.
+- **A line's arrows (2.3):** `arrows` puts an arrowhead at its first point (`start`), its last
+  (`end`) or both, pointing out of the line, drawn as a dimension's are, in the line's look. A
+  closed line refuses it, as does another kind of item.
 
 **A legend** is always on the view, `at` its top left, in points from the view's top left:
 
@@ -512,6 +529,11 @@ main one, as the viewer does for an annotation's item it focuses.
   clear of it, and the pointer passes over its square. None shows while its spot is behind the
   eye, or the main view already shows the spot as large.
 - **Views go with the session,** and when everything closes; the kept view of `camera.back`, too.
+- **A section (2.3)** is the session's own: version 1's `section {planes}` shows its planes in
+  place of the person's while the session lives. The person's own section is kept, and shows again
+  when the session sends `{"planes": []}`, or goes. If the person changes their section meanwhile,
+  theirs shows, and the session's is gone. A focused annotation's section shows over either. The
+  last session to send one shows. A session speaking version 1 sets the person's section, as before.
 - **Pictures** of a view of their own leave views, focus and hover out.
 
 ```json
@@ -578,13 +600,15 @@ request of its own, with an id, and the program answers it as the viewer answers
 
 | Point | Asked with | Answers | Without an answer |
 |---|---|---|---|
-| `hook.hover` | `under`: what is under the pointer, as a `pick` says it without its point, each time it changes | `{"show": [items]}`: appearance items (above), shown while the pointer stays; `{}`: nothing lit | The viewer's hover: the part lit, a layer's item previewed |
+| `hook.hover` | `under`: what is under the pointer, as a `pick` says it without its point, each time it changes | `{"show": [items]}`: appearance items (above), shown while the pointer stays; `{"show": [items], "default": true}`: the viewer's hover, and these shown too (2.3); `{}`: nothing lit | The viewer's hover: the part lit, a layer's item previewed |
 | `hook.click` | `under`, and `shift`: whether the click adds to the selection | `{"select": [targets]}`: what is selected, in place of the selection; `{}`: nothing changes | The viewer's click: the part selected, a layer's item focused |
 | `hook.card` | `selection`, as the `selection` event gives it, its first 16; `focus`, `{layer, item}`, if an item is focused; each time either changes | `{"title", "rows": [rows]}`: the detail card, its rows as a panel's ([protocol-1.md](protocol-1.md), "Commands and panels"), under the program's name; `{}`: no card | The viewer's card: a focused item's facts and steps, or none |
 
 `under` names a part as `pick` does, an item of a layer as `{layer, item}`, an item of this
 session's drawing as `{drawing, item}`, and anything else, or nothing, as `{}`. Any point may be
-answered `{"default": true}`: what the viewer does without the hook.
+answered `{"default": true}`: what the viewer does without the hook. Hover's may give `show` too
+(2.3): the viewer's own hover stays, and the items show beside it, while the pointer stays; no
+program after it in order is asked. Before 2.3, a `show` with `default` was let go.
 
 **A session's own (0.13).** `hooks.set` may say what hover and clicks are asked about:
 
@@ -816,9 +840,12 @@ console runs an extension: `geometryViewExtensions.start({id, name, version, mod
 
 As version 1's: additions raise the minor version (`2.0`, `2.1`, …). A viewer speaks version 1
 beside version 2, and the handshake picks.
-- **2.3** added to 2.2: the capability report is the viewer's, a Mac app older than the launcher
-  offered only what it does, with `-32005` for the rest; and the `host` event as the viewer
-  changes.
+- **2.3** (GeometryView 0.14) added to 2.2: a dimension's `side`, its arrows outside when its
+  span is short, and its value on the line's far side from its points; a line's `arrows`; an
+  appearance's `quiet`, listed in the welcome's `appearance.parts`; hover's
+  `{"show", "default": true}`; a session's `section` shown as its own, the person's kept; the
+  capability report as the viewer's, so a Mac app older than the launcher is offered only what it
+  does, with `-32005` for the rest; and the `host` event as the viewer changes.
 - **2.2** (GeometryView 0.13) added to 2.1: a mesh's `cap`, `outline` and `edges`, listed in
   the welcome's `drawing.mesh`; the `dimension` item, in `drawing.items`; a line's `offset`;
   `hooks.set`'s `scope`, `targets` and `faces`, listed in `hooks.scopes`, and the Annotations
