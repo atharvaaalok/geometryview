@@ -1,7 +1,8 @@
 // The universal viewer's page: the engine on a full-window canvas, and the chrome around it, laid
 // out as the Mac app lays out its window.
 //
-// viewer/?model=<fixture>        opens <fixtures>/<fixture>.geoblob (fixtures= moves the folder)
+// viewer/?model=<fixture>        opens <fixtures>/<fixture>.geoblob (fixtures= moves the folder, on
+//                                the page's own origin)
 // viewer/?sample=<id>            opens a sample from samples/index.json, where the copy has them
 // viewer/?test=idle&label=...    runs a scripted check and posts its report (self-tests.js)
 
@@ -15,18 +16,29 @@ import { LibraryStore } from "./library-store.js";
 import { Importers } from "./importers.js";
 import { Gallery } from "./gallery.js";
 import { Navigation } from "./navigation.js";
-import { BesideLayers } from "./beside-layers.js";
+import { BesideLayers, uniqueId } from "./beside-layers.js";
+import { stepFocus } from "./focus-step.js";
 import { Flags as ItemFlags, Kinds, Targets } from "./gallery-core.js";
 import { fileKind } from "./api/kinds.js";
 import { GalleryToolbar } from "./gallery-toolbar.js";
 import { kContentInsets as kGalleryInsets } from "./gallery-view.js";
-import { evict as evictImports, forget as forgetKeptKey, forgetNamed, keptImport, keptSource as keptSourceOf,
+import { evict as evictImports, forget as forgetKeptKey, keptImport, keptSource as keptSourceOf,
          keyOf as keptKeyOf, meshRevisionOf, persistOnce } from "./kept.js";
 import { DetailCard, DropZone, HoldHint, HoverChip, HtmlPanels, Look, LookCard, Masthead, SectionCard, SelectionCard,
          setExtensionStyles, ShortcutsSheet, StatusCard, styleRow, Toolbar } from "./chrome.js";
 import { el, formatNumber } from "./ui.js";
 
 const params = new URLSearchParams(location.search);
+// The viewer runs on a page of its own, never inside another page's frame: framed, it says so,
+// with a link that opens it on its own, and starts nothing. Served by the launcher, or through its
+// service worker, its headers keep it from being framed at all.
+if (window.top !== window.self) {
+  document.body.replaceChildren(el("p.framed", {}, [
+    "GeometryView runs on a page of its own, not inside another. ",
+    el("a", { href: location.href, target: "_blank", rel: "noopener", text: "Open GeometryView" }),
+  ]));
+  await new Promise(() => {});
+}
 // The scripted checks, fetched as the page starts, only when asked for (?test=): they import what
 // they read of the page from it, so they start in the same turn as the page finishes starting.
 const selfTests = params.has("test") ? import("./self-tests.js") : null;
@@ -100,25 +112,93 @@ const libraryStore = new LibraryStore({ backend: params.get("backend") ?? undefi
 const status = new StatusCard({ onOpen: () => chooseFile(false), onConnect: () => connectFolder(),
                                 canConnect: libraryStore.canConnect, phone });
 document.body.append(status.element);
-// Packs an annotation layer's meshes in an import worker of their own, ended afterwards, as an STL
-// file's is: { done, a promise of the cache file's bytes, and cancel }.
+// Packs the meshes the engine asks for, an annotation layer's and the programs' drawings', in one
+// import worker kept for them while they keep coming, a request at a time: { done, a promise of
+// the cache file's bytes, and cancel }. What the last few requests made is kept, so meshes shown
+// again as they were, a focus stepped back to or a drawing set again, aren't packed again.
+const meshPacks = { worker: null, idle: 0, turn: Promise.resolve(), kept: new Map(), packed: 0 };
+const kKeptPacks = 8;
+const kKeptPackBytes = 64 * 1024 * 1024;
+const kPackWorkerIdleMs = 60_000;
+
+function endPackWorker() {
+  clearTimeout(meshPacks.idle);
+  meshPacks.worker?.terminate();
+  meshPacks.worker = null;
+}
+
+// The request's SHA-256, where the page may work one out; null, and nothing kept, where not.
+async function packKey(request) {
+  if (!globalThis.crypto?.subtle) return null;
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", request));
+  return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function keepPack(key, blob) {
+  if (!key || blob.length > kKeptPackBytes / 4) return;
+  meshPacks.kept.set(key, blob);
+  let bytes = 0;
+  for (const kept of meshPacks.kept.values()) bytes += kept.length;
+  for (const [oldest, kept] of meshPacks.kept) {
+    if (meshPacks.kept.size <= kKeptPacks && bytes <= kKeptPackBytes) break;
+    meshPacks.kept.delete(oldest);
+    bytes -= kept.length;
+  }
+}
+
 function packMeshes(request) {
-  const worker = new Worker(new URL("./import-worker.js", import.meta.url), { type: "module" });
-  let fail;
-  const done = new Promise((resolve, reject) => {
-    fail = reject;
-    worker.onmessage = ({ data }) => {
-      worker.terminate();
-      if (data.type === "done") resolve(data.blob);
-      else reject(new Error(data.message));
-    };
-    worker.onerror = (event) => {
-      worker.terminate();
-      reject(new Error(event.message ?? "The importer failed."));
-    };
-  });
-  worker.postMessage({ type: "meshes", bytes: request }, [request.buffer]);
-  return { done, cancel: () => { worker.terminate(); fail(new Error("cancelled")); } };
+  let cancelled = false;
+  let running = null;
+  const done = (async () => {
+    const key = await packKey(request);
+    const kept = key && meshPacks.kept.get(key);
+    if (kept) {
+      meshPacks.kept.delete(key);
+      meshPacks.kept.set(key, kept);
+      return kept;
+    }
+    // One request at a time: the worker answers the one it was given.
+    const before = meshPacks.turn;
+    let next;
+    meshPacks.turn = new Promise((resolve) => { next = resolve; });
+    try {
+      await before;
+      if (cancelled) throw new Error("cancelled");
+      clearTimeout(meshPacks.idle);
+      meshPacks.worker ??= new Worker(new URL("./import-worker.js", import.meta.url), { type: "module" });
+      const worker = meshPacks.worker;
+      const blob = await new Promise((resolve, reject) => {
+        running = reject;
+        worker.onmessage = ({ data }) => {
+          if (data.type === "done") resolve(data.blob);
+          else reject(new Error(data.message));
+        };
+        worker.onerror = (event) => {
+          endPackWorker();
+          reject(new Error(event.message ?? "The importer failed."));
+        };
+        worker.postMessage({ type: "meshes", bytes: request }, [request.buffer]);
+      });
+      meshPacks.packed += 1;
+      keepPack(key, blob);
+      return blob;
+    } finally {
+      running = null;
+      if (meshPacks.worker) meshPacks.idle = setTimeout(endPackWorker, kPackWorkerIdleMs);
+      next();
+    }
+  })();
+  return {
+    done,
+    cancel: () => {
+      cancelled = true;
+      // Packing can't be stopped where it is: the worker goes, and the next request starts another.
+      if (running) {
+        endPackWorker();
+        running(new Error("cancelled"));
+      }
+    },
+  };
 }
 
 // The engine may speak while it starts, before the chrome below exists to listen.
@@ -158,6 +238,8 @@ function webgpuAdvice() {
   return navigator.gpu ? "" : " Open it in a current Chrome, Edge or Safari.";
 }
 window.geometryView = engine; // for the console and the shell's checks
+// How many mesh requests were packed, and how many packs are kept, for the page's tests.
+window.geometryViewMeshPacks = () => ({ packed: meshPacks.packed, kept: meshPacks.kept.size });
 // The picture Copy and Save would make, its size and bytes, and with data, the PNG as a data URL:
 // for the page's checks.
 window.geometryViewPicture = async ({ data = false } = {}) => {
@@ -187,6 +269,7 @@ let hovered = null; // { document, node, face }
 let focused = false; // whether an annotation item is focused
 let focusedItem = null; // the focus as the engine last said it: { layer, item, place?, places? }
 let shownLayers = { layers: [] }; // the annotation layers, as the engine last listed them
+const programOwners = new Set(); // the owners of the drawings, appearances and views programs set
 // Programs that drive the viewer through the launcher hear of what the page changes itself here.
 let protocolHooks = null; // { closed(), styled() }
 let sendProtocolEvent = () => {}; // to the launcher, once the bridge is connected
@@ -1187,7 +1270,9 @@ async function rememberOpened(name) {
   for (const field of ["handle", "root", "path"]) if (source[field]) entry[field] = source[field];
   try {
     const dropped = await libraryStore.remember(entry);
-    for (const old of dropped) if (!names.includes(old.key)) await forgetKept(old.key);
+    // A check of the Library puts back the Recent it found, so what falls off keeps its import.
+    const restored = params.get("test") === "library";
+    for (const old of dropped) if (!restored && !names.includes(old.key)) await forgetKept(old.key);
   } catch {
     // Not remembered: the file is open all the same.
   }
@@ -1331,8 +1416,8 @@ function originOf(file) {
                       : { source: "file", path: file.name };
 }
 
-async function keyFor(file) {
-  return keptKeyOf({ ...originOf(file), size: file.size, modified: file.lastModified, version: engine.cacheVersion,
+async function keyFor(file, origin = originOf(file)) {
+  return keptKeyOf({ ...origin, size: file.size, modified: file.lastModified, version: engine.cacheVersion,
                      revision: meshRevisionOf(file.name) });
 }
 
@@ -1518,12 +1603,6 @@ function cancelRefinement() {
 let lastImport = null;
 let importStarted = 0;
 
-// Removes what was kept of a file by its name, so the next open imports again.
-async function forgetImport(name) {
-  await forgetKept(name);
-  await forgetNamed(name);
-}
-
 // Dropping files: holding ⌘ adds them to what is shown.
 let dragDepth = 0;
 addEventListener("dragenter", (e) => {
@@ -1550,19 +1629,45 @@ addEventListener("drop", async (e) => {
 });
 
 // The fixtures are beside the page when served from the build, and in the spike's folder in the
-// iOS shell, which passes fixtures=/spike/fixtures/.
+// iOS shell, which passes fixtures=/spike/fixtures/. A link opens them from the page's own origin
+// alone: one naming a fixture elsewhere opens nothing.
 const model = params.get("model") ?? params.get("import");
 const fixtures = params.get("fixtures") ?? "fixtures/";
-if (params.has("import")) {
-  // A fixture imported as a dropped file would be: import=step/ple120.step.
-  const path = params.get("import");
-  const response = await fetch(`${fixtures}${path}`);
-  const file = new File([await response.blob()], path.split("/").pop(), { lastModified: 1 });
-  if (params.has("fresh")) await forgetImport(file.name);
-  importStarted = performance.now();
-  importFile(file, false, `${fixtures}${path}`);
-} else if (model) {
-  openCache(`${fixtures}${model}.geoblob`, `${model}.geoblob`, false);
+
+/// A fixture's address, on the page's own origin; throws for one elsewhere.
+function fixtureAt(path) {
+  let url = null;
+  try { url = new URL(`${fixtures}${path}`, location.href); } catch { /* refused below */ }
+  if (url?.protocol !== location.protocol || url?.host !== location.host) {
+    throw new Error("This link names a model on another site: GeometryView opens a link's models from its own " +
+                    "site alone.");
+  }
+  return url.href;
+}
+
+// Forgets what was kept of a fixture imported before, as `fresh` asks, so it imports again: its own
+// kept import, and an older one by its name only if that was the fixture's too. A file of the same
+// name the person opened keeps its own.
+async function forgetFixture(file) {
+  await forgetKeptKey(await keyFor(file, { source: "file", path: file.name }));
+  if (await cachedImport(file)) await forgetKept(file.name);
+}
+
+try {
+  if (params.has("import")) {
+    // A fixture imported as a dropped file would be: import=step/ple120.step.
+    const path = params.get("import");
+    const at = fixtureAt(path);
+    const response = await fetch(at);
+    const file = new File([await response.blob()], path.split("/").pop(), { lastModified: 1 });
+    if (params.has("fresh")) await forgetFixture(file);
+    importStarted = performance.now();
+    importFile(file, false, at);
+  } else if (model) {
+    openCache(fixtureAt(`${model}.geoblob`), `${model}.geoblob`, false);
+  }
+} catch (error) {
+  status.showFailure(error.message);
 }
 
 // ---- Samples ---------------------------------------------------------------------------------
@@ -1628,9 +1733,23 @@ let launcherBridge = null;
 if (params.has("token")) {
   const { connectBridge } = await import("./bridge.js");
   handlers = bridgeHandlers();
-  const bridge = connectBridge(params.get("token"), handlers);
+  const bridge = connectBridge(params.get("token"), handlers, { left: programsLeft });
   launcherBridge = bridge;
   sendProtocolEvent = (event, params) => bridge.emit(event, params);
+}
+
+// The launcher's programs went with it: what they showed goes too. Their layers, which nothing is
+// left to clear, and which the next launcher's sessions, numbered from 1 again, would take for
+// their own; their drawings, appearances, views and HTML panels, which go with a session.
+function programsLeft() {
+  for (const { id } of shownLayers.layers) if (/^c\d+:/.test(id)) engine.clearAnnotations(id);
+  for (const owner of programOwners) {
+    engine.clearDrawings(owner, "");
+    engine.clearAppearances(owner, "");
+    engine.present(owner, "clear", {});
+  }
+  programOwners.clear();
+  htmlPanels.clear();
 }
 
 // The Extensions page (extensions-page.js): the launcher's packages and catalogues where it opened
@@ -1818,10 +1937,20 @@ function bridgeHandlers() {
 
   // Shows a layer if one is given, then focuses an item of it in a context, once the item is
   // known to be there. Answers with the layer's report.
-  const showFocused = async ({ annotations, focus, context = "quiet", place = 0 }) => {
-    if (focus && annotations === undefined) throw new Error("A focus needs an annotation layer.");
+  // The layer is the AI app's, as a file's is: an id in a program's form, c1:…, shows as the
+  // file's own (uniqueId), so no program's layer replaces it.
+  const showFocused = async ({ annotations: given, focus, context = "quiet", place = 0 }) => {
+    if (focus && given === undefined) throw new Error("A focus needs an annotation layer.");
     if (!["quiet", "glass", "hidden"].includes(context)) {
       throw new Error("The context is quiet, glass or hidden.");
+    }
+    let annotations = given;
+    try {
+      const layer = JSON.parse(given);
+      const id = typeof layer?.id === "string" ? uniqueId(layer.id, new Set()) : null;
+      if (id !== null && id !== layer.id) annotations = JSON.stringify({ ...layer, id });
+    } catch {
+      // not a layer: the engine says why
     }
     const report = annotations === undefined ? undefined : await showLayer(annotations);
     if (focus) {
@@ -2253,12 +2382,8 @@ function bridgeHandlers() {
             const event = await Promise.race([stepped, sleep(2000).then(() => null)]);
             return event?.message ? JSON.parse(event.message) : {};
           }
-          const layers = shownLayers.layers.filter((l) => l.shown && (!within || within.includes(l.id)));
-          const items = layers.flatMap((l) => (l.items ?? []).map((i) => ({ layer: l.id, item: i.id })));
-          if (items.length === 0) return {};
-          const at = focusedItem ? items.findIndex((i) => i.layer === focusedItem.layer && i.item === focusedItem.item) : -1;
-          const next = items[at < 0 ? (direction > 0 ? 0 : items.length - 1)
-                                     : (at + direction + items.length) % items.length];
+          const next = stepFocus(shownLayers.layers, focusedItem, direction, within ?? null);
+          if (!next) return {};
           const stepped = waitFor(Events.FocusChanged);
           engine.focus(next.layer, next.item);
           const event = await Promise.race([stepped, sleep(2000).then(() => null)]);
@@ -2298,6 +2423,7 @@ function bridgeHandlers() {
         // An extension's drawing (api/2's draw.set): its params as it gave them, as `owner`'s. The
         // engine reads and checks them; its report is the answer.
         async "drawing.set"({ owner, params }) {
+          programOwners.add(String(owner));
           return engine.setDrawing(String(owner), JSON.stringify(params ?? {}));
         },
 
@@ -2310,12 +2436,14 @@ function bridgeHandlers() {
         // A session's views, focus and hover (api/2's views.set, views.clear, draw.focus and
         // draw.hover, checked by the hub), or "clear" for all of `owner`'s.
         async present({ owner, method, params }) {
+          programOwners.add(String(owner));
           engine.present(String(owner), String(method), params ?? {});
           return {};
         },
 
         // An extension's appearance over the person's state, `owner`'s: its report, or {error}.
         async "appearance.set"({ owner, params }) {
+          programOwners.add(String(owner));
           return engine.setAppearance(String(owner), JSON.stringify(params ?? {}));
         },
 
@@ -2393,12 +2521,19 @@ function bridgeHandlers() {
           return {};
         },
 
-        async section({ planes = [] }) {
+        // A section; a session's, its `owner` given (2.3), shows in place of the person's while
+        // the session lives, until they change theirs.
+        async section({ planes = [], owner }) {
           if (!Array.isArray(planes) || planes.length > 6 ||
               !planes.every((p) => finite(p?.point) && finite(p?.normal))) {
             throw invalid("A section is up to six planes, each { point, normal }.");
           }
-          engine.setSectionPlanes(planes);
+          if (owner === undefined) {
+            engine.setSectionPlanes(planes);
+          } else {
+            programOwners.add(String(owner));
+            engine.present(String(owner), "section", { planes });
+          }
           return {};
         },
 
@@ -2439,7 +2574,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // What the scripted checks (self-tests.js) read of the page, live as it changes, and what they
 // change: the import they last waited on, and what carries events to the launcher, which one
 // listens in on.
-export { applyLook, canvas, engine, errors, fixtures, forgetImport, forgetRecent, galleryFor, galleryShown,
+export { applyLook, canvas, engine, errors, fixtureAt, forgetRecent, galleryFor, galleryShown,
          galleryToolbar, handlers, importing, importStarted, importWorkers, lastImport, library, libraryStore,
          look, lookCard, masthead, model, moved, names, navigation, openFromFolder, opensStarted, params,
          phone, refinement, refinements, reopenRecent, run, samples, sendProtocolEvent, setGalleryPoster,
@@ -2447,5 +2582,9 @@ export { applyLook, canvas, engine, errors, fixtures, forgetImport, forgetRecent
          toggleCard, toolbar, waitFor, waitForReport, sleep };
 export const forChecks = {
   forgetLastImport() { lastImport = null; },
+  // The key a file in a connected folder is kept under, as opening it there makes it.
+  async keyInFolder(root, path) {
+    return keyFor(await libraryStore.folders.file(root, path), { source: library.folderName(root) || root, path });
+  },
   set sendProtocolEvent(send) { sendProtocolEvent = send; },
 };

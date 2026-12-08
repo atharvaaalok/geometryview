@@ -9,6 +9,10 @@ if NavigationCheck.isRequested {
 if BesideCheck.isRequested {
     exit(BesideCheck.run())
 }
+// --focus-step-check runs the cases for stepping the focus, as the engine and the web viewer step.
+if FocusStepCheck.isRequested {
+    exit(FocusStepCheck.run())
+}
 
 MainActor.assumeIsolated {
     geo_trace_memory("main")

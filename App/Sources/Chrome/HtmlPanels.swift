@@ -115,6 +115,12 @@ final class HtmlPanels {
         return await card.picture()
     }
 
+    /// What `script`, a function's body, gives in the first panel's web view, in the frame that
+    /// holds its page: for the app's checks.
+    func evaluateForChecks(_ script: String) async -> Any? {
+        await shown.values.first?.card.evaluateForChecks(script)
+    }
+
     private func key(_ owner: String, _ id: String) -> String { "\(owner) \(id)" }
 
     private func remove(_ owner: String, _ id: String) {
@@ -148,6 +154,7 @@ final class HtmlPanelCard: StickerCard {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store
         configuration.setURLSchemeHandler(BundledFiles(), forURLScheme: Extensions.scheme)
+        Extensions.withoutWebRTC(configuration.userContentController)
         let relay = PanelRelay()
         configuration.userContentController.add(relay, name: "panel")
         web = WKWebView(frame: .zero, configuration: configuration)
@@ -205,6 +212,11 @@ final class HtmlPanelCard: StickerCard {
 
     /// The page's height, as laid out.
     var webHeight: CGFloat { web.frame.height }
+
+    /// What `script`, a function's body, gives in the frame that holds the page: for the checks.
+    func evaluateForChecks(_ script: String) async -> Any? {
+        try? await web.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
+    }
 
     /// The page as it shows, a PNG.
     func picture() async -> Data? {

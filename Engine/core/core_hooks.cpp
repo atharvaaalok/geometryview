@@ -17,7 +17,9 @@
 namespace geo::engine {
 namespace {
 
-constexpr double kHoverSeconds = 0.050; // from outside the viewer (ADR 0023, decision 3)
+// From outside the viewer (ADR 0023, decision 3). The hub's kHookBudgetMs (sessions.js) are the
+// same, as Launcher/test/hub.test.mjs holds them.
+constexpr double kHoverSeconds = 0.050;
 constexpr double kClickSeconds = 0.200;
 constexpr double kCardSeconds = 0.200;
 constexpr u32 kCardSelected = 16; // of the selection, what the card is asked about
@@ -48,9 +50,10 @@ void Core::setHooks(u32 hooks) {
 
 void Core::askHover(std::string under, std::string body, const std::string& owners) {
     // Another face of the body whose answer shows: it stays until the next answer, so hover
-    // doesn't blink at a face's edge.
+    // doesn't blink at a face's edge. One with the default shows too, beside the kit's.
     std::string kept;
-    if (hoverAsk_ && hoverAsk_->body == body && !hoverAsk_->fallen) {
+    if (hoverAsk_ && hoverAsk_->body == body &&
+        (!hoverAsk_->fallen || !hoverAsk_->shownBy.empty())) {
         kept = std::move(hoverAsk_->shownBy);
     } else {
         clearHoverAnswer();
@@ -462,10 +465,9 @@ void Core::answerHook(std::string owner, u32 ask, std::string_view text) {
         }
         asked.answered = true;
         if (fallBack) {
+            // The kit's own hover; and with a show, that as well.
             hoverFalls();
-            return;
-        }
-        if (asked.fallen) {
+        } else if (asked.fallen) {
             // Late: it replaces the default, the pointer being where it was asked.
             asked.fallen = false;
             kitHovers(false);

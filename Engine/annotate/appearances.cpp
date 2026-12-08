@@ -113,14 +113,14 @@ bool item(json::Reader& r, AppearanceItem& out, u32 mostTargets, std::string& wh
                 out.lit = true;
                 out.litColor = *color & 0x00FFFFFFu;
             }
-        } else if (name == "hidden" || name == "lit") {
+        } else if (name == "hidden" || name == "lit" || name == "quiet") {
             bool value = false;
             if (r.peek() != Kind::Bool || !r.boolean(value)) {
                 why = name == "lit" ? "its lit is not true, false or \"#rrggbb\""
                                     : fmt("its {} is not true or false", name);
                 r.skip();
             } else {
-                (name == "hidden" ? out.hidden : out.lit) = value;
+                (name == "hidden" ? out.hidden : name == "lit" ? out.lit : out.quiet) = value;
             }
         } else {
             r.skip();
@@ -137,14 +137,14 @@ bool item(json::Reader& r, AppearanceItem& out, u32 mostTargets, std::string& wh
     if (!out.opacity && alpha && *alpha != kOpaque) {
         out.opacity = float(*alpha) / 255.0f;
     }
-    if (!out.color && !out.tone && !out.opacity && !out.hidden && !out.lit) {
-        why = "it gives nothing: a colour, tone, opacity, hidden or lit";
+    if (!out.color && !out.tone && !out.opacity && !out.quiet && !out.hidden && !out.lit) {
+        why = "it gives nothing: a colour, tone, opacity, quiet, hidden or lit";
         return false;
     }
     const bool faces = std::any_of(out.targets.begin(), out.targets.end(),
                                    [](const auto& n) { return !n.target.faces.empty(); });
-    if (faces && (out.color || out.opacity)) {
-        why = "a face takes a tone, hidden or lit; a colour and an opacity are a part's";
+    if (faces && (out.color || out.opacity || out.quiet)) {
+        why = "a face takes a tone, hidden or lit; a colour, an opacity and quiet are a part's";
         return false;
     }
     return true;
@@ -475,6 +475,10 @@ Applied Appearances::compose(const scene::Scene& scene) const {
                 } else if (item.tone) {
                     gives[kPaint] = true;
                     values[kPaint] = Applied::kPaintTone | toneCode(*item.tone);
+                } else if (item.quiet) {
+                    // The quiet look is a tone's with no tone's code; not quiet, its own.
+                    gives[kPaint] = true;
+                    values[kPaint] = *item.quiet ? Applied::kPaintTone : 0u;
                 }
                 if (item.opacity) {
                     gives[kAlpha] = true;

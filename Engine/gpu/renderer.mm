@@ -97,6 +97,7 @@ struct Renderer::State {
     u64 stateVersion = ~u64(0);
     bool hasGhosts = false;
     bool hasFaded = false;     // a part faded by an opacity of its own (kStateFaded)
+    bool hasQuiet = false;     // a drawing's mesh with no outline of its own (kStateNoOutline)
     bool hasSelection = false; // a part or a face, whose edges a style without creases highlights
 
     // Each occurrence's look, and three palette texels per look.
@@ -704,7 +705,8 @@ struct Renderer::State {
         [composite barrierAfterQueueStages:MTLStageTile | MTLStageFragment | MTLStageDispatch
                               beforeStages:MTLStageFragment
                          visibilityOptions:MTL4VisibilityOptionDevice];
-        [composite setRenderPipelineState:pipelines.composite[render::drawsOutlines(style)]];
+        [composite
+            setRenderPipelineState:pipelines.composite[render::drawsOutlines(style)][hasQuiet]];
         [composite setArgumentTable:compositeTable
                            atStages:MTLRenderStageVertex | MTLRenderStageFragment];
         [composite drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -1088,12 +1090,14 @@ void Renderer::syncState(const model::FaceState& state) {
     // One sweep for what the passes need to know, and the parts a hidden or ghosted face opens.
     s.hasGhosts = false;
     s.hasFaded = false;
+    s.hasQuiet = false;
     s.hasSelection = false;
     std::vector<u32> opened;
     for (u32 i = 0; i < words.size(); ++i) {
         const u32 flags = words[i].flags;
         s.hasGhosts = s.hasGhosts || (flags & (kStateGhost | kStateFaceGhost)) != 0;
         s.hasFaded = s.hasFaded || ((flags & kStateFaded) != 0 && (flags & kStateHidden) == 0);
+        s.hasQuiet = s.hasQuiet || ((flags & kStateNoOutline) != 0 && (flags & kStateHidden) == 0);
         s.hasSelection = s.hasSelection || (flags & (kStateSelected | kStateFaceSelected)) != 0;
         if ((flags & kStateOpened) != 0 && (flags & kStateHidden) == 0) {
             opened.push_back(i);
@@ -1165,6 +1169,20 @@ std::optional<std::array<u32, 4>> Renderer::drawnBounds() const {
         return std::nullopt;
     }
     return std::array<u32, 4>{left, top, right - left, bottom - top};
+}
+
+std::vector<u32> Renderer::drawnIds() const {
+    const Targets& t = state_->targets;
+    if (!t.pickIdBuffer) {
+        return {};
+    }
+    std::vector<u32> ids(usize(t.width) * t.height);
+    const auto* rows = static_cast<const u8*>(t.pickIdBuffer.contents);
+    for (u32 y = 0; y < t.height; ++y) {
+        std::memcpy(ids.data() + usize(y) * t.width, rows + usize(y) * t.pickIdRowBytes,
+                    usize(t.width) * sizeof(u32));
+    }
+    return ids;
 }
 
 void Renderer::releaseScene() {

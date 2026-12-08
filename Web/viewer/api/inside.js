@@ -57,6 +57,8 @@
         if (message.error) reject(new ViewerError(message.error));
         else resolve(message.result);
       } else if (typeof message.method === "string") {
+        // What this extension is offered changed, as the viewer did (api/2.3).
+        if (message.method === "host" && message.params && typeof message.params === "object") this.welcome = message.params;
         for (const listener of this.#listeners.get(message.method) ?? []) {
           try {
             listener(message.params);

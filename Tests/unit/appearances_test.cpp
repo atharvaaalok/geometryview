@@ -56,9 +56,13 @@ TEST_CASE("an appearance's items name targets and give each field, or are skippe
         {"target": {"part": "#5"}, "opacity": 2},
         {"target": {"part": "#5"}, "lit": "yes"},
         {"targets": [], "lit": true},
-        {"target": {"occurrence": []}, "lit": true}]})");
+        {"target": {"occurrence": []}, "lit": true},
+        {"target": {"part": "#5"}, "quiet": true},
+        {"target": {"part": "#5"}, "quiet": "yes"},
+        {"target": {"part": "#5", "faces": ["#7"]}, "quiet": true}]})");
     CHECK(appearance.id == "heat");
-    REQUIRE(appearance.items.size() == 11);
+    REQUIRE(appearance.items.size() == 14);
+    CHECK(appearance.items[11].quiet == true);
     // A colour's alpha is its opacity, unless one is given.
     CHECK(appearance.items[0].color == 0xFF0000FFu);
     CHECK(appearance.items[0].opacity == doctest::Approx(128.0 / 255.0));
@@ -71,17 +75,20 @@ TEST_CASE("an appearance's items name targets and give each field, or are skippe
     CHECK(second.lit == true);
     CHECK(appearance.items[2].targets[0].target.faces.size() == 1);
     // Skipped in their places, each said.
-    REQUIRE(appearance.skipped.size() == 8);
+    REQUIRE(appearance.skipped.size() == 10);
     CHECK(appearance.skipped[0] == "Item 3: it names nothing.");
     CHECK(appearance.skipped[1] ==
-          "Item 4: it gives nothing: a colour, tone, opacity, hidden or lit.");
-    CHECK(appearance.skipped[2] ==
-          "Item 5: a face takes a tone, hidden or lit; a colour and an opacity are a part's.");
+          "Item 4: it gives nothing: a colour, tone, opacity, quiet, hidden or lit.");
+    CHECK(appearance.skipped[2] == "Item 5: a face takes a tone, hidden or lit; a colour, an "
+                                   "opacity and quiet are a part's.");
     CHECK(appearance.skipped[3] == "Item 6: its colour is not \"#rrggbb\" or \"#rrggbbaa\".");
     CHECK(appearance.skipped[4] == "Item 7: its opacity is not from 0 to 1.");
     CHECK(appearance.skipped[5] == "Item 8: its lit is not true, false or \"#rrggbb\".");
     CHECK(appearance.skipped[6] == "Item 9: it names nothing.");
     CHECK(appearance.skipped[7] == "Item 10: its occurrence is not 1 to 256 ids like \"#12\".");
+    CHECK(appearance.skipped[8] == "Item 12: its quiet is not true or false.");
+    CHECK(appearance.skipped[9] == "Item 13: a face takes a tone, hidden or lit; a colour, an "
+                                   "opacity and quiet are a part's.");
     CHECK(appearance.items[3].targets.empty());
 }
 
@@ -175,6 +182,18 @@ TEST_CASE("appearances compose: a later setting wins, field by field, wherever t
     CHECK(applied.paint == std::vector<u32>{caution, caution, caution, caution});
     CHECK(applied.flags == std::vector<u8>{Applied::kHidden | Applied::kLit, Applied::kLit,
                                            Applied::kHidden | Applied::kLit, Applied::kHidden});
+
+    // Quiet: the style's quiet look, the kit's context's, a tone with no tone's code; a colour or
+    // tone in the same item wins; not quiet, its own look again, over what came before.
+    set(appearances, "a", R"({"id": "q", "items": [
+        {"target": {"occurrence": ["#1"]}, "quiet": true},
+        {"target": {"occurrence": ["#1", "#12"]}, "quiet": true, "tone": "note"},
+        {"target": {"occurrence": ["#1", "#13"]}, "quiet": false}]})",
+        scene);
+    applied = appearances.compose(scene);
+    const u32 note = Applied::kPaintTone | toneCode(Tone::Note);
+    CHECK(applied.paint == std::vector<u32>{Applied::kPaintTone, note, 0, Applied::kPaintTone});
+    CHECK(appearances.clear("a", "q"));
 
     // Each owner clears its own: by id, then all.
     CHECK_FALSE(appearances.clear("b", "heat"));

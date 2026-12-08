@@ -3,7 +3,8 @@
 // page (`?extension=<id>`), where the person installs it or doesn't. What the catalogue says is set
 // as text, never as markup, and only https addresses become links.
 
-import { checkCatalogue, kDefaultCatalogue, keyFingerprint, searchCatalogues } from "../api/catalogue.js";
+import { checkCatalogue, kDefaultCatalogue, keyFingerprint, kListedWhy, kOwnPublisher,
+         searchCatalogues } from "../api/catalogue.js";
 
 const kPlatforms = {
   any: "Every platform", "darwin-arm64": "macOS, Apple silicon", "darwin-x64": "macOS, Intel",
@@ -54,6 +55,8 @@ function card(entry) {
   return el("li.card", { id: entry.id }, [
     el("div.head", {}, [el("h2", { text: entry.name }), el("span.version", { text: newest.version })]),
     el("p.publisher", { text: `by ${entry.publisher} · ${entry.id}` }),
+    // Another publisher's: GeometryView lists it, but vouches for no more than its files.
+    entry.publisher !== kOwnPublisher ? el("p.listed", { text: `${kListedWhy}.` }) : null,
     el("p.description", { text: entry.description }),
     entry.keywords.length > 0 ? el("ul.keywords", {}, entry.keywords.map((k) => el("li", { text: k }))) : null,
     el("dl.facts", {}, facts),

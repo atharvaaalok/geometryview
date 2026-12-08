@@ -190,6 +190,15 @@ layout check measures their text with the layer's labels. Fixed text is a hit of
 cube, and text put on the view wholly off it is outside. The picture returns the drawings' reports
 (`GeoThumbnail.drawing_report`), which now list text with characters the atlas lacks.
 
+**As built (0.14, dimensions and lines):**
+- **A dimension's `side`** is a direction in the model, the one it stands off to, so it no longer
+  flips as the view turns; without one, the side facing up the screen, as before.
+- **A short span** puts its arrows outside, pointing in, and its value beside; with a negative
+  `offset`, the value sits on the line's far side from the part.
+- **A line's `arrows`** puts arrowheads at its `start`, `end` or `both`.
+- **The drawings check** finds arrows that cross, values over the part or between the line and
+  the part, and text over lines.
+
 **As built (X2, fields):**
 - **Fields are on drawn meshes, not on the model's parts.** A part's packed vertices are welded,
   split at creases, reordered and copied between meshlets, and a refinement replaces them, so
@@ -343,6 +352,14 @@ buttons", is the reference.
   same body, waits.
 - **The Annotations list's hover is the hook's:** `Core::hoverItem` holds the row and asks it as
   `{layer, item}`; the kit's preview follows only the default.
+
+**As built (0.14, asked together):** the hub asks every program at a hook point at once, and
+answers with the first, in the person's order, to answer other than `default`, once those before
+it have passed or the viewer's time is up (the engine's 50 and 200 ms, which a test holds the
+hub's copy to). The order still decides, as above; asking one after another let a slow
+program near the front spend the time of all behind it. A hover's `{show, default: true}` keeps
+the viewer's own hover and shows more. A card is asked of a session scoped to its own only about
+its own focused item.
 - **`lit` in a colour:** up to seven at once, in `FrameUniforms.litColors`, picked by three state
   bits (`kStateLitColorMask`) a surface's vertex carries to its fragment. Seven, since a part's
   state word had three bits to spare; past them, the style's colour. A face takes its part's.
@@ -606,6 +623,15 @@ proved itself; nothing here needs it.
   through version 1's `layers.set`. Pictures with a view of their own leave sessions' views, focus
   and hover out.
 
+**As built (0.14, presentations):** a session's section is a presentation too
+(`present(owner, "section")`): its planes show in place of the person's while the session lives,
+the person's own kept and shown again when the session clears it or goes, or at once if they
+change theirs. Appearances take `quiet`, the look focus gives the rest of the model, in every
+style. The hub keeps what each session shows with a stamp from one counter, and a viewer that
+comes later, a page reloaded or the Mac app joining, is shown it in the order it was set,
+including what was still on its way to the viewer before; a viewer that joins another hub
+clears what the last hub's programs showed, whose session numbers the next hub reuses.
+
 ### 7. Packages, programs started from the viewer, and the login item
 
 **A package** is a folder with a manifest (`geometryview-extension.json`, `manifest-1.schema.json`):
@@ -745,6 +771,9 @@ sheet of its own.
 - **`geometryview.annotations/1` stays,** read by the kit. A version 2 of the layer format is not
   needed for any of this.
 - **The capability report lists groups and hook points,** so an extension uses what a viewer offers.
+  *As built (0.14):* it is the viewer's, the one a session's requests go to, by that viewer's
+  version, not the launcher's: an older Mac app is offered only what it does, and answers
+  `-32005` for the rest. A `host` event gives a session the new report as the viewer changes.
 
 ## Worked examples: do the capabilities suffice?
 
@@ -796,7 +825,7 @@ pin looks if they want them.
 Each lands on Metal and WebGPU, the Mac app and the page (and with it the iPhone), `gcli` and MCP
 together, as ADR 0020's milestones did.
 
-### Not built yet (as of 0.13)
+### Not built yet (as of 0.14)
 
 Each is planned in the shape it was outlined in, which may still change when it is built. A
 viewer offers none of them, and its capability report lists none.

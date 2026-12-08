@@ -95,7 +95,7 @@
             "properties": {
               "id": { "$ref": "#/$defs/id" },
               "title": { "type": "string", "maxLength": 120 },
-              "key": { "type": "string", "pattern": "^(shift\\+)?[a-z]$|^[0-9]$" },
+              "key": { "description": "Taken only once the package's program runs: before, the command shows with no key.", "type": "string", "pattern": "^(shift\\+)?[a-z]$|^[0-9]$" },
               "toolbar": { "description": "An icon from the viewer's set, to show it in the toolbar.", "type": "string", "maxLength": 32 },
               "when": {
                 "description": "Shown only while a file of these kinds is open (0.12; a manifest with it needs engines.geometryview >=0.12.0, as older viewers refuse it).",

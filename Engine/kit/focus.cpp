@@ -112,4 +112,36 @@ std::optional<Aabb> nodeBox(const scene::Scene& scene, u32 document, u32 node) {
     });
 }
 
+std::optional<std::pair<usize, usize>>
+stepFocus(std::span<const Stepped> layers, std::optional<std::pair<usize, usize>> at, i32 step) {
+    usize total = 0;
+    std::optional<usize> current;
+    for (usize l = 0; l < layers.size(); ++l) {
+        if (!layers[l].steps) {
+            continue;
+        }
+        if (at && at->first == l && at->second < layers[l].items) {
+            current = total + at->second;
+        }
+        total += layers[l].items;
+    }
+    if (total == 0 || step == 0) {
+        return std::nullopt;
+    }
+    const usize by = usize(std::abs(i64(step))) % total;
+    usize next = !current   ? (step > 0 ? 0 : total - 1)
+                 : step > 0 ? (*current + by) % total
+                            : (*current + total - by) % total;
+    for (usize l = 0; l < layers.size(); ++l) {
+        if (!layers[l].steps) {
+            continue;
+        }
+        if (next < layers[l].items) {
+            return std::pair{l, next};
+        }
+        next -= layers[l].items;
+    }
+    return std::nullopt;
+}
+
 } // namespace geo::kit

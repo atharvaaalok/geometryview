@@ -9,7 +9,8 @@
 //   page to launcher:  { call, method, params }
 //   launcher to page:  { reply, result }, or { reply, error, code }
 
-export function connectBridge(token, handlers) {
+// `left()` hears that the launcher went: what its programs showed is to go with it.
+export function connectBridge(token, handlers, { left = () => {} } = {}) {
   let socket = null;
   let nextCall = 1;
   const calls = new Map();
@@ -44,13 +45,15 @@ export function connectBridge(token, handlers) {
     };
     // The launcher may restart: keep trying, quietly. It keeps the page's token from one run to the
     // next, so this page joins it again. The programs connected went with it, and what they asked
-    // for: a launcher that starts has none.
+    // for and showed: a launcher that starts has none, and numbers its sessions from 1 again.
     socket.onclose = () => {
       for (const call of calls.values()) call.reject(new Error("The launcher went away."));
       calls.clear();
       handlers.clients?.({ sessions: [] });
       handlers.subscribe?.({ events: [] });
       handlers.programs?.({ programs: [] });
+      handlers["hooks.set"]?.({ points: [] });
+      left();
       setTimeout(connect, 2000);
     };
   };

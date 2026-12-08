@@ -36,6 +36,26 @@ test("the page is served cross-origin isolated", async () => {
   assert.match(page.body.toString(), /viewer\.js/);
 });
 
+test("the viewer's pages are never framed by another page; the frames extensions run and show panels in are its own",
+     async () => {
+  for (const path of ["/", "/index.html"]) {
+    const page = await get(path);
+    assert.equal(page.headers["content-security-policy"], "frame-ancestors 'none'", path);
+    assert.equal(page.headers["x-frame-options"], "DENY", path);
+  }
+  for (const path of ["/extension-frame.html", "/extension-panel.html"]) {
+    const frame = await get(path);
+    assert.equal(frame.status, 200, path);
+    assert.equal(frame.headers["content-security-policy"], undefined, path);
+    assert.equal(frame.headers["x-frame-options"], undefined, path);
+  }
+  // A panel's pages ask for no names to be looked up ahead of them, its own page's included.
+  const panel = await get("/extension-panel.html");
+  assert.equal(panel.headers["x-dns-prefetch-control"], "off");
+  assert.match(panel.body.toString(), /<meta http-equiv="x-dns-prefetch-control" content="off">\s*<meta http-equiv="Content-Security-Policy"/);
+  assert.match(panel.body.toString(), /<!doctype html><meta charset="utf-8"><meta http-equiv="x-dns-prefetch-control" content="off">/);
+});
+
 // The engine is a build output: a checkout without the wasm-webgpu preset built has none to serve.
 const engineBuilt = viewerMounts().some(([prefix, folder]) =>
   existsSync(join(folder, prefix === "/build/" ? "geometryview-web.wasm" : "build/geometryview-web.wasm")));

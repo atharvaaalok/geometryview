@@ -139,3 +139,7 @@ add_test(NAME navigation
 # The layers beside a model are found as the web viewer finds them: both run Tests/data/beside-layers.json.
 add_test(NAME beside-layers
     COMMAND sh -c "\"$<TARGET_FILE:GeometryView>\" --beside-check < \"${CMAKE_SOURCE_DIR}/Tests/data/beside-layers.json\"")
+
+# The focus steps as the engine and the web viewer step it: all run Tests/data/focus-step.json.
+add_test(NAME focus-step
+    COMMAND sh -c "\"$<TARGET_FILE:GeometryView>\" --focus-step-check < \"${CMAKE_SOURCE_DIR}/Tests/data/focus-step.json\"")

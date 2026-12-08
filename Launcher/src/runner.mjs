@@ -193,6 +193,15 @@ export class Runner {
           throw new Error(`Its command, ${found}, is gone: add it again to look for ${command} on your PATH.`);
         }
         command = found;
+      } else {
+        // Kept before 0.12, which recorded no place for it: looked for on the PATH now, as one is
+        // as it is added, never in a folder relative to where it starts, and kept where found.
+        const found = this.#packages.locate(entry.id, command);
+        if (!found) {
+          throw new Error(`Its command, ${command}, isn't on your PATH: install it, or put its folder on your PATH, ` +
+                          "and add it again.");
+        }
+        command = found;
       }
     } catch (error) {
       program.state = "failed";

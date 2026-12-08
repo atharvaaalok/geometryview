@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <numbers>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -384,7 +385,7 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
     LookPatch own;
     std::string name, kind, layout;
     bool ok = true, hasKind = false, hasOffset = false, standsOff = false;
-    std::optional<Point> from, to; // a dimension's
+    std::optional<Point> from, to, side; // a dimension's
     u32 dimensions = 3;
     // A legend's map and range, kept apart until its kind is known.
     render::ColourMap legendMap = *render::namedColourMap("viridis");
@@ -430,6 +431,17 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
             } else {
                 ok = false;
                 why = "its at is not two or three numbers within a thousand kilometres";
+            }
+        } else if (name == "arrows") {
+            std::string arrows;
+            text(r, arrows);
+            if (arrows == "start" || arrows == "end" || arrows == "both") {
+                out.arrows = arrows == "start" ? DrawItem::Arrows::Start
+                             : arrows == "end" ? DrawItem::Arrows::End
+                                               : DrawItem::Arrows::Both;
+            } else {
+                ok = false;
+                why = "its arrows are not start, end or both";
             }
         } else if (name == "closed") {
             if (r.peek() == Kind::Bool) {
@@ -484,6 +496,16 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
             } else {
                 ok = false;
                 why = fmt("its {} is not two or three numbers within a thousand kilometres", name);
+            }
+        } else if (name == "side") {
+            Point p;
+            u32 three = 3;
+            if (drawnPoint(r, p, three) && three == 3 &&
+                (p[0] != 0.0 || p[1] != 0.0 || p[2] != 0.0)) {
+                side = p;
+            } else {
+                ok = false;
+                why = "its side is not three numbers, a direction in the model";
             }
         } else if (name == "offset") {
             hasOffset = true;
@@ -679,9 +701,19 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
                : kind == "mesh"      ? DrawItem::Kind::Mesh
                : kind == "dimension" ? DrawItem::Kind::Dimension
                                      : DrawItem::Kind::Legend;
-    if ((from || to) && out.kind != DrawItem::Kind::Dimension) {
-        why = fmt("a {} has no {}; a dimension has", kind, from ? "from" : "to");
+    if ((from || to || side) && out.kind != DrawItem::Kind::Dimension) {
+        why = fmt("a {} has no {}; a dimension has", kind, from ? "from" : to ? "to" : "side");
         return false;
+    }
+    if (out.arrows != DrawItem::Arrows::None) {
+        if (out.kind != DrawItem::Kind::Line) {
+            why = fmt("a {} has no arrows; a line has", kind);
+            return false;
+        }
+        if (out.closed) {
+            why = "a closed line has no ends for arrows";
+            return false;
+        }
     }
     if (standsOff && out.kind != DrawItem::Kind::Line && out.kind != DrawItem::Kind::Dimension) {
         why = out.kind == DrawItem::Kind::Text
@@ -704,6 +736,18 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
             return false;
         }
         out.points = {*from, *to};
+        if (side) {
+            // To one side of its line, a degree off it at least, or it says nothing.
+            const Vec3 s = simd_normalize(simd_make_double3((*side)[0], (*side)[1], (*side)[2]));
+            const Vec3 span = simd_make_double3((*to)[0] - (*from)[0], (*to)[1] - (*from)[1],
+                                                (*to)[2] - (*from)[2]);
+            if (simd_length(span) > 0.0 &&
+                std::abs(simd_dot(s, simd_normalize(span))) > std::cos(std::numbers::pi / 180.0)) {
+                why = "its side runs along its line, not to one side of it";
+                return false;
+            }
+            out.side = side;
+        }
     }
     if (!meshKey.empty() && out.kind != DrawItem::Kind::Mesh) {
         why = fmt("a {} has no {}; a mesh has", kind, meshKey);
@@ -851,6 +895,14 @@ u32 withOpacity(u32 color, float opacity) {
 }
 
 // A dash list as the shaders read it: its on stretches, start to end, over its period.
+// Two numbers from -1 to 1 as snorm16 each, the first in the low half.
+u32 snorm2(double a, double b) {
+    const auto snorm = [](double v) {
+        return u32(u16(i16(std::lround(std::clamp(v, -1.0, 1.0) * 32767.0))));
+    };
+    return snorm(a) | snorm(b) << 16;
+}
+
 MarkPattern patternOf(const std::vector<float>& dashes) {
     MarkPattern p{};
     p.flags = u32(kStrokeNone) << kMarkStrokeShift;
@@ -1277,7 +1329,9 @@ void Drawings::build(const scene::Scene& scene, Marks& marks, std::vector<DrawnI
                 look.lift + (item.kind == DrawItem::Kind::Point ? 0.5f * pointSize : 0.0f);
             u32 lookWord = (u32(look.hidden) << kMarkHiddenShift) |
                            (std::min(u32(std::lround(lift * 4.0f)), 0xFFFu) << kMarkBiasShift);
-            if (!look.dashes.empty() && marks.patterns.size() < kMarkPatternMask) {
+            // A dimension with a side has a record a placement, its dashes and its side, below.
+            const bool sided = item.kind == DrawItem::Kind::Dimension && item.side;
+            if (!look.dashes.empty() && !sided && marks.patterns.size() < kMarkPatternMask) {
                 marks.patterns.push_back(patternOf(look.dashes));
                 lookWord |= u32(marks.patterns.size()); // its place, plus one
             }
@@ -1436,6 +1490,25 @@ void Drawings::build(const scene::Scene& scene, Marks& marks, std::vector<DrawnI
                     std::transform(item.points.begin(), item.points.end(), points.begin(),
                                    [&](const Point& p) { return place(frame, p); });
                     strokes.line(points, item.closed, stand);
+                    // An arrow at an end, pointing out of the line, drawn as a dimension's is,
+                    // from the nearest point that isn't the end.
+                    const auto arrow = [&](auto first, auto last) {
+                        const auto tail = std::find_if(std::next(first), last, [&](const Vec3& p) {
+                            return !simd_all(p == *first);
+                        });
+                        if (tail != last) {
+                            strokes.stroke(*first, *tail, 0.0, kStrokeArrow, stand);
+                            strokes.stroke(*first, *tail, 0.0, kStrokeArrow, stand | kMarkSecond);
+                        }
+                    };
+                    if (item.arrows == DrawItem::Arrows::Start ||
+                        item.arrows == DrawItem::Arrows::Both) {
+                        arrow(points.begin(), points.end());
+                    }
+                    if (item.arrows == DrawItem::Arrows::End ||
+                        item.arrows == DrawItem::Arrows::Both) {
+                        arrow(points.rbegin(), points.rend());
+                    }
                 }
                 if (const std::optional<Aabb> box = strokes.bounds()) {
                     widen(*box);
@@ -1446,8 +1519,10 @@ void Drawings::build(const scene::Scene& scene, Marks& marks, std::vector<DrawnI
                 // Its line between its points, an arrow at each end, standing off them on screen
                 // by its offset, an extension line out from each; its value, its own text or its
                 // length, set beside its line by the label service, with no pin.
-                StrokeWriter strokes(marks, mark, flags, {look.width, color, lookWord});
-                const u32 stand = standing(kStandLine, item.standOff);
+                // Where its line is too short for its arrows inside, they go outside it. Given a
+                // side, each placement's goes to the shaders in a dash pattern's record, its
+                // look's dashes too, its strokes naming it.
+                const u32 stand = standing(kStandLine, item.standOff) | u32(kMarkDimension);
                 const Vec3 p0 = simd_make_double3(item.points[0][0], item.points[0][1],
                                                   item.points[0][2]),
                            p1 = simd_make_double3(item.points[1][0], item.points[1][1],
@@ -1456,6 +1531,22 @@ void Drawings::build(const scene::Scene& scene, Marks& marks, std::vector<DrawnI
                     item.text.empty() ? tickText(simd_distance(p0, p1)) : item.text);
                 for (const std::array<float, 12>& frame : frames) {
                     const Vec3 from = placed(frame, p0), to = placed(frame, p1);
+                    Vec3 side{};
+                    u32 placedLook = lookWord;
+                    if (item.side && marks.patterns.size() < kMarkPatternMask) {
+                        const Point& s = *item.side;
+                        side = simd_normalize(placed(frame, simd_make_double3(s[0], s[1], s[2])) -
+                                              placed(frame, simd_make_double3(0, 0, 0)));
+                        MarkPattern record =
+                            look.dashes.empty() ? MarkPattern{} : patternOf(look.dashes);
+                        record.flags = u32(kStrokeNone) << kMarkStrokeShift;
+                        record.sideXY = snorm2(side.x, side.y);
+                        record.sideZ = snorm2(side.z, 1.0);
+                        marks.patterns.push_back(record);
+                        placedLook =
+                            (lookWord & ~u32(kMarkPatternMask)) | u32(marks.patterns.size());
+                    }
+                    StrokeWriter strokes(marks, mark, flags, {look.width, color, placedLook});
                     strokes.stroke(from, to, 0.0, kStrokeLine, stand);
                     for (const auto& [head, tail] : {std::pair{from, to}, std::pair{to, from}}) {
                         strokes.stroke(head, tail, 0.0, kStrokeArrow, stand);
@@ -1468,10 +1559,10 @@ void Drawings::build(const scene::Scene& scene, Marks& marks, std::vector<DrawnI
                                        standing(kStandFromB, item.standOff));
                     }
                     marks.texts.push_back({from, to, value, mark, tone, look.color, look.opacity,
-                                           item.size, item.standOff});
-                }
-                if (const std::optional<Aabb> box = strokes.bounds()) {
-                    widen(*box);
+                                           item.size, item.standOff, true, side});
+                    if (const std::optional<Aabb> box = strokes.bounds()) {
+                        widen(*box);
+                    }
                 }
                 break;
             }

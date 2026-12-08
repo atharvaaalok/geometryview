@@ -3,6 +3,7 @@
 // so Metal and WebGPU draw exactly the same frame.
 #pragma once
 
+#include "annotate/check.h"
 #include "engine.h"
 #include "render/backend.h"
 #include "render/overlay.h"
@@ -32,6 +33,9 @@ struct OffscreenView {
     std::string annotationReport; // the report on the layer shown, as JSON, if one was asked for
     std::string layoutReport;     // what check_layout measured, as JSON, if it was asked for
     std::string drawingReport;    // the drawings' reports, as a JSON list, if any were given
+    /// With check_layout, the ink of the labels and values laid out, for the renderer to hold
+    /// against the pixels it draws (annotate::checkInk).
+    annotate::InkBoxes inks;
 };
 
 /// Adds a finished cache file's segments to `out.scene`, brings `backend` up to date with it,

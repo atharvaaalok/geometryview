@@ -6,6 +6,9 @@
 //   - in each picture, no pin, label or count lies over another or over the view cube or scale
 //     bar, none leaves the view, no leader crosses another, and every pin on the view is drawn or
 //     counted;
+//   - in each picture, no label or dimension's value lies over a line, no value over the model's
+//     outline or between its line and what it measures, and no dimension's arrows cross in a line
+//     too short for them;
 //   - turning round once, as a person turns the view, no label goes back and forth or moves more
 //     than four times, and every frame of the turn is as clean;
 //   - a focused item can be seen: its pin drawn alone, with its label, and what it names on the
@@ -575,7 +578,12 @@ void layoutProblems(Cell& cell) {
         {"crossings", "crossing leaders"},
         {"missing", "pins left out"},
         {"stray", "pins off the view drawn"},
-        {"crowded", "dimensions' values left out for want of room"}};
+        {"crowded", "dimensions' values left out for want of room"},
+        {"crossedArrows", "dimensions whose arrows cross, their line too short for them"},
+        {"valuesInside", "dimensions' values between their line and what they measure"},
+        {"valuesOverStrokes", "dimensions' values over a line"},
+        {"valuesOverOutline", "dimensions' values over the model's outline"},
+        {"labelsOverStrokes", "labels over a line"}};
     for (const auto& [key, words] : counts) {
         if (const double n = l[key].asNumber(); n > 0) {
             cell.problems.push_back(std::format("{} {}", n, words));

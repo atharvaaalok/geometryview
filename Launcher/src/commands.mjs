@@ -20,7 +20,7 @@ import { shared } from "./shared.mjs";
 import { kVersion } from "./web.mjs";
 
 const { outsideFor, platformKey } = await import(shared("api/manifest.js"));
-const { kDefaultCatalogue } = await import(shared("api/catalogue.js"));
+const { kDefaultCatalogue, kListed, kListedWhy } = await import(shared("api/catalogue.js"));
 const { sheetLines } = await import(shared("api/install.js"));
 
 const kHere = platformKey(process.platform, process.arch);
@@ -62,7 +62,8 @@ async function running(home) {
 function sheet(prepared) {
   const lines = [`${prepared.name} ${prepared.version} (${prepared.id}), by ${prepared.publisher}`];
   if (prepared.description) lines.push(`  ${prepared.description}`);
-  lines.push(`  From ${prepared.catalogue.name}${prepared.catalogue.checked ? "" : ": Not checked by GeometryView"}`);
+  lines.push(`  From ${prepared.catalogue.name}${prepared.catalogue.checked ? (prepared.listed ? ` (${kListedWhy})` : "")
+                                                                        : ": Not checked by GeometryView"}`);
   lines.push(prepared.signed ? `  Signed with key ${prepared.signed.key}` : "  Not signed");
   for (const line of sheetLines(prepared)) lines.push(`  ${line}`);
   if (prepared.installed) lines.push(`  Replaces ${prepared.installed}, installed now`);
@@ -163,7 +164,8 @@ export async function command(group, args, { out = process.stdout, err = process
         const results = await catalogues.search(rest.filter((word) => !word.startsWith("--")).join(" "));
         if (results.length === 0) say("Nothing found.");
         for (const r of results) {
-          say(`${r.id}  ${r.version}  ${r.name}, by ${r.publisher}${r.catalogue.checked ? "" : `  (${r.catalogue.name}: Not checked by GeometryView)`}` +
+          const mark = r.catalogue.checked ? (r.listed ? `  (${kListed})` : "") : `  (${r.catalogue.name}: Not checked by GeometryView)`;
+          say(`${r.id}  ${r.version}  ${r.name}, by ${r.publisher}${mark}` +
               `${r.installed ? `  installed ${r.installed}${r.update ? ", update" : ""}` : ""}${r.runs ? "" : `  ${r.why}`}`);
           say(`  ${r.description}`);
         }

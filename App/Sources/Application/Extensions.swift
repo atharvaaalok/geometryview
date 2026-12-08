@@ -22,6 +22,25 @@ final class Extensions: NSObject {
             NSEvent.modifierFlags.contains(.shift) || CommandLine.arguments.contains("--safe")
     }
 
+    /// No WebRTC in any frame of a web view that runs extensions' code: its connections go past a
+    /// page's connect-src, to any address, and WebKit doesn't take CSP's webrtc 'block'. Taken as
+    /// each frame's document starts, before its own scripts run, frames it makes included.
+    static func withoutWebRTC(_ controller: WKUserContentController) {
+        controller.addUserScript(
+            WKUserScript(
+                source: """
+                    for (const name of Object.getOwnPropertyNames(window).filter((n) => /^(webkit)?RTC/.test(n))) {
+                      try {
+                        Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
+                      } catch {}
+                    }
+                    """,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: false
+            )
+        )
+    }
+
     private let programs: Programs
     /// Where the extensions' web views keep what the page keeps in a browser: the app's own
     /// packages, their storage and the person's order, while no launcher keeps them (0.12). The
@@ -91,6 +110,14 @@ final class Extensions: NSObject {
             in: nil,
             contentWorld: .page
         )
+    }
+
+    /// What `script`, a function's body, gives in the host's own page: for the checks (Automation).
+    func evaluateForChecks(_ script: String) async -> Any? {
+        guard let webView else {
+            return nil
+        }
+        return try? await webView.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
     }
 
     /// Stops an extension: its session ends, and what it showed.
@@ -178,6 +205,7 @@ final class Extensions: NSObject {
         // No one sees this web view, but its timers are the extensions' and their watchdog's.
         configuration.preferences.inactiveSchedulingPolicy = .none
         configuration.setURLSchemeHandler(BundledFiles(), forURLScheme: Self.scheme)
+        Self.withoutWebRTC(configuration.userContentController)
         configuration.userContentController.addScriptMessageHandler(
             AppMessages { [weak self] body in await self?.answer(body) ?? Self.reply(error: "gone")
             },

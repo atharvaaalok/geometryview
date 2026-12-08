@@ -884,7 +884,8 @@ final class MainWindow: NSWindow {
         requestedShow = request.isolate.isEmpty ? nil : request
         showAsRequested()
         if let focus = request.focus {
-            requestedFocus = (focus.layer, focus.item, request.place)
+            // The layer came as a file: its id is the one a file's shows under.
+            requestedFocus = (AnnotationLayers.fileId(focus.layer), focus.item, request.place)
             focusAsRequested()
         }
     }

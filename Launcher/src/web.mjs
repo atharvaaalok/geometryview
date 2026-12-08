@@ -72,6 +72,16 @@ export function viewerMounts() {
   ];
 }
 
+// The viewer's pages run on their own, never in another page's frame; the frames extensions run
+// and show panels in are the viewer's own to frame, and a panel's asks for no names to be looked
+// up ahead of it.
+const kFramed = new Set(["extension-frame.html", "extension-panel.html"]);
+function pageHeaders(file) {
+  if (extname(file) !== ".html") return {};
+  if (!kFramed.has(basename(file))) return { "Content-Security-Policy": "frame-ancestors 'none'", "X-Frame-Options": "DENY" };
+  return basename(file) === "extension-panel.html" ? { "X-DNS-Prefetch-Control": "off" } : {};
+}
+
 /// This package's version.
 export const kVersion = JSON.parse(readFileSync(join(here, "../package.json"), "utf8")).version;
 
@@ -180,7 +190,7 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
       const info = await stat(file);
       if (!info.isFile()) throw new Error("not a file");
       send(request, response, file, info.size,
-           { "Content-Type": kTypes[extname(file)] ?? "application/octet-stream" });
+           { "Content-Type": kTypes[extname(file)] ?? "application/octet-stream", ...pageHeaders(file) });
     } catch {
       response.writeHead(404, headers).end();
     }
@@ -253,13 +263,15 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
       return bridge.request("extensions.propose", { id: params.id, ...(typeof params.catalogue === "string"
         ? { catalogue: params.catalogue } : {}) }, { timeoutMs: 10 * 60_000 });
     },
-    // An AI app asks to start a program. One the person starts themselves (`start: "asked"`)
-    // starts only once they say so in the viewer; another, stopped, starts as it would anyway.
+    // An AI app asks to start a program. One the person starts themselves (`start: "asked"`),
+    // or stopped, or that ended or failed, starts only once they say so in the viewer; another,
+    // waiting for a model or starting again, starts as it would anyway.
     "programs.propose": async (params) => {
       const id = String(params.id ?? "");
       const program = runner?.list().find((p) => p.id === id);
       if (!program) throw new Error(`There is no package ${id} installed that runs a program here.`);
-      if (program.state !== "running" && program.start === "asked") {
+      if (program.state !== "running" &&
+          (program.start === "asked" || ["stopped", "exited", "failed"].includes(program.state))) {
         const outside = outsideFor(packages.get(id).manifest, platform);
         if (bridge.pages.length === 0) await launch?.(`${address}/?token=${token}`);
         const answer = await bridge.request("programs.propose", {
@@ -294,9 +306,11 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
   let runs = null;
   const insidePackages = () => packages.list().filter((entry) => entry.enabled && entry.manifest?.inside).flatMap((entry) => {
     try {
+      // One the person added from a folder of their own, not from a catalogue, may reach an address
+      // on this computer or its network, as it develops.
       return [{ id: entry.id, name: entry.manifest.name, version: entry.version,
                 module: packages.read(entry.id, entry.manifest.inside.module, 8 << 20).toString("utf8"),
-                permissions: { network: entry.manifest.permissions.network } }];
+                permissions: { network: entry.manifest.permissions.network }, own: !entry.catalogue }];
     } catch {
       return []; // its module went since: it runs once it is back
     }

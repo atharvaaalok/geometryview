@@ -6,13 +6,19 @@
 //
 // GeometryView vouches for nothing it didn't check: a catalogue other than its own, and each entry
 // from one, is marked "Not checked by GeometryView", and the install sheet says so before Install.
+// Another publisher's entry in its own is marked as listed by it, its files checked, its code not
+// reviewed.
 
+import { kListed, kListedWhy } from "./api/catalogue.js";
 import { sheetLines } from "./api/install.js";
 import { el, pill, segmented } from "./ui.js";
 
 const kUnchecked = "Not checked by GeometryView";
 
 const mark = (text, kind = "") => el(`span.mark${kind ? `.${kind}` : ""}`, { text });
+// How far GeometryView vouches for where an entry came from: not at all, or listed alone.
+const vouched = (entry) => (entry.catalogue && !entry.catalogue.checked ? mark(kUnchecked, "unchecked")
+                            : entry.listed ? mark(kListed, "listed") : null);
 
 export class ExtensionsPage {
   element;
@@ -198,7 +204,7 @@ export class ExtensionsPage {
         entry.enabled && entry.program?.state === "failed" ? mark("Program failed", "bad") : null,
         entry.linked ? mark("Linked") : null,
         entry.problems.length > 0 ? mark("Can't run", "bad") : null,
-        entry.catalogue && !entry.catalogue.checked ? mark(kUnchecked, "unchecked") : null,
+        vouched(entry),
         update ? mark(`Update: ${update.version}`, "update") : null,
       ], () => this.#open({ ...entry, kind: "installed", update }));
     }));
@@ -221,7 +227,7 @@ export class ExtensionsPage {
       return el("p.empty", { text: query ? `Nothing in your catalogues matches “${query}”.` : "Your catalogues list nothing yet." });
     }
     return el("ul.rows", {}, results.map((entry) => this.#row(entry, [
-      !entry.catalogue.checked ? mark(kUnchecked, "unchecked") : null,
+      vouched(entry),
       entry.installed ? mark(entry.update ? `Installed ${entry.installed}; update` : "Installed", entry.update ? "update" : "") : null,
       entry.runs ? null : mark("Doesn't run here", "bad"),
     ], () => this.#open({ ...entry, kind: "found" }))));
@@ -247,7 +253,7 @@ export class ExtensionsPage {
     fact("Version", entry.installed && entry.kind === "found" && entry.installed !== entry.version
       ? `${entry.version}; ${entry.installed} installed` : entry.version);
     if (entry.catalogue) {
-      fact("From", [entry.catalogue.name ?? entry.catalogue.url, entry.catalogue.checked ? null : mark(kUnchecked, "unchecked")]);
+      fact("From", [entry.catalogue.name ?? entry.catalogue.url, vouched(entry)]);
     } else if (entry.kind === "installed") {
       fact("From", entry.linked ? "A folder on this computer, linked" : "Added by you");
     }
@@ -360,7 +366,7 @@ export class ExtensionsPage {
         el("p.byline", { text: `by ${prepared.publisher} · ${prepared.id}` }),
         el("dl.facts", {}, [
           el("dt", { text: "From" }),
-          el("dd", {}, [prepared.catalogue.name, unchecked ? mark(kUnchecked, "unchecked") : null]),
+          el("dd", {}, [prepared.catalogue.name, vouched(prepared)]),
           el("dt", { text: "Signed" }),
           el("dd", { text: prepared.signed ? `With key ${prepared.signed.key}` : "No" }),
           el("dt", { text: "Does" }),
@@ -369,6 +375,8 @@ export class ExtensionsPage {
         ]),
         unchecked ? el("p.warning", { text: `${kUnchecked}: what it does is its publisher's to answer for. ` +
                                             "Install it only if you trust them." }) : null,
+        !unchecked && prepared.listed ? el("p.warning", { text: `${kListedWhy}. What it does is its publisher's to ` +
+                                                                "answer for: install it only if you trust them." }) : null,
         this.#actions(prepared.installed ? "Update" : "Install"),
       ]),
     ]);

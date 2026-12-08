@@ -7,9 +7,11 @@
 // one.
 //
 // The page says hello for the extension, with its manifest's id and what the person granted it,
-// and passes the rest along. Its network is the page's `fetch`, for the origins its manifest lists.
-// Nothing is made while no extension runs.
+// and passes the rest along. Its network is the page's `fetch`, for the origins its manifest lists:
+// none on this computer or its network, but for a package the person added from a folder of their
+// own, or one started by hand. Nothing is made while no extension runs.
 
+import { localOrigin } from "./api/manifest.js";
 import { frameReady, frameSource } from "./frames.js";
 
 const kMostModuleBytes = 8 << 20;
@@ -86,7 +88,7 @@ export class ExtensionHost {
   async #runPackages(packages) {
     const given = new Map(packages.filter((p) => typeof p?.id === "string").map((p) => [p.id, p]));
     const same = (entry, extension) => entry.extension.version === (extension.version ?? "") &&
-      entry.extension.module === extension.module;
+      entry.extension.module === extension.module && entry.extension.own === (extension.own === true);
     for (const [id, entry] of this.#running) {
       const now = given.get(id);
       if (entry.packaged && (!now || !same(entry, now))) this.stop(id);
@@ -107,13 +109,14 @@ export class ExtensionHost {
     }
   }
 
-  /// Runs an extension: `{ id, name, version, module, permissions: { network: [origins] } }`, its
-  /// module the text of one ES module that exports `activate(viewer)`. Resolves once it has
+  /// Runs an extension: `{ id, name, version, module, permissions: { network: [origins] }, own }`,
+  /// its module the text of one ES module that exports `activate(viewer)`. Resolves once it has
   /// activated; throws, and leaves nothing running, if it can't. `packaged`: one of the person's
-  /// packages, run as the launcher says (run()).
+  /// packages, run as the launcher says (run()), which reaches an address on this computer or its
+  /// network only if `own`, added from a folder of their own; one started by hand may.
   async start(given, { packaged = false } = {}) {
     if (this.#safe) throw new Error("Safe mode: no extension runs.");
-    const extension = this.#checked(given);
+    const extension = this.#checked(given, { packaged });
     if (this.#running.get(extension.id)?.state === "running") this.stop(extension.id);
     this.#worker ??= `data:text/javascript;base64,${base64(await (await fetch(new URL("./api/inside.js", import.meta.url))).text())}`;
     await Promise.all([frameReady(kFrame), frameReady(kPanel)]);
@@ -156,7 +159,7 @@ export class ExtensionHost {
     if (entry && (entry.state === "running" || entry.state === "starting")) this.#end(entry, "stopped", "");
   }
 
-  #checked(given) {
+  #checked(given, { packaged }) {
     const text = (value, most) => (typeof value === "string" ? value.slice(0, most) : "");
     const id = text(given?.id, 128);
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)) throw new Error("An extension needs an id: letters, digits and . _ -");
@@ -170,7 +173,7 @@ export class ExtensionHost {
       network.push(checked);
     }
     return { id, name: text(given.name, 64) || id, version: text(given.version, 32), module: given.module,
-             permissions: { network } };
+             permissions: { network }, own: !packaged || given.own === true };
   }
 
   // Connects the extension's session and says hello for it: what it is, and what it may reach.
@@ -282,6 +285,11 @@ export class ExtensionHost {
       answer({ error: `fetch: ${origin ?? url} is not an origin this extension may reach.` });
       return;
     }
+    if (!entry.extension.own && localOrigin(origin)) {
+      answer({ error: `fetch: ${origin} is on this computer or its network: only a package you add from a folder ` +
+                      "of your own may reach it." });
+      return;
+    }
     const asked = String(method ?? "GET").toUpperCase();
     if (!kFetchMethods.has(asked)) {
       answer({ error: `fetch: ${asked} is not offered.` });
@@ -297,7 +305,8 @@ export class ExtensionHost {
     try {
       const response = await this.#fetcher(url, { method: asked, headers: sent, body, credentials: "omit",
                                                   redirect: "error", mode: "cors", cache: "no-store",
-                                                  origins: entry.extension.permissions.network });
+                                                  origins: entry.extension.permissions.network,
+                                                  own: entry.extension.own });
       if (Number(response.headers.get("content-length")) > kMostFetchBytes) {
         await response.body?.cancel();
         answer({ error: `fetch: an answer is ${kMostFetchBytes >> 20} MB at most.` });

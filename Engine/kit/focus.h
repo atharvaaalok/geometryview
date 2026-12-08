@@ -10,6 +10,8 @@
 #include "render/view.h"
 
 #include <optional>
+#include <span>
+#include <utility>
 
 namespace geo::kit {
 
@@ -41,6 +43,20 @@ const Place* placeOf(const Item& item, i32 index);
 /// gives no places of its own: a part's placements, or the nodes paths name. None for fewer than
 /// two, as there is nothing to step through.
 std::vector<u32> placementNodes(const LayerSet::Shown& shown, u32 item, const scene::Scene& scene);
+
+/// A layer as the focus steps through items, `]` and `[`: whether it is stepped through, shown and
+/// resolved, and how many items it has.
+struct Stepped {
+    bool steps = false;
+    usize items = 0;
+};
+
+/// Where `step` items on from `at` is, as {layer, its place in the list's order}: through the
+/// layers stepped through, in order, their items one list going round. With `at` none, or in a
+/// layer not stepped through, the first, or the last stepping back. None with nothing to step to,
+/// or a step of 0. The web viewer and the Mac app step as this does (Tests/data/focus-step.json).
+std::optional<std::pair<usize, usize>>
+stepFocus(std::span<const Stepped> layers, std::optional<std::pair<usize, usize>> at, i32 step);
 
 /// The box of node `node` of the scene's document `document`: what its occurrences cover.
 std::optional<Aabb> nodeBox(const scene::Scene& scene, u32 document, u32 node);

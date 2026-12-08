@@ -141,6 +141,9 @@ fn ambientOcclusion(@builtin(global_invocation_id) gid: vec3u) {
 // Whether the style draws outlines. Without them the search below would find nothing: its nearest
 // samples are half a pixel away, where a line of no width covers nothing.
 override kOutlines: bool = true;
+// Whether some body has no outline of its own (kTagQuiet): only then are its borders asked whose
+// they are, which costs the loop below its depth reads.
+override kQuiet: bool = true;
 
 const kDirections = array<vec2f, 8>(
     vec2f(1.0, 0.0), vec2f(0.7071, 0.7071), vec2f(0.0, 1.0), vec2f(-0.7071, 0.7071),
@@ -186,7 +189,7 @@ fn compositeFragment(in: ScreenVertex) -> @location(0) vec4f {
             // quiet one, nor against the background. Depth is stored reversed: the nearer is the
             // greater.
             var drawn = n.r != c.r;
-            if (drawn && (quietSolid(c.r) || quietSolid(n.r))) {
+            if (kQuiet && drawn && (quietSolid(c.r) || quietSolid(n.r))) {
                 let nearer = n.r == 0u || (c.r != 0u && depthAt(p) >= depthAt(p + o));
                 drawn = !quietSolid(select(n.r, c.r, nearer));
             }
@@ -196,7 +199,7 @@ fn compositeFragment(in: ScreenVertex) -> @location(0) vec4f {
                 solid = max(solid, lineCover(select(style.partLine, style.silhouette,
                                                     background || cut), distance));
             }
-            if (n.g != c.g && !quietGhost(c.g) && !quietGhost(n.g)) {
+            if (n.g != c.g && !(kQuiet && (quietGhost(c.g) || quietGhost(n.g)))) {
                 let background = c.g == 0u || n.g == 0u;
                 ghost = max(ghost, lineCover(select(style.partLine, style.silhouette, background),
                                              distance));
@@ -207,8 +210,8 @@ fn compositeFragment(in: ScreenVertex) -> @location(0) vec4f {
     // A body folding in front of itself, such as a boss before its own plate: a step in depth
     // within one body. A step, not a kink: the second difference must be large in world terms and
     // large against the slope, so a curved surface seen edge on does not ink its facets.
-    if (kOutlines && style.fold > 0.0 && c.r != 0u && (c.r & kTagCap) == 0u && !quietSolid(c.r) &&
-        solid < 1.0) {
+    if (kOutlines && style.fold > 0.0 && c.r != 0u && (c.r & kTagCap) == 0u &&
+        !(kQuiet && quietSolid(c.r)) && solid < 1.0) {
         let s = max(1, i32(round(style.pixelsPerPoint)));
         let left = p - vec2i(s, 0);
         let right = p + vec2i(s, 0);

@@ -10,6 +10,14 @@ export const kCatalogueSchema = "geometryview.catalogue/1";
 /// GeometryView's own, checked by it: its examples, and others it has looked at
 /// (github.com/geometryview/catalogue).
 export const kDefaultCatalogue = "https://raw.githubusercontent.com/geometryview/catalogue/main/catalogue.json";
+/// The publisher GeometryView's own packages name.
+export const kOwnPublisher = "GeometryView";
+/// What GeometryView says of another publisher's entry in its own catalogue: it lists it, and checks
+/// its files as an install does, but hasn't reviewed its code. A mark, and the words for a sheet.
+export const kListed = "Listed by GeometryView, code not reviewed";
+export const kListedWhy = "Listed by GeometryView: its files are checked, its code isn't reviewed";
+/// Whether an entry of GeometryView's own catalogue (`checked`) is another publisher's.
+export const listedOnly = (checked, publisher) => Boolean(checked) && publisher !== kOwnPublisher;
 /// Where GeometryView's own was before 0.13.1, kept in step with it for the viewers that read it.
 const kFormerDefaults = ["https://raw.githubusercontent.com/atharvaaalok/geometryview/main/geometryview-catalogue.json"];
 

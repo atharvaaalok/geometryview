@@ -31,6 +31,9 @@ struct AppearanceItem {
     std::optional<float> opacity; // 0 to 1, a part's only; from the colour's alpha if not given
     std::optional<bool> hidden;
     std::optional<bool> lit;
+    /// A part's: the style's quiet look, as the rest beside a focus; false, its own look again.
+    /// Its colour or tone, if it gives one, wins.
+    std::optional<bool> quiet;
     std::optional<u32> litColor; // lit in this colour, RGB, not the style's hover colour
 };
 
@@ -59,7 +62,8 @@ bool readAppearances(std::string_view text, std::vector<Appearance>& out, std::s
 
 /// What every extension's appearance gives, over the person's state, in the scene's global order.
 struct Applied {
-    // An occurrence's paint: none, a colour (its low 24 bits, RGB) or a tone code (its low 3 bits).
+    // An occurrence's paint: none, a colour (its low 24 bits, RGB) or a tone code (its low 3 bits;
+    // 0, the quiet look).
     static constexpr u32 kPaintColor = 1u << 31;
     static constexpr u32 kPaintTone = 1u << 30;
     // An occurrence's or a face's flags.

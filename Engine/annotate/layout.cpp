@@ -27,6 +27,9 @@ constexpr float kLeaderInk = 0.7f;    // a leader's alpha, to its label's
 // The side a value takes: the one facing this way, up the screen and a little to the left, so a
 // line standing upright has its value on its left.
 constexpr double kPreferX = -0.2, kPreferY = -0.98;
+// A drawing's dimension's side says which way only while it lies more than about a degree off its
+// line on the view, and off the line of sight, as the shaders take it.
+constexpr double kSideAlong = 0.9998, kSideSeen = 0.02;
 
 // Where a label may go round its pin, in the order tried: beside it to the right, the left, the
 // four diagonals, above, below; then the same again farther off, on a leader.
@@ -96,6 +99,21 @@ public:
     }
 
     bool behind(const Point& p) const { return perspective_ && p.depth <= 0.0; }
+
+    // How the pixel at p moves on the view as p moves along d in the world, pixels a unit. In
+    // perspective, p before the eye.
+    simd_double2 toward(Vec3 p, Vec3 d) const {
+        const Vec3 offset = p - position_;
+        const double x = dot(offset, right_), y = dot(offset, up_), dx = dot(d, right_),
+                     dy = dot(d, up_);
+        const double scale = 0.5 * viewport_.height / halfHeight_;
+        if (!perspective_) {
+            return simd_double2{dx, -dy} * scale;
+        }
+        const double depth = dot(offset, forward_), dd = dot(d, forward_);
+        return simd_double2{dx * depth - x * dd, -(dy * depth - y * dd)} *
+               (scale / (depth * depth));
+    }
 
 private:
     Vec3 position_, right_, up_, forward_;
@@ -273,7 +291,8 @@ private:
     std::vector<Entry> entries_;
 };
 
-// What is laid out so far: boxes nothing may overlap, and leaders nothing may cross.
+// What is laid out so far: boxes nothing may overlap, leaders nothing may cross, and drawings'
+// strokes no box may cross.
 class Taken {
 public:
     Taken(const Rect& area, float cell) : grid_(area, cell) {}
@@ -282,44 +301,70 @@ public:
     u32 add(const Rect& box) {
         const u32 index = u32(boxes_.size());
         boxes_.push_back(box);
-        grid_.add(box, index << 1);
+        grid_.add(box, index << 2 | kBox);
         return index;
     }
 
     void addLeader(simd_float2 a, simd_float2 b) {
-        grid_.add(span(a, b), u32(leaders_.size()) << 1 | 1);
-        leaders_.push_back({a, b});
+        grid_.add(span(a, b), u32(leaders_.size()) << 2 | kLeader);
+        leaders_.push_back({a, b, 0});
+    }
+
+    // A drawing's stroke on the view, `owner` its dimension's value's, which may touch it.
+    void addStroke(simd_float2 a, simd_float2 b, u32 owner) {
+        grid_.add(span(a, b), u32(strokes_.size()) << 2 | kStroke);
+        strokes_.push_back({a, b, owner});
     }
 
     void setRing(const Ring& ring) { ring_ = ring; }
     const Ring& ring() const { return ring_; }
 
-    // Whether the box overlaps anything, or a leader or the ring crosses it.
-    bool blocks(const Rect& box) const {
+    // Whether the box overlaps anything, or a leader, a stroke or the ring crosses it. A stroke of
+    // `owner`'s, a dimension's whose value `ink` is, may cross the box, its halo, but not the ink.
+    bool blocks(const Rect& box, u32 owner = UINT32_MAX, const Rect& ink = {}) const {
         if (ring_.active() && ring_.touches(box)) {
             return true;
         }
         return grid_.any(box, [&](u32 value) {
-            return (value & 1) != 0 ? crosses(leaders_[value >> 1].a, leaders_[value >> 1].b, box)
-                                    : boxes_[value >> 1].overlaps(box);
+            const u32 index = value >> 2;
+            switch (value & 3) {
+            case kBox:
+                return boxes_[index].overlaps(box);
+            case kLeader:
+                return crosses(leaders_[index].a, leaders_[index].b, box);
+            default: {
+                const Leader& stroke = strokes_[index];
+                return crosses(stroke.a, stroke.b, stroke.owner == owner ? ink : box);
+            }
+            }
         });
     }
 
     // Whether a leader from a to b would pass through anything but box `own`, or cross a leader,
     // or the ring, unless its pin, at `pin`, is within it: then it must cross the ring to leave.
+    // It may cross a drawing's stroke, as a line on the model.
     bool blocks(simd_float2 a, simd_float2 b, u32 own, simd_float2 pin) const {
         if (ring_.active() && !ring_.encloses(pin) && ring_.crossed(a, b)) {
             return true;
         }
         return grid_.any(span(a, b), [&](u32 value) {
-            return (value & 1) != 0 ? crosses(a, b, leaders_[value >> 1].a, leaders_[value >> 1].b)
-                                    : (value >> 1) != own && crosses(a, b, boxes_[value >> 1]);
+            const u32 index = value >> 2;
+            switch (value & 3) {
+            case kBox:
+                return index != own && crosses(a, b, boxes_[index]);
+            case kLeader:
+                return crosses(a, b, leaders_[index].a, leaders_[index].b);
+            default:
+                return false;
+            }
         });
     }
 
 private:
+    enum Kind : u32 { kBox = 0, kLeader = 1, kStroke = 2 };
     struct Leader {
         simd_float2 a, b;
+        u32 owner;
     };
 
     static Rect span(simd_float2 a, simd_float2 b) {
@@ -328,7 +373,7 @@ private:
 
     Grid grid_;
     std::vector<Rect> boxes_;
-    std::vector<Leader> leaders_;
+    std::vector<Leader> leaders_, strokes_;
     Ring ring_;
 };
 
@@ -384,6 +429,14 @@ simd_float2 against(simd_float2 at, simd_float2 direction, usize count, const Si
                       : direction.y < -0.3f ? at.y - height
                                             : at.y - above;
     return {left + 0.5f * width, top + above};
+}
+
+// The ink of text `count` characters long, `em` high, whose digits' middle is `centre`: their
+// advance across and the digits' height, as render::setLabelText sets them.
+simd_float4 textInk(simd_float2 centre, usize count, float em) {
+    const float half = 0.5f * float(count) * render::kLabelAdvance * em;
+    const float capHalf = 0.5f * kCapHeight * em;
+    return {centre.x - half, centre.y - capHalf, centre.x + half, centre.y + capHalf};
 }
 
 // Colours: a tone's swatch, and the sheet's colour where a halo lies.
@@ -565,6 +618,71 @@ std::optional<DetailPlacement> placeDetail(const DetailView& detail, const Label
     }
     out.letter = detail.letter;
     return out;
+}
+
+std::optional<DimensionOnView> dimensionOnView(const MarkText& text, const LabelView& view) {
+    const Projection project(view.camera, view.viewport);
+    const Projection::Point a = project(text.from), b = project(text.to),
+                            m = project((text.from + text.to) * 0.5);
+    if (project.behind(m) || project.behind(a) || project.behind(b)) {
+        return std::nullopt;
+    }
+    // Across the line on screen, toward its side, as the shaders find it; else toward the side
+    // preferred, up; straight up if seen end on.
+    double nx = -(double(b.pixel.y) - a.pixel.y), ny = double(b.pixel.x) - a.pixel.x;
+    const double length = std::sqrt(nx * nx + ny * ny);
+    if (length < 1e-3) {
+        nx = 0.0;
+        ny = -1.0;
+    } else {
+        nx /= length;
+        ny /= length;
+        // Its side says which way while it lies off the line on screen, and isn't seen end on:
+        // moving along it moves a point a fiftieth as far as along the line, at least.
+        const simd_double2 side = project.toward((text.from + text.to) * 0.5, text.side);
+        const double reach = std::sqrt(side.x * side.x + side.y * side.y);
+        const Vec3 span = text.to - text.from;
+        const bool sided = dot(text.side, text.side) > 0.0 &&
+                           reach * std::sqrt(dot(span, span)) > kSideSeen * length &&
+                           std::abs(side.x * ny - side.y * nx) < kSideAlong * reach;
+        if (sided ? nx * side.x + ny * side.y < 0.0 : nx * kPreferX + ny * kPreferY < 0.0) {
+            nx = -nx;
+            ny = -ny;
+        }
+    }
+    DimensionOnView on;
+    on.from = a.pixel;
+    on.to = b.pixel;
+    on.middle = m.pixel;
+    on.across = simd_make_float2(float(nx), float(ny));
+    on.line = m.pixel + on.across * (text.offset * view.pixelsPerPoint);
+    on.span = float(length);
+    on.outside = text.outside && on.span < float(kArrowsInsidePoints) * view.pixelsPerPoint;
+    return on;
+}
+
+// How far a dimension's line runs on past each end, its arrows outside it.
+float runOn(const DimensionOnView& on, float pixelsPerPoint) {
+    return on.outside ? float(kArrowPoints + kDimensionStubPoints) * pixelsPerPoint : 0.0f;
+}
+
+// The strokes of a drawing's dimension on the view, as the shaders draw them: its line, run on
+// past its arrows outside it, and the extension lines out to it from its points.
+template <typename F>
+void dimensionStrokes(const MarkText& text, const DimensionOnView& on, float pixelsPerPoint,
+                      F&& each) {
+    const simd_float2 off = on.line - on.middle;
+    const simd_float2 along =
+        on.span > 1e-3f ? (on.to - on.from) / on.span : simd_make_float2(0.0f, 0.0f);
+    const float past = runOn(on, pixelsPerPoint);
+    each(on.from + off - along * past, on.to + off + along * past);
+    const float offset = text.offset * pixelsPerPoint, gap = 2.0f * pixelsPerPoint;
+    if (std::abs(offset) > gap) {
+        const float sign = offset < 0.0f ? -1.0f : 1.0f;
+        for (const simd_float2 at : {on.from, on.to}) {
+            each(at + on.across * (sign * gap), at + on.across * (offset + sign * gap));
+        }
+    }
 }
 
 LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory* history) {
@@ -897,38 +1015,40 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         }
     }
 
-    // Dimensions' values: beside their line's middle on the side preferred, else the other, else
-    // slid in from the edge; left out where none of those is free.
-    for (const MarkText& text : marks.texts) {
-        const Vec3 middle = (text.from + text.to) * 0.5;
-        if (cut(middle, view.sectionPlanes) || shown(text.mark) != Shown::All) {
+    // Drawings' dimensions' lines, which labels and other values keep clear of.
+    for (u32 k = 0; k < marks.texts.size(); ++k) {
+        const MarkText& text = marks.texts[k];
+        if (!ofDrawing(text.mark) || cut((text.from + text.to) * 0.5, view.sectionPlanes) ||
+            shown(text.mark) != Shown::All) {
             continue;
         }
-        const Projection::Point a = project(text.from), b = project(text.to), m = project(middle);
-        if (project.behind(m) || project.behind(a) || project.behind(b)) {
+        if (const std::optional<DimensionOnView> on = dimensionOnView(text, view)) {
+            dimensionStrokes(text, *on, view.pixelsPerPoint,
+                             [&](simd_float2 a, simd_float2 b) { taken.addStroke(a, b, k); });
+        }
+    }
+
+    // Dimensions' values: beside their line's middle on the side preferred, or a drawing's on its
+    // line's far side from its points, else the other, else slid in from the edge; left out where
+    // none of those is free.
+    for (u32 k = 0; k < marks.texts.size(); ++k) {
+        const MarkText& text = marks.texts[k];
+        if (cut((text.from + text.to) * 0.5, view.sectionPlanes) ||
+            shown(text.mark) != Shown::All) {
+            continue;
+        }
+        const std::optional<DimensionOnView> on = dimensionOnView(text, view);
+        if (!on) {
             continue; // behind the eye
         }
-        if (!clear.holds(m.pixel)) {
+        if (!clear.holds(on->middle)) {
             continue; // its line's middle is off the view, or nowhere (a degenerate camera)
         }
-        // Across the line on screen, toward the side preferred; straight up if seen end on.
-        double nx = -(double(b.pixel.y) - a.pixel.y), ny = double(b.pixel.x) - a.pixel.x;
-        const double length = std::sqrt(nx * nx + ny * ny);
-        if (length < 1e-3) {
-            nx = 0.0;
-            ny = -1.0;
-        } else {
-            nx /= length;
-            ny /= length;
-            if (nx * kPreferX + ny * kPreferY < 0.0) {
-                nx = -nx;
-                ny = -ny;
-            }
-        }
-        // A drawing's dimension's line stands off its points that way, as the shaders draw it; its
-        // value is set beside it there, at its own height.
-        const simd_float2 line =
-            m.pixel + simd_make_float2(float(nx), float(ny)) * (text.offset * view.pixelsPerPoint);
+        // A drawing's dimension's line stands off its points, as the shaders draw it; its value is
+        // set beside it there, at its own height, on its far side from them first.
+        const double side = text.offset < 0.0f ? -1.0 : 1.0;
+        const double nx = side * on->across.x, ny = side * on->across.y;
+        const simd_float2 line = on->line;
         if (text.offset != 0.0f && !clear.holds(line)) {
             continue;
         }
@@ -952,10 +1072,42 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         // and this is its only shape: one pin's width and a gap farther out.
         const simd_float2 past =
             simd_make_float2(float(nx), float(ny)) * (reach + 2.0f * (s.pin + s.gap));
-        std::array<simd_float2, 8> tries = {line + across,       line - across,
-                                            line + past,         line - past,
-                                            slid(line + across), slid(line - across)};
-        usize tried = 6;
+        std::array<simd_float2, 12> tries{};
+        usize tried = 0;
+        const auto add = [&](std::initializer_list<simd_float2> more) {
+            for (const simd_float2 c : more) {
+                tries[tried++] = c;
+            }
+        };
+        // A drawing's dimension's value may go beside its line outside its points, in line past
+        // the arrow and the line run on there: to the right first, else the lower end. It goes
+        // there first where it doesn't fit between them.
+        const simd_float2 along =
+            on->span > 1e-3f ? (on->to - on->from) / on->span : simd_make_float2(1.0f, 0.0f);
+        const float alongHalf = std::abs(along.x) * halfWidth + std::abs(along.y) * ts.capHalf;
+        const simd_float2 ahead = std::abs(along.x) > 1e-3f
+                                      ? along * (along.x > 0.0f ? 1.0f : -1.0f)
+                                      : along * (along.y > 0.0f ? 1.0f : -1.0f);
+        const float beside = 0.5f * on->span + runOn(*on, view.pixelsPerPoint) + s.gap + alongHalf;
+        const bool cramped = text.outside && 2.0f * (alongHalf + s.gap) > on->span;
+        if (cramped) {
+            add({line + ahead * beside, line - ahead * beside});
+        }
+        if (text.offset == 0.0f) {
+            add({line + across, line - across, line + past, line - past, slid(line + across),
+                 slid(line - across)});
+        } else {
+            // Standing off, between its line and its points only where nothing else is free; slid
+            // in from the edge only as far as its line.
+            add({line + across, line + past});
+            if (const simd_float2 c = slid(line + across); dot(c - line, across) > 0.0f) {
+                add({c});
+            }
+            if (text.outside && !cramped) {
+                add({line + ahead * beside, line - ahead * beside});
+            }
+            add({line - across, line - past, slid(line - across)});
+        }
         // Within a detail view's ring, just outside it too, either side.
         if (const Ring& ring = taken.ring(); ring.active() && ring.encloses(line)) {
             const simd_float2 n = simd_make_float2(float(nx), float(ny));
@@ -966,9 +1118,12 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         for (usize t = 0; t < tried; ++t) {
             const simd_float2 c = tries[t];
             const Rect box = ts.text(c, text.text.size());
-            if (box.inside(clear) && !taken.blocks(box)) {
+            const simd_float4 ink = textInk(c, text.text.size(), ts.em);
+            if (box.inside(clear) && !taken.blocks(box, k, {ink.x, ink.y, ink.z, ink.w})) {
                 taken.add(box);
                 out.valueBoxes.push_back(box.rect());
+                out.valueTexts.push_back(k);
+                out.valueInks.push_back(ink);
                 const float alpha = alphaOf(text.mark) * text.opacity;
                 texts.push_back({text.text, c, ts.em, inkOf(text.color, text.tone, alpha),
                                  inks.sheet(c.y, alpha)});
@@ -1067,6 +1222,7 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
              pin.shape != 0 ? inkOf(pin.color, pin.tone, alpha * pin.opacity) : inks.outline(alpha),
              inks.sheet(bestCentre.y, alpha)});
         labelHits.push_back({box.rect(), pin.mark, 1, spot.anchors, true});
+        out.labelInks.push_back(textInk(bestCentre, pin.label.size(), s.em));
         return true;
     };
     std::vector<u8> tried(drawn.size(), 0);

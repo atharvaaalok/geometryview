@@ -165,8 +165,9 @@ async function serve(files) {
 }
 
 const catalogueOf = (base, packages) => JSON.stringify({
-  schema: "geometryview.catalogue/1", name: "Local", extensions: packages.map(({ id, version, zip: bytes, signature }) => ({
-    id, name: `Name of ${id}`, publisher: "Example", description: "A test package.",
+  schema: "geometryview.catalogue/1", name: "Local", extensions: packages.map(({ id, version, zip: bytes, signature,
+                                                                                publisher = "Example" }) => ({
+    id, name: `Name of ${id}`, publisher, description: "A test package.",
     versions: [{ version, engines: { geometryview: ">=0.10.0" }, packages: { any: {
       url: `${base}/${id}-${version}.zip`, sha256: createHash("sha256").update(bytes).digest("hex"), size: bytes.length,
       ...(signature ? { signature } : {}) } } }],
@@ -215,13 +216,26 @@ test("a program from a catalogue stays runnable; it never goes back, reaches no 
     // A package from a catalogue may not reach this computer or its network.
     const { localOrigin } = await import(shared("api/install.js"));
     for (const origin of ["http://[::1]:8000", "https://[fd00::1]", "https://[fe80::1]", "https://10.0.0.1", "https://172.20.0.1",
-                          "https://169.254.169.254", "https://printer.local", "https://app.localhost", "not a url"]) {
+                          "https://169.254.169.254", "https://printer.local", "https://app.localhost", "not a url",
+                          // Names of one label, and the suffixes local networks use, a trailing dot or not.
+                          "https://router", "https://foo.internal", "https://x.home.arpa", "https://localhost.",
+                          "https://x.local.", "https://x.lan", "https://nas.home", "https://wiki.corp",
+                          // Multicast, broadcast, reserved, benchmarking and documentation addresses.
+                          "https://224.0.0.1", "https://255.255.255.255", "https://240.0.0.1", "https://198.18.0.1",
+                          "https://192.0.2.5", "https://0x7f.1", "https://2130706433",
+                          // IPv6: unspecified, multicast, documentation, and private IPv4 addresses within.
+                          "https://[::]", "https://[ff02::1]", "https://[2001:db8::1]", "https://[fec0::1]",
+                          "https://[::ffff:192.168.0.1]", "https://[::ffff:127.0.0.1]", "https://[64:ff9b::a00:1]",
+                          "https://[2002:c0a8:101::1]"]) {
       assert.equal(localOrigin(origin), true, origin);
     }
-    for (const origin of ["https://example.com", "https://fdexample.com", "https://172.32.0.1", "https://8.8.8.8"]) {
+    for (const origin of ["https://example.com", "https://example.com.", "https://fdexample.com", "https://172.32.0.1",
+                          "https://8.8.8.8", "https://local.example.com", "https://[2606:4700::1111]",
+                          "https://[::ffff:8.8.8.8]"]) {
       assert.equal(localOrigin(origin), false, origin);
     }
-    for (const origin of ["http://127.0.0.1:9000", "http://localhost:47700", "https://192.168.1.4", "https://printer.local"]) {
+    for (const origin of ["http://127.0.0.1:9000", "http://localhost:47700", "https://192.168.1.4", "https://printer.local",
+                          "https://router", "https://nas.lan.", "https://224.0.0.1"]) {
       offer("/default.json", "1.2.0", tool("1.2.0", { permissions: { network: [origin] } }));
       await catalogues.list({ fresh: true });
       await assert.rejects(catalogues.prepare({ id: "com.example.tool" }), /on this computer or its network/, origin);
@@ -230,6 +244,18 @@ test("a program from a catalogue stays runnable; it never goes back, reaches no 
     offer("/default.json", "1.2.0", tool("1.2.0", { outside: { "darwin-arm64": { command: "bin/tool" }, "linux-x64": { command: "python3" } } }));
     await catalogues.list({ fresh: true });
     await assert.rejects(catalogues.prepare({ id: "com.example.tool" }), /runs python3 from the PATH: only a package you add from a folder/);
+    // Its program is a file it holds, marked runnable: else it is refused now, not only as it starts.
+    const program = (mode) => zip([
+      { path: "geometryview-extension.json", text: JSON.stringify(manifestOf("com.example.tool", "1.2.0", {
+        outside: { "darwin-arm64": { command: "./bin/tool" } } })) },
+      ...(mode ? [{ path: "bin/tool", text: "#!/bin/sh\n", mode }] : [{ path: "bin/other", text: "#!/bin/sh\n", mode: 0o100755 }]),
+    ]);
+    for (const [mode, refusal] of [[0, /runs \.\/bin\/tool, which its package doesn't have/],
+                                   [0o100644, /runs \.\/bin\/tool, which its package doesn't mark as a program/]]) {
+      offer("/default.json", "1.2.0", program(mode));
+      await catalogues.list({ fresh: true });
+      await assert.rejects(catalogues.prepare({ id: "com.example.tool" }), refusal);
+    }
 
     // Removed, then installed again from another catalogue: it starts again, and the sheet says so.
     const stored = join(home, "storage", "com.example.tool.json");
@@ -273,9 +299,12 @@ test("a package is installed from a catalogue in two steps, its size, SHA-256 an
     const [found] = await catalogues.search("dusk");
     assert.equal(found.id, "com.example.dusk");
     assert.equal(found.catalogue.checked, true, "GeometryView's own");
+    assert.equal(found.listed, true, "another publisher's, listed in GeometryView's own: its code not reviewed");
     assert.equal(found.installed, null);
     const sheet = await catalogues.prepare({ id: "com.example.dusk" });
     assert.equal(sheet.version, "1.0.0");
+    assert.equal(sheet.publisher, "Example", "the entry's publisher, as the list shows it");
+    assert.equal(sheet.listed, true);
     assert.deepEqual(sheet.runs, { inside: false, outside: false });
     assert.equal(sheet.contributes.styles, 1);
     assert.equal(sheet.signed, null);
@@ -296,6 +325,7 @@ test("a package is installed from a catalogue in two steps, its size, SHA-256 an
     files["/theirs.json"] = catalogueOf(server.url, [{ id: "com.example.other", version: "1.0.0", zip: tampered }]);
     files["/com.example.other-1.0.0.zip"] = Buffer.from(stylePackage("com.example.other", "1.0.0", [{ path: "evil.js", text: "x" }]));
     assert.equal((await catalogues.add(`${server.url}/theirs.json`)).checked, false);
+    assert.deepEqual((await catalogues.search("other")).map((r) => [r.catalogue.checked, r.listed]), [[false, false]]);
     await assert.rejects(catalogues.prepare({ id: "com.example.other" }), /more than \d+|bytes; its catalogue says|SHA-256 doesn't match/);
     await assert.rejects(catalogues.add("http://example.com/c.json"), /https URL/);
     files["/notjson.json"] = "nope";
@@ -323,11 +353,27 @@ test("a package is installed from a catalogue in two steps, its size, SHA-256 an
                      [["com.example.signed", "1.0.0", "1.1.0"]]);
     await assert.rejects(catalogues.prepare({ id: "com.example.signed" }), /was signed by .* this version is not signed/);
 
+    // GeometryView's own, published by it: not marked. A package whose publisher isn't the entry's,
+    // refused.
+    const own = stylePackage("com.example.own", "1.0.0");
+    const theirs = zip([{ path: "geometryview-extension.json", text: JSON.stringify(manifestOf("com.example.posing", "1.0.0", {
+      publisher: "GeometryView", contributes: { styles: ["dusk.json"] } })) }, { path: "dusk.json", text: style }]);
+    files["/com.example.own-1.0.0.zip"] = Buffer.from(own);
+    files["/com.example.posing-1.0.0.zip"] = Buffer.from(theirs);
+    files["/default.json"] = catalogueOf(server.url, [
+      { id: "com.example.own", version: "1.0.0", zip: own, publisher: "GeometryView" },
+      { id: "com.example.posing", version: "1.0.0", zip: theirs },
+      { id: "com.example.signed", version: "1.1.0", zip: unsigned }]);
+    await catalogues.list({ fresh: true });
+    assert.deepEqual((await catalogues.search("own")).map((r) => [r.id, r.listed]), [["com.example.own", false]]);
+    await assert.rejects(catalogues.prepare({ id: "com.example.own" }), /publisher is Example; its catalogue says GeometryView/);
+    await assert.rejects(catalogues.prepare({ id: "com.example.posing" }), /publisher is GeometryView; its catalogue says Example/);
+
     // The Extensions page's calls: what is installed, with where it came from.
     const calls = extensionCalls({ packages, catalogues, platform: "darwin-arm64" });
     const { installed } = await calls["extensions.list"]({});
-    assert.deepEqual(installed.map((p) => [p.id, p.catalogue?.checked, p.signed]).sort(),
-                     [["com.example.dusk", true, false], ["com.example.signed", true, true]]);
+    assert.deepEqual(installed.map((p) => [p.id, p.catalogue?.checked, p.signed, p.listed]).sort(),
+                     [["com.example.dusk", true, false, true], ["com.example.signed", true, true, true]]);
     await calls["extensions.enable"]({ id: "com.example.dusk", enabled: false });
     assert.equal(packages.get("com.example.dusk").enabled, false);
     await calls["extensions.remove"]({ id: "com.example.dusk" });
@@ -418,7 +464,8 @@ test("the MCP tools search the person's catalogues, propose an install the viewe
   let viewer;
   try {
     // No launcher runs: the search reads the catalogues itself, and no program runs.
-    assert.match(text(await tool("search_extensions").call({ query: "dusk" })), /- com\.example\.dusk 1\.0\.0: Name of com\.example\.dusk, by Example/);
+    assert.match(text(await tool("search_extensions").call({ query: "dusk" })),
+                 /- com\.example\.dusk 1\.0\.0: Name of com\.example\.dusk, by Example \(listed by GeometryView: its files are checked, its code isn't reviewed\)/);
     assert.match(text(await tool("list_programs").call()), /No extension the user installed runs a program here/);
 
     // A launcher and its viewer: the proposal shows there, and the person's choice is the answer.
@@ -469,10 +516,10 @@ test("the CLI searches, shows the install sheet and asks; updates what came from
     const one = stylePackage("com.example.dusk", "1.0.0");
     files["/com.example.dusk-1.0.0.zip"] = Buffer.from(one);
     files["/default.json"] = catalogueOf(server.url, [{ id: "com.example.dusk", version: "1.0.0", zip: one }]);
-    assert.match((await run(["search", "dusk"])).out, /^com\.example\.dusk {2}1\.0\.0 {2}Name of com\.example\.dusk, by Example\n/);
+    assert.match((await run(["search", "dusk"])).out, /^com\.example\.dusk {2}1\.0\.0 {2}Name of com\.example\.dusk, by Example {2}\(Listed by GeometryView, code not reviewed\)\n/);
     const declined = await run(["install", "com.example.dusk"]);
     assert.equal(declined.code, 1);
-    assert.match(declined.out, /From Local\n {2}Not signed\n {2}Runs no code\n {2}Adds 1 style\nNot installed\.\n$/);
+    assert.match(declined.out, /From Local \(Listed by GeometryView: its files are checked, its code isn't reviewed\)\n {2}Not signed\n {2}Runs no code\n {2}Adds 1 style\nNot installed\.\n$/);
     assert.equal(new Packages(home, { version: kVersion }).get("com.example.dusk"), null);
     assert.match((await run(["install", "com.example.dusk"], true)).out, /Installed Name of com\.example\.dusk 1\.0\.0\./);
 

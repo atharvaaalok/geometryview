@@ -2,12 +2,13 @@
 // page the launcher opened, over /inside: the hub's sessions (Web/viewer/api/sessions.js, shared
 // with a page that has no launcher), with what only a launcher does. A program presents the token
 // run.json holds in `hello`, and may open a file by its path, in a page in the browser or in the
-// Mac app, whose network service joins at /viewer with the same token (ADR 0020, decision 11).
+// Mac app, whose network service joins at /viewer by proving it holds the same token, once the
+// launcher has proved it does (ADR 0020, decision 11).
 // Pictures of other views from the Mac app are drawn by gcli. The person's order of programs is
 // kept in their home (order.mjs), and so are packages (packages.mjs), what the programs the
 // launcher starts are (runner.mjs), and each extension's storage.
 
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { ProgramOrder } from "./order.mjs";
@@ -20,6 +21,10 @@ const sameToken = (given, token) => {
   if (typeof given !== "string" || given.length !== token.length) return false;
   return timingSafeEqual(Buffer.from(given), Buffer.from(token));
 };
+
+/// Proof that `who` ("launcher" or "viewer") holds the token, for a challenge: HMAC-SHA256 under
+/// the token, of who and the challenge, in hex. The token itself never crosses.
+export const proofOf = (token, who, challenge) => createHmac("sha256", token).update(`${who}:${challenge}`).digest("hex");
 
 export class Clients extends hub.Sessions {
   #bridge;
@@ -151,9 +156,13 @@ export class Clients extends hub.Sessions {
     await this.#bridge.request("opened", { path }, { waitMs: 0, timeoutMs: 600_000 });
   }
 
-  /// Takes the Mac app's connection, from its network service at /viewer: it says hello with the
-  /// token, as a client does, and is then a viewer requests go to, as a page is.
+  /// Takes the Mac app's connection, from its network service at /viewer, which is then a viewer
+  /// requests go to, as a page is. Its hello brings a challenge: the launcher answers with its
+  /// proof of the token in run.json (proofOf) and a challenge of its own, which the app's next
+  /// hello answers with its proof. An app from before challenges says hello with the token itself,
+  /// which is still taken.
   attachViewer(connection) {
+    let challenge = null; // this launcher's, once the app's has been answered
     connection.onmessage = (text) => {
       let message = null;
       try {
@@ -163,14 +172,27 @@ export class Clients extends hub.Sessions {
       }
       const params = message?.params ?? {};
       const id = typeof message?.id === "string" || Number.isFinite(message?.id) ? message.id : null;
-      if (message?.method !== "hello" || !sameToken(params.token, this.#token) || params.viewer?.surface !== "mac") {
+      const hello = message?.method === "hello" && params.viewer?.surface === "mac";
+      if (hello && challenge === null && typeof params.challenge === "string" &&
+          /^[0-9a-f]{32,128}$/.test(params.challenge)) {
+        challenge = randomBytes(32).toString("hex");
+        connection.send(JSON.stringify({ jsonrpc: "2.0", id, result: {
+          proof: proofOf(this.#token, "launcher", params.challenge), challenge } }));
+        return;
+      }
+      const proven = challenge === null ? sameToken(params.token, this.#token)
+        : sameToken(params.proof, proofOf(this.#token, "viewer", challenge));
+      if (!hello || !proven || params.challenge !== undefined) {
         connection.send(JSON.stringify({ jsonrpc: "2.0", id, error: { code: Codes.NotAuthorised,
                                                                       message: "Say hello first, with the token." } }));
         connection.close(1008);
         return;
       }
       connection.send(JSON.stringify({ jsonrpc: "2.0", id, result: { protocol: kProtocol, version: this.#version } }));
-      this.#bridge.attach(connection, { kind: "mac" });
+      // The app may be older or newer than the launcher: what programs are offered is what it does.
+      const version = typeof params.viewer.version === "string" && /^\d+\.\d+\.\d+$/.test(params.viewer.version)
+        ? params.viewer.version.slice(0, 32) : null;
+      this.#bridge.attach(connection, { kind: "mac", version });
     };
     connection.onclose = () => {};
   }

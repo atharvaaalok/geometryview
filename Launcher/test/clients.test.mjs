@@ -3,6 +3,7 @@
 // here is a fake one that answers as the viewer's does; page.test.mjs drives the real one.
 
 import { execFileSync } from "node:child_process";
+import { createHmac, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect as connectSocket } from "node:net";
 import { request as httpRequest } from "node:http";
@@ -167,9 +168,6 @@ test("requests go to the page; with none, nothing is open", async () => {
     viewer.bridge.attach(page.connection);
     assert.deepEqual(await client.request("describe"), { names: ["rotor.stl"] });
     assert.deepEqual(await client.request("camera.get"), { projection: "orthographic" });
-    await client.request("section", { planes: [{ point: [0, 0, 0], normal: [0, 0, 1] }] });
-    assert.deepEqual(page.asked.at(-1), { method: "section",
-                                          params: { planes: [{ point: [0, 0, 0], normal: [0, 0, 1] }] } });
     // The page's errors keep their codes.
     const failing = fakePage({ "api.describe": () => {
       throw Object.assign(new Error("No model is open."), { code: -32004 });
@@ -178,6 +176,26 @@ test("requests go to the page; with none, nothing is open", async () => {
     await assert.rejects(client.request("describe"), (error) => error.code === -32004);
     failing.detach();
     page.detach();
+    // A section is the session's own (2.3): the viewer shows it while it lives, and is told when
+    // it goes. Version 1's is the person's.
+    const cutting = fakePage();
+    viewer.bridge.attach(cutting.connection);
+    const sections = () => cutting.asked.filter((a) => a.method === "section");
+    const two = await connect({ home, protocols: [2, 1] });
+    try {
+      await two.request("section", { planes: [{ point: [0, 0, 0], normal: [0, 0, 1] }] });
+      const { owner } = sections().at(-1).params;
+      assert.match(owner, /^c\d+$/);
+      assert.deepEqual(sections().at(-1).params, { planes: [{ point: [0, 0, 0], normal: [0, 0, 1] }], owner });
+      await client.request("section", { planes: [] });
+      assert.deepEqual(sections().at(-1).params, { planes: [] });
+      two.close();
+      assert.ok(await until(() => cutting.asked.some((a) => a.method === "present" &&
+                                                              a.params.owner === owner && a.params.method === "clear")));
+    } finally {
+      two.close();
+      cutting.detach();
+    }
   } finally {
     client.close();
   }
@@ -355,7 +373,7 @@ test("protocol 2: drawings are their session's own, heard of by it alone, and go
     assert.equal(old.welcome.protocol, "1.2");
     assert.equal(old.welcome.groups, undefined);
     assert.ok(!old.welcome.methods.includes("draw.set"));
-    assert.equal(one.welcome.protocol, "2.2");
+    assert.equal(one.welcome.protocol, "2.3");
     assert.deepEqual(validate(welcomeSchema, one.welcome), []);
     assert.ok(one.welcome.groups.includes("drawing"));
     assert.ok(one.welcome.methods.includes("draw.set") && one.welcome.methods.includes("layers.set"));
@@ -466,8 +484,9 @@ test("protocol 2: appearances are their session's own, the last set wins, and th
   try {
     assert.ok(!old.welcome.methods.includes("appearance.set"));
     assert.ok(one.welcome.groups.includes("appearance"));
-    assert.deepEqual(one.welcome.appearance, { most: 64, parts: ["colour", "tone", "opacity", "hidden", "lit"],
-                                               faces: ["tone", "hidden", "lit"] });
+    assert.deepEqual(one.welcome.appearance, {
+      most: 64, parts: ["colour", "tone", "opacity", "quiet", "hidden", "lit"], faces: ["tone", "hidden", "lit"],
+    });
     await assert.rejects(old.request("appearance.set", { id: "a", items: [] }), (error) => error.code === -32601);
 
     // Each session's is its own; the report as the viewer gave it, less whose it is.
@@ -551,17 +570,18 @@ test("protocol 2.2: a hook scoped to its own is asked only where the viewer says
     assert.ok(await until(() => answers().length === 1));
     assert.deepEqual(heard, { own: 0, all: 1 });
     assert.deepEqual(answers()[0], { ask: 1, owner: "", answer: { default: true } });
-    // Both named: the one first in the order answers, its lit colour passed as given.
+    // Both named: both asked at once, and the one first in the order answers, its lit colour passed
+    // as given.
     page.emit("hook.ask", { ask: 2, point: "hover", under: { document: 0, node: 1 },
                             for: [ownScope.owner, allScope.owner] });
     assert.ok(await until(() => answers().length === 2));
-    assert.equal(heard.own, 1);
+    assert.deepEqual(heard, { own: 1, all: 2 });
     assert.deepEqual(answers()[1].answer, { show: [{ target: { part: "#5" }, lit: "#2060d0" }] });
     // Named by nobody: nobody is asked.
     page.emit("hook.ask", { ask: 3, point: "hover", under: {}, for: [] });
     assert.ok(await until(() => answers().length === 3));
     assert.deepEqual(answers()[2], { ask: 3, owner: "", answer: { default: true } });
-    assert.deepEqual(heard, { own: 1, all: 1 });
+    assert.deepEqual(heard, { own: 1, all: 2 });
 
     // Scoped to everything again, by face, it is sent so.
     await own.request("hooks.set", { points: ["hover"], faces: true });
@@ -771,8 +791,8 @@ test("protocol 2: hooks are asked of their programs in the person's order; late 
     assert.ok(await until(() => answers().length === 4));
     assert.deepEqual(answers()[3].answer, { default: true });
 
-    // Three hover answers in a row after 50 ms: the hook is off, it is told why, and the next in
-    // order answers.
+    // Three hover answers in a row after 50 ms: the next in order's, in time, is shown each time;
+    // and then the hook is off, it is told why, and the next in order answers alone.
     first.handle("hook.hover", async () => {
       await new Promise((done) => setTimeout(done, 80));
       return { show: [] };
@@ -780,7 +800,7 @@ test("protocol 2: hooks are asked of their programs in the person's order; late 
     for (let ask = 11; ask <= 13; ++ask) {
       page.emit("hook.ask", { ask, point: "hover", under: {} });
       assert.ok(await until(() => answers().length === ask - 6));
-      assert.equal(answers().at(-1).answer.show.length, 0, "a late answer still goes, for the viewer to show if it can");
+      assert.equal(answers().at(-1).answer.show.length, 1, "the second's, in time, in place of the first's late one");
     }
     assert.ok(await until(() => offs.length === 1));
     assert.deepEqual(offs[0], { point: "hover", why: "Three answers in a row came later than 50 ms." });
@@ -804,6 +824,12 @@ test("protocol 2: hooks are asked of their programs in the person's order; late 
     assert.deepEqual(cards, [{ selection, focus: { layer: "review", item: "a" } }]);
     assert.deepEqual(answers()[8], { ask: 15, owner: answers()[8].owner, answer: {
       rows: [{ kind: "value", key: "Mass", value: "12 g" }], title: "Bolt", program: "hooks-second" } });
+
+    // The default and a show: the viewer keeps its own hover, and shows that as well.
+    second.handle("hook.hover", () => ({ default: true, show: [{ target: { part: "#7" }, tone: "note" }] }));
+    page.emit("hook.ask", { ask: 16, point: "hover", under: {} });
+    assert.ok(await until(() => answers().length === 10));
+    assert.deepEqual(answers()[9].answer, { show: [{ target: { part: "#7" }, tone: "note" }], default: true });
 
     // When its programs go, the viewer is told no hook is answered, and asks none.
     second.close();
@@ -987,8 +1013,10 @@ function pythonAvailable() {
 }
 
 // The Mac app as the launcher meets it, through its network service: it joins at /viewer with the
-// token, answers each request with its handler's result, or an error, and keeps what it was asked.
-async function fakeApp(port, token, handlers = {}) {
+// token, saying its version (the launcher's, unless given), answers each request with its handler's
+// result, or an error, and keeps what it was asked.
+const launcherVersion = JSON.parse(readFileSync(new URL("../package.json", import.meta.url))).version;
+async function fakeApp(port, token, handlers = {}, { version = launcherVersion } = {}) {
   const asked = [];
   const socket = new WebSocket(`ws://127.0.0.1:${port}/viewer`);
   await new Promise((done, fail) => {
@@ -1009,7 +1037,7 @@ async function fakeApp(port, token, handlers = {}) {
     };
   });
   socket.send(JSON.stringify({ jsonrpc: "2.0", id: 0, method: "hello",
-                               params: { token, viewer: { surface: "mac", version: "0.8.0" } } }));
+                               params: { token, viewer: { surface: "mac", version } } }));
   const answer = await hello;
   const closed = new Promise((done) => socket.addEventListener("close", done));
   return { asked, answer, close: async () => { socket.close(); await closed; } };
@@ -1031,7 +1059,7 @@ test("the Mac app joins at /viewer with the token; nothing else may", async () =
     assert.equal(viewer.bridge.kind, "mac");
     const client = await connect({ home });
     try {
-      assert.equal(client.welcome.host.surface, "mac");
+      assert.deepEqual(client.welcome.host, { version: launcherVersion, surface: "mac" });
       assert.deepEqual(await client.request("describe"), { names: ["rotor.stl"] });
       assert.equal(app.asked.at(-1).method, "api.describe");
     } finally {
@@ -1040,6 +1068,82 @@ test("the Mac app joins at /viewer with the token; nothing else may", async () =
   } finally {
     await app.close();
   }
+  assert.ok(await until(() => viewer.bridge.kind === null));
+  // An app older than the launcher: programs are offered what it does, as its welcome says.
+  const older = await fakeApp(viewer.port, viewer.clientToken, {}, { version: "0.12.0" });
+  try {
+    const client = await connect({ home, protocols: [2, 1] });
+    try {
+      assert.deepEqual(client.welcome.host, { version: "0.12.0", surface: "mac" });
+      assert.equal(client.welcome.protocol, "2.1");
+      assert.ok(!client.welcome.methods.includes("views.set"));
+      await assert.rejects(client.request("draw.focus", {}), (error) => error.code === -32005);
+      assert.deepEqual(validate(welcomeSchema, client.welcome), []);
+    } finally {
+      client.close();
+    }
+  } finally {
+    await older.close();
+  }
+  assert.ok(await until(() => viewer.bridge.kind === null));
+});
+
+test("the Mac app joins with a challenge each way: the launcher proves it holds the token first, then the app; " +
+     "the token itself never crosses", async () => {
+  const proof = (who, nonce) => createHmac("sha256", viewer.clientToken).update(`${who}:${nonce}`).digest("hex");
+  const hello = (params) => JSON.stringify({ jsonrpc: "2.0", id: 0, method: "hello",
+                                             params: { viewer: { surface: "mac", version: "0.13.1" }, ...params } });
+  // A connection at /viewer, as the app's network service makes one, and what it hears, in turn.
+  const join = async () => {
+    const socket = new WebSocket(`ws://127.0.0.1:${viewer.port}/viewer`);
+    await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail; });
+    const heard = [];
+    const waiting = [];
+    socket.onmessage = (event) => {
+      const message = JSON.parse(event.data);
+      if (waiting.length > 0) waiting.shift()(message);
+      else heard.push(message);
+    };
+    const closed = new Promise((done) => socket.addEventListener("close", (event) => done(event.code)));
+    return { send: (text) => socket.send(text), closed, close: () => socket.close(),
+             next: () => (heard.length > 0 ? Promise.resolve(heard.shift()) : new Promise((done) => waiting.push(done))) };
+  };
+
+  // Its challenge: the launcher answers with its proof, and a challenge of its own; not joined yet.
+  const ours = randomBytes(32).toString("hex");
+  const wrong = await join();
+  wrong.send(hello({ challenge: ours }));
+  const asked = (await wrong.next()).result;
+  assert.equal(asked.proof, proof("launcher", ours));
+  assert.match(asked.challenge, /^[0-9a-f]{64}$/);
+  assert.equal(asked.token, undefined);
+  assert.equal(viewer.bridge.kind, null, "not joined until the app proves it too");
+  // A wrong proof is refused, and closed.
+  wrong.send(hello({ proof: proof("viewer", "0".repeat(64)) }));
+  assert.equal((await wrong.next()).error.code, -32001);
+  assert.equal(await wrong.closed, 1008);
+  // Once challenged, the token in place of a proof is refused too; and a challenge that isn't one.
+  const token = await join();
+  token.send(hello({ challenge: ours }));
+  await token.next();
+  token.send(hello({ token: viewer.clientToken }));
+  assert.equal((await token.next()).error.code, -32001);
+  await token.closed;
+  const short = await join();
+  short.send(hello({ challenge: "abc" }));
+  assert.equal((await short.next()).error.code, -32001);
+  await short.closed;
+  assert.equal(viewer.bridge.kind, null);
+
+  // Proven each way: welcomed, and the app is the viewer.
+  const app = await join();
+  app.send(hello({ challenge: randomBytes(32).toString("hex") }));
+  const theirs = (await app.next()).result.challenge;
+  app.send(hello({ proof: proof("viewer", theirs) }));
+  assert.equal((await app.next()).result.protocol, "1.2");
+  assert.equal(viewer.bridge.kind, "mac");
+  app.close();
+  await app.closed;
   assert.ok(await until(() => viewer.bridge.kind === null));
 });
 
@@ -1306,7 +1410,7 @@ test("an extension inside a page the launcher opened: its session at /inside, wi
     // Hello says what it is: no token, since the page vouched for it.
     const hello = await ask(1, "hello", { protocols: [2, 1], client: { name: "checks", version: "1.0" },
                                           inside: { id: "dev.checks", permissions: { network: ["https://a.example", 7] } } });
-    assert.equal(hello.result.protocol, "2.2");
+    assert.equal(hello.result.protocol, "2.3");
     assert.deepEqual(hello.result.inside, { id: "dev.checks", permissions: { network: ["https://a.example"] } });
     assert.ok(await until(() => viewer.clients.sessions.some((s) => s.name === "checks")), "listed as connected");
     // No file by path, and none of the others' commands, which are the AI app's to list and run:

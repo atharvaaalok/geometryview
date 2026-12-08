@@ -100,6 +100,14 @@ Marks dimension(Vec3 from, Vec3 to, const char* text, u32 mark = 0, Tone tone = 
     return marks;
 }
 
+// A drawing's dimension from `from` to `to`, standing `offset` points off them, its value "40".
+Marks drawnDimension(Vec3 from, Vec3 to, float offset) {
+    Marks marks = dimension(from, to, "40");
+    marks.items.push_back({kDrawnLayer, 0, std::nullopt, {}});
+    marks.texts[0].offset = offset;
+    return marks;
+}
+
 // The middle of the glyphs' box: their cells' tops and bottoms, the first's pen to the last's end.
 simd_float2 middleOf(const std::vector<LabelGlyph>& glyphs) {
     const LabelGlyph& first = glyphs.front();
@@ -177,8 +185,7 @@ TEST_CASE("a drawing's dimension's value stands off with its line, in its own si
     const float gap = 6.0f;
     // A level line from 75 to 125 pixels across, at 50 down, standing 10 points (20 pixels) up the
     // screen; its value beside it there, 10 points high, red at half opacity.
-    Marks marks = dimension(at(-0.5, 0, 0), at(0.5, 0, 0), "40");
-    marks.texts[0].offset = 10.0f;
+    Marks marks = drawnDimension(at(-0.5, 0, 0), at(0.5, 0, 0), 10.0f);
     marks.texts[0].size = 10.0f;
     marks.texts[0].color = 0xFF0000FFu;
     marks.texts[0].opacity = 0.5f;
@@ -190,15 +197,88 @@ TEST_CASE("a drawing's dimension's value stands off with its line, in its own si
     CHECK(middleOf(stood.glyphs).y == doctest::Approx(50.0f - 20.0f - half - gap).epsilon(1e-4));
     CHECK(stood.glyphs[0].ink == 0x800000FFu);
 
-    // Standing the other way, below its points, its value still above its line.
+    // Standing the other way, below its points, its value below its line, on its far side from
+    // what it measures; above it, between the line and its points, only where there is no room.
     marks.texts[0].offset = -10.0f;
     const LabelLayout below = layoutLabels(marks, view);
     REQUIRE(below.glyphs.size() == 2);
-    CHECK(middleOf(below.glyphs).y == doctest::Approx(50.0f + 20.0f - half - gap).epsilon(1e-4));
+    CHECK(middleOf(below.glyphs).y == doctest::Approx(50.0f + 20.0f + half + gap).epsilon(1e-4));
+    CHECK(checkLayout(marks, view, below).valuesInside == 0);
+    LabelView low = view;
+    low.insets.bottom = 26.0;
+    const LabelLayout inside = layoutLabels(marks, low);
+    REQUIRE(inside.glyphs.size() == 2);
+    CHECK(middleOf(inside.glyphs).y == doctest::Approx(50.0f + 20.0f - half - gap).epsilon(1e-4));
 
     // Stood off the view: left out.
     marks.texts[0].offset = 60.0f;
     CHECK(layoutLabels(marks, view).glyphs.empty());
+}
+
+TEST_CASE("a drawing's dimension's side, in the model, is the side it stands off toward") {
+    // Looking down -z: a level line from 75 to 125 pixels across at 50 down, standing 5 points
+    // off toward -y in the model, down the screen; its value past it, below.
+    const LabelView view = flatView();
+    const float gap = 6.0f, half = 0.349f * kLabelPoints * 2.0f;
+    Marks marks = drawnDimension(at(-0.5, 0, 0), at(0.5, 0, 0), 5.0f);
+    marks.texts[0].side = at(0, -1, 0);
+    const std::optional<DimensionOnView> on = dimensionOnView(marks.texts[0], view);
+    REQUIRE(on);
+    CHECK(on->across.x == doctest::Approx(0.0f));
+    CHECK(on->across.y == doctest::Approx(1.0f));
+    CHECK(on->line.y == doctest::Approx(60.0f));
+    const LabelLayout below = layoutLabels(marks, view);
+    REQUIRE(below.glyphs.size() == 2);
+    CHECK(middleOf(below.glyphs).y == doctest::Approx(60.0f + half + gap).epsilon(1e-4));
+    // A negative offset, away from its side.
+    marks.texts[0].offset = -5.0f;
+    CHECK(dimensionOnView(marks.texts[0], view)->line.y == doctest::Approx(40.0f));
+    // A side seen along the line, or end on, says nothing: up the screen, as without one.
+    marks.texts[0].offset = 5.0f;
+    marks.texts[0].side = at(1, 0, 0.5);
+    CHECK(dimensionOnView(marks.texts[0], view)->line.y == doctest::Approx(40.0f));
+    marks.texts[0].side = at(0, 0, 1);
+    CHECK(dimensionOnView(marks.texts[0], view)->line.y == doctest::Approx(40.0f));
+}
+
+TEST_CASE("a drawing's dimension too short for its value has it in line, past its arrows outside") {
+    const LabelView view = flatView();
+    const float em = kLabelPoints * 2.0f, gap = 6.0f, halfWidth = 0.6f * em;
+    // Ten pixels, five points, standing 10 points (20 pixels) up: its arrows outside its line, run
+    // on 15 points (30 pixels) past each; its value right of it, a gap past that, in line.
+    Marks marks = drawnDimension(at(-0.1, 0, 0), at(0.1, 0, 0), 10.0f);
+    marks.texts[0].outside = true;
+    const LabelLayout layout = layoutLabels(marks, view);
+    REQUIRE(layout.glyphs.size() == 2);
+    CHECK(middleOf(layout.glyphs).x == doctest::Approx(100.0f + 5.0f + 30.0f + gap + halfWidth));
+    CHECK(middleOf(layout.glyphs).y == doctest::Approx(30.0f));
+    const LayoutProblems problems = checkLayout(marks, view, layout);
+    CHECK(problems.crossedArrows == 0);
+    CHECK(problems.valuesInside == 0);
+    CHECK(problems.clean());
+
+    // Near the view's right edge: left of it.
+    marks = drawnDimension(at(1.5, 0, 0), at(1.7, 0, 0), 10.0f);
+    marks.texts[0].outside = true;
+    const LabelLayout left = layoutLabels(marks, view);
+    REQUIRE(left.glyphs.size() == 2);
+    CHECK(middleOf(left.glyphs).x == doctest::Approx(180.0f - 5.0f - 30.0f - gap - halfWidth));
+
+    // Upright, from 15 to 25 pixels down: its value below it first.
+    marks = drawnDimension(at(0, 0.5, 0), at(0, 0.7, 0), 0.0f);
+    marks.texts[0].outside = true;
+    const LabelLayout upright = layoutLabels(marks, view);
+    REQUIRE(upright.glyphs.size() == 2);
+    const float capHalf = 0.349f * em;
+    CHECK(middleOf(upright.glyphs).x == doctest::Approx(100.0f));
+    CHECK(middleOf(upright.glyphs).y == doctest::Approx(20.0f + 5.0f + 30.0f + gap + capHalf));
+
+    // Long enough for its arrows inside, and its value between its points: as before.
+    marks = drawnDimension(at(-0.5, 0, 0), at(0.5, 0, 0), 10.0f);
+    marks.texts[0].outside = true;
+    const LabelLayout roomy = layoutLabels(marks, view);
+    REQUIRE(roomy.glyphs.size() == 2);
+    CHECK(middleOf(roomy.glyphs).x == doctest::Approx(100.0f));
 }
 
 TEST_CASE("values take their tone's colour, a halo of the sheet's, and step back for a focus") {
@@ -928,6 +1008,85 @@ TEST_CASE("the layout check finds what is wrong, and the turn measures steadines
     CHECK(steadiness.steady());
     CHECK(steadiness.unclean == 0);
     CHECK(layoutProblemsJson(clean, &steadiness).starts_with("{\"labels\": "));
+}
+
+TEST_CASE("the layout check finds a drawing's dimension's arrows crossing, and its value inside") {
+    const LabelView view = flatView();
+    // 50 pixels on screen, 25 points: room for two arrows. Five pixels: none.
+    CHECK(checkLayout(drawnDimension(at(-0.5, 0, 0), at(0.5, 0, 0), 10.0f), view,
+                      layoutLabels(drawnDimension(at(-0.5, 0, 0), at(0.5, 0, 0), 10.0f), view))
+              .crossedArrows == 0);
+    const Marks tight = drawnDimension(at(-0.05, 0, 0), at(0.05, 0, 0), 10.0f);
+    CHECK(checkLayout(tight, view, layoutLabels(tight, view)).crossedArrows == 1);
+    // The kit's own dimensions are drawn as they always were, and not held to it.
+    const Marks kit = dimension(at(-0.05, 0, 0), at(0.05, 0, 0), "40");
+    CHECK(checkLayout(kit, view, layoutLabels(kit, view)).crossedArrows == 0);
+
+    // Its line 20 pixels above its points, at 30 down: its value above it is outside; below it,
+    // between the line and the points, inside.
+    const Marks marks = drawnDimension(at(-0.5, 0, 0), at(0.5, 0, 0), 10.0f);
+    LabelLayout layout;
+    layout.valueTexts = {0};
+    layout.valueInks = {simd_make_float4(90, 15, 110, 22)};
+    CHECK(checkLayout(marks, view, layout).valuesInside == 0);
+    layout.valueInks = {simd_make_float4(90, 36, 110, 43)};
+    CHECK(checkLayout(marks, view, layout).valuesInside == 1);
+    CHECK(layoutProblemsJson(checkLayout(marks, view, layout), nullptr)
+              .find("\"crossedArrows\": 0, \"valuesInside\": 1") != std::string::npos);
+}
+
+TEST_CASE("the ink check finds values and labels over a line, and values over the outline") {
+    // Ten by six pixels: a part (ids 1 and 2, one part) on the left five columns, the sheet on the
+    // right; another part (id 7) in the bottom row's left two; a stroke down column 8.
+    const u32 width = 10, height = 6, stroke = kMarkIdBase + 3;
+    std::vector<u32> ids(width * height, 0);
+    for (u32 y = 0; y < height; ++y) {
+        for (u32 x = 0; x < width; ++x) {
+            ids[y * width + x] = x == 8 ? stroke : x < 5 ? (y == 5 && x < 2 ? 7u : 1u + x % 2) : 0u;
+        }
+    }
+    const auto partOf = [](u32 id) { return id == 7 ? 2u : 1u; };
+    InkBoxes boxes;
+    boxes.values = {simd_make_float4(0, 0, 4, 3),    // on the part: clear
+                    simd_make_float4(3, 0, 7, 3),    // across its edge with the sheet
+                    simd_make_float4(6, 0, 9.5f, 3), // over the stroke
+                    simd_make_float4(0, 3, 4, 6)};   // across two parts
+    boxes.labels = {simd_make_float4(6, 3, 10, 6), simd_make_float4(5, 3, 7.9f, 6)};
+    const InkProblems found = checkInk(boxes, ids, width, height, partOf);
+    CHECK(found.valuesOverOutline == 2);
+    CHECK(found.valuesOverStrokes == 1);
+    CHECK(found.labelsOverStrokes == 1);
+    CHECK(withInkProblems("{\"labels\": 0}", found) ==
+          "{\"labels\": 0, \"valuesOverStrokes\": 1, \"labelsOverStrokes\": 1, "
+          "\"valuesOverOutline\": 2}");
+    // Too few ids for the picture: nothing found.
+    CHECK(checkInk(boxes, std::span(ids).first(10), width, height, partOf).valuesOverStrokes == 0);
+}
+
+TEST_CASE("labels keep clear of a drawing's dimension's lines") {
+    const LabelView view = flatView();
+    // A pin 25 pixels down, its label to its right where nothing is near; then a drawing's upright
+    // dimension standing 5 points off its points to the left, its line through where the label
+    // was, and its value well below it.
+    Marks marks;
+    pin(marks, at(0, 0.5, 0), "Check", Tone::Note);
+    const LabelLayout alone = layoutLabels(marks, view);
+    const auto labelOf = [](const LabelLayout& layout) {
+        const auto hit = std::find_if(layout.hits.begin(), layout.hits.end(),
+                                      [](const LabelHit& h) { return h.label; });
+        return hit != layout.hits.end() ? std::optional(hit->rect) : std::nullopt;
+    };
+    REQUIRE(labelOf(alone));
+    const simd_float4 was = *labelOf(alone);
+    const double x = (was.x + was.z) / 2 / 50.0 - 2.0 + 0.1; // just right of the label's middle
+    marks.texts.push_back({at(x, -0.9, 0), at(x, 0.6, 0), render::codePoints("16"), 1, Tone::Note});
+    marks.items.push_back({kDrawnLayer, 0, std::nullopt, {}});
+    const float line = float((x + 2.0) * 50.0) - 10.0f; // the line, 5 points to the left
+    marks.texts[0].offset = 5.0f;
+    const LabelLayout kept = layoutLabels(marks, view);
+    const std::optional<simd_float4> now = labelOf(kept);
+    CHECK((!now || now->z <= line || now->x >= line));
+    CHECK(checkLayout(marks, view, kept).clean());
 }
 
 TEST_CASE(

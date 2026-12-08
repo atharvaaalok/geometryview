@@ -201,15 +201,23 @@ final class AnnotationLayers {
     }
 
     /// The id a layer shows under: its own, unless another file shown has it, then with -2, -3 …
-    /// after it.
+    /// after it. One in the form a program's layers take on the viewer, c1:…, is the file's:
+    /// file-c1:…, so no program's layer replaces it, and it no program's.
     nonisolated static func uniqueId(_ own: String, taken: Set<String>) -> String {
-        var id = own
+        let base = fileId(own)
+        var id = base
         var next = 2
         while taken.contains(id) {
-            id = "\(own.prefix(60))-\(next)"
+            id = "\(base.prefix(60))-\(next)"
             next += 1
         }
         return id
+    }
+
+    /// A layer file's own id as it shows: file-c1:… for one in a program's form, c1:….
+    nonisolated static func fileId(_ own: String) -> String {
+        own.range(of: #"^c[0-9]+:"#, options: .regularExpression) != nil
+            ? String("file-\(own)".prefix(64)) : own
     }
 }
 

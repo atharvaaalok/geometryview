@@ -390,6 +390,7 @@ bool prepareOffscreen(render::Backend& backend,
         }
         out.layoutReport = annotate::layoutProblemsJson(
             problems, steadiness ? &*steadiness : nullptr, seen ? &*seen : nullptr);
+        out.inks = annotate::inkBoxes(marks, labels);
     }
     backend.syncLabels(labels.glyphs); // none takes away a picture before's
     out.overlay = render::makeOverlay(camera, viewport, out.view.uniforms.viewRotation,

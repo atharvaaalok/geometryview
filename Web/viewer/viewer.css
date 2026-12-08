@@ -530,6 +530,9 @@ body.phone .tree.notes .row.layer .actions ~ .count, body.phone .tree.notes .row
 
 /* ---- Overlays --------------------------------------------------------------------------- */
 
+/* Framed by another page: what the viewer says instead of starting. */
+.framed { margin: 24px; font-size: var(--text-m); color: var(--ink); }
+
 .status {
   left: 50%;
   top: 50%;
@@ -631,14 +634,16 @@ body.phone .tree.notes .row.layer .actions ~ .count, body.phone .tree.notes .row
                          font-size: var(--text-xs); color: var(--muted); background: var(--sheet-sunk); }
 .extensions-page .mark.unchecked { background: var(--tomato-wash); border-color: #d9a493; color: var(--ink); }
 .extensions-page .mark.update { background: var(--cream); border-color: var(--mustard); color: var(--ink); }
+.extensions-page .mark.listed { background: var(--cream); border-color: var(--mustard); color: var(--ink); }
 .extensions-page .mark.bad { color: #a2381f; }
 .extensions-page .entry { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .extensions-page .entry h3, .install-sheet h3 { margin: 4px 0 0; font-size: var(--text-heading); font-weight: 600; }
 .extensions-page .byline { margin: 0; color: var(--muted); font-size: var(--text-s); }
 .extensions-page p.description { margin: 0; font-size: var(--text-m); }
-.extensions-page dl.facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 4px 0; font-size: var(--text-s); }
+.extensions-page dl.facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 4px 0; font-size: var(--text-s); }
 .extensions-page dt { color: var(--muted); }
-.extensions-page dd { margin: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.extensions-page dd { margin: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; min-width: 0; }
+.extensions-page dd > * { min-width: 0; overflow-wrap: anywhere; } /* a long address wraps, not overflows */
 .extensions-page ul.abilities { margin: 0; padding-left: 16px; }
 .extensions-page .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .extensions-page .why { color: var(--muted); font-size: var(--text-s); }

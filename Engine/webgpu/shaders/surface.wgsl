@@ -63,10 +63,9 @@ struct SurfaceVertex {
     // The depth as drawn, before the opaque pass holds faces back for lines (surfaceVertex): what
     // picking, outlines and occlusion read.
     @location(4) @interpolate(linear) depth: f32,
-    // How far along its map a drawing's field puts the point, 0 to 1, or below 0 for none.
+    // How far along its map a drawing's field puts the point, 0 to 1, or below 0 for none: for a
+    // part an extension lights in a colour of its own, -1 less its index in litColors.
     @location(6) field: f32,
-    // RGBA8, lit in by an extension; 0 for the style's hover colour.
-    @location(7) @interpolate(flat) litColor: u32,
 }
 
 // A surface, its vertices shared by the triangles that meet at them.
@@ -86,15 +85,13 @@ struct LinedVertex {
     // Where in its triangle a pixel lies, linear on screen, so distances to the sides are exact.
     @location(5) @interpolate(linear) corner: vec3f,
     @location(6) field: f32,
-    @location(7) @interpolate(flat) litColor: u32,
 }
 
 @vertex
 fn linedVertex(@builtin(vertex_index) index: u32) -> LinedVertex {
     let v = pullVertex(index & kCornerMask);
     let corner = select(vec3f(0.0), vec3f(1.0), vec3u(index >> kCornerShift) == vec3u(0u, 1u, 2u));
-    return LinedVertex(v.position, v.normal, v.id, v.flags, v.world, v.depth, corner, v.field,
-                       v.litColor);
+    return LinedVertex(v.position, v.normal, v.id, v.flags, v.world, v.depth, corner, v.field);
 }
 
 // The vertex at index slot << kSlotShift | vertex within the meshlet.
@@ -167,10 +164,12 @@ fn pullVertex(index: u32) -> SurfaceVertex {
     let litUp = select(0u, kFlagLit, faceLit(state, face));
     out.flags = flags | open | select(0u, kFlagShell, shell) | select(0u, kFlagFaceGhost, faceGhost) |
                 annotation | litUp | (tag << 8u) | (look << 16u);
+    // A drawing's field: its look's second texel is where its values start in the palette. A part
+    // with none that an extension lights in a colour of its own carries which in its place, as -1
+    // less its index in litColors (-2 to -8): a value more to each vertex costs a large model's
+    // every frame, lit or not.
     let litIndex = (state.flags >> kStateLitColorShift) & 7u;
-    out.litColor = select(0u, frame.litColors[litIndex / 4u][litIndex % 4u], litUp != 0u);
-    // A drawing's field: its look's second texel is where its values start in the palette.
-    out.field = -1.0;
+    out.field = select(-1.0, -1.0 - f32(litIndex), litUp != 0u && litIndex != 0u);
     if ((state.flags & kStateField) != 0u) {
         out.field = bitcast<f32>(palette[palette[(state.look & kLookIndex) * 3u + 1u] + vertexIndex]);
     }
@@ -478,8 +477,7 @@ fn linedFragment(in: LinedVertex, @builtin(front_facing) frontFacing: bool) -> S
     if (kSection && sectionCuts(in.world)) {
         discard;
     }
-    let v = SurfaceVertex(in.position, in.normal, in.id, in.flags, in.world, in.depth, in.field,
-                          in.litColor);
+    let v = SurfaceVertex(in.position, in.normal, in.id, in.flags, in.world, in.depth, in.field);
     return shade(v, frontFacing, centreOf(in.depth), lines);
 }
 
@@ -640,7 +638,12 @@ fn shade(in: SurfaceVertex, frontFacing: bool, depth: f32, lines: f32) -> Surfac
     let hovered = in.id >= frame.hoverFirst && in.id < frame.hoverEnd;
     let litUp = (in.flags & kFlagLit) != 0u; // an extension's, as hover lights a part
     // In the extension's colour, if it gave one; hovered, in the style's.
-    let lift = select(style.hover, texelColor(in.litColor), !hovered && in.litColor != 0u);
+    var litIndex = 0u;
+    if (litUp && in.field < -1.5) {
+        litIndex = min(u32(round(-1.0 - in.field)), 7u);
+    }
+    let litColor = frame.litColors[litIndex / 4u][litIndex % 4u];
+    let lift = select(style.hover, texelColor(litColor), !hovered && litColor != 0u);
     if (kShellLayer == 1u) {
         // The shell's far walls lie under everything, over the sheet they are mixed into.
         let wall = mix(color, style.sheetTop, 0.55);

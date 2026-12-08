@@ -168,6 +168,117 @@ TEST_CASE("a dimension has from and to in the model; an offset is a line's or a 
     CHECK(drawing.items[10].standOff == 6.0f);
 }
 
+TEST_CASE("a line may have an arrow at its start, its end or both, as a dimension's are drawn") {
+    const scene::Scene scene;
+    const Drawing drawing = read(R"({"id": "d", "items": [
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "arrows": "middle"},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0], [1, 1, 0]], "closed": true,
+         "arrows": "end"},
+        {"kind": "point", "at": [0, 0, 0], "arrows": "both"},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "arrows": 2},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0], [1, 0, 0], [1, 2, 0]], "arrows": "start",
+         "offset": 4},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0], [1, 0, 0], [1, 2, 0]], "arrows": "end"},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0], [1, 2, 0]], "arrows": "both"}]})");
+    REQUIRE(drawing.items.size() == 7);
+    CHECK(drawing.skipped == std::vector<std::string>{
+                                 "Item 0: its arrows are not start, end or both.",
+                                 "Item 1: a closed line has no ends for arrows.",
+                                 "Item 2: a point has no arrows; a line has.",
+                                 "Item 3: its arrows are not start, end or both.",
+                             });
+    Drawings drawings;
+    drawings.set("c1", drawing, scene);
+    Marks marks;
+    std::vector<DrawnItem> items;
+    drawings.build(scene, marks, items);
+    // Each arrow two strokes, its tip at the line's end, pointing out of it, from the nearest
+    // point that isn't the end; standing off with the line; never drawn outside, as a short
+    // dimension's are.
+    const auto arrowsOf = [&](u32 mark) {
+        std::vector<const MarkSegment*> out;
+        for (const MarkSegment& s : marks.segments) {
+            if (s.mark == mark && strokeOf(s) == kStrokeArrow) {
+                out.push_back(&s);
+                CHECK((s.flags & kMarkDimension) == 0);
+            }
+        }
+        return out;
+    };
+    const std::vector<const MarkSegment*> start = arrowsOf(0), end = arrowsOf(1),
+                                          both = arrowsOf(2);
+    REQUIRE(start.size() == 2);
+    CHECK(start[0]->a.x == 0.0f);
+    CHECK(start[0]->b.x == 1.0f);
+    CHECK((start[1]->flags & kMarkSecond) != 0);
+    CHECK(((start[0]->flags & kMarkStandMask) >> kMarkStandShift) == kStandLine);
+    REQUIRE(end.size() == 2);
+    CHECK(end[0]->a.y == 2.0f);
+    CHECK(end[0]->b.x == 1.0f);
+    CHECK(end[0]->b.y == 0.0f);
+    REQUIRE(both.size() == 4);
+    CHECK(both[0]->a.x == 0.0f);
+    CHECK(both[2]->a.y == 2.0f);
+}
+
+TEST_CASE("a dimension's side is a direction in the model, to one side of its line") {
+    const Drawing drawing = read(R"({"id": "d", "items": [
+        {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0], "side": [0, 0, 0]},
+        {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0], "side": [0, 1]},
+        {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0], "side": [0, "up", 0]},
+        {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0], "side": [-2, 0.01, 0]},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "side": [0, 1, 0]},
+        {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0], "side": [1, 0.02, 0],
+         "offset": 8},
+        {"kind": "dimension", "from": [0, 0, 0], "to": [0, 0, 0], "side": [0, 0, 5]}]})");
+    REQUIRE(drawing.items.size() == 7);
+    CHECK(drawing.skipped == std::vector<std::string>{
+                                 "Item 0: its side is not three numbers, a direction in the model.",
+                                 "Item 1: its side is not three numbers, a direction in the model.",
+                                 "Item 2: its side is not three numbers, a direction in the model.",
+                                 "Item 3: its side runs along its line, not to one side of it.",
+                                 "Item 4: a line has no side; a dimension has.",
+                             });
+    // Just over a degree off its line; and either way from a line with no length.
+    CHECK(drawing.items[5].side == Point{1, 0.02, 0});
+    CHECK(drawing.items[6].side == Point{0, 0, 5});
+    CHECK_FALSE(read(R"({"id": "d", "items": [{"kind": "dimension", "from": [0, 0, 0],
+        "to": [1, 0, 0]}]})")
+                    .items[0]
+                    .side);
+}
+
+TEST_CASE("a dimension's side goes to the shaders with each placement, and to its value") {
+    const scene::Scene scene;
+    Drawings drawings;
+    drawings.set("c1", read(R"({"id": "d", "items": [
+        {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0], "side": [0, -3, 4],
+         "offset": 6, "pattern": "dashed"},
+        {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0], "offset": 6}]})"),
+                 scene);
+    Marks marks;
+    std::vector<DrawnItem> items;
+    drawings.build(scene, marks, items);
+    // Its dashes and its side, a unit, in a record of its own; the other has none.
+    REQUIRE(marks.patterns.size() == 1);
+    const MarkPattern& record = marks.patterns[0];
+    CHECK(record.period > 0.0f);
+    const auto snorm = [](u32 word, u32 half) {
+        return float(i16(u16(word >> (16 * half)))) / 32767.0f;
+    };
+    CHECK(snorm(record.sideXY, 0) == doctest::Approx(0.0f));
+    CHECK(snorm(record.sideXY, 1) == doctest::Approx(-0.6f).epsilon(1e-4));
+    CHECK(snorm(record.sideZ, 0) == doctest::Approx(0.8f).epsilon(1e-4));
+    CHECK(snorm(record.sideZ, 1) == 1.0f);
+    for (const MarkSegment& s : marks.segments) {
+        CHECK((s.look & kMarkPatternMask) == (s.mark == 0 ? 1u : 0u));
+    }
+    REQUIRE(marks.texts.size() == 2);
+    CHECK(marks.texts[0].side.y == doctest::Approx(-0.6));
+    CHECK(marks.texts[0].side.z == doctest::Approx(0.8));
+    CHECK(simd_length(marks.texts[1].side) == 0.0);
+}
+
 TEST_CASE("a dimension builds its line, arrows and extension lines standing off, and its value") {
     const scene::Scene scene;
     Drawings drawings;
@@ -204,6 +315,11 @@ TEST_CASE("a dimension builds its line, arrows and extension lines standing off,
         CHECK(strokeOf(*first[k]) == kStrokeArrow);
         CHECK(stand(*first[k]) == kStandLine);
     }
+    // Its line and arrows, drawn outside where its line is too short for them; its extension
+    // lines, not.
+    for (usize k = 0; k < 7; ++k) {
+        CHECK(((first[k]->flags & kMarkDimension) != 0) == (k < 5));
+    }
     CHECK(first[1]->a.x == 0.0f);
     CHECK(first[3]->a.x == 3.0f);
     CHECK((first[2]->flags & kMarkSecond) != 0);
@@ -221,6 +337,7 @@ TEST_CASE("a dimension builds its line, arrows and extension lines standing off,
     CHECK(marks.texts[0].mark == 0);
     CHECK(marks.texts[0].offset == 12.0f);
     CHECK(marks.texts[0].color == 0xFFFF0000u);
+    CHECK(marks.texts[0].outside);
     CHECK(marks.pins.empty());
     // Its own text, its own size and tone; on its points, no extension lines.
     CHECK(marks.texts[1].text == render::codePoints("Gap"));

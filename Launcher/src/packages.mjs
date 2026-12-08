@@ -214,6 +214,19 @@ export class Packages {
                       "of your own may.");
     }
     const here = outsideFor(manifest, this.#platform);
+    // Its program, a file it holds, marked as one, so it is refused now, not only as it starts.
+    if (here && here.command !== "node" && !namedOnPath(here.command)) {
+      const program = resolve(from, here.command);
+      const real = statSync(program, { throwIfNoEntry: false })?.isFile() ? realpathSync(program) : null;
+      if (!real || !real.startsWith(from + sep) || (files && !files.includes(relative(from, real).split(sep).join("/")))) {
+        throw new Error(`${from} can't be added: its manifest runs ${here.command}, which it doesn't have.`);
+      }
+      try {
+        accessSync(real, constants.X_OK);
+      } catch {
+        throw new Error(`${from} can't be added: ${here.command} isn't marked as a program: chmod +x it, and add it again.`);
+      }
+    }
     const paths = {};
     if (here && namedOnPath(here.command)) {
       const found = onPath(here.command, this.#path, { platform: this.#platform.split("-")[0] });
@@ -263,6 +276,22 @@ export class Packages {
       rmSync(join(this.folder, manifest.id, was.version), { recursive: true, force: true });
     }
     return this.#entry(manifest.id, entry);
+  }
+
+  /// Where the program `id` runs, its `command` named alone, is on the PATH, for one kept before
+  /// 0.12, which recorded no place for it: looked for as add() looks, its relative folders left out,
+  /// and kept, so it is looked for once. Returns the place, or null if it isn't there.
+  locate(id, command) {
+    const found = onPath(command, this.#path, { platform: this.#platform.split("-")[0] });
+    const kept = readKept(this.#home);
+    const installed = installedOf(kept);
+    if (found && installed[id]) {
+      const paths = installed[id].paths && typeof installed[id].paths === "object" && !Array.isArray(installed[id].paths)
+        ? installed[id].paths : {};
+      installed[id] = { ...installed[id], paths: { ...paths, [command]: found } };
+      writeKept(this.#home, { ...kept, installed });
+    }
+    return found;
   }
 
   /// Where the package `id` was last installed from a catalogue, and by which key:

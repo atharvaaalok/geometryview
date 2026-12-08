@@ -338,6 +338,11 @@ enum Automation {
         {
             report("extensions panel picture: \(png.base64EncodedString())")
         }
+        // No WebRTC in the frame that holds the page either: none in any frame of its web view.
+        let rtc = await window.htmlPanels.evaluateForChecks(
+            "return typeof RTCPeerConnection + '/' + typeof webkitRTCPeerConnection"
+        )
+        report("extensions panel rtc: \(rtc as? String ?? "unknown")")
         let shown = window.htmlPanels.report
         if let data = try? JSONSerialization.data(withJSONObject: shown, options: [.sortedKeys]) {
             report("extensions panel shown: \(String(decoding: data, as: UTF8.self))")
@@ -400,6 +405,21 @@ enum Automation {
                 try? await Task.sleep(for: .milliseconds(50))
             }
             window.extensions.stop("dev.geometryview.checks")
+            // No WebRTC in the host's page, as in each frame it makes.
+            let rtc = await window.extensions.evaluateForChecks(
+                "return typeof RTCPeerConnection + '/' + typeof webkitRTCPeerConnection"
+            )
+            report("extensions host rtc: \(rtc as? String ?? "unknown")")
+            // What a package from a catalogue may not reach, asked of the network service as the
+            // page asks it for one: an address on this computer, and a name only its network
+            // answers. Refused before any request.
+            for (url, origin) in [("\(listed)/packaged", listed), ("https://router./packaged", "https://router.")] {
+                let answer = await window.programs.fetch([
+                    "url": url, "method": "GET", "headers": [[String]](), "origins": [origin], "own": false,
+                ])
+                let said = (try? JSONSerialization.jsonObject(with: Data(answer.utf8))) as? [String: Any]
+                report("extensions packaged fetch: \(said?["error"] as? String ?? "reached")")
+            }
             await checkPanel(window, other: other)
             // Hover answered by an extension, the pointer sweeping the model where nothing covers it.
             try? await window.extensions.start([
@@ -408,6 +428,8 @@ enum Automation {
                 export async function activate(viewer) {
                   viewer.handle("hook.hover", ({ under }) => under.partPath
                     ? { show: [{ target: { occurrence: under.partPath }, colour: "#2060d0", lit: true }] } : {});
+                  await viewer.request("layers.set", { schema: "geometryview.annotations/1", id: "seen",
+                                                       title: "Seen", items: [] });
                   await viewer.request("hooks.set", { points: ["hover"] });
                 }
                 """,
@@ -433,6 +455,7 @@ enum Automation {
                 return
             }
             report("extensions moved to the launcher's hub")
+            await reportLayers(window, "extensions layers on the launcher's hub")
             window.programs.hookAnswerMs = []
             await sweep(window)
             reportHover("extensions hover through the launcher", window.programs.hookAnswerMs)
@@ -449,8 +472,15 @@ enum Automation {
             for _ in 0..<200 where !window.programs.hookPoints.contains("hover") {
                 try? await Task.sleep(for: .milliseconds(50))
             }
-            let packaged = await window.extensions.list().first {
-                $0["id"] as? String == "dev.packaged"
+            // It is told why as the others start again, one after another.
+            var packaged: [String: Any]?
+            for _ in 0..<100 where (packaged?["why"] as? String ?? "").isEmpty {
+                packaged = await window.extensions.list().first {
+                    $0["id"] as? String == "dev.packaged"
+                }
+                if (packaged?["why"] as? String ?? "").isEmpty {
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
             }
             report(
                 "extensions packaged after leaving: \(packaged?["state"] as? String ?? "none"): "
@@ -461,7 +491,18 @@ enum Automation {
                     ? "extensions moved back to the app's own hub"
                     : "extensions moved back: none answered"
             )
+            await reportLayers(window, "extensions layers back on the app's own hub")
         }
+    }
+
+    /// The programs' layers shown, once the one an extension sets as it starts has come: a hub's
+    /// sessions' alone, none another hub's left.
+    private static func reportLayers(_ window: MainWindow, _ what: String) async {
+        for _ in 0..<100 where window.programs.programLayers.isEmpty {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        try? await Task.sleep(for: .milliseconds(500))
+        report("\(what): \(window.programs.programLayers.joined(separator: " "))")
     }
 
     private static func reportHover(_ what: String, _ answers: [Double]) {
@@ -556,6 +597,9 @@ enum Automation {
     /// With `--store-check [catalogue]`, the app's own store, with no launcher: its packages run,
     /// as a check's run otherwise runs none; given a catalogue, Dusk is installed from it there.
     static var checkingStore: Bool { CommandLine.arguments.contains("--store-check") }
+    /// Whether this is a test's copy of the app, under a bundle id of its own: never the person's
+    /// own, in any build. Only a test's copy presses Install on a sheet or empties its store.
+    static var testCopy: Bool { Bundle.main.bundleIdentifier != "com.aalok.geometryview" }
 
     /// With `--programs-check`, once a program answers hover and clicks: moves the pointer to the
     /// middle of the clear area and clicks there, as a person would, so the program is asked both
@@ -645,8 +689,13 @@ enum Automation {
 
     /// With `--programs-check`, as an AI app proposes a package: once the install sheet shows,
     /// reports what it says and presses Install, as a person would (Launcher/test/app.test.mjs).
+    /// Only in a test's copy of the app: the person's own leaves the sheet to the person.
     static func useProposal(_ sheet: ExtensionsSheet) {
         guard checkingPrograms || checkingStore else {
+            return
+        }
+        guard testCopy else {
+            report("extensions sheet: only a test's copy of the app presses Install")
             return
         }
         Task {
@@ -690,7 +739,7 @@ enum Automation {
         let url = String(decoding: quoted, as: UTF8.self).dropFirst().dropLast()
         // It starts from an empty store, which only a test's copy of the app may: never the
         // person's own.
-        guard Bundle.main.bundleIdentifier != "com.aalok.geometryview" else {
+        guard testCopy else {
             report("store check: only a test's copy of the app runs it")
             return
         }
