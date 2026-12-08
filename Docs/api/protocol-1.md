@@ -140,6 +140,10 @@ A client uses only what the report lists. A viewer that speaks none of the versi
 - **Another session's layers** keep the viewer's ids, and can't be patched, cleared or focused.
 - **When a session closes,** its layers stay until the person closes the file, or another layer
   replaces them.
+- **Until the same program runs again:** a package's program, or an extension, is known by
+  its id, and as its next session says hello, the layers its last runs left go from every viewer.
+  So a program that crashed, was stopped and started, or is run again shows its layers once. A
+  program with no id, the person's own, leaves them as above.
 
 ### Commands and panels
 

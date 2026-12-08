@@ -459,8 +459,8 @@ What the viewer does for its own annotations' items, a session may do for its dr
 
 ### When drawings go
 
-- **A session's drawings go when it closes,** unlike its layers: nothing would be left to clear
-  them.
+- **A session's drawings go when it closes,** unlike its layers, which stay until the same program
+  runs again ([protocol-1.md](protocol-1.md)): nothing would be left to clear them.
 - **Every drawing goes with the files it was drawn over:** when everything closes, or `open`
   replaces what is open. A client that listens to `model` hears of both, and draws again.
 

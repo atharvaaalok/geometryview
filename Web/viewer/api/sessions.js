@@ -273,11 +273,14 @@ export class Sessions {
   #ranks = new Map(); // each hooked program's place in the person's order
   #hooked = ""; // the hook points the viewer was last told programs answer, joined
   #nextAsk = 1;
+  // The layers sessions known by an id left as they closed, as the viewer knows them, to that id:
+  // the next session with the id clears them as it says hello.
+  #leftLayers = new Map();
 
   /// `bridge` reaches the viewer: `request(method, params, {waitMs, timeoutMs})`, `connected`,
   /// `kind` ("browser", "mac" or "iphone"), and `onevent` and `onattach`, which the hub sets; where there may
-  /// be more than one viewer, `requestTo(viewer, method, params, {timeoutMs})` too, `onevent` is
-  /// told which viewer sent it, and `onattach` which one requests went to before.
+  /// be more than one viewer, `requestTo(viewer, method, params, {timeoutMs})` and `pages` too,
+  /// `onevent` is told which viewer sent it, and `onattach` which one requests went to before.
   /// `order` keeps the person's order of programs: `ranks(names)` and `move(name, index)`.
   /// `authorise(token)` says whether a program outside may say hello with this token; none may
   /// without it. `open(params, page)` opens a file by path for a program outside; without it,
@@ -404,6 +407,9 @@ export class Sessions {
     connection.ondrain = () => this.#flush(session);
     connection.onclose = () => {
       this.#sessions.delete(session);
+      // Its layers stay, until the program or extension it was runs again (#hello).
+      const known = session.client ? this.#identity(session) : null;
+      if (known) for (const id of session.layers.keys()) this.#leftLayers.set(this.#layerId(session, id), known);
       this.#subscribe();
       if (session.client) this.#listSessions();
       // Its commands and panels go with it: nothing would answer them. So do its drawings and
@@ -538,6 +544,7 @@ export class Sessions {
     // Its package, if it has one: its files, panels and hook points are its manifest's.
     const known = this.#identity(session);
     session.package = known && this.#packages ? this.#packages.of(known) : null;
+    if (known) this.#clearLeft(known);
     const surface = ["mac", "iphone"].includes(this.#bridge.kind) ? this.#bridge.kind : "browser";
     const report = welcome(this.#version, surface, session.protocol);
     // What this session is offered, and no more: an extension inside opens no file by path and
@@ -558,6 +565,24 @@ export class Sessions {
     this.#answer(session, id, session.inside && session.protocol === 2
       ? { ...report, inside: session.inside, hooks: { ...report.hooks, budgetMs: this.#budget(session) } } : report);
     this.#listSessions();
+  }
+
+  // What the last runs of the program or extension known by `id` left: its layers, on every viewer.
+  #clearLeft(id) {
+    for (const [layer, known] of this.#leftLayers) {
+      if (known !== id) continue;
+      this.#leftLayers.delete(layer);
+      this.#tellEvery("annotations.clear", { id: layer });
+    }
+  }
+
+  // Tells every viewer connected, where there may be several, else the one there is.
+  #tellEvery(method, params) {
+    if (!this.#bridge.connected) return;
+    for (const viewer of this.#bridge.pages ?? [null]) {
+      this.#quietly(viewer ? this.#bridge.requestTo(viewer, method, params, { timeoutMs: 10_000 })
+                           : this.#bridge.request(method, params, { waitMs: 0, timeoutMs: 10_000 }), method);
+    }
   }
 
   // A picture: what the person sees, or a view asked for (viewOf), with a layer and item of this

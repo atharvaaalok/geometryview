@@ -1,0 +1,197 @@
+// The hub (Web/viewer/api/sessions.js) with the launcher's bridge, viewers that keep what the
+// engine would, and programs that say hello as the clients do: what each viewer ends up showing as
+// sessions come and go, viewers change, and hooks are asked. clients.test.mjs drives it over the
+// launcher's sockets; page.test.mjs and app.test.mjs drive the real viewers.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Bridge } from "../src/bridge.mjs";
+import { shared } from "../src/shared.mjs";
+
+const { Codes, Sessions } = await import(shared("api/sessions.js"));
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const until = async (check, ms = 2000) => {
+  for (const end = Date.now() + ms; Date.now() < end;) {
+    if (check()) return true;
+    await sleep(5);
+  }
+  return check();
+};
+
+// A viewer that keeps what the engine would: layers by id, appearances in the order set (the last
+// wins), one focus and one hover, views in the order set (the last shows). `delay` holds a
+// method's answer, and what it does, for so many milliseconds; `handlers` answer others.
+function fakeViewer({ delay = {}, handlers = {} } = {}) {
+  const state = { layers: new Map(), appearances: [], focus: null, hover: null, views: [], drawings: new Map(),
+                  html: new Map(), asked: [] };
+  const present = (owner, method, params) => {
+    if (method === "views.set") {
+      state.views = state.views.filter((v) => !(v.owner === owner && v.id === params.id));
+      state.views.push({ owner, id: params.id });
+    } else if (method === "views.clear") {
+      state.views = state.views.filter((v) => v.owner !== owner || (params.id !== undefined && v.id !== params.id));
+    } else if (method === "draw.focus" || method === "draw.hover") {
+      const slot = method === "draw.focus" ? "focus" : "hover";
+      if (params.drawing !== undefined) state[slot] = { owner, drawing: params.drawing, item: params.item };
+      else if (state[slot]?.owner === owner) state[slot] = null;
+    } else if (method === "clear") {
+      state.views = state.views.filter((v) => v.owner !== owner);
+      for (const slot of ["focus", "hover"]) if (state[slot]?.owner === owner) state[slot] = null;
+    }
+  };
+  const apply = (method, params) => {
+    if (method === "annotations") {
+      const layer = JSON.parse(params.text);
+      state.layers.set(layer.id, layer);
+    } else if (method === "annotations.clear") {
+      if (params.id) state.layers.delete(params.id);
+      else state.layers.clear();
+    } else if (method === "appearance.set") {
+      state.appearances = state.appearances.filter((a) => !(a.owner === params.owner && a.id === params.params.id));
+      state.appearances.push({ owner: params.owner, id: params.params.id, colour: params.params.items[0]?.colour });
+    } else if (method === "appearance.clear") {
+      state.appearances = state.appearances.filter((a) => a.owner !== params.owner || (params.id && a.id !== params.id));
+    } else if (method === "drawing.set") {
+      state.drawings.set(`${params.owner}/${params.params.id}`, params.params.items.length);
+    } else if (method === "drawing.clear") {
+      for (const key of [...state.drawings.keys()]) {
+        if (key.startsWith(`${params.owner}/`) && (!params.id || key === `${params.owner}/${params.id}`)) state.drawings.delete(key);
+      }
+    } else if (method === "present") {
+      present(params.owner, params.method, params.params ?? {});
+    } else if (method === "html.show") {
+      state.html.set(`${params.owner}/${params.id}`, params.title);
+    } else if (method === "html.hide") {
+      for (const key of [...state.html.keys()]) {
+        if (key.startsWith(`${params.owner}/`) && (!params.id || key === `${params.owner}/${params.id}`)) state.html.delete(key);
+      }
+    }
+  };
+  const answerOf = async (method, params) => {
+    if (handlers[method]) return handlers[method](params);
+    if (method === "drawing.set") return { owner: params.owner, drawing: params.params.id };
+    if (method === "programs") {
+      return { programs: params.programs.map((p) => ({ client: p.client, commands: p.commands.map(({ id, key }) => ({ id, ...(key ? { key } : {}) })) })) };
+    }
+    if (method === "annotations.list") return { layers: [...state.layers.values()].map((l) => ({ id: l.id, shown: true })) };
+    return {};
+  };
+  const connection = {
+    send(text) {
+      const { id, method, params } = JSON.parse(text);
+      state.asked.push({ method, params });
+      const answer = async () => {
+        let reply;
+        try {
+          reply = { id, result: await answerOf(method, params) };
+          apply(method, params);
+        } catch (error) {
+          reply = { id, error: error.message, code: error.code };
+        }
+        connection.onmessage?.(JSON.stringify(reply));
+      };
+      const ms = typeof delay[method] === "function" ? delay[method](params) : delay[method];
+      if (ms) setTimeout(answer, ms);
+      else setImmediate(answer);
+    },
+    close() {
+      connection.onclose?.();
+    },
+  };
+  return { connection, state, emit: (event, params) => connection.onmessage(JSON.stringify({ event, params })) };
+}
+
+// A program's socket to the hub: it says hello with `token`, asks, and answers hook questions
+// with `answerHook(message)`.
+function program(hub, token, name, { answerHook, protocols = [2, 1] } = {}) {
+  const heard = [];
+  const waiting = new Map();
+  let next = 1;
+  const connection = {
+    buffered: 0,
+    send(text) {
+      const message = JSON.parse(text);
+      heard.push({ at: performance.now(), ...message });
+      if (typeof message.method === "string" && message.method.startsWith("hook.") && answerHook) {
+        Promise.resolve(answerHook(message)).then((result) => {
+          if (result !== undefined) connection.onmessage(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+        });
+        return;
+      }
+      if (message.id !== undefined && waiting.has(message.id)) {
+        waiting.get(message.id)(message);
+        waiting.delete(message.id);
+      }
+    },
+    close() {
+      connection.onclose();
+    },
+  };
+  hub.attach(connection);
+  const request = (method, params = {}) => new Promise((resolve) => {
+    const id = next++;
+    waiting.set(id, resolve);
+    connection.onmessage(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+  });
+  return { connection, heard, request, hello: () => request("hello", { token, protocols, client: { name } }) };
+}
+
+const order = { ranks: (names) => new Map(names.map((n, i) => [n, i])), move() {} };
+// "tok" is the person's own programs'; "pkg" and "pkg2" two runs' of a package's program.
+const checker = { id: "com.example.check", name: "check", version: "1.0.0" };
+const authorise = (token) => (token === "tok" ? true : token.startsWith("pkg") ? { program: checker } : false);
+const layer = (id, items = []) => ({ schema: "geometryview.annotations/1", id, title: id, items });
+
+function hubWith(viewer, options = {}) {
+  const bridge = new Bridge();
+  if (viewer) bridge.attach(viewer.connection);
+  return { bridge, hub: new Sessions({ bridge, version: "0.13.1", order, authorise, ...options }) };
+}
+
+test("a program that runs again replaces the layers its last run left, on every viewer, and a viewer change brings none back", async () => {
+  const older = fakeViewer();
+  const { bridge, hub } = hubWith(older);
+  const first = program(hub, "pkg", "check");
+  await first.hello();
+  await first.request("layers.set", layer("findings"));
+  // It ends: its layer stays, as a closed session's does, on the viewer it was shown on. A newer
+  // viewer isn't shown it.
+  first.connection.close();
+  const newer = fakeViewer();
+  bridge.attach(newer.connection);
+  await sleep(20);
+  assert.deepEqual([...older.state.layers.keys()], ["c1:findings"]);
+  assert.deepEqual([...newer.state.layers.keys()], []);
+
+  // It runs again, with a token of its own: what its last run left goes, from every viewer.
+  const second = program(hub, "pkg2", "check");
+  await second.hello();
+  await second.request("layers.set", layer("findings"));
+  assert.ok(await until(() => !older.state.layers.has("c1:findings")), [...older.state.layers.keys()].join());
+  assert.deepEqual([...newer.state.layers.keys()], ["c2:findings"]);
+  const listed = await second.request("layers.list");
+  assert.deepEqual(listed.result.layers.map((l) => l.id), ["findings"]);
+
+  // The newer closes: the older, the newest again, shows its layer once.
+  newer.connection.close();
+  assert.ok(await until(() => older.state.layers.has("c2:findings")));
+  await sleep(20);
+  assert.deepEqual([...older.state.layers.keys()], ["c2:findings"]);
+  second.connection.close();
+  hub.close();
+});
+
+test("a session with no identity leaves its layers, as before, for another to keep", async () => {
+  const viewer = fakeViewer();
+  const { hub } = hubWith(viewer);
+  const first = program(hub, "tok", "mine");
+  await first.hello();
+  await first.request("layers.set", layer("review"));
+  first.connection.close();
+  const second = program(hub, "tok", "mine");
+  await second.hello();
+  await second.request("layers.set", layer("review"));
+  await sleep(20);
+  assert.deepEqual([...viewer.state.layers.keys()].sort(), ["c1:review", "c2:review"]);
+  second.connection.close();
+});
