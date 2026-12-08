@@ -790,7 +790,7 @@ pin looks if they want them.
 | X6 | HTML panels; the simulation viewer example, in JavaScript on `api/2` | Built: panels sandboxed off the network, on every surface; the simulation viewer |
 | X7 | Packages, styles as data, programs started from the viewer, the login item | Built: the CLI, the runner, storage, packages inside the newest viewer, styles on the page and the Mac; the login item tested in a scratch home. Not a program's commands before it runs (below) |
 | X8 | Catalogues, the Extensions page (the hosted site's included), MCP | Built: the page on every surface, the install sheet, signatures, the browser's own packages, the CLI and MCP |
-| X9 | The default catalogue: GeometryView's examples; the linter once it publishes | Built: the examples, made by `Tools/catalogue.mjs` and checked in CI; others' entries when the first publishes (below) |
+| X9 | The default catalogue: GeometryView's examples; the linter once it publishes | Built: the examples, made by `Tools/catalogue.mjs` and checked in CI; others' entries when the first publishes (below); in 0.13.1, a repository of its own, [geometryview/catalogue](https://github.com/geometryview/catalogue), and a gallery at geometryview.github.io/extensions |
 | X10 | The geometry queries: `scene.box`, `scene.faces`, `scene.at`, `scene.distance`, `scene.mesh`; surface kinds recorded at import; `gcli measure` and MCP's `measure_model` | Built (decision 2, "Built (X10)") |
 
 Each lands on Metal and WebGPU, the Mac app and the page (and with it the iPhone), `gcli` and MCP
@@ -833,9 +833,12 @@ viewer offers none of them, and its capability report lists none.
   launcher's `extensions.json` where one keeps them, else the web store's beside the packages (the
   page's, the iPhone's, the Mac app's own). The Mac app's settings no longer keep one; the order
   they kept is where its store's starts.
-- **Others' catalogue entries (X9):** built in 0.12: `Tools/catalogue.mjs` lists other publishers'
-  entries from `catalogue/listed.json` after the examples, and `--check` downloads and checks each
-  package as an install would. None is listed yet.
+- **Others' catalogue entries (X9):** built in 0.12, in `catalogue/listed.json`; in 0.13.1 the
+  catalogue moved to a repository of its own, [geometryview/catalogue](https://github.com/geometryview/catalogue),
+  one file for each extension, each pull request's entry read as viewers read it and its package
+  checked as an install would, with GeometryView's own checks from its npm package. Its old address
+  is kept a copy of it for older viewers, and what was installed from there counts as from it. The
+  hosted site shows it all at `/extensions/`. None but the examples is listed yet.
 - **Memory budgets:** no browser measures a Worker's memory, so it is not limited (decision 9).
 - **Reserved manifest fields:** `icon`, `readme`, `engines.api` and `contributes.settings` are
   checked when a package is installed (an `icon` or `readme` must be a file of the package) but not

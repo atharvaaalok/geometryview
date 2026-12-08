@@ -398,6 +398,7 @@ picture's report.
 | What a viewer says it can do, when a program connects | [api/welcome-1.schema.json](api/welcome-1.schema.json) |
 | Packages: the manifest, programs, storage | [api/packages.md](api/packages.md), [api/manifest-1.schema.json](api/manifest-1.schema.json) |
 | Catalogues, signing, the Extensions page | [api/catalogues.md](api/catalogues.md), [api/catalogue-1.schema.json](api/catalogue-1.schema.json) |
+| Every extension GeometryView lists, and listing yours | [geometryview.github.io/extensions](https://geometryview.github.io/extensions/), [geometryview/catalogue](https://github.com/geometryview/catalogue) |
 | Styles | [api/style-1.schema.json](api/style-1.schema.json) |
 | Example packages | [api/examples/extensions](api/examples/extensions) |
 | The Node client and its types | [Launcher/client](../Launcher/client) |

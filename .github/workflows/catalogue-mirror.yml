@@ -1,0 +1,48 @@
+# GeometryView's catalogue moved to github.com/geometryview/catalogue in 0.13.1. Viewers before it
+# read geometryview-catalogue.json here: every hour, and when asked, this copies the catalogue as
+# published there, once it reads as a catalogue, and commits it if it changed.
+name: Catalogue mirror
+
+on:
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: catalogue-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Copy the catalogue, if it changed
+        run: |
+          curl -fsS --max-time 60 -o published.json \
+            https://raw.githubusercontent.com/geometryview/catalogue/main/catalogue.json
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            import { checkCatalogue } from "./Web/viewer/api/catalogue.js";
+            const { catalogue, problems } = checkCatalogue(JSON.parse(readFileSync("published.json", "utf8")));
+            if (!catalogue || catalogue.extensions.length === 0) {
+              console.error(`Not a catalogue to copy: ${problems.join(" ")}`);
+              process.exit(1);
+            }'
+          if cmp -s published.json geometryview-catalogue.json; then
+            echo "geometryview-catalogue.json is in step."
+            exit 0
+          fi
+          mv published.json geometryview-catalogue.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(catalogue): copy geometryview/catalogue for viewers before 0.13.1" -- geometryview-catalogue.json
+          git push
