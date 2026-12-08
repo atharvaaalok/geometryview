@@ -273,6 +273,32 @@ test("a program's section shows on a newer viewer too, the last set's alone, and
   one.connection.close();
 });
 
+test("an appearance the viewer refuses to replace leaves the last where it was, under the later ones", async () => {
+  const viewer = fakeViewer({ handlers: {
+    "api.describe": () => ({ files: [{ path: "/models/part.step" }] }),
+    "appearance.set": ({ params }) => {
+      if (params.items[0]?.colour === "#000000") throw Object.assign(new Error("Refused."), { code: Codes.InvalidParams });
+      return {};
+    },
+  } });
+  let drawn = null;
+  const { hub } = hubWith(viewer, { renderNative: async (path, view) => {
+    drawn = view;
+    return { png: Buffer.from("png") };
+  } });
+  const one = program(hub, "tok", "one");
+  await one.hello();
+  const set = (id, colour) => one.request("appearance.set", { id, items: [{ target: { part: "#1" }, colour }] });
+  await set("a", "#ff0000");
+  await set("b", "#00ff00");
+  assert.ok((await set("a", "#000000")).error);
+  await one.request("picture", { view: "front" });
+  // gcli draws them in this order, the later over the earlier, as the viewer shows them.
+  assert.deepEqual(JSON.parse(drawn.appearances).map((a) => [a.id, a.items[0].colour]),
+                   [["a", "#ff0000"], ["b", "#00ff00"]]);
+  one.connection.close();
+});
+
 test("what a program sets as the viewer changes reaches the new one, and every one after", async () => {
   const slow = fakeViewer({ delay: { "drawing.set": 60, annotations: 60, "appearance.set": 60 } });
   const { bridge, hub } = hubWith(slow);

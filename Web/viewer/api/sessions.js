@@ -680,7 +680,8 @@ export class Sessions {
   // again, keeps its first stamp; the others go last, as the viewer has them.
   async #keep(session, kept, kind, id, value, send, { last = true } = {}) {
     const key = `${kind} ${id}`;
-    const before = { had: kept.has(id), value: kept.get(id), stamp: session.stamps.get(key) };
+    const before = { had: kept.has(id), value: kept.get(id), stamp: session.stamps.get(key),
+                     at: [...kept.keys()].indexOf(id) };
     const stamp = last || !before.had ? this.#stamp++ : before.stamp;
     if (last) kept.delete(id);
     kept.set(id, value);
@@ -691,7 +692,11 @@ export class Sessions {
       // Gone with the viewer it went to, it is still shown on the next, which was shown it.
       if (!error?.gone && kept.get(id) === value && session.stamps.get(key) === stamp) {
         if (before.had) {
-          kept.set(id, before.value);
+          // Back where it was in the order, which says what goes over what.
+          const entries = [...kept].filter(([k]) => k !== id);
+          entries.splice(Math.min(before.at, entries.length), 0, [id, before.value]);
+          kept.clear();
+          for (const [k, v] of entries) kept.set(k, v);
           session.stamps.set(key, before.stamp);
         } else {
           kept.delete(id);
@@ -1619,7 +1624,9 @@ export class Sessions {
 
   // Asks each of `asking` at once, and settles on the first in their order to answer other than
   // `default`, once all before it have passed, or haven't answered as the viewer's time runs out:
-  // `{session, reply}`, or null if all pass.
+  // `{session, reply}`, or null once all pass. Past that time, the first to answer other than
+  // `default` still goes, late, for the viewer to show if it can; so one yet to answer is waited
+  // for, up to kHookWaitMs.
   #firstAnswer(asking, point, asked) {
     const answers = (reply) => reply.default !== true || (point === "hover" && Array.isArray(reply.show));
     return new Promise((resolve) => {
