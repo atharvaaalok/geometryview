@@ -48,9 +48,11 @@ A folder with a manifest at its root, `geometryview-extension.json`
   the launcher's own Node; a path with a `/`, a file in the package; or, in a package the person
   adds from a folder of their own, a name, looked for on their `PATH` as they add it (0.12): where
   it is found is kept, and run whatever `PATH` the launcher has, as a login item's is short. A name
-  not found is refused then, saying so; one gone since fails, saying to add it again. A package
-  from a catalogue may not name a command on the `PATH`. `start` is `enabled` (the default: while
-  the package is enabled), `model` (once a model is open) or `asked` (when the person starts it).
+  not found is refused then, saying so; one gone since fails, saying to add it again. One added
+  before 0.12 is looked for once, as it first starts, and kept the same way. A folder on the `PATH`
+  that isn't absolute, such as `.`, is never looked in. A package from a catalogue may not name a
+  command on the `PATH`. `start` is `enabled` (the default: while the package is enabled), `model`
+  (once a model is open) or `asked` (when the person starts it).
 - **`permissions.network`:** the origins the extension may reach, https, or http on this
   computer. Nothing else is asked for: a program outside runs as the person's programs do.
 - **`permissions.files`:** `["open"]`, the files the person opens in the viewer, which

@@ -278,6 +278,22 @@ export class Packages {
     return this.#entry(manifest.id, entry);
   }
 
+  /// Where the program `id` runs, its `command` named alone, is on the PATH, for one kept before
+  /// 0.12, which recorded no place for it: looked for as add() looks, its relative folders left out,
+  /// and kept, so it is looked for once. Returns the place, or null if it isn't there.
+  locate(id, command) {
+    const found = onPath(command, this.#path, { platform: this.#platform.split("-")[0] });
+    const kept = readKept(this.#home);
+    const installed = installedOf(kept);
+    if (found && installed[id]) {
+      const paths = installed[id].paths && typeof installed[id].paths === "object" && !Array.isArray(installed[id].paths)
+        ? installed[id].paths : {};
+      installed[id] = { ...installed[id], paths: { ...paths, [command]: found } };
+      writeKept(this.#home, { ...kept, installed });
+    }
+    return found;
+  }
+
   /// Where the package `id` was last installed from a catalogue, and by which key:
   /// `{ catalogue, key }`, kept after it is removed; or null.
   pin(id) {
