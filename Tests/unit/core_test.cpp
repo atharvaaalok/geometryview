@@ -1477,6 +1477,54 @@ TEST_CASE("a focused item's detail view comes with its frames, and picks pass ov
     CHECK(lines() == 0);
 }
 
+TEST_CASE("a program's section shows while it lives, over yours, until you change yours") {
+    Rig rig;
+    const std::string blob = openDrive(rig);
+    const auto cut = [&]() -> simd_float4 {
+        rig.core.requestFrame();
+        const std::optional<engine::Frame> frame = rig.core.frame();
+        REQUIRE(frame.has_value());
+        return frame->view.uniforms.sectionPlaneCount == 0 ? simd_float4{}
+                                                           : frame->view.uniforms.sectionPlanes[0];
+    };
+    // Yours across x; a program's across z shows in its place, yours kept.
+    rig.core.setSection(cutAcrossX());
+    CHECK(cut().x == doctest::Approx(1.0));
+    rig.core.present("c1", "section", R"({"planes": [{"point": [0, 0, 0], "normal": [0, 0, 1]}]})");
+    CHECK(cut().z == doctest::Approx(1.0));
+    // Another's is let be when this one clears; what isn't a section is let be too.
+    rig.core.present("c2", "clear", "{}");
+    rig.core.present("c1", "section", R"({"planes": [{"point": [0, 0], "normal": [0, 0, 1]}]})");
+    CHECK(cut().z == doctest::Approx(1.0));
+    // Gone with its session, or cleared with no planes: yours again.
+    rig.core.present("c1", "clear", "{}");
+    CHECK(cut().x == doctest::Approx(1.0));
+    rig.core.present("c1", "section", R"({"planes": [{"point": [0, 0, 0], "normal": [0, 1, 0]}]})");
+    CHECK(cut().y == doctest::Approx(1.0));
+    rig.core.present("c1", "section", R"({"planes": []})");
+    CHECK(cut().x == doctest::Approx(1.0));
+    // Yours changed while it shows: yours, and the program's is gone for good.
+    rig.core.present("c1", "section", R"({"planes": [{"point": [0, 0, 0], "normal": [0, 1, 0]}]})");
+    const GeoPlane tilted{{0, 0, 0}, {1, 1, 0}};
+    rig.core.setSectionPlanes({&tilted, 1});
+    CHECK(cut().x == doctest::Approx(std::sqrt(0.5)));
+    rig.core.setSection(GeoSection{});
+    CHECK(simd_equal(cut(), simd_float4{}));
+    // A focus's section shows over a program's.
+    rig.core.present("c1", "section", R"({"planes": [{"point": [0, 0, 0], "normal": [0, 1, 0]}]})");
+    rig.core.setAnnotations(driveFocusLayer());
+    rig.core.focus("focus", "winding");
+    CHECK(cut().z == doctest::Approx(1.0));
+    rig.core.perform(GeoActionLeaveFocus);
+    CHECK(cut().y == doctest::Approx(1.0));
+    // A file closed takes it.
+    rig.core.close();
+    const std::string again = openDrive(rig);
+    CHECK(simd_equal(cut(), simd_float4{}));
+    unlink(blob.c_str());
+    unlink(again.c_str());
+}
+
 TEST_CASE("your own section comes back after a focus, and replaces the focus's when you set one") {
     Rig rig;
     const std::string blob = openDrive(rig);

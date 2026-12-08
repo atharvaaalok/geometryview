@@ -167,9 +167,6 @@ test("requests go to the page; with none, nothing is open", async () => {
     viewer.bridge.attach(page.connection);
     assert.deepEqual(await client.request("describe"), { names: ["rotor.stl"] });
     assert.deepEqual(await client.request("camera.get"), { projection: "orthographic" });
-    await client.request("section", { planes: [{ point: [0, 0, 0], normal: [0, 0, 1] }] });
-    assert.deepEqual(page.asked.at(-1), { method: "section",
-                                          params: { planes: [{ point: [0, 0, 0], normal: [0, 0, 1] }] } });
     // The page's errors keep their codes.
     const failing = fakePage({ "api.describe": () => {
       throw Object.assign(new Error("No model is open."), { code: -32004 });
@@ -178,6 +175,26 @@ test("requests go to the page; with none, nothing is open", async () => {
     await assert.rejects(client.request("describe"), (error) => error.code === -32004);
     failing.detach();
     page.detach();
+    // A section is the session's own (2.3): the viewer shows it while it lives, and is told when
+    // it goes. Version 1's is the person's.
+    const cutting = fakePage();
+    viewer.bridge.attach(cutting.connection);
+    const sections = () => cutting.asked.filter((a) => a.method === "section");
+    const two = await connect({ home, protocols: [2, 1] });
+    try {
+      await two.request("section", { planes: [{ point: [0, 0, 0], normal: [0, 0, 1] }] });
+      const { owner } = sections().at(-1).params;
+      assert.match(owner, /^c\d+$/);
+      assert.deepEqual(sections().at(-1).params, { planes: [{ point: [0, 0, 0], normal: [0, 0, 1] }], owner });
+      await client.request("section", { planes: [] });
+      assert.deepEqual(sections().at(-1).params, { planes: [] });
+      two.close();
+      assert.ok(await until(() => cutting.asked.some((a) => a.method === "present" &&
+                                                              a.params.owner === owner && a.params.method === "clear")));
+    } finally {
+      two.close();
+      cutting.detach();
+    }
   } finally {
     client.close();
   }

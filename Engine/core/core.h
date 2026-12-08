@@ -622,6 +622,13 @@ private:
     std::optional<OwnerFocus> ownerFocus_;
     std::optional<DrawnRef> ownerHover_;
     u32 ownerHoverMark_ = 0; // ownerHover_'s mark plus one, while it is drawn
+    // A session's section (protocol 2.3), drawn in place of yours, kept, until you change yours or
+    // the session goes.
+    struct OwnerSection {
+        std::string owner;
+        render::Section section;
+    };
+    std::optional<OwnerSection> ownerSection_;
     std::optional<nav::Camera> cameraBeforeTurn_;
     /// The mark of a session's drawn item, if it is drawn.
     std::optional<u32> drawnMarkOf(const DrawnRef& ref) const;

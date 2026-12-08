@@ -81,9 +81,10 @@ const kStorageKeyLength = 128;
 
 // A drawing as the viewer keeps it, for pictures drawn elsewhere: a mesh given by its id alone has
 // the positions and triangles it had in the drawing's `last` version, as the engine gives it them.
-// Whether a session shows views, or a focus or hover of its own (0.13), to clear when it goes.
+// Whether a session shows views, or a focus, hover or section of its own (0.13, 2.3), to clear
+// when it goes.
 function presents(session) {
-  return session.views.size > 0 || session.focus !== null || session.hover !== null;
+  return session.views.size > 0 || session.focus !== null || session.hover !== null || session.sectioned === true;
 }
 
 // Version 2's methods, said so to a session that spoke version 1.
@@ -820,8 +821,14 @@ export class Sessions {
 
       case "camera.get":
       case "camera.set":
-      case "section":
         return this.#page(method, params);
+
+      // A session's section (2.3): the viewer shows it in place of the person's while it lives,
+      // until they change theirs.
+      case "section":
+        if (session.protocol < 2) return this.#page(method, params);
+        session.sectioned = true;
+        return this.#page(method, { ...params, owner: this.#owner(session) });
 
       // Back to the view the first framing with turn left, turning about everything again.
       case "camera.back":

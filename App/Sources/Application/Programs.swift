@@ -632,7 +632,18 @@ final class Programs {
             guard cuts.count == planes.count, cuts.count <= 6 else {
                 throw Self.invalid("A section is up to six planes, each { point, normal }.")
             }
-            engine.setSectionPlanes(cuts)
+            // A session's, its owner given (2.3), shows in place of the person's while the session
+            // lives, until they change theirs.
+            if let owner = params["owner"] as? String {
+                engine.present(
+                    owner: owner,
+                    method: "section",
+                    params: (try? JSONSerialization.data(withJSONObject: ["planes": planes]))
+                        ?? Data("{}".utf8)
+                )
+            } else {
+                engine.setSectionPlanes(cuts)
+            }
             return [String: Any]()
 
         case "picture":

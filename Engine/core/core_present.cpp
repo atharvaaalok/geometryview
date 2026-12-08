@@ -179,8 +179,42 @@ GEO_FOR_SIZE void Core::present(std::string owner, std::string_view method, std:
             ownerHover_ = std::move(ref);
         }
         refocus();
+    } else if (method == "section") {
+        // Up to six planes, each {point, normal}, in place of yours; none, yours again. As a
+        // section of yours does, it replaces the focused item's.
+        const json::Value& planes = params["planes"];
+        if (!planes.isArray() || planes.size() > 6) {
+            return;
+        }
+        render::Section section;
+        for (usize p = 0; p < planes.size(); ++p) {
+            const json::Value& point = planes[p]["point"];
+            const json::Value& normal = planes[p]["normal"];
+            if (point.size() != 3 || normal.size() != 3) {
+                return;
+            }
+            double values[6];
+            for (usize i = 0; i < 6; ++i) {
+                const json::Value& v = i < 3 ? point[i] : normal[i - 3];
+                if (!v.isNumber() || !std::isfinite(v.asNumber())) {
+                    return;
+                }
+                values[i] = v.asNumber();
+            }
+            section.addPlane(simd_make_double3(values[0], values[1], values[2]),
+                             simd_make_double3(values[3], values[4], values[5]));
+        }
+        if (planes.size() > 0) {
+            ownerSection_ = OwnerSection{owner, section};
+            focusSection_ = {};
+        } else if (ownerSection_ && ownerSection_->owner == owner) {
+            ownerSection_.reset();
+        }
     } else if (method == "clear") {
         std::erase_if(ownerViews_, ownViews(""));
+        if (ownerSection_ && ownerSection_->owner == owner) {
+            ownerSection_.reset();
+        }
         if (ownerFocus_ && ownerFocus_->item.owner == owner) {
             ownerFocus_.reset();
         }

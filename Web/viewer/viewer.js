@@ -2393,12 +2393,15 @@ function bridgeHandlers() {
           return {};
         },
 
-        async section({ planes = [] }) {
+        // A section; a session's, its `owner` given (2.3), shows in place of the person's while
+        // the session lives, until they change theirs.
+        async section({ planes = [], owner }) {
           if (!Array.isArray(planes) || planes.length > 6 ||
               !planes.every((p) => finite(p?.point) && finite(p?.normal))) {
             throw invalid("A section is up to six planes, each { point, normal }.");
           }
-          engine.setSectionPlanes(planes);
+          if (owner === undefined) engine.setSectionPlanes(planes);
+          else engine.present(String(owner), "section", { planes });
           return {};
         },
 
