@@ -18,8 +18,8 @@
 import { fileKind } from "./kinds.js";
 import { viewOf } from "./view.js";
 
-export const kProtocol = "1.1";
-export const kProtocol2 = "2.0";
+export const kProtocol = "1.2";
+export const kProtocol2 = "2.1";
 const kMessageBytes = 16 << 20;
 const kRequestsPerSecond = 1000;
 const kOutstanding = 64; // requests a session may have waiting at once

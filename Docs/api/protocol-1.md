@@ -255,6 +255,9 @@ The JSON-RPC codes (`-32700`, `-32600`, `-32601`, `-32602`, `-32603`), plus Geom
 - **1.1** (GeometryView 0.10 to 0.11.2) added to 1.0 (0.9): `focus.step` and `focus.context`; the
   report's `annotations.features`; files' `path` in `describe` and the `model` event; the `iphone`
   surface; and a report of this session's methods alone.
+- **1.2** (GeometryView 0.12) added to 1.1: each file's `kind`, `step` or `stl`, in `describe` and
+  the `model` event; and panel ids beginning `geometryview.`, which are the viewer's own and
+  refused.
 - **A breaking change needs `api/2` and an ADR.** A viewer may then speak both, and the handshake
   picks.
 - **Version 2** ([protocol-2.md](protocol-2.md), ADR 0023) is version 1 and more: a client that
