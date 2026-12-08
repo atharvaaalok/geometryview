@@ -13,6 +13,7 @@
   hands over, which load from their bytes.
 -->
 <meta charset="utf-8">
+<meta http-equiv="x-dns-prefetch-control" content="off">
 <meta http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:; style-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; frame-src 'none'; child-src 'none'; worker-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'">
 <title>GeometryView panel</title>
@@ -88,7 +89,7 @@
     const declared = Object.entries(variables ?? {})
       .filter(([name]) => /^--gv-[a-z0-9-]+$/.test(name))
       .map(([name, value]) => `${name}: ${String(value).replace(/[<>;{}]/g, "")};`).join(" ");
-    return `<!doctype html><meta charset="utf-8"><style>:root { color-scheme: light; ${declared} }
+    return `<!doctype html><meta charset="utf-8"><meta http-equiv="x-dns-prefetch-control" content="off"><style>:root { color-scheme: light; ${declared} }
 :where(html) { font-family: var(--gv-font); font-size: var(--gv-text-m); color: var(--gv-ink); background: transparent; }
 :where(body) { margin: 0; }</style><script>${bootstrap}<\/script>`;
   };

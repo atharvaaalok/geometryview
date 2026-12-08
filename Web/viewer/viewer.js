@@ -1,7 +1,8 @@
 // The universal viewer's page: the engine on a full-window canvas, and the chrome around it, laid
 // out as the Mac app lays out its window.
 //
-// viewer/?model=<fixture>        opens <fixtures>/<fixture>.geoblob (fixtures= moves the folder)
+// viewer/?model=<fixture>        opens <fixtures>/<fixture>.geoblob (fixtures= moves the folder, on
+//                                the page's own origin)
 // viewer/?sample=<id>            opens a sample from samples/index.json, where the copy has them
 // viewer/?test=idle&label=...    runs a scripted check and posts its report (self-tests.js)
 
@@ -21,13 +22,23 @@ import { Flags as ItemFlags, Kinds, Targets } from "./gallery-core.js";
 import { fileKind } from "./api/kinds.js";
 import { GalleryToolbar } from "./gallery-toolbar.js";
 import { kContentInsets as kGalleryInsets } from "./gallery-view.js";
-import { evict as evictImports, forget as forgetKeptKey, forgetNamed, keptImport, keptSource as keptSourceOf,
+import { evict as evictImports, forget as forgetKeptKey, keptImport, keptSource as keptSourceOf,
          keyOf as keptKeyOf, meshRevisionOf, persistOnce } from "./kept.js";
 import { DetailCard, DropZone, HoldHint, HoverChip, HtmlPanels, Look, LookCard, Masthead, SectionCard, SelectionCard,
          setExtensionStyles, ShortcutsSheet, StatusCard, styleRow, Toolbar } from "./chrome.js";
 import { el, formatNumber } from "./ui.js";
 
 const params = new URLSearchParams(location.search);
+// The viewer runs on a page of its own, never inside another page's frame: framed, it says so,
+// with a link that opens it on its own, and starts nothing. Served by the launcher, or through its
+// service worker, its headers keep it from being framed at all.
+if (window.top !== window.self) {
+  document.body.replaceChildren(el("p.framed", {}, [
+    "GeometryView runs on a page of its own, not inside another. ",
+    el("a", { href: location.href, target: "_blank", rel: "noopener", text: "Open GeometryView" }),
+  ]));
+  await new Promise(() => {});
+}
 // The scripted checks, fetched as the page starts, only when asked for (?test=): they import what
 // they read of the page from it, so they start in the same turn as the page finishes starting.
 const selfTests = params.has("test") ? import("./self-tests.js") : null;
@@ -1189,7 +1200,9 @@ async function rememberOpened(name) {
   for (const field of ["handle", "root", "path"]) if (source[field]) entry[field] = source[field];
   try {
     const dropped = await libraryStore.remember(entry);
-    for (const old of dropped) if (!names.includes(old.key)) await forgetKept(old.key);
+    // A check of the Library puts back the Recent it found, so what falls off keeps its import.
+    const restored = params.get("test") === "library";
+    for (const old of dropped) if (!restored && !names.includes(old.key)) await forgetKept(old.key);
   } catch {
     // Not remembered: the file is open all the same.
   }
@@ -1333,8 +1346,8 @@ function originOf(file) {
                       : { source: "file", path: file.name };
 }
 
-async function keyFor(file) {
-  return keptKeyOf({ ...originOf(file), size: file.size, modified: file.lastModified, version: engine.cacheVersion,
+async function keyFor(file, origin = originOf(file)) {
+  return keptKeyOf({ ...origin, size: file.size, modified: file.lastModified, version: engine.cacheVersion,
                      revision: meshRevisionOf(file.name) });
 }
 
@@ -1520,12 +1533,6 @@ function cancelRefinement() {
 let lastImport = null;
 let importStarted = 0;
 
-// Removes what was kept of a file by its name, so the next open imports again.
-async function forgetImport(name) {
-  await forgetKept(name);
-  await forgetNamed(name);
-}
-
 // Dropping files: holding ⌘ adds them to what is shown.
 let dragDepth = 0;
 addEventListener("dragenter", (e) => {
@@ -1552,19 +1559,45 @@ addEventListener("drop", async (e) => {
 });
 
 // The fixtures are beside the page when served from the build, and in the spike's folder in the
-// iOS shell, which passes fixtures=/spike/fixtures/.
+// iOS shell, which passes fixtures=/spike/fixtures/. A link opens them from the page's own origin
+// alone: one naming a fixture elsewhere opens nothing.
 const model = params.get("model") ?? params.get("import");
 const fixtures = params.get("fixtures") ?? "fixtures/";
-if (params.has("import")) {
-  // A fixture imported as a dropped file would be: import=step/ple120.step.
-  const path = params.get("import");
-  const response = await fetch(`${fixtures}${path}`);
-  const file = new File([await response.blob()], path.split("/").pop(), { lastModified: 1 });
-  if (params.has("fresh")) await forgetImport(file.name);
-  importStarted = performance.now();
-  importFile(file, false, `${fixtures}${path}`);
-} else if (model) {
-  openCache(`${fixtures}${model}.geoblob`, `${model}.geoblob`, false);
+
+/// A fixture's address, on the page's own origin; throws for one elsewhere.
+function fixtureAt(path) {
+  let url = null;
+  try { url = new URL(`${fixtures}${path}`, location.href); } catch { /* refused below */ }
+  if (url?.protocol !== location.protocol || url?.host !== location.host) {
+    throw new Error("This link names a model on another site: GeometryView opens a link's models from its own " +
+                    "site alone.");
+  }
+  return url.href;
+}
+
+// Forgets what was kept of a fixture imported before, as `fresh` asks, so it imports again: its own
+// kept import, and an older one by its name only if that was the fixture's too. A file of the same
+// name the person opened keeps its own.
+async function forgetFixture(file) {
+  await forgetKeptKey(await keyFor(file, { source: "file", path: file.name }));
+  if (await cachedImport(file)) await forgetKept(file.name);
+}
+
+try {
+  if (params.has("import")) {
+    // A fixture imported as a dropped file would be: import=step/ple120.step.
+    const path = params.get("import");
+    const at = fixtureAt(path);
+    const response = await fetch(at);
+    const file = new File([await response.blob()], path.split("/").pop(), { lastModified: 1 });
+    if (params.has("fresh")) await forgetFixture(file);
+    importStarted = performance.now();
+    importFile(file, false, at);
+  } else if (model) {
+    openCache(fixtureAt(`${model}.geoblob`), `${model}.geoblob`, false);
+  }
+} catch (error) {
+  status.showFailure(error.message);
 }
 
 // ---- Samples ---------------------------------------------------------------------------------
@@ -2464,7 +2497,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // What the scripted checks (self-tests.js) read of the page, live as it changes, and what they
 // change: the import they last waited on, and what carries events to the launcher, which one
 // listens in on.
-export { applyLook, canvas, engine, errors, fixtures, forgetImport, forgetRecent, galleryFor, galleryShown,
+export { applyLook, canvas, engine, errors, fixtureAt, forgetRecent, galleryFor, galleryShown,
          galleryToolbar, handlers, importing, importStarted, importWorkers, lastImport, library, libraryStore,
          look, lookCard, masthead, model, moved, names, navigation, openFromFolder, opensStarted, params,
          phone, refinement, refinements, reopenRecent, run, samples, sendProtocolEvent, setGalleryPoster,
@@ -2472,5 +2505,9 @@ export { applyLook, canvas, engine, errors, fixtures, forgetImport, forgetRecent
          toggleCard, toolbar, waitFor, waitForReport, sleep };
 export const forChecks = {
   forgetLastImport() { lastImport = null; },
+  // The key a file in a connected folder is kept under, as opening it there makes it.
+  async keyInFolder(root, path) {
+    return keyFor(await libraryStore.folders.file(root, path), { source: library.folderName(root) || root, path });
+  },
   set sendProtocolEvent(send) { sendProtocolEvent = send; },
 };

@@ -200,19 +200,20 @@ simulation results or measurements, without a fork:
   give you commands and panels, which GeometryView draws in its own style. The clients, for Node,
   with TypeScript types, and for Python, have no dependencies.
 - **Extensions** change the viewer itself, as you choose. One can run JavaScript inside the viewer,
-  in a sandbox that sees none of your files and reaches no network but what it lists; start a
-  program beside it; or add styles. It may draw in colours and colour maps of its own, show its own
-  panels, measure the model as drawn, and answer what hover lights and what a click selects. With
-  nothing given, everything looks as your style says.
+  in a sandbox that sees the models you open and none of your other files, and reaches no network
+  but what it lists; start a program beside it; or add styles. It may draw in colours and colour
+  maps of its own, show its own panels, measure the model as drawn, and answer what hover lights
+  and what a click selects. With nothing given, everything looks as your style says.
 
 Extensions come from the **Extensions** page: the browser's toolbar, or **Extensions…** (⇧⌘X) in
 the Mac app. It searches catalogues, lists anyone can publish at an address. GeometryView's own,
 also shown at [geometryview.github.io/extensions](https://geometryview.github.io/extensions/), has
 two examples to try, a simulation viewer and two styles; publishers list theirs in it with a pull
-request to [geometryview/catalogue](https://github.com/geometryview/catalogue). Anyone else's
-catalogue is marked "Not checked by GeometryView". Nothing installs without you: the page shows what an extension does and
-may reach first, and an AI app can only propose one. `geometryview extensions` does the same from
-a terminal, and adds a folder of your own.
+request to [geometryview/catalogue](https://github.com/geometryview/catalogue); another
+publisher's is marked "Listed by GeometryView, code not reviewed": its files are checked, its code
+isn't. Anyone else's catalogue is marked "Not checked by GeometryView". Nothing installs without
+you: the page shows what an extension does and may reach first, and an AI app can only propose one.
+`geometryview extensions` does the same from a terminal, and adds a folder of your own.
 
 A layer looks the same on every surface, in every style, and in the pictures AI apps get.
 `geometryview annotate-check` checks one, or a program's drawings, in every view, style and size its

@@ -3,6 +3,7 @@
 // here is a fake one that answers as the viewer's does; page.test.mjs drives the real one.
 
 import { execFileSync } from "node:child_process";
+import { createHmac, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect as connectSocket } from "node:net";
 import { request as httpRequest } from "node:http";
@@ -1060,6 +1061,65 @@ test("the Mac app joins at /viewer with the token; nothing else may", async () =
   } finally {
     await older.close();
   }
+  assert.ok(await until(() => viewer.bridge.kind === null));
+});
+
+test("the Mac app joins with a challenge each way: the launcher proves it holds the token first, then the app; " +
+     "the token itself never crosses", async () => {
+  const proof = (who, nonce) => createHmac("sha256", viewer.clientToken).update(`${who}:${nonce}`).digest("hex");
+  const hello = (params) => JSON.stringify({ jsonrpc: "2.0", id: 0, method: "hello",
+                                             params: { viewer: { surface: "mac", version: "0.13.1" }, ...params } });
+  // A connection at /viewer, as the app's network service makes one, and what it hears, in turn.
+  const join = async () => {
+    const socket = new WebSocket(`ws://127.0.0.1:${viewer.port}/viewer`);
+    await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail; });
+    const heard = [];
+    const waiting = [];
+    socket.onmessage = (event) => {
+      const message = JSON.parse(event.data);
+      if (waiting.length > 0) waiting.shift()(message);
+      else heard.push(message);
+    };
+    const closed = new Promise((done) => socket.addEventListener("close", (event) => done(event.code)));
+    return { send: (text) => socket.send(text), closed, close: () => socket.close(),
+             next: () => (heard.length > 0 ? Promise.resolve(heard.shift()) : new Promise((done) => waiting.push(done))) };
+  };
+
+  // Its challenge: the launcher answers with its proof, and a challenge of its own; not joined yet.
+  const ours = randomBytes(32).toString("hex");
+  const wrong = await join();
+  wrong.send(hello({ challenge: ours }));
+  const asked = (await wrong.next()).result;
+  assert.equal(asked.proof, proof("launcher", ours));
+  assert.match(asked.challenge, /^[0-9a-f]{64}$/);
+  assert.equal(asked.token, undefined);
+  assert.equal(viewer.bridge.kind, null, "not joined until the app proves it too");
+  // A wrong proof is refused, and closed.
+  wrong.send(hello({ proof: proof("viewer", "0".repeat(64)) }));
+  assert.equal((await wrong.next()).error.code, -32001);
+  assert.equal(await wrong.closed, 1008);
+  // Once challenged, the token in place of a proof is refused too; and a challenge that isn't one.
+  const token = await join();
+  token.send(hello({ challenge: ours }));
+  await token.next();
+  token.send(hello({ token: viewer.clientToken }));
+  assert.equal((await token.next()).error.code, -32001);
+  await token.closed;
+  const short = await join();
+  short.send(hello({ challenge: "abc" }));
+  assert.equal((await short.next()).error.code, -32001);
+  await short.closed;
+  assert.equal(viewer.bridge.kind, null);
+
+  // Proven each way: welcomed, and the app is the viewer.
+  const app = await join();
+  app.send(hello({ challenge: randomBytes(32).toString("hex") }));
+  const theirs = (await app.next()).result.challenge;
+  app.send(hello({ proof: proof("viewer", theirs) }));
+  assert.equal((await app.next()).result.protocol, "1.2");
+  assert.equal(viewer.bridge.kind, "mac");
+  app.close();
+  await app.closed;
   assert.ok(await until(() => viewer.bridge.kind === null));
 });
 

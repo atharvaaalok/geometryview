@@ -14,7 +14,7 @@ import { shared } from "./shared.mjs";
 import { kVersion } from "./web.mjs";
 
 const { outsideFor, platformKey } = await import(shared("api/manifest.js"));
-const { kDefaultCatalogue } = await import(shared("api/catalogue.js"));
+const { kDefaultCatalogue, kListedWhy } = await import(shared("api/catalogue.js"));
 const kHere = platformKey(process.platform, process.arch);
 
 export const instructions =
@@ -739,6 +739,7 @@ async function ask(viewer, method, params = {}) {
 // A search result as the tools list it.
 function found(r) {
   const marks = [r.catalogue.checked ? null : `from ${r.catalogue.name}: Not checked by GeometryView`,
+                 r.listed ? `${kListedWhy[0].toLowerCase()}${kListedWhy.slice(1)}` : null,
                  r.installed ? `installed ${r.installed}${r.update ? `; ${r.version} is an update` : ""}` : null,
                  r.runs ? null : r.why].filter(Boolean);
   return `- ${r.id} ${r.version}: ${r.name}, by ${r.publisher}${marks.length ? ` (${marks.join("; ")})` : ""}\n  ${r.description}`;
@@ -756,7 +757,9 @@ const extensionTools = [
     description: "Searches the user's extension catalogues for extensions to GeometryView: styles, " +
                  "panels, simulation viewers, checkers and the programs they run. Each result gives " +
                  "its id, version, publisher and catalogue; one from a catalogue other than " +
-                 "GeometryView's own is marked Not checked by GeometryView. Give no words to list " +
+                 "GeometryView's own is marked Not checked by GeometryView, and another publisher's " +
+                 "in GeometryView's own is marked as listed by GeometryView, its files checked but " +
+                 "its code not reviewed. Give no words to list " +
                  "everything. To install one, propose it with install_extension.",
     inputSchema: {
       type: "object",

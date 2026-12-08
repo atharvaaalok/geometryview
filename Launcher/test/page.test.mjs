@@ -7,15 +7,15 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { connect } from "../client/index.mjs";
-import { startViewer } from "../src/web.mjs";
+import { startViewer, viewerMounts } from "../src/web.mjs";
 import { boxMesh } from "./box-mesh.mjs";
 import { lintAsks } from "./linter-asks.mjs";
 import { zip, zipFolder } from "./zip-writer.mjs";
@@ -85,9 +85,24 @@ async function serveCatalogues() {
     ` },
   ]);
   files["/com.example.lint.zip"] = Buffer.from(lint);
+  // Code inside and a program; and a program for one platform alone.
+  const both = zip([
+    { path: "geometryview-extension.json", text: JSON.stringify({
+      schema: "geometryview.extension/1", id: "com.example.both", name: "Both", publisher: "Someone", version: "1.0.0",
+      description: "Inside and out.", engines: { geometryview: ">=0.11.0", api: [2] }, inside: { module: "main.mjs" },
+      outside: { any: { command: "node", args: ["main.mjs"], start: "asked" } } }) },
+    { path: "main.mjs", text: "export function activate() {}" },
+  ]);
+  files["/com.example.both.zip"] = Buffer.from(both);
+  const listedOf = (id, name, bytes, platform = "any") => ({ id, name, publisher: "Someone", description: "Runs.",
+    versions: [{ version: "1.0.0", engines: { geometryview: ">=0.11.0" },
+                 packages: { [platform]: { url: `${base}/${id}.zip`, size: bytes.length,
+                                           sha256: createHash("sha256").update(bytes).digest("hex") } } }] });
   files["/default.json"] = catalogue("GeometryView examples", [
     entryOf(join(examples, "styles"), zipFolder(join(examples, "styles"))),
     entryOf(join(examples, "simulation"), zipFolder(join(examples, "simulation"))),
+    listedOf("com.example.both", "Both", both),
+    listedOf("com.example.native", "Native", both, "darwin-arm64"),
     { id: "com.example.lint", name: "Lint", publisher: "Someone", description: "Checks a design.",
       versions: [{ version: "1.0.0", engines: { geometryview: ">=0.11.0" }, permissions: { network: [], files: ["open"] },
                    packages: { any: { url: `${base}/com.example.lint.zip`, size: lint.length,
@@ -1468,6 +1483,60 @@ async function origins() {
   return { listed, other, visits, close: () => servers.forEach((server) => server.close()) };
 }
 
+test("a package's code inside reaches no address on this computer or its network, but one the person added from " +
+     "a folder of their own may", { skip: !enabled }, async () => {
+  const page = await devtools({ open: `${viewer.address}/` });
+  const network = await origins();
+  // Names and addresses only this computer or its network answers: refused before any request.
+  const local = [
+    "https://router", "https://foo.internal", "https://x.home.arpa", "https://localhost.", "https://x.local.",
+    "https://x.lan", "https://224.0.0.1", "https://255.255.255.255", "https://198.18.0.1"];
+  try {
+    assert.ok(await page.until(`window.geometryViewExtensions !== undefined`));
+    // Each says what its fetches found in a panel, which the page's handler hears.
+    const tried = await page.evaluate(`(async () => {
+      const module = (tries) => "export async function activate(viewer) { const r = {};" +
+        "for (const at of " + JSON.stringify(tries) + ") { try { await fetch(at + '/x'); r[at] = 'reached'; }" +
+        " catch (e) { r[at] = String(e.message); } }" +
+        "const text = '@' + JSON.stringify(r) + '@'; const rows = [];" +
+        "for (let at = 0; at < text.length; at += 900) rows.push({ kind: 'text', text: text.slice(at, at + 900) });" +
+        "await viewer.request('panels.set', { id: 'r', title: 'R', rows }); }";
+      await geometryViewExtensions.start({ id: "dev.first", name: "first", version: "1", module: "export function activate() {}" });
+      await geometryViewExtensions.stop("dev.first");
+      const viewer = await import("/viewer.js");
+      const said = {};
+      const programs = viewer.handlers.programs;
+      viewer.handlers.programs = async (params) => {
+        for (const program of params?.programs ?? []) {
+          for (const panel of program.panels ?? []) {
+            const found = /^@(\{.*\})@$/s.exec((panel.rows ?? []).map((row) => row.text ?? "").join(""));
+            if (found) said[program.name] = JSON.parse(found[1]);
+          }
+        }
+        return programs(params);
+      };
+      const listed = [${JSON.stringify(network.listed)}, ...${JSON.stringify(local)}];
+      await geometryViewExtensions.run([
+        { id: "com.example.listed", name: "listed", version: "1.0.0", module: module(listed), permissions: { network: listed } },
+        { id: "com.example.own", name: "own", version: "1.0.0", module: module([${JSON.stringify(network.listed)}]),
+          permissions: { network: [${JSON.stringify(network.listed)}] }, own: true }]);
+      for (let i = 0; i < 200 && Object.keys(said).length < 2; ++i) await new Promise((done) => setTimeout(done, 50));
+      await geometryViewExtensions.run([]);
+      viewer.handlers.programs = programs;
+      return said;
+    })()`);
+    for (const origin of [network.listed, ...local]) {
+      assert.equal(tried.listed?.[origin], `fetch: ${origin} is on this computer or its network: only a package you ` +
+                                            "add from a folder of your own may reach it.", JSON.stringify(tried));
+    }
+    assert.deepEqual(tried.own, { [network.listed]: "reached" });
+    assert.deepEqual(network.visits, ["0/x"], "the one the person added reached it; the other, nothing");
+  } finally {
+    network.close();
+    page.close();
+  }
+});
+
 test("an extension inside the viewer runs in a sandbox, through the launcher's hub, and is stopped when busy", { skip: !enabled }, async () => {
   const page = await devtools();
   const network = await origins();
@@ -2065,6 +2134,23 @@ test("the Extensions page: a package found, installed through its sheet, disable
     assert.ok(await page.until(`__ext.status().startsWith("Two styles is uninstalled.")`));
     assert.equal(viewer.packages.get(id), null);
 
+    // Another publisher's entry in GeometryView's own catalogue: listed by it, its files checked, its
+    // code not reviewed; so marked in Find, on its page and on the sheet.
+    await page.evaluate(`__ext.tab("Find"); __ext.search("lint")`);
+    assert.deepEqual(await page.until(`__ext.rows().length === 1 && __ext.rows()[0].name === "Lint" && __ext.rows()`),
+                     [{ name: "Lint", marks: ["Listed by GeometryView, code not reviewed"] }]);
+    await page.evaluate(`__ext.openRow("Lint")`);
+    assert.match(await page.until(`document.querySelector(".extensions-page .entry")?.innerText`),
+                 /by Someone · com\.example\.lint[\s\S]*From\s+GeometryView examples\s*Listed by GeometryView, code not reviewed/);
+    await page.evaluate(`__ext.press("Install…")`);
+    const listed = await page.until(`__ext.sheetText()`);
+    assert.match(listed, /by Someone · com\.example\.lint/);
+    assert.match(listed, /Listed by GeometryView: its files are checked, its code isn't reviewed\. What it does is its publisher's /);
+    await page.evaluate(`[...document.querySelectorAll(".install-sheet button.pill")].find((b) => b.textContent === "Cancel").click()`);
+    await page.until(`!document.querySelector(".install-sheet")`);
+    assert.equal(viewer.packages.get("com.example.lint"), null);
+    await page.evaluate(`__ext.tab("Installed")`);
+
     // Another's catalogue: added, and marked, with what it lists, and on the sheet.
     await page.evaluate(`__ext.tab("Catalogues")`);
     await page.until(`document.querySelector(".extensions-page input.url")`);
@@ -2194,6 +2280,215 @@ test("the Run button: a linter installed from a catalogue shows its Run with a S
   }
 });
 
+// The viewer's files as a static host serves them, as GitHub Pages does: no headers of its own.
+// `more` answers other paths: text as a page, bytes as they are. What a scripted check posts to
+// /report comes to `report()`.
+async function serveStatic(more = {}) {
+  const mounts = [...viewerMounts()].sort((a, b) => b[0].length - a[0].length);
+  const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css",
+                  ".wasm": "application/wasm", ".webmanifest": "application/manifest+json",
+                  ".json": "application/json", ".ttf": "font/ttf", ".png": "image/png", ".svg": "image/svg+xml" };
+  let reported;
+  const reports = new Promise((done) => { reported = done; });
+  const server = createServer((request, response) => {
+    const path = decodeURIComponent(new URL(request.url, "http://x").pathname);
+    if (request.method === "POST" && path === "/report") {
+      let body = "";
+      request.setEncoding("utf8");
+      request.on("data", (chunk) => { body += chunk; });
+      request.on("end", () => { response.end(); reported(JSON.parse(body)); });
+      return;
+    }
+    if (Object.hasOwn(more, path)) {
+      return response.writeHead(200, { "content-type": typeof more[path] === "string" ? "text/html" : "application/octet-stream" })
+        .end(more[path]);
+    }
+    const mount = mounts.find(([prefix]) => path.startsWith(prefix));
+    const file = mount && join(mount[1], path.slice(mount[0].length) || "index.html");
+    if (!file || !file.startsWith(mount[1]) || !existsSync(file) || !statSync(file).isFile()) {
+      return response.writeHead(404).end();
+    }
+    response.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream" }).end(readFileSync(file));
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  return { base: `http://127.0.0.1:${server.address().port}`, report: () => reports,
+           close: () => new Promise((done) => server.close(done)) };
+}
+
+// Unregisters the service worker a page served by serveStatic registered, and closes it.
+async function leave(page) {
+  await page?.evaluate("navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister())))")
+    .catch(() => {});
+  page?.close();
+}
+
+test("a link opens models from the viewer's own site alone", { skip: !enabled }, async () => {
+  const asked = [];
+  const other = createServer((request, response) => { asked.push(request.url); response.end("solid x\nendsolid x\n"); });
+  await new Promise((done) => other.listen(0, "127.0.0.1", done));
+  const elsewhere = `127.0.0.1:${other.address().port}`;
+  try {
+    for (const query of [`model=box&fixtures=http://${elsewhere}/`, `import=box.stl&fixtures=http://${elsewhere}/`,
+                         `import=/${elsewhere}/box.stl&fixtures=/`, `model=/${elsewhere}/box&fixtures=/`]) {
+      const page = await devtools({ open: `${viewer.address}/?${query}` });
+      try {
+        const said = await page.until(`(() => {
+          const card = document.querySelector("section.card.status");
+          return card && !card.hidden && /another site/.test(card.textContent) ? card.textContent : null;
+        })()`);
+        assert.match(String(said), /That did not open.*This link names a model on another site: GeometryView opens a link's models from its own site alone\./,
+                     query);
+      } finally {
+        page.close();
+      }
+    }
+    assert.deepEqual(asked, [], "nothing was asked of the other site");
+  } finally {
+    await new Promise((done) => other.close(done));
+  }
+});
+
+// What is kept in a page's origin-private file system, by key, as kept.js keeps it.
+const keptHelpers = `
+  const keptFolder = async (name) => (await (await navigator.storage.getDirectory())
+    .getDirectoryHandle("library2", { create: true })).getDirectoryHandle(name, { create: true });
+  const writeKept = async (key, note) => {
+    for (const [folder, file, text] of [["blobs", key + ".geoblob", "x"], ["notes", key + ".json", JSON.stringify({ key, ...note })]]) {
+      const out = await (await (await keptFolder(folder)).getFileHandle(file, { create: true })).createWritable();
+      await out.write(text);
+      await out.close();
+    }
+  };
+  const readNote = async (key) => {
+    try { return JSON.parse(await (await (await (await keptFolder("notes")).getFileHandle(key + ".json")).getFile()).text()); }
+    catch { return null; }
+  };`;
+
+test("fresh imports a link's fixture again, and leaves what was kept of the person's own file of its name",
+     { skip: !enabled }, async () => {
+  const stl = readFileSync(join(fixtures, "models/tiny_one_triangle.stl"));
+  const host = await serveStatic({ "/fixtures/tiny.stl": stl });
+  let page = await devtools({ open: `${host.base}/` });
+  try {
+    assert.ok(await page.until(`navigator.serviceWorker.controller !== null && window.geometryViewExtensions !== undefined`));
+    // The person's own tiny.stl, kept; and the fixture's, from an earlier visit.
+    const keys = await page.evaluate(`(async () => {${keptHelpers}
+      const viewer = await import("/viewer.js");
+      const kept = await import("/kept.js");
+      const of = (modified, size) => kept.keyOf({ source: "file", path: "tiny.stl", size, modified,
+                                                 version: viewer.engine.cacheVersion, revision: kept.meshRevisionOf("tiny.stl") });
+      const keys = { person: await of(5, 2048), fixture: await of(1, ${stl.length}) };
+      await writeKept(keys.person, { name: "tiny.stl", size: 2048, lastModified: 5, marker: "person's" });
+      await writeKept(keys.fixture, { name: "tiny.stl", size: ${stl.length}, lastModified: 1, marker: "earlier" });
+      return keys;
+    })()`);
+    await page.evaluate(`location.href = "${host.base}/?import=tiny.stl&fresh"`);
+    assert.ok(await page.until(`window.geometryViewExtensions !== undefined`));
+    const found = await page.evaluate(`(async () => {${keptHelpers}
+      const viewer = await import("/viewer.js");
+      const result = await viewer.importing;
+      return { result: result?.type ?? null, person: (await readNote("${keys.person}"))?.marker ?? null,
+               fixture: (await readNote("${keys.fixture}"))?.marker ?? null };
+    })()`);
+    assert.deepEqual(found, { result: "done", person: "person's", fixture: null },
+                     "imported again, and the person's own kept as it was");
+  } finally {
+    await leave(page);
+    await host.close();
+  }
+});
+
+test("the Library's scripted check touches only what it made: the person's Recent and kept imports stay as they were",
+     { skip: !enabled }, async () => {
+  const host = await serveStatic({ "/fixtures/step/pack.step": readFileSync(join(fixtures, "models/gp52c_flange.step")) });
+  const page = await devtools({ open: `${host.base}/` });
+  try {
+    assert.ok(await page.until(`navigator.serviceWorker.controller !== null && window.geometryViewExtensions !== undefined`));
+    // Twelve recent files, the most Recent holds, one of them named as the check's; the person's
+    // own pack.step kept, and the oldest's kept as the first Library kept them, by name.
+    const before = await page.evaluate(`(async () => {${keptHelpers}
+      const viewer = await import("/viewer.js");
+      const kept = await import("/kept.js");
+      for (let i = 0; i < 12; ++i) {
+        const name = i === 5 ? "pack.step" : "part-" + i + ".step";
+        await viewer.libraryStore.remember({ key: name, name, where: "Kept in this browser", openedAt: 1000 + i });
+      }
+      const person = await kept.keyOf({ source: "file", path: "pack.step", size: 2048, modified: 5,
+                                        version: viewer.engine.cacheVersion });
+      await writeKept(person, { name: "pack.step", size: 2048, lastModified: 5, marker: "person's" });
+      const old = await (await navigator.storage.getDirectory()).getDirectoryHandle("library", { create: true });
+      for (const file of ["part-0.step.geoblob", "part-0.step.json"]) {
+        const out = await (await old.getFileHandle(file, { create: true })).createWritable();
+        await out.write("{}");
+        await out.close();
+      }
+      return { person, recent: (await viewer.libraryStore.recent()).map((r) => r.key) };
+    })()`);
+    await page.evaluate(`location.href = "${host.base}/?test=library&label=own"`);
+    const report = await Promise.race([host.report(), new Promise((done) => setTimeout(() => done(null), 120_000))]);
+    assert.ok(report, "the check sent no report");
+    assert.equal(report.error, undefined, report.error);
+    assert.equal(report.imported, true, "its file imported first");
+    assert.equal(report.reopenedFromCache, true, "and from its kept import from Recent");
+    const after = await page.evaluate(`(async () => {${keptHelpers}
+      const viewer = await import("/viewer.js");
+      const kept = await import("/kept.js");
+      const old = await (await navigator.storage.getDirectory()).getDirectoryHandle("library", { create: true });
+      const has = async (file) => old.getFileHandle(file).then(() => true, () => false);
+      return { recent: (await viewer.libraryStore.recent()).map((r) => r.key),
+               person: (await readNote("${before.person}"))?.marker ?? null,
+               names: (await kept.notes()).map((note) => note.name).sort(),
+               old: await has("part-0.step.geoblob") && await has("part-0.step.json") };
+    })()`);
+    assert.deepEqual(after, { recent: before.recent, person: "person's", names: ["pack.step"], old: true },
+                     "the person's Recent and kept imports as they were, and nothing of the check's");
+  } finally {
+    await leave(page);
+    await host.close();
+  }
+});
+
+test("served as GitHub Pages serves it, the viewer runs on a page of its own: framed, it says so, links to itself " +
+     "and stops; its service worker keeps it from being framed at all", { skip: !enabled }, async () => {
+  const host = await serveStatic({ "/framing.html": `<!doctype html><iframe src="/?framed=1" width="600" height="300"></iframe>` });
+  const framing = await devtools({ open: `${host.base}/framing.html` });
+  let page = null;
+  try {
+    // Framed before its service worker is there: the page says so, with a link, and starts nothing.
+    const said = await framing.until(`(() => {
+      const inner = document.querySelector("iframe")?.contentDocument;
+      const link = inner?.querySelector(".framed a");
+      return link ? { text: inner.querySelector(".framed").textContent, href: link.href, target: link.target,
+                      started: document.querySelector("iframe").contentWindow.geometryViewExtensions !== undefined } : null;
+    })()`);
+    assert.deepEqual(said, { text: "GeometryView runs on a page of its own, not inside another. Open GeometryView",
+                             href: `${host.base}/?framed=1`, target: "_blank", started: false });
+    assert.equal(await framing.evaluate("navigator.serviceWorker.getRegistrations().then((all) => all.length)"), 0,
+                 "nothing registered by the framed page");
+
+    // On its own, isolated by its service worker: a frame of it, even its own origin's, is refused.
+    page = await devtools({ open: `${host.base}/` });
+    assert.ok(await page.until(`navigator.serviceWorker.controller !== null && window.geometryViewExtensions !== undefined`));
+    const framed = await page.evaluate(`new Promise((done) => {
+      const frame = document.createElement("iframe");
+      frame.src = "/?again=1";
+      frame.onload = () => setTimeout(() => {
+        let readable = null;
+        try { readable = frame.contentDocument?.querySelector(".framed")?.textContent ?? frame.contentDocument?.URL ?? null; }
+        catch { readable = null; }
+        frame.remove();
+        done(readable);
+      }, 500);
+      document.body.append(frame);
+    })`);
+    assert.equal(framed, null, "the frame was refused before the page loaded in it");
+  } finally {
+    await leave(page);
+    framing.close();
+    await host.close();
+  }
+});
+
 test("a link to an extension opens the Extensions page on its entry; the hosted site's gallery shows the " +
      "catalogue as text, each extension linked so", { skip: !enabled }, async () => {
   // The gallery as the hosted site has it (Launcher/scripts/site.mjs): Web/catalogue at /extensions/,
@@ -2209,7 +2504,7 @@ test("a link to an extension opens the Extensions page on its entry; the hosted 
   const listed = JSON.stringify({ schema: "geometryview.catalogue/1", name: "GeometryView", extensions: [
     entry("com.example.hostile", '<img src=x onerror="window.__owned = 1">Hostile',
           { description: "<b>Bold</b> claims", keywords: ["<i>k</i>"], homepage: "javascript:window.__owned = 2" }),
-    entry("com.example.calm", "Calm", { keywords: ["style"], homepage: "https://example.com/calm" })] });
+    entry("com.example.calm", "Calm", { publisher: "GeometryView", keywords: ["style"], homepage: "https://example.com/calm" })] });
   const server = createServer((request, response) => {
     const path = new URL(request.url, "http://x").pathname;
     if (path === "/catalogue.json") return response.writeHead(200, { "content-type": "application/json" }).end(listed);
@@ -2237,6 +2532,11 @@ test("a link to an extension opens the Extensions page on its entry; the hosted 
     assert.deepEqual(await gallery.evaluate(`[...document.querySelectorAll(".card")].map((c) =>
       [...c.querySelectorAll("a")].map((a) => a.getAttribute("href")))`),
                      [["../?extension=com.example.hostile"], ["../?extension=com.example.calm", "https://example.com/calm"]]);
+    // Another publisher's is listed by GeometryView, its code not reviewed; GeometryView's own is not marked.
+    assert.deepEqual(await gallery.evaluate(`[...document.querySelectorAll(".card")].map((c) =>
+      [c.querySelector(".publisher").textContent, c.querySelector(".listed")?.textContent ?? null])`),
+                     [["by Someone · com.example.hostile", "Listed by GeometryView: its files are checked, its code isn't reviewed."],
+                      ["by GeometryView · com.example.calm", null]]);
     // Searched as the Extensions page searches.
     await gallery.evaluate(`const f = document.querySelector(".search"); f.value = "style"; f.dispatchEvent(new Event("input")); true`);
     assert.ok(await gallery.until(`document.querySelectorAll(".card").length === 1`));
@@ -2256,6 +2556,42 @@ test("a link to an extension opens the Extensions page on its entry; the hosted 
     page.close();
     gallery.close();
     await new Promise((done) => server.close(done));
+  }
+});
+
+test("without a launcher, the Mac app's own store says a program needs the launcher, and how to run one",
+     { skip: !enabled }, async () => {
+  const page = await devtools({ open: `${viewer.address}/` });
+  try {
+    assert.ok(await page.until(`window.geometryViewExtensions !== undefined`));
+    await page.evaluate(`localStorage.setItem("geometryview.extensions.defaultCatalogue", ${JSON.stringify(catalogues.default)}); true`);
+    const said = (surface) => page.evaluate(`(async () => {
+      const store = await import("./extensions-store.js");
+      const backend = await store.pageBackend({ surface: ${JSON.stringify(surface)} });
+      const { results } = await backend.call("extensions.search", { query: "" });
+      const said = { why: results.find((r) => r.id === "com.example.native").why };
+      said.program = await backend.call("extensions.prepare", { id: "com.example.lint" }).catch((e) => e.message);
+      said.native = await backend.call("extensions.prepare", { id: "com.example.native" }).catch((e) => e.message);
+      const both = await backend.call("extensions.prepare", { id: "com.example.both" });
+      await backend.call("extensions.cancel", { ticket: both.ticket });
+      said.both = (await import("./api/install.js")).sheetLines(both);
+      return said;
+    })()`);
+    const launcher = "Start one with npx geometryview, or keep one running with geometryview service on.";
+    const mac = await said("mac");
+    assert.equal(mac.why, `No version of it runs here without GeometryView's launcher. ${launcher}`);
+    assert.equal(mac.native, `No version of Native runs here without GeometryView's launcher. ${launcher}`);
+    assert.equal(mac.program, `Lint runs a program, which needs GeometryView's launcher. ${launcher}`);
+    assert.ok(mac.both.includes("Its program runs only where GeometryView's launcher keeps the package: start one " +
+                                "with npx geometryview, or keep one running with geometryview service on, then " +
+                                "install it again"), mac.both.join("\n"));
+    const browser = await said("browser");
+    assert.match(browser.why, /runs in a browser: it needs GeometryView's launcher on a computer/);
+    assert.ok(browser.both.includes("Its program runs only where GeometryView's launcher keeps the package, on a " +
+                                    "computer: not in a browser"), browser.both.join("\n"));
+  } finally {
+    await page.evaluate(`localStorage.removeItem("geometryview.extensions.defaultCatalogue"); true`).catch(() => {});
+    page.close();
   }
 });
 

@@ -35,7 +35,8 @@
     if (!own) {
       const store = await import("./extensions-store.js");
       const kept = () => Number(localStorage.getItem("geometryview.extensions.installed")) || 0;
-      own = await store.pageBackend({ version, onChange: () => app.postMessage({ changed: true, kept: kept() }) });
+      own = await store.pageBackend({ version, surface: "mac",
+                                      onChange: () => app.postMessage({ changed: true, kept: kept() }) });
     }
     return own;
   };

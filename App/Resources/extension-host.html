@@ -79,15 +79,16 @@ const launcherHub = () => {
   return connection;
 };
 
-// The network, through the app's network service, which checks the origin again.
-const fetcher = async (url, { method, headers, body, origins }) => {
+// The network, through the app's network service, which checks the origin again, and that one on
+// this computer or its network is a package's the person added from a folder of their own.
+const fetcher = async (url, { method, headers, body, origins, own }) => {
   let text = "";
   if (body) {
     const bytes = new Uint8Array(body);
     for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   }
   const answer = await ask({ fetch: { url, method, headers: [...new Headers(headers)], body: body ? btoa(text) : null,
-                                      origins } });
+                                      origins, own: own === true } });
   const binary = atob(answer.body);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; ++i) bytes[i] = binary.charCodeAt(i);

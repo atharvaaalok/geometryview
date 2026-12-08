@@ -145,11 +145,6 @@ export async function forget(key) {
   }
 }
 
-/** Deletes everything kept of files named `name`, wherever they came from: for checks. */
-export async function forgetNamed(name) {
-  for (const note of await notes()) if (note.name === name) await forget(note.key);
-}
-
 /** Every finished entry's note. */
 export async function notes() {
   const found = [];

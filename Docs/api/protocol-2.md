@@ -722,9 +722,9 @@ the card, so it can't pass for the viewer's own.
 | `--gv-highlight` | A row hovered | `--gv-line`, `--gv-radius` | A line's width; a control's corner |
 
 **What it may not do,** on every surface: reach the network, by any way (`fetch`, a picture, a
-style, a font, a frame, a form, a window it opens, or by going to another address); reach the
-viewer's page or storage, or its program's; or keep anything. Its page has an origin of its own,
-opaque. What it needs from the network, its program fetches, within its manifest's origins, and
+style, a font, a frame, a form, a window it opens, a name looked up ahead, or by going to another
+address); reach the viewer's page or storage, or its program's; or keep anything. Its page has an
+origin of its own, opaque. What it needs from the network, its program fetches, within its manifest's origins, and
 posts it. Keys typed in it are its own: the viewer's shortcuts don't hear them.
 
 **The person closes a panel** with its Close: the program hears `html.closed {id}`, and may show it
@@ -765,9 +765,11 @@ it; `welcome.inside` says what it is: `{"id", "permissions": {"network": [origin
 - **A frame with an origin of its own** (an opaque one), and a Worker in it: none of the page's
   storage, where the person's models and library are, and none of its document.
 - **No network but what its manifest lists:** `fetch` is the viewer's, to those origins alone
-  (https, or http on this computer), never the viewer's own, without the person's cookies,
-  following no redirect: `GET`, `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE`, no header a browser
-  keeps for itself, 64 MB each way. Nothing else reaches the network: no WebSocket, no WebRTC, no
+  (https, or http on this computer), never the viewer's own, and none on this computer or its
+  network unless the person added its package from a folder of their own (or started it by hand,
+  as `geometryViewExtensions.start` does), without the person's cookies, following no redirect:
+  `GET`, `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE`, no header a browser keeps for itself, 64 MB
+  each way. Nothing else reaches the network: no WebSocket, no WebRTC, no
   script from elsewhere. What it fetches it may run, as WebAssembly or a module of its own making:
   its permissions say where its code may come from.
 - **No `eval`, and no Worker of its own:** `Function` from text is refused, and `Worker` is not

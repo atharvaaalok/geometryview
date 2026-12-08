@@ -12,8 +12,8 @@ import { inflateRawSync } from "node:zlib";
 import { kManifestFile } from "./packages.mjs";
 import { shared } from "./shared.mjs";
 
-const { allowedUrl, catalogueAddress, checkCatalogue, kCatalogueBytes, kDefaultCatalogue, pickVersion, searchCatalogues } =
-  await import(shared("api/catalogue.js"));
+const { allowedUrl, catalogueAddress, checkCatalogue, kCatalogueBytes, kDefaultCatalogue, listedOnly, pickVersion,
+        searchCatalogues } = await import(shared("api/catalogue.js"));
 const { outsideFor } = await import(shared("api/manifest.js"));
 const { unzip } = await import(shared("api/zip.js"));
 const { checkPackage, isUpdate, sheetFacts } = await import(shared("api/install.js"));
@@ -192,6 +192,7 @@ export class Catalogues {
     return {
       id: entry.id, name: entry.name, publisher: entry.publisher, description: entry.description,
       keywords: entry.keywords, icon: entry.icon, homepage: entry.homepage, catalogue,
+      listed: listedOnly(catalogue.checked, entry.publisher),
       version: pick?.version ?? entry.versions[0].version, runs: Boolean(pick),
       why: pick ? "" : `No version of it runs here: GeometryView ${this.#version} on ${this.#platform}.`,
       permissions: pick?.permissions ?? entry.versions[0].permissions,
@@ -241,7 +242,7 @@ export class Catalogues {
     }
     const installed = this.#packages.get(id);
     const checked = await checkPackage({
-      entry, pick, catalogue: url, version: this.#version, wanted: version, installed,
+      entry, pick, catalogue: url, version: this.#version, platform: this.#platform, wanted: version, installed,
       pin: this.#packages.pin(id),
       fetchBytes: (at, most) => fetchBytes(at, most, { fetch: this.#fetch, timeoutMs: 5 * 60_000 }),
       inflate,
@@ -307,6 +308,7 @@ export function installedSummary(entry, { catalogues, runner = null, platform })
     description: manifest?.description ?? "", homepage: manifest?.homepage ?? "", enabled: entry.enabled,
     linked: entry.linked, problems: entry.problems,
     catalogue: entry.catalogue ? { url: entry.catalogue, checked: catalogues.checked(entry.catalogue) } : null,
+    listed: Boolean(entry.catalogue) && listedOnly(catalogues.checked(entry.catalogue), manifest?.publisher),
     signed: Boolean(entry.publisherKey), permissions: manifest?.permissions ?? { network: [] },
     runs: { inside: Boolean(manifest?.inside), outside: (() => {
       const outside = manifest && outsideFor(manifest, platform);

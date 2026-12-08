@@ -7,7 +7,7 @@
 //
 // A page with nothing installed opens nothing: a count in localStorage says whether to.
 
-import { allowedUrl, catalogueAddress, checkCatalogue, kCatalogueBytes, kDefaultCatalogue, pickVersion,
+import { allowedUrl, catalogueAddress, checkCatalogue, kCatalogueBytes, kDefaultCatalogue, listedOnly, pickVersion,
          searchCatalogues } from "./api/catalogue.js";
 import { checkPackage, isUpdate, sheetFacts } from "./api/install.js";
 import { inflateInBrowser } from "./api/zip.js";
@@ -166,12 +166,23 @@ export async function manifests() {
 }
 
 /// The Extensions page's backend here: `{ call(method, params) }`, as the launcher answers.
-/// `version` is GeometryView's; `onChange()` hears that what runs or is listed changed.
-export async function pageBackend({ version = null, onChange = () => {} } = {}) {
+/// `version` is GeometryView's; `onChange()` hears that what runs or is listed changed. `surface`
+/// is "mac" for the Mac app's own store, which says "here", and how to have a launcher run programs;
+/// else a browser's.
+export async function pageBackend({ version = null, onChange = () => {}, surface = "browser" } = {}) {
   const fetched = new Map(); // url to { at, name, catalogue, problems, left, error }
   const prepared = new Map(); // ticket to { manifest, files, catalogue, publisherKey, at }
   const theDefault = defaultCatalogue();
   const checked = (url) => url === theDefault;
+  // What runs a program is GeometryView's launcher, which this store isn't: how to have one.
+  const mac = surface === "mac";
+  const kStart = "Start one with npx geometryview, or keep one running with geometryview service on.";
+  const runsNot = (name) => (mac ? `No version of ${name} runs here without GeometryView's launcher. ${kStart}`
+    : `No version of ${name} runs in a browser: it needs GeometryView's launcher on a computer.`);
+  const notes = (manifest) => (!manifest.outside ? [] : [mac
+    ? "Its program runs only where GeometryView's launcher keeps the package: start one with npx geometryview, " +
+      "or keep one running with geometryview service on, then install it again"
+    : "Its program runs only where GeometryView's launcher keeps the package, on a computer: not in a browser"]);
 
   const added = async () => {
     const urls = await inStore("kept", "readonly", (s) => s.get("catalogues"));
@@ -208,11 +219,12 @@ export async function pageBackend({ version = null, onChange = () => {} } = {}) 
       id: kept.id, name: manifest.name, publisher: manifest.publisher, version: manifest.version,
       description: manifest.description ?? "", homepage: manifest.homepage ?? "", enabled: kept.enabled, linked: false,
       problems: [], catalogue: kept.catalogue ? { url: kept.catalogue, checked: checked(kept.catalogue) } : null,
+      listed: Boolean(kept.catalogue) && listedOnly(checked(kept.catalogue), manifest.publisher),
       signed: Boolean(kept.publisherKey), permissions: manifest.permissions,
       runs: { inside: Boolean(manifest.inside), outside: false },
       contributes: { commands: manifest.contributes.commands.length, panels: manifest.contributes.panels.length,
                      styles: manifest.contributes.styles.length, hooks: manifest.contributes.hooks },
-      program: null,
+      program: null, notes: notes(manifest),
     };
   };
   const updates = async () => {
@@ -267,8 +279,9 @@ export async function pageBackend({ version = null, onChange = () => {} } = {}) 
           return {
             id: entry.id, name: entry.name, publisher: entry.publisher, description: entry.description,
             keywords: entry.keywords, icon: entry.icon, homepage: entry.homepage, catalogue,
+            listed: listedOnly(catalogue.checked, entry.publisher),
             version: pick?.version ?? entry.versions[0].version, runs: Boolean(pick),
-            why: pick ? "" : "No version of it runs in a browser: it needs GeometryView's launcher on a computer.",
+            why: pick ? "" : runsNot("it"),
             permissions: pick?.permissions ?? entry.versions[0].permissions,
             installed: kept?.manifest.version ?? null,
             update: Boolean(pick && kept?.catalogue === catalogue.url && isUpdate(pick.version, kept.manifest.version)),
@@ -292,7 +305,7 @@ export async function pageBackend({ version = null, onChange = () => {} } = {}) 
       }
       if (!entry) throw new Error(`No catalogue lists ${id}.`);
       const pick = pickVersion(entry, { version, platform: null, wanted });
-      if (!pick) throw new Error(`No version of ${entry.name} runs in a browser: it needs GeometryView's launcher on a computer.`);
+      if (!pick) throw new Error(runsNot(entry.name));
       const before = await getPackage(id);
       const installed = before && { version: before.manifest.version, catalogue: before.catalogue,
                                     publisherKey: before.publisherKey };
@@ -300,7 +313,8 @@ export async function pageBackend({ version = null, onChange = () => {} } = {}) 
                                           pin: (await allPins())[id] ?? null, fetchBytes, inflate: inflateInBrowser });
       const { manifest } = passed;
       if (!manifest.inside && manifest.contributes.styles.length === 0) {
-        throw new Error(`${manifest.name} runs a program on a computer: it needs GeometryView's launcher there.`);
+        throw new Error(mac ? `${manifest.name} runs a program, which needs GeometryView's launcher. ${kStart}`
+          : `${manifest.name} runs a program on a computer: it needs GeometryView's launcher there.`);
       }
       const ticket = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
       prepared.set(ticket, { manifest, files: Object.fromEntries(passed.files.map((file) => [file.path, file.bytes])),
@@ -309,6 +323,7 @@ export async function pageBackend({ version = null, onChange = () => {} } = {}) 
         ticket,
         ...sheetFacts(passed, { catalogue: { url, name: fetched.get(url)?.name || url, checked: checked(url) },
                                 installed }),
+        notes: notes(manifest),
       };
     },
     "extensions.install": async ({ ticket }) => {

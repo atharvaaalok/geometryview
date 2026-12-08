@@ -52,11 +52,19 @@ difference, except where this section says.
     run.json. Without one it says nothing, and serves its own extensions.
   - When a client opens a file in the app and the app hasn't joined, the launcher opens
     `geometryview://connect` with it.
-  - The app's network service then connects to `ws://127.0.0.1:<port>/viewer` with run.json's token,
-    and says `hello` with `viewer: {surface: "mac", version}`, the app's version.
-  - The service reads nothing but `~/.geometryview` (ADR 0020, decision 11). The importer and the
-    OCCT workers, which parse files, stay offline: the app's helper service starts them, in a
-    sandbox with no network (ADR 0023, X5, which gave the app the network for WebKit).
+  - The app's network service then connects to `ws://127.0.0.1:<port>/viewer`, and says `hello`
+    with `viewer: {surface: "mac", version}`, the app's version, and a `challenge`: 32 random bytes in hex. The launcher answers
+    with `proof`, HMAC-SHA256 under run.json's token of `launcher:<challenge>` in hex, and a
+    `challenge` of its own. Only if the proof is right does the service say `hello` again, with its
+    own `proof`, of `viewer:<the launcher's challenge>`; then the launcher answers as it answers a
+    client. The token itself is never sent. An app from before this says `hello` with the token,
+    which the launcher still takes; this app, meeting a launcher from before it, doesn't join, and
+    says to update the launcher.
+  - Each extension's session the service relays to the hub gets the token in its `hello` only if
+    it says it is one (`inside`).
+  - The service reads nothing but `~/.geometryview/run.json` (ADR 0020, decision 11). The importer
+    and the OCCT workers, which parse files, stay offline: the app's helper service starts them, in
+    a sandbox with no network (ADR 0023, X5, which gave the app the network for WebKit).
 - **Files reach the app as the person's do.** The launcher tells the app to expect the file, opens
   it with the app, which grants the app's sandbox the file, and answers `open` once the file is in.
 - **Pictures:**

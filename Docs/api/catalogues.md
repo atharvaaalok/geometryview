@@ -93,6 +93,12 @@ SHA-256.
   has looked at. Everything in it is shown at
   [geometryview.github.io/extensions](https://geometryview.github.io/extensions/), each with a
   link, `?extension=<id>`, that opens the viewer's Extensions page on it.
+- **Another publisher's entry in it** (any whose `publisher` isn't `GeometryView`) is marked
+  **Listed by GeometryView, code not reviewed**: GeometryView lists it and checks its files as an
+  install does, but hasn't reviewed what its code does. The mark is in Find and on the Installed
+  list, on the entry's page, on the install sheet ("Listed by GeometryView: its files are checked,
+  its code isn't reviewed"), in `search_extensions`'s results and the CLI's, and on its card in
+  the gallery. Each shows the entry's publisher, which must be its manifest's.
 - **It has a repository of its own,** [geometryview/catalogue](https://github.com/geometryview/catalogue):
   one file for each extension, `entries/<id>.json`, made into `catalogue.json` there on every merge.
   To be listed, a publisher adds its entry in a pull request: a catalogue entry, its package hosted
@@ -129,16 +135,24 @@ Nothing is installed without the person's click on the install sheet, and nothin
 2. **Unpacked safely,** into a folder of its own: links, `..`, absolute paths, `\` and `:` in
    names, two names that differ only in case, encrypted or damaged entries, ZIP64 and archives in
    parts are refused, as are more than 20,000 files or 512 MB.
-3. **Its manifest is checked** ([packages.md](packages.md)), and must be the entry's id and version.
-   Each file it names must be in the package. Its `network` may name no address on this computer
-   or its network (`localhost`, `127.0.0.1`, `192.168.…`, `.local` and the like): only a package
-   the person adds from a folder of their own may, to develop one.
-4. **The sheet:** the package's name, publisher and id; its catalogue, marked if not GeometryView's;
+3. **Its manifest is checked** ([packages.md](packages.md)), and must be the entry's id, version
+   and publisher.
+   Each file it names must be in the package, and the program it runs here a file it holds, marked
+   runnable. Its `network` may name no address on this computer or its network: loopback,
+   private, link-local, multicast, broadcast, reserved and benchmarking addresses, IPv4 and IPv6
+   (`localhost`, `127.0.0.1`, `192.168.…`, `[fd00::1]`), names of one label (`router`), and names
+   under `.local`, `.localhost`, `.internal`, `.home.arpa`, `.lan` and the like, a trailing dot or
+   not. Only a package the person adds from a folder of their own may, to develop one. Its code in
+   the viewer is held to this again each time it fetches, in the page and in the Mac app's network
+   service.
+4. **The sheet:** the package's name, publisher and id; its catalogue, marked if not GeometryView's,
+   or, for another publisher's entry in GeometryView's, marked as listed, its code not reviewed;
    its signature's key; what it runs: nothing, code inside the viewer, or a program on this
    computer, with its command, said to read and change the person's files and reach the network as
-   their own programs can; where its code in the viewer may reach, and so load code from; what it
-   adds (commands, panels, styles, hooks). Cancel has the focus. **Install** unpacks and keeps it;
-   **Cancel** leaves nothing behind.
+   their own programs can; that its code in the viewer sees the models the person opens (their
+   shapes, names and pictures) and none of their other files; where that code may reach, and so
+   send what it sees to and load code from; what it adds (commands, panels, styles, hooks). Cancel
+   has the focus. **Install** unpacks and keeps it; **Cancel** leaves nothing behind.
 
 An update is installed the same way, in the place of the version before, enabled or disabled as
 that was. Only a newer version is an update: an older one is installed only when asked for by
@@ -158,13 +172,14 @@ and the Mac app's GeometryView menu, **Extensions…** (⇧⌘X), or its toolbar
 
 **Where the packages are kept:**
 - **Where a launcher is,** it keeps them, in `~/.geometryview`, as the CLI does: a page it opened,
-  and the Mac app, which joins the running launcher as the page opens. With none running, the Mac
-  app's page says to start one (`npx geometryview`, or `geometryview service on` to keep one
-  running).
-- **Where none is,** the hosted site, the iPhone, a page opened without one: the page keeps them in
-  the browser's IndexedDB, apart from the person's models and library, with each extension's
-  storage. Only packages that run inside the viewer, or styles, install there; one with a program
-  says it needs a launcher. A page with none installed opens nothing.
+  and the Mac app, which joins the running launcher as the page opens.
+- **Where none is,** the hosted site, the iPhone, a page opened without one, and the Mac app with
+  no launcher running: the page keeps them in the browser's IndexedDB (the Mac app in its own web
+  store), apart from the person's models and library, with each extension's storage. Only packages
+  that run inside the viewer, or styles, install there; one with a program alone isn't installed,
+  saying it needs a launcher, and one with a program besides says its program runs only where a
+  launcher keeps the package. The Mac app's page says how to have one: `npx geometryview`, or
+  `geometryview service on` to keep one running. A page with none installed opens nothing.
 
 ## The CLI
 
