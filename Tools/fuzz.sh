@@ -25,11 +25,13 @@ build fuzz_stream $root/Engine/scene/segment.cpp $root/Import/format/blob.cpp
 build fuzz_annotations $root/Engine/kit/layer.cpp $root/Engine/annotate/read.cpp \
     $root/Engine/annotate/address.cpp \
     $root/Engine/annotate/drawing.cpp $root/Engine/annotate/marks.cpp \
+    $root/Engine/annotate/strokes.cpp $root/Engine/annotate/mesh_edges.cpp \
     $root/Engine/render/labels.cpp $root/Engine/annotate/layout.cpp $root/Engine/render/style.cpp \
     $root/Engine/render/looks.cpp $root/Engine/scene/scene.cpp $root/Engine/kit/detail.cpp \
     $root/Engine/gallery/panel.cpp $root/Engine/gallery/display.cpp $root/Engine/gallery/text.cpp \
     $root/Import/format/blob.cpp
 build fuzz_drawings $root/Engine/annotate/drawings.cpp $root/Engine/annotate/strokes.cpp \
+    $root/Engine/annotate/mesh_edges.cpp \
     $root/Engine/annotate/read.cpp $root/Engine/annotate/address.cpp \
     $root/Engine/annotate/drawing.cpp $root/Engine/annotate/marks.cpp \
     $root/Engine/render/labels.cpp $root/Engine/annotate/layout.cpp $root/Engine/render/style.cpp \
