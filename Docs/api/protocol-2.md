@@ -696,9 +696,9 @@ the card, so it can't pass for the viewer's own.
 | `--gv-highlight` | A row hovered | `--gv-line`, `--gv-radius` | A line's width; a control's corner |
 
 **What it may not do,** on every surface: reach the network, by any way (`fetch`, a picture, a
-style, a font, a frame, a form, a window it opens, or by going to another address); reach the
-viewer's page or storage, or its program's; or keep anything. Its page has an origin of its own,
-opaque. What it needs from the network, its program fetches, within its manifest's origins, and
+style, a font, a frame, a form, a window it opens, a name looked up ahead, or by going to another
+address); reach the viewer's page or storage, or its program's; or keep anything. Its page has an
+origin of its own, opaque. What it needs from the network, its program fetches, within its manifest's origins, and
 posts it. Keys typed in it are its own: the viewer's shortcuts don't hear them.
 
 **The person closes a panel** with its Close: the program hears `html.closed {id}`, and may show it

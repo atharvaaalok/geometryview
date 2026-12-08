@@ -27,6 +27,16 @@ import { DetailCard, DropZone, HoldHint, HoverChip, HtmlPanels, Look, LookCard, 
 import { el, formatNumber } from "./ui.js";
 
 const params = new URLSearchParams(location.search);
+// The viewer runs on a page of its own, never inside another page's frame: framed, it says so,
+// with a link that opens it on its own, and starts nothing. Served by the launcher, or through its
+// service worker, its headers keep it from being framed at all.
+if (window.top !== window.self) {
+  document.body.replaceChildren(el("p.framed", {}, [
+    "GeometryView runs on a page of its own, not inside another. ",
+    el("a", { href: location.href, target: "_blank", rel: "noopener", text: "Open GeometryView" }),
+  ]));
+  await new Promise(() => {});
+}
 // The scripted checks, fetched as the page starts, only when asked for (?test=): they import what
 // they read of the page from it, so they start in the same turn as the page finishes starting.
 const selfTests = params.has("test") ? import("./self-tests.js") : null;

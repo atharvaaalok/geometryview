@@ -72,6 +72,16 @@ export function viewerMounts() {
   ];
 }
 
+// The viewer's pages run on their own, never in another page's frame; the frames extensions run
+// and show panels in are the viewer's own to frame, and a panel's asks for no names to be looked
+// up ahead of it.
+const kFramed = new Set(["extension-frame.html", "extension-panel.html"]);
+function pageHeaders(file) {
+  if (extname(file) !== ".html") return {};
+  if (!kFramed.has(basename(file))) return { "Content-Security-Policy": "frame-ancestors 'none'", "X-Frame-Options": "DENY" };
+  return basename(file) === "extension-panel.html" ? { "X-DNS-Prefetch-Control": "off" } : {};
+}
+
 /// This package's version.
 export const kVersion = JSON.parse(readFileSync(join(here, "../package.json"), "utf8")).version;
 
@@ -180,7 +190,7 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
       const info = await stat(file);
       if (!info.isFile()) throw new Error("not a file");
       send(request, response, file, info.size,
-           { "Content-Type": kTypes[extname(file)] ?? "application/octet-stream" });
+           { "Content-Type": kTypes[extname(file)] ?? "application/octet-stream", ...pageHeaders(file) });
     } catch {
       response.writeHead(404, headers).end();
     }

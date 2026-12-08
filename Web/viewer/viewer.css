@@ -530,6 +530,9 @@ body.phone .tree.notes .row.layer .actions ~ .count, body.phone .tree.notes .row
 
 /* ---- Overlays --------------------------------------------------------------------------- */
 
+/* Framed by another page: what the viewer says instead of starting. */
+.framed { margin: 24px; font-size: var(--text-m); color: var(--ink); }
+
 .status {
   left: 50%;
   top: 50%;

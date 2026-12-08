@@ -7,15 +7,15 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { connect } from "../client/index.mjs";
-import { startViewer } from "../src/web.mjs";
+import { startViewer, viewerMounts } from "../src/web.mjs";
 import { boxMesh } from "./box-mesh.mjs";
 import { lintAsks } from "./linter-asks.mjs";
 import { zip, zipFolder } from "./zip-writer.mjs";
@@ -2256,6 +2256,70 @@ test("the Run button: a linter installed from a catalogue shows its Run with a S
     viewer.packages.remove(id);
     client.close();
     page.close();
+  }
+});
+
+// The viewer's files as a static host serves them, as GitHub Pages does: no headers of its own.
+// `more` answers other paths.
+async function serveStatic(more = {}) {
+  const mounts = [...viewerMounts()].sort((a, b) => b[0].length - a[0].length);
+  const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css",
+                  ".wasm": "application/wasm", ".webmanifest": "application/manifest+json",
+                  ".json": "application/json", ".ttf": "font/ttf", ".png": "image/png", ".svg": "image/svg+xml" };
+  const server = createServer((request, response) => {
+    const path = decodeURIComponent(new URL(request.url, "http://x").pathname);
+    if (Object.hasOwn(more, path)) return response.writeHead(200, { "content-type": "text/html" }).end(more[path]);
+    const mount = mounts.find(([prefix]) => path.startsWith(prefix));
+    const file = mount && join(mount[1], path.slice(mount[0].length) || "index.html");
+    if (!file || !file.startsWith(mount[1]) || !existsSync(file) || !statSync(file).isFile()) {
+      return response.writeHead(404).end();
+    }
+    response.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream" }).end(readFileSync(file));
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  return { base: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((done) => server.close(done)) };
+}
+
+test("served as GitHub Pages serves it, the viewer runs on a page of its own: framed, it says so, links to itself " +
+     "and stops; its service worker keeps it from being framed at all", { skip: !enabled }, async () => {
+  const host = await serveStatic({ "/framing.html": `<!doctype html><iframe src="/?framed=1" width="600" height="300"></iframe>` });
+  const framing = await devtools({ open: `${host.base}/framing.html` });
+  let page = null;
+  try {
+    // Framed before its service worker is there: the page says so, with a link, and starts nothing.
+    const said = await framing.until(`(() => {
+      const inner = document.querySelector("iframe")?.contentDocument;
+      const link = inner?.querySelector(".framed a");
+      return link ? { text: inner.querySelector(".framed").textContent, href: link.href, target: link.target,
+                      started: document.querySelector("iframe").contentWindow.geometryViewExtensions !== undefined } : null;
+    })()`);
+    assert.deepEqual(said, { text: "GeometryView runs on a page of its own, not inside another. Open GeometryView",
+                             href: `${host.base}/?framed=1`, target: "_blank", started: false });
+    assert.equal(await framing.evaluate("navigator.serviceWorker.getRegistrations().then((all) => all.length)"), 0,
+                 "nothing registered by the framed page");
+
+    // On its own, isolated by its service worker: a frame of it, even its own origin's, is refused.
+    page = await devtools({ open: `${host.base}/` });
+    assert.ok(await page.until(`navigator.serviceWorker.controller !== null && window.geometryViewExtensions !== undefined`));
+    const framed = await page.evaluate(`new Promise((done) => {
+      const frame = document.createElement("iframe");
+      frame.src = "/?again=1";
+      frame.onload = () => setTimeout(() => {
+        let readable = null;
+        try { readable = frame.contentDocument?.querySelector(".framed")?.textContent ?? frame.contentDocument?.URL ?? null; }
+        catch { readable = null; }
+        frame.remove();
+        done(readable);
+      }, 500);
+      document.body.append(frame);
+    })`);
+    assert.equal(framed, null, "the frame was refused before the page loaded in it");
+  } finally {
+    await page?.evaluate("navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister())))")
+      .catch(() => {});
+    page?.close();
+    framing.close();
+    await host.close();
   }
 });
 
