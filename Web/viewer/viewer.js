@@ -2082,297 +2082,324 @@ function bridgeHandlers() {
       if (event.kind === Events.Drawing) sendProtocolEvent("drawings.cleared", {});
     });
 
-    return {
-      // Every program's commands and panels: what they came to, and the keys given, for the
-      // shortcuts sheet.
-      async programs({ programs = [] }) {
-        if (programs.length === 0 && declared.length === 0) return { programs: [] };
-        declared = programs;
-        const answered = new Promise((resolve) => {
-          const listener = (event) => {
-            if (event.kind !== Events.Programs) return;
-            listeners.delete(listener);
-            resolve(JSON.parse(event.message));
-          };
-          listeners.add(listener);
-        });
-        engine.setPrograms(JSON.stringify(programs));
-        const report = await answered;
-        // Their commands' toolbar buttons: pressed, the program is told, as by its key.
-        const buttons = (report.programs ?? []).flatMap((entry) => {
-          const program = declared.find((p) => p.client === entry.client);
-          return entry.commands.filter((c) => c.toolbar).map((c) => ({
-            key: `program:${entry.client}:${c.id}`, icon: c.toolbar,
-            title: program?.commands.find((d) => d?.id === c.id)?.title ?? c.id,
-            onPress: () => sendProtocolEvent("command", { client: entry.client, command: c.id }),
-          }));
-        });
-        if (!report.error && toolbar.setPrograms(buttons)) fitToolbar();
-        shortcuts.setPrograms((report.programs ?? []).map((entry) => {
-          const program = declared.find((p) => p.client === entry.client);
-          return {
-            name: program?.name ?? "client",
-            commands: entry.commands.filter((c) => c.key).map((c) => ({
-              key: c.key, title: program?.commands.find((d) => d?.id === c.id)?.title ?? c.id,
-            })),
-          };
-        }));
-        return report;
-      },
+    return { ...programCalls(), ...modelCalls(), ...extensionCalls(), ...viewCalls() };
 
-      // The programs connected, for the masthead to list with a way to disconnect each.
-      async clients({ sessions = [] }) {
-        masthead.setPrograms(sessions, (id) => sendProtocolEvent("client.disconnect", { id }));
-        return {};
-      },
-
-      async subscribe({ events = [] }) {
-        wanted = new Set(events);
-        engine.setReports((wanted.has("camera") ? Reports.Camera : 0) | (wanted.has("pick") ? Reports.Picks : 0));
-        return {};
-      },
-
-      async "api.describe"() {
-        if (names.filter(Boolean).length === 0) throw notOpen();
-        const { files } = await engine.ask(Questions.Files);
-        return { ...describe(), files: files.map(({ document, name, bytes, hash }) => ({ ...fileEntry(document, name), bytes, hash })) };
-      },
-
-      // Rows of the tree, each with its address; those whose names contain `filter`, up to `max`.
-      async "api.structure"({ filter = "", max = 10000, document }) {
-        if (names.filter(Boolean).length === 0) throw notOpen();
-        const wantedName = String(filter).toLowerCase();
-        const rows = [];
-        let count = 0;
-        structure.tree.documents.forEach((d, index) => {
-          if (!d.model || (document !== undefined && document !== index)) return;
-          d.model.forEach((n, node) => {
-            if (wantedName && !n.name.toLowerCase().includes(wantedName)) return;
-            count += 1;
-            if (rows.length < max) {
-              rows.push({ document: index, node, parent: n.parent >= 0 && n.parent < d.model.length ? n.parent : null,
-                          kind: kinds[n.kind] ?? "body", name: n.name, path: pathOf(index, node) });
-            }
+    // Programs outside: what they declare, the events they hear, the hooks they answer, and lines for
+    // the person and proposals from AI apps.
+    function programCalls() {
+      return {
+        // Every program's commands and panels: what they came to, and the keys given, for the
+        // shortcuts sheet.
+        async programs({ programs = [] }) {
+          if (programs.length === 0 && declared.length === 0) return { programs: [] };
+          declared = programs;
+          const answered = new Promise((resolve) => {
+            const listener = (event) => {
+              if (event.kind !== Events.Programs) return;
+              listeners.delete(listener);
+              resolve(JSON.parse(event.message));
+            };
+            listeners.add(listener);
           });
-        });
-        return { count, rows };
-      },
+          engine.setPrograms(JSON.stringify(programs));
+          const report = await answered;
+          // Their commands' toolbar buttons: pressed, the program is told, as by its key.
+          const buttons = (report.programs ?? []).flatMap((entry) => {
+            const program = declared.find((p) => p.client === entry.client);
+            return entry.commands.filter((c) => c.toolbar).map((c) => ({
+              key: `program:${entry.client}:${c.id}`, icon: c.toolbar,
+              title: program?.commands.find((d) => d?.id === c.id)?.title ?? c.id,
+              onPress: () => sendProtocolEvent("command", { client: entry.client, command: c.id }),
+            }));
+          });
+          if (!report.error && toolbar.setPrograms(buttons)) fitToolbar();
+          shortcuts.setPrograms((report.programs ?? []).map((entry) => {
+            const program = declared.find((p) => p.client === entry.client);
+            return {
+              name: program?.name ?? "client",
+              commands: entry.commands.filter((c) => c.key).map((c) => ({
+                key: c.key, title: program?.commands.find((d) => d?.id === c.id)?.title ?? c.id,
+              })),
+            };
+          }));
+          return report;
+        },
 
-      async "annotations.clear"({ id }) {
-        engine.clearAnnotations(id);
-        return {};
-      },
-
-      // An extension's drawing (api/2's draw.set): its params as it gave them, as `owner`'s. The
-      // engine reads and checks them; its report is the answer.
-      async "drawing.set"({ owner, params }) {
-        return engine.setDrawing(String(owner), JSON.stringify(params ?? {}));
-      },
-
-      // `owner`'s drawing `id`, or all of its drawings without one.
-      async "drawing.clear"({ owner, id = "" }) {
-        engine.clearDrawings(String(owner), String(id));
-        return {};
-      },
-
-      // An extension's appearance over the person's state, `owner`'s: its report, or {error}.
-      async "appearance.set"({ owner, params }) {
-        return engine.setAppearance(String(owner), JSON.stringify(params ?? {}));
-      },
-
-      // `owner`'s appearance `id`, or all of its own without one.
-      async "appearance.clear"({ owner, id = "" }) {
-        engine.clearAppearances(String(owner), String(id));
-        return {};
-      },
-
-      // The hook points programs answer; each is asked with a hook.ask event.
-      async "hooks.set"({ points = [] }) {
-        engine.setHooks((points.includes("hover") ? Hooks.Hover : 0) | (points.includes("click") ? Hooks.Click : 0) |
-                        (points.includes("card") ? Hooks.Card : 0));
-        return {};
-      },
-
-      // The person's packages' extensions, which run in the viewer the launcher's requests go to:
-      // started and stopped to match. Answered at once: they start in turn.
-      // An AI app proposes a package: the person sees the install sheet, and chooses.
-      async "extensions.propose"({ id, catalogue }) {
-        if (typeof id !== "string" || !id) throw new Error("Which package: its id.");
-        const answer = await (await theExtensionsPage()).propose({ id, catalogue: typeof catalogue === "string" ? catalogue : null });
-        if (answer.installed) holdHint.notice(`${answer.name} ${answer.version} is installed.`);
-        return answer;
-      },
-      // An open file's bytes (api/2's files.read, for those the person let read them): `length`
-      // from `offset`, in base64, and the file's size. From the file the person gave, or the
-      // launcher's URL for one it served; a STEP file this page no longer holds, from what it kept.
-      async "files.read"({ document, offset, length }) {
-        const name = names[document];
-        if (!name) throw new Error(`There is no file ${document} open.`);
-        const source = openSources.get(name) ?? (fileKind(name) === "step" ? await sourceFor(name) : null);
-        if (!source) throw new Error(`The viewer no longer holds ${name}: open it again to read it.`);
-        if (typeof source !== "string") {
-          return { size: source.size, bytes: toBase64(new Uint8Array(await source.slice(offset, offset + length).arrayBuffer())) };
-        }
-        const response = await fetch(source, { headers: { Range: `bytes=${offset}-${offset + length - 1}` } });
-        const total = () => Number(/\/(\d+)$/.exec(response.headers.get("Content-Range") ?? "")?.[1]);
-        if (response.status === 416) return { size: total(), bytes: "" };
-        if (!response.ok) throw new Error(`The launcher could not serve ${name} again.`);
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        return response.status === 206 ? { size: total(), bytes: toBase64(bytes) }
-          : { size: bytes.length, bytes: toBase64(bytes.subarray(offset, offset + length)) };
-      },
-      // A line for the person from the launcher, such as why a program they started didn't take
-      // a command: for `seconds`, 1 to 30.
-      notice({ text, seconds = 10 }) {
-        holdHint.notice(String(text ?? "").slice(0, 400), Math.min(30, Math.max(1, Number(seconds) || 10)) * 1000);
-        return {};
-      },
-      // An AI app asks to start a program the person starts themselves: they choose.
-      async "programs.propose"({ name, command }) {
-        return (await theExtensionsPage()).proposeStart({ name: String(name ?? ""), command: String(command ?? "") });
-      },
-      "extensions.run"({ packages = [], styles = [] }) {
-        window.geometryViewExtensions.styles(Array.isArray(styles) ? styles : []);
-        window.geometryViewExtensions.run(Array.isArray(packages) ? packages : []).catch(() => {});
-        return {};
-      },
-
-      // `owner`'s HTML panel `id` (panels.js): shown, in place of the one before; hidden, or all
-      // of `owner`'s without an id; or sent a message.
-      async "html.show"(params) {
-        await htmlPanels.show({ ...params, owner: String(params.owner) });
-        return {};
-      },
-      async "html.hide"({ owner, id }) {
-        htmlPanels.hide({ owner: String(owner), id });
-        return {};
-      },
-      async "html.post"({ owner, id, message }) {
-        htmlPanels.post({ owner: String(owner), id, message });
-        return {};
-      },
-
-      // A program's answer to a hook ask, `owner`'s, or the default's with no owner.
-      async "hook.answer"({ ask, owner = "", answer = {} }) {
-        engine.answerHook(String(owner), Number(ask) >>> 0, JSON.stringify(answer ?? {}));
-        return {};
-      },
-
-      async "annotations.list"() { return shownLayers; },
-
-      async focus({ layer, item, place }) {
-        if (!item) {
-          if (!focused) return {};
-          const left = waitFor(Events.FocusChanged);
-          engine.perform(Actions.LeaveFocus);
-          await Promise.race([left, sleep(2000)]);
+        // The programs connected, for the masthead to list with a way to disconnect each.
+        async clients({ sessions = [] }) {
+          masthead.setPrograms(sessions, (id) => sendProtocolEvent("client.disconnect", { id }));
           return {};
-        }
-        if (place !== undefined && !(Number.isInteger(place) && place >= 0)) {
-          throw invalid("A place is a whole number: 1 for the first, 0 for the whole item.");
-        }
-        const focusedNow = waitFor(Events.FocusChanged);
-        engine.focus(layer, item);
-        let event = await Promise.race([focusedNow, sleep(2000).then(() => null)]);
-        if (!event?.message) throw invalid(`The layer has no item ${item} that can be focused.`);
-        if (place) {
-          const placed = waitFor(Events.FocusChanged);
-          engine.focusPlace(place);
-          event = (await Promise.race([placed, sleep(2000).then(() => null)])) ?? event;
-          const answer = JSON.parse(event.message);
-          if (answer.place !== place) throw invalid(`The item ${item} has no place ${place}.`);
-          return answer;
-        }
-        return JSON.parse(event.message);
-      },
+        },
 
-      // Steps to the next item or place, or the one before, as ] [ and } { do: items through the
-      // layers `within` (the asking program's), places through the focused item's.
-      async "focus.step"({ by = "item", direction = 1, within }) {
-        if (!["item", "place"].includes(by)) throw invalid("by is item or place.");
-        if (direction !== 1 && direction !== -1) throw invalid("direction is 1 or -1.");
-        if (by === "place") {
-          if (!focused) return {};
+        async subscribe({ events = [] }) {
+          wanted = new Set(events);
+          engine.setReports((wanted.has("camera") ? Reports.Camera : 0) | (wanted.has("pick") ? Reports.Picks : 0));
+          return {};
+        },
+
+        // The hook points programs answer; each is asked with a hook.ask event.
+        async "hooks.set"({ points = [] }) {
+          engine.setHooks((points.includes("hover") ? Hooks.Hover : 0) | (points.includes("click") ? Hooks.Click : 0) |
+                          (points.includes("card") ? Hooks.Card : 0));
+          return {};
+        },
+
+        // A program's answer to a hook ask, `owner`'s, or the default's with no owner.
+        async "hook.answer"({ ask, owner = "", answer = {} }) {
+          engine.answerHook(String(owner), Number(ask) >>> 0, JSON.stringify(answer ?? {}));
+          return {};
+        },
+
+        // A line for the person from the launcher, such as why a program they started didn't take
+        // a command: for `seconds`, 1 to 30.
+        notice({ text, seconds = 10 }) {
+          holdHint.notice(String(text ?? "").slice(0, 400), Math.min(30, Math.max(1, Number(seconds) || 10)) * 1000);
+          return {};
+        },
+
+        // An AI app asks to start a program the person starts themselves: they choose.
+        async "programs.propose"({ name, command }) {
+          return (await theExtensionsPage()).proposeStart({ name: String(name ?? ""), command: String(command ?? "") });
+        },
+      };
+    }
+
+    // What is open, and the layers, focus and stepping programs ask for.
+    function modelCalls() {
+      return {
+        async "api.describe"() {
+          if (names.filter(Boolean).length === 0) throw notOpen();
+          const { files } = await engine.ask(Questions.Files);
+          return { ...describe(), files: files.map(({ document, name, bytes, hash }) => ({ ...fileEntry(document, name), bytes, hash })) };
+        },
+
+        // Rows of the tree, each with its address; those whose names contain `filter`, up to `max`.
+        async "api.structure"({ filter = "", max = 10000, document }) {
+          if (names.filter(Boolean).length === 0) throw notOpen();
+          const wantedName = String(filter).toLowerCase();
+          const rows = [];
+          let count = 0;
+          structure.tree.documents.forEach((d, index) => {
+            if (!d.model || (document !== undefined && document !== index)) return;
+            d.model.forEach((n, node) => {
+              if (wantedName && !n.name.toLowerCase().includes(wantedName)) return;
+              count += 1;
+              if (rows.length < max) {
+                rows.push({ document: index, node, parent: n.parent >= 0 && n.parent < d.model.length ? n.parent : null,
+                            kind: kinds[n.kind] ?? "body", name: n.name, path: pathOf(index, node) });
+              }
+            });
+          });
+          return { count, rows };
+        },
+        async "annotations.list"() { return shownLayers; },
+
+        async "annotations.clear"({ id }) {
+          engine.clearAnnotations(id);
+          return {};
+        },
+
+        async focus({ layer, item, place }) {
+          if (!item) {
+            if (!focused) return {};
+            const left = waitFor(Events.FocusChanged);
+            engine.perform(Actions.LeaveFocus);
+            await Promise.race([left, sleep(2000)]);
+            return {};
+          }
+          if (place !== undefined && !(Number.isInteger(place) && place >= 0)) {
+            throw invalid("A place is a whole number: 1 for the first, 0 for the whole item.");
+          }
+          const focusedNow = waitFor(Events.FocusChanged);
+          engine.focus(layer, item);
+          let event = await Promise.race([focusedNow, sleep(2000).then(() => null)]);
+          if (!event?.message) throw invalid(`The layer has no item ${item} that can be focused.`);
+          if (place) {
+            const placed = waitFor(Events.FocusChanged);
+            engine.focusPlace(place);
+            event = (await Promise.race([placed, sleep(2000).then(() => null)])) ?? event;
+            const answer = JSON.parse(event.message);
+            if (answer.place !== place) throw invalid(`The item ${item} has no place ${place}.`);
+            return answer;
+          }
+          return JSON.parse(event.message);
+        },
+
+        // Steps to the next item or place, or the one before, as ] [ and } { do: items through the
+        // layers `within` (the asking program's), places through the focused item's.
+        async "focus.step"({ by = "item", direction = 1, within }) {
+          if (!["item", "place"].includes(by)) throw invalid("by is item or place.");
+          if (direction !== 1 && direction !== -1) throw invalid("direction is 1 or -1.");
+          if (by === "place") {
+            if (!focused) return {};
+            const stepped = waitFor(Events.FocusChanged);
+            engine.perform(direction > 0 ? Actions.NextPlacement : Actions.PreviousPlacement);
+            const event = await Promise.race([stepped, sleep(2000).then(() => null)]);
+            return event?.message ? JSON.parse(event.message) : {};
+          }
+          const layers = shownLayers.layers.filter((l) => l.shown && (!within || within.includes(l.id)));
+          const items = layers.flatMap((l) => (l.items ?? []).map((i) => ({ layer: l.id, item: i.id })));
+          if (items.length === 0) return {};
+          const at = focusedItem ? items.findIndex((i) => i.layer === focusedItem.layer && i.item === focusedItem.item) : -1;
+          const next = items[at < 0 ? (direction > 0 ? 0 : items.length - 1)
+                                     : (at + direction + items.length) % items.length];
           const stepped = waitFor(Events.FocusChanged);
-          engine.perform(direction > 0 ? Actions.NextPlacement : Actions.PreviousPlacement);
+          engine.focus(next.layer, next.item);
           const event = await Promise.race([stepped, sleep(2000).then(() => null)]);
           return event?.message ? JSON.parse(event.message) : {};
-        }
-        const layers = shownLayers.layers.filter((l) => l.shown && (!within || within.includes(l.id)));
-        const items = layers.flatMap((l) => (l.items ?? []).map((i) => ({ layer: l.id, item: i.id })));
-        if (items.length === 0) return {};
-        const at = focusedItem ? items.findIndex((i) => i.layer === focusedItem.layer && i.item === focusedItem.item) : -1;
-        const next = items[at < 0 ? (direction > 0 ? 0 : items.length - 1)
-                                   : (at + direction + items.length) % items.length];
-        const stepped = waitFor(Events.FocusChanged);
-        engine.focus(next.layer, next.item);
-        const event = await Promise.race([stepped, sleep(2000).then(() => null)]);
-        return event?.message ? JSON.parse(event.message) : {};
-      },
+        },
 
-      // How a focus shows the rest: shown, not remembered, as a picture's context is.
-      async "focus.context"({ context }) {
-        if (!kFocusContexts.includes(context)) throw invalid("The context is quiet, glass or hidden.");
-        engine.setFocusContext(context);
-        structure.context = kFocusContexts.indexOf(context);
-        return {};
-      },
+        // How a focus shows the rest: shown, not remembered, as a picture's context is.
+        async "focus.context"({ context }) {
+          if (!kFocusContexts.includes(context)) throw invalid("The context is quiet, glass or hidden.");
+          engine.setFocusContext(context);
+          structure.context = kFocusContexts.indexOf(context);
+          return {};
+        },
+      };
+    }
 
-      async "camera.get"() { return engine.ask(Questions.Camera); },
+    // Extensions: the person's packages run and proposed, their drawings, appearances and HTML panels,
+    // and the open files' bytes.
+    function extensionCalls() {
+      return {
+        // The person's packages' extensions, which run in the viewer the launcher's requests go to:
+        // started and stopped to match. Answered at once: they start in turn.
+        "extensions.run"({ packages = [], styles = [] }) {
+          window.geometryViewExtensions.styles(Array.isArray(styles) ? styles : []);
+          window.geometryViewExtensions.run(Array.isArray(packages) ? packages : []).catch(() => {});
+          return {};
+        },
 
-      async "camera.set"(camera) {
-        for (const name of ["eye", "target", "up"]) {
-          if (camera[name] !== undefined && !finite(camera[name])) throw invalid(`${name} is three numbers.`);
-        }
-        if (camera.projection !== undefined && !["orthographic", "perspective"].includes(camera.projection)) {
-          throw invalid("The projection is orthographic or perspective.");
-        }
-        engine.setCamera(camera, Boolean(camera.fly));
-        return {};
-      },
+        // An AI app proposes a package: the person sees the install sheet, and chooses.
+        async "extensions.propose"({ id, catalogue }) {
+          if (typeof id !== "string" || !id) throw new Error("Which package: its id.");
+          const answer = await (await theExtensionsPage()).propose({ id, catalogue: typeof catalogue === "string" ? catalogue : null });
+          if (answer.installed) holdHint.notice(`${answer.name} ${answer.version} is installed.`);
+          return answer;
+        },
 
-      async "camera.frame"({ box, from, fly = false }) {
-        if (!box || !finite(box.min) || !finite(box.max)) throw invalid("The box is { min, max }, each three numbers.");
-        if (from !== undefined && !finite(from)) throw invalid("from is three numbers.");
-        engine.frameBox(box, from, fly);
-        return {};
-      },
+        // An extension's drawing (api/2's draw.set): its params as it gave them, as `owner`'s. The
+        // engine reads and checks them; its report is the answer.
+        async "drawing.set"({ owner, params }) {
+          return engine.setDrawing(String(owner), JSON.stringify(params ?? {}));
+        },
 
-      async section({ planes = [] }) {
-        if (!Array.isArray(planes) || planes.length > 6 ||
-            !planes.every((p) => finite(p?.point) && finite(p?.normal))) {
-          throw invalid("A section is up to six planes, each { point, normal }.");
-        }
-        engine.setSectionPlanes(planes);
-        return {};
-      },
+        // `owner`'s drawing `id`, or all of its drawings without one.
+        async "drawing.clear"({ owner, id = "" }) {
+          engine.clearDrawings(String(owner), String(id));
+          return {};
+        },
 
-      // What the person sees. Another view is never drawn in theirs (ADR 0023, decision 2): the
-      // hub has gcli draw it, apart.
-      async picture(view) {
-        if (names.filter(Boolean).length === 0) throw notOpen();
-        if (Object.keys(view ?? {}).length > 0) {
-          throw Object.assign(new Error("The viewer pictures what the person sees: leave the view out."), { code: -32005 });
-        }
-        const blob = await pictureBlob();
-        if (!blob) throw Object.assign(new Error("The viewer could not draw a picture."), { code: -32603 });
-        const bitmap = await createImageBitmap(blob);
-        return { png: toBase64(new Uint8Array(await blob.arrayBuffer())), width: bitmap.width, height: bitmap.height };
-      },
+        // An extension's appearance over the person's state, `owner`'s: its report, or {error}.
+        async "appearance.set"({ owner, params }) {
+          return engine.setAppearance(String(owner), JSON.stringify(params ?? {}));
+        },
 
-      async pick({ x, y }) {
-        if (!Number.isFinite(x) || !Number.isFinite(y)) throw invalid("A pick is at { x, y }, in points.");
-        return pickWithPath(await engine.ask(Questions.Pick, x, y));
-      },
+        // `owner`'s appearance `id`, or all of its own without one.
+        async "appearance.clear"({ owner, id = "" }) {
+          engine.clearAppearances(String(owner), String(id));
+          return {};
+        },
 
-      // The geometry queries (ADR 0023, X10): the engine answers each, reading what it needs.
-      async "scene.query"({ method, params }) {
-        if (!engine) throw notOpen();
-        const answer = await engine.query(method, params ?? {});
-        if (answer?.error) throw Object.assign(new Error(answer.error.message), { code: answer.error.code });
-        return method === "scene.at" ? pickWithPath(answer) : answer;
-      },
-    };
+        // `owner`'s HTML panel `id` (panels.js): shown, in place of the one before; hidden, or all
+        // of `owner`'s without an id; or sent a message.
+        async "html.show"(params) {
+          await htmlPanels.show({ ...params, owner: String(params.owner) });
+          return {};
+        },
+
+        async "html.hide"({ owner, id }) {
+          htmlPanels.hide({ owner: String(owner), id });
+          return {};
+        },
+
+        async "html.post"({ owner, id, message }) {
+          htmlPanels.post({ owner: String(owner), id, message });
+          return {};
+        },
+
+        // An open file's bytes (api/2's files.read, for those the person let read them): `length`
+        // from `offset`, in base64, and the file's size. From the file the person gave, or the
+        // launcher's URL for one it served; a STEP file this page no longer holds, from what it kept.
+        async "files.read"({ document, offset, length }) {
+          const name = names[document];
+          if (!name) throw new Error(`There is no file ${document} open.`);
+          const source = openSources.get(name) ?? (fileKind(name) === "step" ? await sourceFor(name) : null);
+          if (!source) throw new Error(`The viewer no longer holds ${name}: open it again to read it.`);
+          if (typeof source !== "string") {
+            return { size: source.size, bytes: toBase64(new Uint8Array(await source.slice(offset, offset + length).arrayBuffer())) };
+          }
+          const response = await fetch(source, { headers: { Range: `bytes=${offset}-${offset + length - 1}` } });
+          const total = () => Number(/\/(\d+)$/.exec(response.headers.get("Content-Range") ?? "")?.[1]);
+          if (response.status === 416) return { size: total(), bytes: "" };
+          if (!response.ok) throw new Error(`The launcher could not serve ${name} again.`);
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          return response.status === 206 ? { size: total(), bytes: toBase64(bytes) }
+            : { size: bytes.length, bytes: toBase64(bytes.subarray(offset, offset + length)) };
+        },
+      };
+    }
+
+    // The view: the camera, the section, pictures, picks and the geometry queries.
+    function viewCalls() {
+      return {
+        async "camera.get"() { return engine.ask(Questions.Camera); },
+
+        async "camera.set"(camera) {
+          for (const name of ["eye", "target", "up"]) {
+            if (camera[name] !== undefined && !finite(camera[name])) throw invalid(`${name} is three numbers.`);
+          }
+          if (camera.projection !== undefined && !["orthographic", "perspective"].includes(camera.projection)) {
+            throw invalid("The projection is orthographic or perspective.");
+          }
+          engine.setCamera(camera, Boolean(camera.fly));
+          return {};
+        },
+
+        async "camera.frame"({ box, from, fly = false }) {
+          if (!box || !finite(box.min) || !finite(box.max)) throw invalid("The box is { min, max }, each three numbers.");
+          if (from !== undefined && !finite(from)) throw invalid("from is three numbers.");
+          engine.frameBox(box, from, fly);
+          return {};
+        },
+
+        async section({ planes = [] }) {
+          if (!Array.isArray(planes) || planes.length > 6 ||
+              !planes.every((p) => finite(p?.point) && finite(p?.normal))) {
+            throw invalid("A section is up to six planes, each { point, normal }.");
+          }
+          engine.setSectionPlanes(planes);
+          return {};
+        },
+
+        // What the person sees. Another view is never drawn in theirs (ADR 0023, decision 2): the
+        // hub has gcli draw it, apart.
+        async picture(view) {
+          if (names.filter(Boolean).length === 0) throw notOpen();
+          if (Object.keys(view ?? {}).length > 0) {
+            throw Object.assign(new Error("The viewer pictures what the person sees: leave the view out."), { code: -32005 });
+          }
+          const blob = await pictureBlob();
+          if (!blob) throw Object.assign(new Error("The viewer could not draw a picture."), { code: -32603 });
+          const bitmap = await createImageBitmap(blob);
+          return { png: toBase64(new Uint8Array(await blob.arrayBuffer())), width: bitmap.width, height: bitmap.height };
+        },
+
+        async pick({ x, y }) {
+          if (!Number.isFinite(x) || !Number.isFinite(y)) throw invalid("A pick is at { x, y }, in points.");
+          return pickWithPath(await engine.ask(Questions.Pick, x, y));
+        },
+
+        // The geometry queries (ADR 0023, X10): the engine answers each, reading what it needs.
+        async "scene.query"({ method, params }) {
+          if (!engine) throw notOpen();
+          const answer = await engine.query(method, params ?? {});
+          if (answer?.error) throw Object.assign(new Error(answer.error.message), { code: answer.error.code });
+          return method === "scene.at" ? pickWithPath(answer) : answer;
+        },
+      };
+    }
   }
 }
 
