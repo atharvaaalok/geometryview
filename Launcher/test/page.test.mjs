@@ -270,6 +270,10 @@ test("the page opens a STEP file, lists it and pictures it", { skip: !enabled },
   await assert.rejects(viewer.bridge.request("render", { annotations: layer, focus: "nope" }), /no item nope/);
   const focusedShow = await viewer.bridge.request("show", { annotations: layer, focus: "housing" });
   assert.equal(focusedShow.annotations.layer, "focus");
+  // One whose id is in the form a program's layers take shows as a file's own, and is focused so.
+  const asFile = layer.replace('"id":"focus"', '"id":"c1:focus"');
+  const focusedFile = await viewer.bridge.request("show", { annotations: asFile, focus: "housing" });
+  assert.equal(focusedFile.annotations.layer, "file-c1:focus");
 
   await assert.rejects(viewer.bridge.request("render", { isolate: ["no such part"] }),
                        /No part's name contains/);
@@ -2303,4 +2307,23 @@ test("without a launcher, the page keeps packages itself: installed from a catal
                                                  r.onsuccess = r.onerror = r.onblocked = () => done(true); })`).catch(() => {});
     page.close();
   }
+});
+
+test("a launcher that starts again shows nothing the last one's programs showed, as its own sessions or another's",
+     { skip: !enabled }, async () => {
+  const program = await connect({ port: viewer.port, token: viewer.clientToken, protocols: [2, 1], client: { name: "before" } });
+  await program.request("open", { path: model });
+  await program.request("layers.set", { schema: "geometryview.annotations/1", id: "findings", title: "Findings", items: [] });
+  const programLayers = async () => (await viewer.bridge.request("annotations.list")).layers.map((l) => l.id)
+    .filter((id) => /^c\d+:/.test(id));
+  assert.equal((await programLayers()).length, 1);
+  // The launcher goes, and another starts in its place: the page joins it again, and keeps none of
+  // the last one's sessions' layers, which nothing could clear, and its first session's c1 would
+  // take for its own.
+  const { port } = viewer;
+  program.close();
+  await viewer.close();
+  viewer = await startViewer({ port, home: launcherHome, runFile: true, defaultCatalogue: catalogues.default });
+  await viewer.bridge.page(30_000);
+  assert.deepEqual(await programLayers(), []);
 });

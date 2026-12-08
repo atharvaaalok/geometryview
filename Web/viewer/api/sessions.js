@@ -56,12 +56,16 @@ const kMethods2 = ["draw.set", "draw.clear", "draw.focus", "draw.hover", "appear
 // hook is the session's no longer. An answer not come in kHookWaitMs is not waited for.
 const kHookPoints = ["hover", "click", "card"];
 const kHookTargets = 1000; // a session's hook scope's targets, at most
+// The viewer's own wait for an answer, from when it asks (core_hooks.cpp, kHoverSeconds…; hub.test
+// holds them the same); and what the ask and answer take between it and the hub, before it.
 const kHookBudgetMs = { hover: 50, click: 200, card: 200 };
+const kHookMarginMs = 5;
 // An extension inside the viewer answers without a socket between: its answers have less time.
 const kInsideBudgetMs = { hover: 4, click: 16, card: 16 };
 const kLateInARow = 3;
 const kHookWaitMs = 2000;
-const kOwnEvents2 = ["hooks.off", "html.message", "html.closed"];
+// `host` (2.3): what the session is offered changed, as the viewer requests go to did.
+const kOwnEvents2 = ["hooks.off", "html.message", "html.closed", "host"];
 // HTML panels (ADR 0023, decision 5): a session's pages beside the view or in a sheet, each of
 // them and each message to or from one at most so large. Sizes are in points, clamped to these.
 const kHtmlPerSession = 4;
@@ -163,8 +167,23 @@ export class ProtocolError extends Error {
   }
 }
 
-/// The capability report `hello` answers with (welcome-1.schema.json; version 2's adds `groups`
-/// and `drawing`).
+// What a viewer does from each version on, as protocol 2.2 (0.13) and 2.1 (0.12) added it: a
+// viewer before one, a Mac app not yet updated that joins a newer launcher, is offered none of it,
+// and speaks the `protocol` before. Each hook's scope, a drawing's dimensions and mesh looks, and
+// camera.frame's turn came with 0.13 too (welcome, #lacks).
+const kSince = [
+  { version: "0.13.0", protocol: "2.1", methods: ["draw.focus", "draw.hover", "views.set", "views.clear", "camera.back"],
+    events: ["pointer", "key"] },
+  { version: "0.12.0", protocol: "2.0", methods: ["files.read"], events: [] },
+];
+
+// Whether GeometryView `version` is before `than`, both x.y.z.
+function before(version, than) {
+  const a = String(version).split(".").map(Number), b = than.split(".").map(Number);
+  for (let i = 0; i < 3; ++i) if ((a[i] || 0) !== b[i]) return (a[i] || 0) < b[i];
+  return false;
+}
+
 // Bytes as base64, in Node and in a page alike.
 function base64Of(bytes) {
   if (typeof Buffer !== "undefined") return Buffer.from(bytes.buffer ?? bytes, bytes.byteOffset ?? 0, bytes.length).toString("base64");
@@ -173,13 +192,19 @@ function base64Of(bytes) {
   return btoa(binary);
 }
 
-export function welcome(version, surface = "browser", protocol = 1) {
+/// The capability report `hello` answers with (welcome-1.schema.json; version 2's adds `groups`
+/// and `drawing`): what a viewer of GeometryView `viewer`, on `surface`, does, through a hub of
+/// `version`. A viewer older than its hub is offered only what it does (kSince).
+export function welcome(version, surface = "browser", protocol = 1, viewer = version) {
   const two = protocol === 2;
+  const older = kSince.filter((since) => before(viewer, since.version));
+  const lacks = new Set(older.flatMap((since) => [...since.methods, ...since.events]));
+  const latest = older.length === 0; // 0.13's, or later
   return {
-    protocol: two ? kProtocol2 : kProtocol,
-    ...(two ? { groups: kGroups } : {}),
+    protocol: two ? (older.at(-1)?.protocol ?? kProtocol2) : before(viewer, "0.12.0") ? "1.1" : kProtocol,
+    ...(two ? { groups: kGroups.filter((group) => latest || group !== "views") } : {}),
     preview: true,
-    host: { version, surface },
+    host: { version: viewer, surface },
     schemas: ["geometryview.annotations/1"],
     annotations: {
       shapes: ["point", "polyline", "circle", "axis", "box", "mesh", "dimension"],
@@ -191,8 +216,8 @@ export function welcome(version, surface = "browser", protocol = 1) {
       // events name the item hovered.
       features: ["places", "show", "hover", "facts", "group", "detail"],
     },
-    methods: two ? [...kMethods, ...kMethods2] : kMethods,
-    events: [...kEvents, ...kOwnEvents, ...(two ? [...kEvents2, ...kOwnEvents2] : [])],
+    methods: (two ? [...kMethods, ...kMethods2] : kMethods).filter((method) => !lacks.has(method)),
+    events: [...kEvents, ...kOwnEvents, ...(two ? [...kEvents2, ...kOwnEvents2] : [])].filter((event) => !lacks.has(event)),
     ...(two ? {
       scene: { queries: kSceneQueries, triangles: kSceneTriangles },
       appearance: {
@@ -202,18 +227,17 @@ export function welcome(version, surface = "browser", protocol = 1) {
       },
       drawing: {
         most: kDrawingsPerSession,
-        items: ["line", "point", "text", "mesh", "legend", "dimension"],
+        items: ["line", "point", "text", "mesh", "legend", ...(latest ? ["dimension"] : [])],
         maps: ["viridis", "inferno", "coolwarm", "grey"],
         shapes: ["disc", "square", "diamond", "cross"],
         hidden: ["dashed", "hide", "faint", "over"],
         patterns: ["solid", "dashed", "phantom", "centre"],
         anchors: ["model", "view"],
         layouts: ["fixed", "service"],
-        mesh: ["cap", "edges", "outline"],
-        focusMeshes: kFocusMeshes,
+        ...(latest ? { mesh: ["cap", "edges", "outline"], focusMeshes: kFocusMeshes } : {}),
       },
-      views: { most: kViewsPerSession },
-      hooks: { points: kHookPoints, scopes: ["all", "own"], budgetMs: kHookBudgetMs },
+      ...(latest ? { views: { most: kViewsPerSession } } : {}),
+      hooks: { points: kHookPoints, ...(latest ? { scopes: ["all", "own"] } : {}), budgetMs: kHookBudgetMs },
       toolbar: { most: kMostToolbar, icons: kToolbarIcons },
       html: { most: kHtmlPerSession, bytes: kHtmlBytes, messageBytes: kHtmlMessageBytes,
               where: Object.keys(kHtmlSizes) },
@@ -273,11 +297,19 @@ export class Sessions {
   #ranks = new Map(); // each hooked program's place in the person's order
   #hooked = ""; // the hook points the viewer was last told programs answer, joined
   #nextAsk = 1;
+  // The layers sessions known by an id left as they closed, as the viewer knows them, to that id:
+  // the next session with the id clears them as it says hello.
+  #leftLayers = new Map();
+  // When each thing a session shows was set, counted across the hub, so a viewer that becomes the
+  // newest is shown it all in the order the last one was; and the sessions whose focus and hover
+  // show now, of the one of each a viewer has.
+  #stamp = 1;
+  #holders = { focus: null, hover: null };
 
   /// `bridge` reaches the viewer: `request(method, params, {waitMs, timeoutMs})`, `connected`,
   /// `kind` ("browser", "mac" or "iphone"), and `onevent` and `onattach`, which the hub sets; where there may
-  /// be more than one viewer, `requestTo(viewer, method, params, {timeoutMs})` too, `onevent` is
-  /// told which viewer sent it, and `onattach` which one requests went to before.
+  /// be more than one viewer, `requestTo(viewer, method, params, {timeoutMs})` and `pages` too,
+  /// `onevent` is told which viewer sent it, and `onattach` which one requests went to before.
   /// `order` keeps the person's order of programs: `ranks(names)` and `move(name, index)`.
   /// `authorise(token)` says whether a program outside may say hello with this token; none may
   /// without it. `open(params, page)` opens a file by path for a program outside; without it,
@@ -329,20 +361,43 @@ export class Sessions {
       const anything = () => this.#declaring().length > 0 || this.#waiting().length > 0;
       if (this.#programs) this.#quietly(this.#followFiles().then(() => (anything() ? this.#declare() : null)), "programs");
       else if (anything()) this.#quietly(this.#declare(), "programs");
-      // Programs' layers, drawings, appearances and HTML panels, as they were: a page reloaded
-      // shows them again, and so does one that is the newest now.
+      // Programs' layers, drawings, appearances, views and HTML panels, as they were: a page
+      // reloaded shows them again, and so does one that is the newest now. In the order they were
+      // set, every session's together, so the same wins where two give the same; and what is still
+      // on its way to the viewer before, which is kept as it is asked for.
       const show = (method, params) =>
         this.#quietly(this.#bridge.request(method, params, { waitMs: 0, timeoutMs: 10_000 }), method);
+      const shows = [];
       for (const session of this.#sessions) {
+        const owner = this.#owner(session);
+        const add = (key, method, params) => shows.push({ at: session.stamps.get(key) ?? 0, method, params });
         for (const document of session.layers.values()) {
-          show("annotations", { text: JSON.stringify({ ...document, id: this.#layerId(session, document.id) }) });
+          add(`layer ${document.id}`, "annotations",
+              { text: JSON.stringify({ ...document, id: this.#layerId(session, document.id) }) });
         }
-        for (const params of session.drawings.values()) show("drawing.set", { owner: this.#owner(session), params });
-        for (const params of session.appearances.values()) show("appearance.set", { owner: this.#owner(session), params });
-        for (const params of session.views.values()) show("present", { owner: this.#owner(session), method: "views.set", params });
-        if (session.focus) show("present", { owner: this.#owner(session), method: "draw.focus", params: session.focus });
-        if (session.hover) show("present", { owner: this.#owner(session), method: "draw.hover", params: session.hover });
-        for (const shown of session.html.values()) show("html.show", shown);
+        for (const params of session.drawings.values()) add(`drawing ${params.id}`, "drawing.set", { owner, params });
+        for (const params of session.appearances.values()) {
+          add(`appearance ${params.id}`, "appearance.set", { owner, params });
+        }
+        for (const params of session.views.values()) {
+          add(`view ${params.id}`, "present", { owner, method: "views.set", params });
+        }
+        for (const shown of session.html.values()) add(`html ${shown.id}`, "html.show", shown);
+      }
+      for (const { method, params } of shows.sort((a, b) => a.at - b.at)) show(method, params);
+      // The one focus and hover a viewer has: their holders', once their drawings are there.
+      for (const [key, method] of [["focus", "draw.focus"], ["hover", "draw.hover"]]) {
+        const holder = this.#holders[key];
+        if (holder?.[key]) show("present", { owner: this.#owner(holder), method, params: holder[key] });
+      }
+      // What each session is offered is this viewer's: told it, if that changed.
+      for (const session of this.#sessions) {
+        if (!session.client) continue;
+        const report = this.#offer(session);
+        const key = JSON.stringify(report);
+        if (key === session.offered) continue;
+        session.offered = key;
+        if (session.protocol === 2) this.#deliver(session, "host", { method: "host", params: report });
       }
     };
   }
@@ -393,6 +448,7 @@ export class Sessions {
                       appearances: new Map(), // the same
                       views: new Map(), // id to its view, in the order set
                       focus: null, hover: null, // its drawn item focused and hovered, as sent
+                      stamps: new Map(), // "<kind> <id>" to when what it shows was set (#stamp)
                       commands: [], panels: new Map(), declared: 0,
                       hooks: new Set(), late: new Map(), asks: new Map(), // hook points, late answers, asks out
                       hooksOff: new Set(), // taken from it for answering late
@@ -404,6 +460,9 @@ export class Sessions {
     connection.ondrain = () => this.#flush(session);
     connection.onclose = () => {
       this.#sessions.delete(session);
+      // Its layers stay, until the program or extension it was runs again (#hello).
+      const known = session.client ? this.#identity(session) : null;
+      if (known) for (const id of session.layers.keys()) this.#leftLayers.set(this.#layerId(session, id), known);
       this.#subscribe();
       if (session.client) this.#listSessions();
       // Its commands and panels go with it: nothing would answer them. So do its drawings and
@@ -411,6 +470,7 @@ export class Sessions {
       if (session.declared > 0) this.#quietly(this.#declare(), "programs");
       // Its hook points pass to the next in order, or back to the viewer; what it was asked, too.
       for (const finish of [...session.asks.values()]) finish(null, false);
+      for (const key of ["focus", "hover"]) if (this.#holders[key] === session) this.#holders[key] = null;
       if (session.hooks.size > 0) {
         session.hooks.clear();
         this.#quietly(this.#hooksChanged(), "hooks.set");
@@ -538,26 +598,102 @@ export class Sessions {
     // Its package, if it has one: its files, panels and hook points are its manifest's.
     const known = this.#identity(session);
     session.package = known && this.#packages ? this.#packages.of(known) : null;
+    if (known) this.#clearLeft(known);
+    const report = this.#offer(session);
+    session.offered = JSON.stringify(report);
+    this.#answer(session, id, report);
+    this.#listSessions();
+  }
+
+  // What a session is offered, and no more, by the viewer requests go to now: an extension inside
+  // opens no file by path and runs no others' commands; a hub that opens none offers no open.
+  #offer(session) {
+    const known = this.#identity(session);
     const surface = ["mac", "iphone"].includes(this.#bridge.kind) ? this.#bridge.kind : "browser";
-    const report = welcome(this.#version, surface, session.protocol);
-    // What this session is offered, and no more: an extension inside opens no file by path and
-    // runs no others' commands; a hub that opens none offers no open.
+    const report = welcome(this.#version, surface, session.protocol, this.#viewerVersion());
     const refused = new Set([...(session.inside ? ["open", "commands.list", "commands.run"] : []),
                              ...(this.#open ? [] : ["open"])]);
     report.methods = report.methods.filter((method) => !refused.has(method));
     if (session.protocol === 2) {
       const storage = Boolean(known && this.#storage);
+      const lacks = this.#lacks();
       report.methods = [...report.methods,
                         ...(storage ? ["storage.get", "storage.set"] : []),
                         ...(session.package ? ["package.read"] : []),
-                        ...(this.#readsFiles(session) ? ["files.read"] : []),
+                        ...(this.#readsFiles(session) && !lacks.has("files.read") ? ["files.read"] : []),
                         ...(!session.inside && !session.program ? Object.keys(this.#methods) : [])];
       if (storage) report.groups = [...report.groups, "storage"];
       if (session.package) report.package = { id: session.package.id, version: session.package.manifest.version };
     }
-    this.#answer(session, id, session.inside && session.protocol === 2
-      ? { ...report, inside: session.inside, hooks: { ...report.hooks, budgetMs: this.#budget(session) } } : report);
-    this.#listSessions();
+    return session.inside && session.protocol === 2
+      ? { ...report, inside: session.inside, hooks: { ...report.hooks, budgetMs: this.#budget(session) } } : report;
+  }
+
+  // The GeometryView the viewer requests go to is: where it didn't say, as a page the launcher
+  // serves doesn't, this hub's own.
+  #viewerVersion() {
+    return this.#bridge.version ?? this.#version;
+  }
+
+  // What the viewer requests go to doesn't do, as kSince says it: methods and events, each to the
+  // version that does it.
+  #lacks() {
+    const viewer = this.#viewerVersion();
+    return new Map(kSince.filter((since) => before(viewer, since.version))
+      .flatMap((since) => [...since.methods, ...since.events].map((name) => [name, since.version])));
+  }
+
+  // What isn't offered while the viewer is older than `version`, said so.
+  #notOffered(what, version = null) {
+    const viewer = { mac: "The Mac app", iphone: "The iPhone's viewer" }[this.#bridge.kind] ?? "The viewer";
+    return new ProtocolError(Codes.NotOffered, `${viewer} here, GeometryView ${this.#viewerVersion()}, doesn't offer ` +
+                             `${what}: ${version ? `GeometryView ${version} or later does` : "a later GeometryView may"}.`);
+  }
+
+  // What the last runs of the program or extension known by `id` left: its layers, on every viewer.
+  #clearLeft(id) {
+    for (const [layer, known] of this.#leftLayers) {
+      if (known !== id) continue;
+      this.#leftLayers.delete(layer);
+      this.#tellEvery("annotations.clear", { id: layer });
+    }
+  }
+
+  // Tells every viewer connected, where there may be several, else the one there is.
+  #tellEvery(method, params) {
+    if (!this.#bridge.connected) return;
+    for (const viewer of this.#bridge.pages ?? [null]) {
+      this.#quietly(viewer ? this.#bridge.requestTo(viewer, method, params, { timeoutMs: 10_000 })
+                           : this.#bridge.request(method, params, { waitMs: 0, timeoutMs: 10_000 }), method);
+    }
+  }
+
+  // Keeps what a session asks a viewer to show as it asks, stamped, so a viewer that becomes the
+  // newest before the answer comes is shown it too; `send()` asks. Refused, it is taken back, and
+  // what was there before stays. One kept in place, as the viewer keeps layers and drawings set
+  // again, keeps its first stamp; the others go last, as the viewer has them.
+  async #keep(session, kept, kind, id, value, send, { last = true } = {}) {
+    const key = `${kind} ${id}`;
+    const before = { had: kept.has(id), value: kept.get(id), stamp: session.stamps.get(key) };
+    const stamp = last || !before.had ? this.#stamp++ : before.stamp;
+    if (last) kept.delete(id);
+    kept.set(id, value);
+    session.stamps.set(key, stamp);
+    try {
+      return await send();
+    } catch (error) {
+      // Gone with the viewer it went to, it is still shown on the next, which was shown it.
+      if (!error?.gone && kept.get(id) === value && session.stamps.get(key) === stamp) {
+        if (before.had) {
+          kept.set(id, before.value);
+          session.stamps.set(key, before.stamp);
+        } else {
+          kept.delete(id);
+          session.stamps.delete(key);
+        }
+      }
+      throw error;
+    }
   }
 
   // A picture: what the person sees, or a view asked for (viewOf), with a layer and item of this
@@ -658,16 +794,25 @@ export class Sessions {
       throw new ProtocolError(Codes.InvalidParams,
                               `A client's layer id is ${kLayerIdLength - viewerId.length + document.id.length} characters at most.`);
     }
-    const report = await this.#page("annotations", { text: JSON.stringify({ ...document, id: viewerId }) });
-    session.layers.set(document.id, document);
+    const report = await this.#keep(session, session.layers, "layer", document.id, document,
+                                    () => this.#page("annotations", { text: JSON.stringify({ ...document, id: viewerId }) }),
+                                    { last: false });
     return this.#ownIds(session, report);
   }
 
   // A session's call, answered by the group its method is of, or, if none answers it, by what
   // the hub was given to offer (#offered).
   async #call(session, method, params) {
-    const answer = await this.#callIn(kCallGroups.get(method.split(".")[0]), session, method, params);
-    return answer === kUnanswered ? this.#offered(session, method, params) : answer;
+    const needs = session.protocol === 2 ? this.#lacks().get(method) : undefined;
+    if (needs) throw this.#notOffered(method, needs);
+    try {
+      const answer = await this.#callIn(kCallGroups.get(method.split(".")[0]), session, method, params);
+      return answer === kUnanswered ? this.#offered(session, method, params) : answer;
+    } catch (error) {
+      // The viewer doesn't know what it was asked: it is older than this hub.
+      if (error instanceof ProtocolError || error?.code !== Codes.NoMethod) throw error;
+      throw this.#notOffered(method);
+    }
   }
 
   #callIn(group, session, method, params) {
@@ -816,6 +961,9 @@ export class Sessions {
       case "camera.frame":
         if (params.turn !== undefined && typeof params.turn !== "boolean") throw invalid("turn is true or false.");
         if (params.turn !== undefined) requireTwo(session, "camera.frame's turn");
+        if (params.turn !== undefined && before(this.#viewerVersion(), "0.13.0")) {
+          throw this.#notOffered("camera.frame's turn", "0.13.0");
+        }
         return this.#page(method, params);
 
       case "camera.get":
@@ -850,10 +998,9 @@ export class Sessions {
           throw new ProtocolError(Codes.OverLimit, `A session shows ${kViewsPerSession} views at most: clear one first.`);
         }
         const view = { id: params.id, at: params.at, size: params.size, ...(params.letter ? { letter: params.letter } : {}) };
-        await this.#page("present", { owner: this.#owner(session), method, params: view });
         // Set again, it goes last: the last set shows.
-        session.views.delete(view.id);
-        session.views.set(view.id, view);
+        await this.#keep(session, session.views, "view", view.id, view,
+                         () => this.#page("present", { owner: this.#owner(session), method, params: view }));
         return {};
       }
 
@@ -929,19 +1076,32 @@ export class Sessions {
       }
 
       // Every program's commands, as the person sees them, for MCP's run_command: the AI app's,
-      // and a program's outside; an extension inside hears of none but its own.
-      case "commands.list":
+      // and a program's outside; an extension inside hears of none but its own. A package's,
+      // shown before its program runs, says which it `starts`.
+      case "commands.list": {
         if (session.inside) throw new ProtocolError(Codes.NotOffered, "An extension inside the viewer lists no others' commands.");
+        const listed = this.#programs?.list() ?? [];
+        const starts = (client) => {
+          const id = this.#waitingPackage(client);
+          return { id, state: listed.find((p) => p.id === id)?.state };
+        };
         return {
-          commands: this.#declaring().flatMap((s) => s.commands.map((command) => ({
+          commands: [...this.#declaring().flatMap((s) => s.commands.map((command) => ({
             client: { id: s.id, ...s.client }, id: command?.id, title: command?.title,
             key: this.#keys.get(`${s.id} ${command?.id}`) ?? null,
-          }))),
+          }))), ...this.#waiting(listed).flatMap((program) => program.commands.map((command) => ({
+            client: { id: program.client, name: program.name, version: program.version }, id: command.id,
+            title: command.title, key: this.#keys.get(`${program.client} ${command.id}`) ?? null,
+            starts: starts(program.client),
+          })))],
         };
+      }
 
       // Uses a program's command as the person would.
       case "commands.run": {
         if (session.inside) throw new ProtocolError(Codes.NotOffered, "An extension inside the viewer runs no others' commands.");
+        const waiting = this.#waitingPackage(params.client);
+        if (waiting !== undefined) return this.#runWaiting(waiting, params.command);
         const owner = [...this.#sessions].find((s) => s.id === params.client && s.client);
         if (!owner || !owner.commands.some((command) => command?.id === params.command)) {
           throw new ProtocolError(Codes.InvalidParams, `No program has the command ${params.command}.`);
@@ -961,9 +1121,12 @@ export class Sessions {
       case "subscribe": {
         const events = (Array.isArray(params.events) ? params.events : [])
           .filter((e) => !kOwnEvents.includes(e) && !kOwnEvents2.includes(e));
-        const offered = session.protocol >= 2 ? [...kEvents, ...kEvents2] : kEvents;
+        const lacks = this.#lacks();
+        const offered = (session.protocol >= 2 ? [...kEvents, ...kEvents2] : kEvents).filter((event) => !lacks.has(event));
         const unknown = events.filter((event) => !offered.includes(event));
         if (unknown.length > 0) {
+          const needs = unknown.map((event) => lacks.get(event)).find(Boolean);
+          if (needs) throw this.#notOffered(unknown.join(", "), needs);
           throw new ProtocolError(Codes.NotOffered, `Not offered: ${unknown.join(", ")}.`, { events: offered });
         }
         session.events = new Set(events);
@@ -1006,6 +1169,10 @@ export class Sessions {
         if (targets.length > 0 && params.scope !== "own") {
           throw new ProtocolError(Codes.InvalidParams, 'A hook\'s targets are for the scope "own".');
         }
+        if ((params.scope !== undefined || params.faces !== undefined || params.targets !== undefined) &&
+            before(this.#viewerVersion(), "0.13.0")) {
+          throw this.#notOffered("a hook's scope", "0.13.0");
+        }
         const own = params.scope === "own";
         session.scope = { own, faces: params.faces ?? !own, targets };
         session.hooks = new Set(params.points);
@@ -1036,9 +1203,12 @@ export class Sessions {
         if (!session.drawings.has(params.id) && session.drawings.size >= kDrawingsPerSession) {
           throw new ProtocolError(Codes.OverLimit, `A session shows ${kDrawingsPerSession} drawings at most: clear one first.`);
         }
-        const report = await this.#page("drawing.set", { owner: this.#owner(session), params });
-        if (report?.error) throw new ProtocolError(Codes.InvalidParams, report.error);
-        session.drawings.set(params.id, withKeptMeshes(params, session.drawings.get(params.id)));
+        const report = await this.#keep(session, session.drawings, "drawing", params.id,
+                                        withKeptMeshes(params, session.drawings.get(params.id)), async () => {
+          const answer = await this.#page("drawing.set", { owner: this.#owner(session), params });
+          if (answer?.error) throw new ProtocolError(Codes.InvalidParams, answer.error);
+          return answer;
+        }, { last: false });
         const { owner, ...rest } = report ?? {};
         return rest;
       }
@@ -1055,7 +1225,10 @@ export class Sessions {
         else session.drawings.delete(params.id);
         // Its focus and hover go with the drawing, as the viewer lets them go.
         for (const key of ["focus", "hover"]) {
-          if (session[key] && (params.id === undefined || session[key].drawing === params.id)) session[key] = null;
+          if (session[key] && (params.id === undefined || session[key].drawing === params.id)) {
+            session[key] = null;
+            if (this.#holders[key] === session) this.#holders[key] = null;
+          }
         }
         return {};
       }
@@ -1079,9 +1252,22 @@ export class Sessions {
           }
           item = { drawing: params.drawing, item: params.item, ...(focus && params.meshes ? { meshes: params.meshes } : {}) };
         }
+        // The viewer has one of each: the last set, by any session, until it is left. Kept as it is
+        // asked, as #keep keeps the rest.
         const key = focus ? "focus" : "hover";
-        if (item || session[key]) await this.#page("present", { owner: this.#owner(session), method, params: item ?? {} });
+        const before = { item: session[key], holder: this.#holders[key] };
         session[key] = item;
+        if (item) this.#holders[key] = session;
+        else if (before.holder === session) this.#holders[key] = null;
+        try {
+          if (item || before.item) await this.#page("present", { owner: this.#owner(session), method, params: item ?? {} });
+        } catch (error) {
+          if (!error?.gone && session[key] === item) {
+            session[key] = before.item;
+            this.#holders[key] = before.holder;
+          }
+          throw error;
+        }
         return {};
       }
 
@@ -1095,11 +1281,12 @@ export class Sessions {
         if (!session.appearances.has(params.id) && session.appearances.size >= kAppearancesPerSession) {
           throw new ProtocolError(Codes.OverLimit, `A session shows ${kAppearancesPerSession} appearances at most: clear one first.`);
         }
-        const report = await this.#page("appearance.set", { owner: this.#owner(session), params });
-        if (report?.error) throw new ProtocolError(Codes.InvalidParams, report.error);
         // Set again, it goes last, as the viewer has it: it wins where another gives the same.
-        session.appearances.delete(params.id);
-        session.appearances.set(params.id, params);
+        const report = await this.#keep(session, session.appearances, "appearance", params.id, params, async () => {
+          const answer = await this.#page("appearance.set", { owner: this.#owner(session), params });
+          if (answer?.error) throw new ProtocolError(Codes.InvalidParams, answer.error);
+          return answer;
+        });
         const { owner, ...rest } = report ?? {};
         return rest;
       }
@@ -1161,7 +1348,9 @@ export class Sessions {
         }
         const shown = { owner: this.#owner(session), id: params.id, title: (params.title ?? "").slice(0, kHtmlTitleLength),
                         html: params.html, where, ...size, program: session.client?.name ?? "" };
+        session.html.delete(params.id);
         session.html.set(params.id, shown);
+        session.stamps.set(`html ${params.id}`, this.#stamp++);
         if (!this.#bridge.connected) return { shown: false };
         await this.#page("html.show", shown);
         return { shown: true };
@@ -1375,27 +1564,59 @@ export class Sessions {
     }
   }
 
-  // The viewer asks what to do at a hook point: each program that answers it, in order, until one
-  // answers other than `default`; its answer goes back, or `default` if all passed.
+  // The viewer asks what to do at a hook point: every program that answers it, at once, as the
+  // viewer waits for them all together. The answer, or `default` if all passed, goes back.
   async #hookAsk({ ask, point, for: owners, ...asked } = {}, viewer = null) {
     if (!kHookPoints.includes(point) || !Number.isInteger(ask)) return;
-    let answer = { default: true };
-    let owner = "";
-    // Those whose scope takes in what is under, where the viewer says (0.13); else every one.
-    const asking = this.#hookOwners(point).filter((s) => !Array.isArray(owners) || owners.includes(this.#owner(s)));
-    for (const session of asking) {
-      const reply = await this.#askHook(session, point, asked);
-      if (!reply || reply.default === true) continue;
-      answer = this.#hookAnswer(session, point, reply);
-      owner = this.#owner(session);
-      break;
-    }
+    const asking = this.#hookOwners(point).filter((s) => this.#asksOf(s, point, owners, asked));
+    const chosen = await this.#firstAnswer(asking, point, asked);
+    const answer = chosen ? this.#hookAnswer(chosen.session, point, chosen.reply) : { default: true };
+    const owner = chosen ? this.#owner(chosen.session) : "";
     if (!this.#bridge.connected) return;
     // To the viewer that asked, though another may be the newest by now.
     const params = { ask, owner, answer };
     await this.#quietly(viewer ? this.#bridge.requestTo(viewer, "hook.answer", params, { timeoutMs: 10_000 })
                                : this.#bridge.request("hook.answer", params, { waitMs: 0, timeoutMs: 10_000 }),
                         "hook.answer");
+  }
+
+  // Whether a session is asked at a hook point: those whose scope takes in what is under, where the
+  // viewer says (0.13); the card, of one scoped to its own, only about its own item focused; else
+  // every one.
+  #asksOf(session, point, owners, asked) {
+    if (Array.isArray(owners)) return owners.includes(this.#owner(session));
+    if (point === "card" && session.scope.own) return this.#ownId(session, asked.focus?.layer) !== null;
+    return true;
+  }
+
+  // Asks each of `asking` at once, and settles on the first in their order to answer other than
+  // `default`, once all before it have passed, or haven't answered as the viewer's time runs out:
+  // `{session, reply}`, or null if all pass.
+  #firstAnswer(asking, point, asked) {
+    return new Promise((resolve) => {
+      const replies = asking.map(() => undefined); // undefined while awaited; null for none
+      let late = false;
+      const settle = (chosen) => {
+        clearTimeout(timer);
+        resolve(chosen);
+      };
+      const choose = () => {
+        for (let i = 0; i < asking.length; ++i) {
+          if (replies[i] === undefined && !late) return;
+          if (replies[i] && replies[i].default !== true) return settle({ session: asking[i], reply: replies[i] });
+        }
+        if (replies.every((reply) => reply !== undefined)) settle(null);
+      };
+      const timer = setTimeout(() => {
+        late = true;
+        choose();
+      }, kHookBudgetMs[point] - kHookMarginMs);
+      asking.forEach((session, i) => this.#askHook(session, point, asked).then((reply) => {
+        replies[i] = reply;
+        choose();
+      }));
+      choose();
+    });
   }
 
   // What a hook point is asked with, as this session may hear it: what is under the pointer, or
@@ -1573,19 +1794,44 @@ export class Sessions {
   }
 
   // Each enabled package's program that hasn't declared anything yet: its manifest's commands,
-  // shown as the program's would be, and its state, under a client number of its own.
+  // shown as the program's would be, and its state, under a client number of its own. Their keys
+  // are taken only once it runs: a key pressed by chance, or meant for another, starts nothing.
   #waiting(listed = this.#programs?.list() ?? []) {
     if (!this.#packages) return [];
     return listed.flatMap((program) => {
       if (!program.enabled) return [];
       if (this.#programSession(program.id)?.declared > 0) return [];
+      const keys = program.state === "running";
       const commands = (this.#packages.of(program.id)?.manifest?.contributes?.commands ?? [])
         .filter((command) => this.#shows(command.when))
-        .map(({ id, title, key, toolbar }) => ({ id, title, ...(key ? { key } : {}), ...(toolbar ? { toolbar } : {}) }));
+        .map(({ id, title, key, toolbar }) => ({ id, title, ...(key && keys ? { key } : {}), ...(toolbar ? { toolbar } : {}) }));
       if (!this.#waitingClients.has(program.id)) this.#waitingClients.set(program.id, this.#nextWaiting++);
       return [{ client: this.#waitingClients.get(program.id), name: program.name, version: program.version ?? "",
                 commands, panels: this.#programPanel(program, 0) }];
     });
+  }
+
+  // The package a client number shown before its program ran is, or undefined.
+  #waitingPackage(client) {
+    return [...this.#waitingClients].find(([, number]) => number === client)?.[0];
+  }
+
+  // A package's command, as listed before its program ran, run for the AI app: held for the
+  // program until it declares it, as the person's press is, and answered once it has. Only a
+  // program that runs, or has, takes it: programs.propose starts one, asking the person where it
+  // must; another program may not.
+  #runWaiting(id, command) {
+    const program = this.#programs?.list().find((p) => p.id === id);
+    const offered = [...(this.#packages?.of(id)?.manifest?.contributes?.commands ?? []),
+                     ...(this.#programSession(id)?.commands ?? [])];
+    if (!program || !offered.some((c) => c?.id === command)) {
+      throw new ProtocolError(Codes.InvalidParams, `No program has the command ${command}.`);
+    }
+    if (program.state !== "running") {
+      throw new ProtocolError(Codes.NotOffered, `${program.name} isn't running, so it can't take ${command}: ` +
+                              "programs.propose starts it, asking the person where it must.");
+    }
+    return new Promise((resolve, reject) => this.#press(id, command, { resolve, reject }));
   }
 
   // A package's program's state, and Start or Stop: a panel of its own, if it has room for one.
@@ -1637,34 +1883,40 @@ export class Sessions {
   }
 
   // A package's command pressed before its program declared it: started, and the command held for
-  // it. If it hasn't declared the command in kPressWaitMs, the person is told why.
-  #press(id, command) {
+  // it. If it hasn't declared the command in kPressWaitMs, the person is told why; or, run for the
+  // AI app, `waiter` is.
+  #press(id, command, waiter = null) {
     const program = this.#programs.list().find((p) => p.id === id);
     if (!program) return;
     const session = this.#programSession(id);
     if (session?.commands.some((c) => c?.id === command)) {
       this.#deliver(session, "command", { method: "command", params: { command } });
+      waiter?.resolve({});
       return;
     }
-    clearTimeout(this.#pressed.get(id)?.timer);
-    const pressed = { command };
-    pressed.timer = setTimeout(() => {
+    const before = this.#pressed.get(id);
+    if (before) {
+      clearTimeout(before.timer);
+      before.waiter?.reject(new ProtocolError(Codes.InvalidParams, `${program.name} was given ${command} before it took ${before.command}.`));
+    }
+    const pressed = { command, waiter };
+    const fail = (text) => {
       if (this.#pressed.get(id) !== pressed) return;
+      clearTimeout(pressed.timer);
       this.#pressed.delete(id);
+      if (waiter) waiter.reject(new ProtocolError(Codes.Internal, text));
+      else this.#notice(text);
+    };
+    pressed.timer = setTimeout(() => {
       const now = this.#programs.list().find((p) => p.id === id) ?? program;
       const why = now.state === "failed" || now.state === "restarting" ? ` ${now.why}`
         : now.state === "running" ? " It is running, but didn't offer that command." : ` It is ${now.state}.`;
-      this.#notice(`${program.name} didn't take the command in ${kPressWaitMs / 1000} seconds.${why} Its log: ${now.log}`);
+      fail(`${program.name} didn't take the command in ${kPressWaitMs / 1000} seconds.${why} Its log: ${now.log}`);
     }, kPressWaitMs);
     pressed.timer.unref?.();
     this.#pressed.set(id, pressed);
     if (program.state !== "running") this.#notice(`Starting ${program.name}…`, 2);
-    this.#programs.start(id).catch((error) => {
-      if (this.#pressed.get(id) !== pressed) return;
-      clearTimeout(pressed.timer);
-      this.#pressed.delete(id);
-      this.#notice(`${program.name} didn't start: ${error?.message ?? error}`);
-    });
+    this.#programs.start(id).catch((error) => fail(`${program.name} didn't start: ${error?.message ?? error}`));
   }
 
   // A package's program declared its commands: one pressed before it did reaches it now.
@@ -1675,6 +1927,7 @@ export class Sessions {
     clearTimeout(pressed.timer);
     this.#pressed.delete(id);
     this.#deliver(session, "command", { method: "command", params: { command: pressed.command } });
+    pressed.waiter?.resolve({});
   }
 
   // A line for the person, in the viewer: for `seconds`.
@@ -1697,8 +1950,7 @@ export class Sessions {
     if (event === "model" && this.#programs) this.#filesOpen(Array.isArray(params?.files) ? params.files : []);
     // Start or Stop, in the panel the hub adds to a package's program.
     if (event === "command" && params?.panel === kProgramPanel) {
-      const id = params.client >= kWaitingClients
-        ? [...this.#waitingClients].find(([, client]) => client === params.client)?.[0]
+      const id = params.client >= kWaitingClients ? this.#waitingPackage(params.client)
         : [...this.#sessions].find((s) => s.id === params.client)?.program?.id;
       if (id && (params.command === "start" || params.command === "stop")) this.#startOrStop(id, params.command);
       return;
@@ -1706,7 +1958,7 @@ export class Sessions {
     // A package's command, pressed before its program declared it: the program is started, and
     // told once it has.
     if (event === "command" && params?.client >= kWaitingClients) {
-      const id = [...this.#waitingClients].find(([, client]) => client === params.client)?.[0];
+      const id = this.#waitingPackage(params.client);
       if (id && typeof params.command === "string" && params.command !== "#first") this.#press(id, params.command);
       return;
     }
@@ -1723,6 +1975,7 @@ export class Sessions {
         session.views.clear();
         session.focus = session.hover = null;
       }
+      this.#holders = { focus: null, hover: null };
       return;
     }
     // The viewer asks programs what a hook point does.

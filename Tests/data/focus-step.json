@@ -1,0 +1,637 @@
+{
+  "about": "Stepping the focus through annotation items, as ] and [ do and programs ask with focus.step: the rules the engine (Engine/kit/focus.h, stepFocus; Tests/unit/focus_step_test.cpp), the web viewer (focus-step.js; Launcher/test/focus-step.test.mjs) and the Mac app (Programs.swift, --focus-step-check) share. `layers` are as the Annotations list gives them, in order, each item in the order the list shows it: a layer is stepped through only if `shown` and `resolved`, and, where `within` is given, only if it names it. Their items are one list, going round. `step` items on from `focus` is `is`; with nothing focused among them, the first, or the last stepping back; null where there is nothing to step to.",
+  "cases": [
+    {
+      "name": "nothing focused: the first item",
+      "layers": [
+        {
+          "id": "a",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "a1",
+            "a2"
+          ]
+        },
+        {
+          "id": "b",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "b1"
+          ]
+        }
+      ],
+      "focus": null,
+      "step": 1,
+      "is": {
+        "layer": "a",
+        "item": "a1"
+      }
+    },
+    {
+      "name": "nothing focused, stepping back: the last",
+      "layers": [
+        {
+          "id": "a",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "a1",
+            "a2"
+          ]
+        },
+        {
+          "id": "b",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "b1"
+          ]
+        }
+      ],
+      "focus": null,
+      "step": -1,
+      "is": {
+        "layer": "b",
+        "item": "b1"
+      }
+    },
+    {
+      "name": "the next item, in the next layer",
+      "layers": [
+        {
+          "id": "a",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "a1",
+            "a2"
+          ]
+        },
+        {
+          "id": "b",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "b1"
+          ]
+        }
+      ],
+      "focus": {
+        "layer": "a",
+        "item": "a2"
+      },
+      "step": 1,
+      "is": {
+        "layer": "b",
+        "item": "b1"
+      }
+    },
+    {
+      "name": "the item before, in the layer before",
+      "layers": [
+        {
+          "id": "a",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "a1",
+            "a2"
+          ]
+        },
+        {
+          "id": "b",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "b1"
+          ]
+        }
+      ],
+      "focus": {
+        "layer": "b",
+        "item": "b1"
+      },
+      "step": -1,
+      "is": {
+        "layer": "a",
+        "item": "a2"
+      }
+    },
+    {
+      "name": "round from the last to the first",
+      "layers": [
+        {
+          "id": "a",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "a1",
+            "a2"
+          ]
+        },
+        {
+          "id": "b",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "b1"
+          ]
+        }
+      ],
+      "focus": {
+        "layer": "b",
+        "item": "b1"
+      },
+      "step": 1,
+      "is": {
+        "layer": "a",
+        "item": "a1"
+      }
+    },
+    {
+      "name": "round from the first to the last",
+      "layers": [
+        {
+          "id": "a",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "a1",
+            "a2"
+          ]
+        },
+        {
+          "id": "b",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "b1"
+          ]
+        }
+      ],
+      "focus": {
+        "layer": "a",
+        "item": "a1"
+      },
+      "step": -1,
+      "is": {
+        "layer": "b",
+        "item": "b1"
+      }
+    },
+    {
+      "name": "two on",
+      "layers": [
+        {
+          "id": "a",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "a1",
+            "a2"
+          ]
+        },
+        {
+          "id": "b",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "b1"
+          ]
+        }
+      ],
+      "focus": {
+        "layer": "a",
+        "item": "a1"
+      },
+      "step": 2,
+      "is": {
+        "layer": "b",
+        "item": "b1"
+      }
+    },
+    {
+      "name": "two back, round",
+      "layers": [
+        {
+          "id": "a",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "a1",
+            "a2"
+          ]
+        },
+        {
+          "id": "b",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "b1"
+          ]
+        }
+      ],
+      "focus": {
+        "layer": "a",
+        "item": "a1"
+      },
+      "step": -2,
+      "is": {
+        "layer": "a",
+        "item": "a2"
+      }
+    },
+    {
+      "name": "no step: nothing",
+      "layers": [
+        {
+          "id": "a",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "a1",
+            "a2"
+          ]
+        },
+        {
+          "id": "b",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "b1"
+          ]
+        }
+      ],
+      "focus": {
+        "layer": "a",
+        "item": "a1"
+      },
+      "step": 0,
+      "is": null
+    },
+    {
+      "name": "a hidden layer is passed over",
+      "layers": [
+        {
+          "id": "a",
+          "shown": false,
+          "resolved": true,
+          "items": [
+            "a1"
+          ]
+        },
+        {
+          "id": "b",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "b1"
+          ]
+        }
+      ],
+      "focus": null,
+      "step": 1,
+      "is": {
+        "layer": "b",
+        "item": "b1"
+      }
+    },
+    {
+      "name": "a layer not yet resolved is passed over",
+      "layers": [
+        {
+          "id": "a",
+          "shown": true,
+          "resolved": false,
+          "items": [
+            "a1"
+          ]
+        },
+        {
+          "id": "b",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "b1",
+            "b2"
+          ]
+        }
+      ],
+      "focus": {
+        "layer": "b",
+        "item": "b2"
+      },
+      "step": 1,
+      "is": {
+        "layer": "b",
+        "item": "b1"
+      }
+    },
+    {
+      "name": "a focus in a layer passed over steps from the first",
+      "layers": [
+        {
+          "id": "a",
+          "shown": true,
+          "resolved": false,
+          "items": [
+            "a1",
+            "a2"
+          ]
+        },
+        {
+          "id": "b",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "b1",
+            "b2"
+          ]
+        }
+      ],
+      "focus": {
+        "layer": "a",
+        "item": "a1"
+      },
+      "step": 1,
+      "is": {
+        "layer": "b",
+        "item": "b1"
+      }
+    },
+    {
+      "name": "a focus in a layer passed over steps back from the last",
+      "layers": [
+        {
+          "id": "a",
+          "shown": false,
+          "resolved": true,
+          "items": [
+            "a1"
+          ]
+        },
+        {
+          "id": "b",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "b1",
+            "b2"
+          ]
+        }
+      ],
+      "focus": {
+        "layer": "a",
+        "item": "a1"
+      },
+      "step": -1,
+      "is": {
+        "layer": "b",
+        "item": "b2"
+      }
+    },
+    {
+      "name": "a layer with no items is passed over",
+      "layers": [
+        {
+          "id": "a",
+          "shown": true,
+          "resolved": true,
+          "items": []
+        },
+        {
+          "id": "b",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "b1"
+          ]
+        }
+      ],
+      "focus": null,
+      "step": 1,
+      "is": {
+        "layer": "b",
+        "item": "b1"
+      }
+    },
+    {
+      "name": "the items in the order the list shows them",
+      "layers": [
+        {
+          "id": "a",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "z",
+            "m",
+            "a"
+          ]
+        }
+      ],
+      "focus": {
+        "layer": "a",
+        "item": "z"
+      },
+      "step": 1,
+      "is": {
+        "layer": "a",
+        "item": "m"
+      }
+    },
+    {
+      "name": "one item: itself again",
+      "layers": [
+        {
+          "id": "a",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "a1"
+          ]
+        }
+      ],
+      "focus": {
+        "layer": "a",
+        "item": "a1"
+      },
+      "step": 1,
+      "is": {
+        "layer": "a",
+        "item": "a1"
+      }
+    },
+    {
+      "name": "nothing shown: nothing",
+      "layers": [
+        {
+          "id": "a",
+          "shown": false,
+          "resolved": true,
+          "items": [
+            "a1"
+          ]
+        },
+        {
+          "id": "b",
+          "shown": true,
+          "resolved": false,
+          "items": [
+            "b1"
+          ]
+        }
+      ],
+      "focus": null,
+      "step": 1,
+      "is": null
+    },
+    {
+      "name": "no layers: nothing",
+      "layers": [],
+      "focus": null,
+      "step": -1,
+      "is": null
+    },
+    {
+      "name": "within a program's layers: the others passed over",
+      "layers": [
+        {
+          "id": "a",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "a1",
+            "a2"
+          ]
+        },
+        {
+          "id": "b",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "b1"
+          ]
+        },
+        {
+          "id": "c",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "c1",
+            "c2"
+          ]
+        }
+      ],
+      "within": [
+        "a",
+        "c"
+      ],
+      "focus": {
+        "layer": "a",
+        "item": "a2"
+      },
+      "step": 1,
+      "is": {
+        "layer": "c",
+        "item": "c1"
+      }
+    },
+    {
+      "name": "within, a focus in another's layer: from the last, stepping back",
+      "layers": [
+        {
+          "id": "a",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "a1"
+          ]
+        },
+        {
+          "id": "b",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "b1"
+          ]
+        },
+        {
+          "id": "c",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "c1",
+            "c2"
+          ]
+        }
+      ],
+      "within": [
+        "c"
+      ],
+      "focus": {
+        "layer": "b",
+        "item": "b1"
+      },
+      "step": -1,
+      "is": {
+        "layer": "c",
+        "item": "c2"
+      }
+    },
+    {
+      "name": "within, a hidden one of them is passed over too",
+      "layers": [
+        {
+          "id": "a",
+          "shown": false,
+          "resolved": true,
+          "items": [
+            "a1"
+          ]
+        },
+        {
+          "id": "b",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "b1"
+          ]
+        }
+      ],
+      "within": [
+        "a"
+      ],
+      "focus": null,
+      "step": 1,
+      "is": null
+    },
+    {
+      "name": "within none: nothing",
+      "layers": [
+        {
+          "id": "a",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "a1",
+            "a2"
+          ]
+        },
+        {
+          "id": "b",
+          "shown": true,
+          "resolved": true,
+          "items": [
+            "b1"
+          ]
+        }
+      ],
+      "within": [],
+      "focus": null,
+      "step": 1,
+      "is": null
+    }
+  ]
+}

@@ -23,14 +23,16 @@ export class Bridge {
   #pages = [];
   #current = null; // the newest, as onattach was last told
   #kinds = new WeakMap();
+  #versions = new WeakMap(); // the GeometryView a viewer is, where it said: the Mac app's
   #pending = new Map();
   #next = 1;
   #waiting = [];
 
   /// Takes a viewer's connection, from acceptWebSocket: a page's ("browser"), or the Mac app's
-  /// ("mac").
-  attach(connection, { kind = "browser" } = {}) {
+  /// ("mac"), with the `version` of GeometryView it is, where it says. A page is the launcher's own.
+  attach(connection, { kind = "browser", version = null } = {}) {
     this.#kinds.set(connection, kind);
+    if (version) this.#versions.set(connection, version);
     this.#pages.push(connection);
     connection.onmessage = (text) => {
       let message;
@@ -113,6 +115,9 @@ export class Bridge {
 
   /// The kind of the viewer requests go to, or null with none connected.
   get kind() { return this.#pages.length > 0 ? this.#kinds.get(this.#pages.at(-1)) : null; }
+
+  /// The version of GeometryView the viewer requests go to is, where it said; else null.
+  get version() { return this.#pages.length > 0 ? this.#versions.get(this.#pages.at(-1)) ?? null : null; }
 
   /// Whether a viewer of `kind` is connected.
   has(kind) { return this.#pages.some((page) => this.#kinds.get(page) === kind); }

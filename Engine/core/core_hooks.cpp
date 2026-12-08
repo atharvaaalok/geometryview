@@ -17,7 +17,9 @@
 namespace geo::engine {
 namespace {
 
-constexpr double kHoverSeconds = 0.050; // from outside the viewer (ADR 0023, decision 3)
+// From outside the viewer (ADR 0023, decision 3). The hub's kHookBudgetMs (sessions.js) are the
+// same, as Launcher/test/hub.test.mjs holds them.
+constexpr double kHoverSeconds = 0.050;
 constexpr double kClickSeconds = 0.200;
 constexpr double kCardSeconds = 0.200;
 constexpr u32 kCardSelected = 16; // of the selection, what the card is asked about

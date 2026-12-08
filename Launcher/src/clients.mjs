@@ -170,7 +170,10 @@ export class Clients extends hub.Sessions {
         return;
       }
       connection.send(JSON.stringify({ jsonrpc: "2.0", id, result: { protocol: kProtocol, version: this.#version } }));
-      this.#bridge.attach(connection, { kind: "mac" });
+      // The app may be older or newer than the launcher: what programs are offered is what it does.
+      const version = typeof params.viewer.version === "string" && /^\d+\.\d+\.\d+$/.test(params.viewer.version)
+        ? params.viewer.version.slice(0, 32) : null;
+      this.#bridge.attach(connection, { kind: "mac", version });
     };
     connection.onclose = () => {};
   }

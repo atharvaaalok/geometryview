@@ -672,7 +672,9 @@ export const tools = [
     description: "Lists the commands that programs connected to the GeometryView viewer offer " +
                  "the user (each program's name, the command's id and title, and its key), or " +
                  "runs one as the user would by pressing its button or key. Give no command to " +
-                 "list them.",
+                 "list them. An extension's command whose program isn't running yet is listed " +
+                 "too, marked so: running it starts the program first, once the user agrees in " +
+                 "the viewer where they must; tell them to look at the viewer.",
     inputSchema: {
       type: "object",
       properties: {
@@ -681,12 +683,8 @@ export const tools = [
       },
     },
     async call({ command, program } = {}) {
-      let viewer;
-      try {
-        viewer = await connect({ client: { name: "GeometryView MCP" } });
-      } catch {
-        return [{ type: "text", text: "The viewer is not running here, so no program offers commands." }];
-      }
+      const viewer = await launcher();
+      if (!viewer) return [{ type: "text", text: "The viewer is not running here, so no program offers commands." }];
       try {
         const { commands } = await viewer.request("commands.list");
         const list = commands.length > 0
@@ -698,8 +696,17 @@ export const tools = [
         if (matches.length === 0) throw new Error(`No program offers the command ${command}.\n${list}`);
         if (matches.length > 1) throw new Error(`Several programs offer ${command}: name one as program.\n${list}`);
         const [chosen] = matches;
+        const what = `${chosen.id}${chosen.title && chosen.title !== chosen.id ? ` (${chosen.title})` : ""}`;
+        // Its program isn't running: started first, as start_program does, asking the user where
+        // it must; the command reaches it once it has declared it.
+        if (chosen.starts) {
+          const { started } = await viewer.request("programs.propose", { id: chosen.starts.id });
+          if (!started) return [{ type: "text", text: `The user chose not to start ${chosen.client.name}, so its ${chosen.id} didn't run.` }];
+          await viewer.request("commands.run", { client: chosen.client.id, command: chosen.id });
+          return [{ type: "text", text: `Started ${chosen.client.name}, and ran its ${what}.` }];
+        }
         await viewer.request("commands.run", { client: chosen.client.id, command: chosen.id });
-        return [{ type: "text", text: `Ran ${chosen.client.name}'s ${chosen.id}${chosen.title ? ` (${chosen.title})` : ""}.` }];
+        return [{ type: "text", text: `Ran ${chosen.client.name}'s ${what}.` }];
       } finally {
         viewer.close();
       }
@@ -820,8 +827,9 @@ const extensionTools = [
   {
     name: "start_program",
     description: "Starts a program an extension of the user's runs, by its id from list_programs, " +
-                 "starting GeometryView's launcher if it isn't running. One the user starts themselves is " +
-                 "started only once they agree in the viewer. A program already running is left so.",
+                 "starting GeometryView's launcher if it isn't running. One the user starts themselves, " +
+                 "or stopped, or that ended or failed, is started only once they agree in the viewer. " +
+                 "A program already running is left so.",
     inputSchema: {
       type: "object",
       properties: { id: { type: "string", description: "The program's extension id." } },
@@ -839,9 +847,10 @@ const extensionTools = [
 ];
 tools.push(...extensionTools);
 
-// A program's command as run_command lists it: "- glint 0.4.0: next (Next finding, key N)".
-function commandLine({ client, id, title, key }) {
-  const about = [title && title !== id ? title : null, key ? `key ${key.replace("shift+", "⇧").toUpperCase()}` : null]
-    .filter(Boolean).join(", ");
+// A program's command as run_command lists it: "- glint 0.4.0: next (Next finding, key N)", and
+// one whose program isn't running yet "(…, starts its program)".
+function commandLine({ client, id, title, key, starts }) {
+  const about = [title && title !== id ? title : null, key ? `key ${key.replace("shift+", "⇧").toUpperCase()}` : null,
+                 starts ? "starts its program" : null].filter(Boolean).join(", ");
   return `- ${client.name}${client.version ? ` ${client.version}` : ""}: ${id}${about ? ` (${about})` : ""}`;
 }

@@ -201,7 +201,7 @@ test("the client's types (client/index.d.mts) name what the schema and the proto
   // Every method the launcher answers, and every event it sends.
   const methods = [...types.slice(types.indexOf("export interface Methods"), types.indexOf("/** Each event's params. */"))
     .matchAll(/^  "?([a-z.]+)"?: \[/gm)].map((m) => m[1]);
-  const report = welcome("0.8.0", "browser", 2); // version 2's, which has every method
+  const report = welcome("0.8.0", "browser", 2, "99.0.0"); // version 2's, to a viewer that has every method
   // And files.read, offered to the person's programs and packages that ask for it.
   assert.deepEqual(methods.toSorted(), [...report.methods.filter((m) => m !== "hello"), "files.read"].toSorted());
   const events = [...types.slice(types.indexOf("export interface Events"), types.indexOf("export type EventName"))

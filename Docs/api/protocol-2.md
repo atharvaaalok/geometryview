@@ -59,9 +59,24 @@ adds:
 - `methods`: version 1's, the `scene` queries, `appearance.set`, `appearance.clear`, `draw.set`,
   `draw.clear`, `draw.focus`, `draw.hover`, `hooks.set`, `views.set`, `views.clear`, `camera.back`,
   and the HTML panels';
-- `events`: version 1's, `pointer` and `key` (0.13), and `hooks.off`.
+- `events`: version 1's, `pointer` and `key` (0.13), `hooks.off`, and `host` (2.3).
 
 A client that offers only `[1]` speaks version 1, and can't call version 2's methods (`-32601`).
+
+**The report is the viewer's** (2.3): `host` names the viewer requests go to, the page, the Mac
+app or the iPhone, and the GeometryView it is. A Mac app older than the launcher is offered only
+what it does:
+- **0.12's speaks 2.1:** no `draw.focus`, `draw.hover`, `views.set`, `views.clear`, `camera.back`
+  or `camera.frame`'s `turn`; no `scope`, `targets` or `faces` for `hooks.set`, nor
+  `hooks.scopes`; no `pointer` or `key` events; no `dimension` items, nor the welcome's `views`,
+  `drawing.mesh` and `drawing.focusMeshes`.
+- **0.11's speaks 2.0:** no `files.read` either.
+- **Asked for anyway,** each is `-32005`, saying which GeometryView offers it. So is a method the
+  viewer answers it doesn't know.
+
+**As the viewer changes** (2.3), a page reloaded or the Mac app joining or leaving, a session whose
+offer changed hears `host`, whether subscribed or not: its capability report, as `hello` would
+answer now. The JavaScript clients keep `welcome` to it.
 
 ## Scene
 
@@ -451,6 +466,10 @@ What the viewer does for its own annotations' items, a session may do for its dr
 - **One of each at a time:** the last set, by any session, until it is left. The person's focus on
   an annotation comes first, and the session's shows again once it is left.
 - **They go with their drawing,** as it is cleared, and with the session.
+- **Another viewer shows the same:** one that becomes the viewer requests go to, a page reloaded
+  or the Mac app joining, is shown every session's layers, drawings, appearances and views in the
+  order they were set, what was still on its way to the last one too, and the one focus and hover
+  that show now.
 
 ```json
 { "jsonrpc": "2.0", "id": 9, "method": "draw.focus",
@@ -459,8 +478,8 @@ What the viewer does for its own annotations' items, a session may do for its dr
 
 ### When drawings go
 
-- **A session's drawings go when it closes,** unlike its layers: nothing would be left to clear
-  them.
+- **A session's drawings go when it closes,** unlike its layers, which stay until the same program
+  runs again ([protocol-1.md](protocol-1.md)): nothing would be left to clear them.
 - **Every drawing goes with the files it was drawn over:** when everything closes, or `open`
   replaces what is open. A client that listens to `model` hears of both, and draws again.
 
@@ -582,7 +601,9 @@ answered `{"default": true}`: what the viewer does without the hook.
 
 - **Elsewhere, nothing waits:** over what no session's scope takes in, the viewer's own hover and
   click happen at once, as with no hook, and no one is asked. Those whose scope does take it in
-  are asked, in the person's order; the rest are passed over.
+  are asked; the rest are passed over.
+- **The card** is asked of a session scoped to its own only when the item focused is one of its
+  layers'.
 - **The Annotations list too:** hovering a row of a layer's item asks hover, as the pointer over the
   item would, with `under` `{layer, item}`. A session scoped to its own is asked of its own
   layers' rows.
@@ -602,6 +623,10 @@ the viewer asks:
   click is done, and the answer is not used.
 - **Card:** the card shown stays while the answer is awaited. Past its time, the viewer's card
   shows, and the answer, when it comes, replaces it if the selection and focus are still the same.
+- **All at once:** each program that answers a point is asked together, and the first in the
+  person's order to answer other than `default` in time is used. One still to answer as the time
+  runs out is passed over for the next that has; with none in time, the first answer to come goes,
+  late.
 - **Three late answers in a row** take the point from the session: it hears
   `hooks.off {point, why}`, whether subscribed or not, and the next program in order answers, or
   the viewer. `hooks.set` again takes it back. An answer not come in 2 seconds is not waited for.
@@ -612,9 +637,10 @@ Python client with `viewer.handle("hook.hover", handler)`; a handler returns the
 
 **One owner a point, in the person's order.** `~/.geometryview/extensions.json` keeps the order of
 programs, by name, as `{"order": ["linter", "sim"]}`; a program goes last the first time it
-registers a hook. The first in the order that registers a point is asked first (`"owner"` in
-`hooks.set`'s answer); the rest wait (`"waiting"`). One that answers `default` passes to the next,
-and the last to the viewer. The order, not which program started first, decides.
+registers a hook. The first in the order that registers a point comes first (`"owner"` in
+`hooks.set`'s answer); the rest wait (`"waiting"`), though each is asked at the same time. One that
+answers `default` passes to the next, and the last to the viewer. The order, not which program
+started first or answered first, decides.
 
 **The person sees it and changes it** in the Programs view: each program that answers hook points
 says which, and after whom (`Answers card first; hover after sim`), with **Ask first** to put it
@@ -788,6 +814,9 @@ console runs an extension: `geometryViewExtensions.start({id, name, version, mod
 
 As version 1's: additions raise the minor version (`2.0`, `2.1`, …). A viewer speaks version 1
 beside version 2, and the handshake picks.
+- **2.3** added to 2.2: the capability report is the viewer's, a Mac app older than the launcher
+  offered only what it does, with `-32005` for the rest; and the `host` event as the viewer
+  changes.
 - **2.2** (GeometryView 0.13) added to 2.1: a mesh's `cap`, `outline` and `edges`, listed in
   the welcome's `drawing.mesh`; the `dimension` item, in `drawing.items`; a line's `offset`;
   `hooks.set`'s `scope`, `targets` and `faces`, listed in `hooks.scopes`, and the Annotations

@@ -62,7 +62,9 @@ under its name, `motor.<name>.annotations.json`, the name without dots: `motor.l
 **Each layer file is a layer of its own.** One whose `id` another file shown already has shows under
 that id with `-2` after it (then `-3`, and so on), so two files never replace each other. A file
 changed on disk shows again under the id it had. Programs' layers are kept apart as the protocol
-says ([protocol-1.md](protocol-1.md)).
+says ([protocol-1.md](protocol-1.md)): the viewer knows them as `c<session>:<id>`, so a file whose
+`id` has that form, `c1:findings`, shows as `file-c1:findings`. So does a layer an AI app gives
+`open_in_viewer` or `render_view`, where a viewer shows it.
 
 **To check a layer** in every picture its users might see it in, `gcli annotate-check` (or
 `geometryview annotate-check`) holds it to the rules here: every target resolved, no label over

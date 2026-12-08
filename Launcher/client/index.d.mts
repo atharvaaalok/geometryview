@@ -473,7 +473,16 @@ export interface Methods {
   "commands.set": [{ commands: Command[] }, Declared];
   "commands.list": [
     Record<string, never>,
-    { commands: Array<{ client: { id: string; name: string; version?: string }; id: string; title: string; key: Key | null }> },
+    {
+      commands: Array<{
+        client: { id: string; name: string; version?: string };
+        id: string;
+        title: string;
+        key: Key | null;
+        /** A package's command shown before its program runs: running it needs the program running. */
+        starts?: { id: string; state: string };
+      }>;
+    },
   ];
   "commands.run": [{ client: string; command: string }, Record<string, never>];
   "panels.set": [Panel, Declared];
@@ -564,6 +573,10 @@ export interface Events {
   "html.message": { id: string; message: unknown };
   /** (api/2) The person closed one of this program's panels. Sent whether subscribed to or not. */
   "html.closed": { id: string };
+  /** (api/2.3) The viewer requests go to changed, and with it what this session is offered: the
+   *  capability report, as hello answered it. `welcome` is it from then on. Sent whether
+   *  subscribed to or not. */
+  host: Record<string, unknown>;
 }
 
 export type EventName = keyof Events;
@@ -596,7 +609,8 @@ export class ViewerError extends Error {
 }
 
 export class Viewer {
-  /** The capability report the viewer answered hello with (welcome-1.schema.json). */
+  /** The capability report the viewer answered hello with (welcome-1.schema.json), or the last
+   *  `host` event since. */
   welcome: Record<string, unknown>;
   /** Called once the connection closes: the viewer stopped, or the person disconnected this. */
   onclose?: () => void;

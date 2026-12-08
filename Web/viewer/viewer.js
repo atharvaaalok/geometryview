@@ -15,7 +15,8 @@ import { LibraryStore } from "./library-store.js";
 import { Importers } from "./importers.js";
 import { Gallery } from "./gallery.js";
 import { Navigation } from "./navigation.js";
-import { BesideLayers } from "./beside-layers.js";
+import { BesideLayers, uniqueId } from "./beside-layers.js";
+import { stepFocus } from "./focus-step.js";
 import { Flags as ItemFlags, Kinds, Targets } from "./gallery-core.js";
 import { fileKind } from "./api/kinds.js";
 import { GalleryToolbar } from "./gallery-toolbar.js";
@@ -187,6 +188,7 @@ let hovered = null; // { document, node, face }
 let focused = false; // whether an annotation item is focused
 let focusedItem = null; // the focus as the engine last said it: { layer, item, place?, places? }
 let shownLayers = { layers: [] }; // the annotation layers, as the engine last listed them
+const programOwners = new Set(); // the owners of the drawings, appearances and views programs set
 // Programs that drive the viewer through the launcher hear of what the page changes itself here.
 let protocolHooks = null; // { closed(), styled() }
 let sendProtocolEvent = () => {}; // to the launcher, once the bridge is connected
@@ -1628,9 +1630,23 @@ let launcherBridge = null;
 if (params.has("token")) {
   const { connectBridge } = await import("./bridge.js");
   handlers = bridgeHandlers();
-  const bridge = connectBridge(params.get("token"), handlers);
+  const bridge = connectBridge(params.get("token"), handlers, { left: programsLeft });
   launcherBridge = bridge;
   sendProtocolEvent = (event, params) => bridge.emit(event, params);
+}
+
+// The launcher's programs went with it: what they showed goes too. Their layers, which nothing is
+// left to clear, and which the next launcher's sessions, numbered from 1 again, would take for
+// their own; their drawings, appearances, views and HTML panels, which go with a session.
+function programsLeft() {
+  for (const { id } of shownLayers.layers) if (/^c\d+:/.test(id)) engine.clearAnnotations(id);
+  for (const owner of programOwners) {
+    engine.clearDrawings(owner, "");
+    engine.clearAppearances(owner, "");
+    engine.present(owner, "clear", {});
+  }
+  programOwners.clear();
+  htmlPanels.clear();
 }
 
 // The Extensions page (extensions-page.js): the launcher's packages and catalogues where it opened
@@ -1818,10 +1834,20 @@ function bridgeHandlers() {
 
   // Shows a layer if one is given, then focuses an item of it in a context, once the item is
   // known to be there. Answers with the layer's report.
-  const showFocused = async ({ annotations, focus, context = "quiet", place = 0 }) => {
-    if (focus && annotations === undefined) throw new Error("A focus needs an annotation layer.");
+  // The layer is the AI app's, as a file's is: an id in a program's form, c1:…, shows as the
+  // file's own (uniqueId), so no program's layer replaces it.
+  const showFocused = async ({ annotations: given, focus, context = "quiet", place = 0 }) => {
+    if (focus && given === undefined) throw new Error("A focus needs an annotation layer.");
     if (!["quiet", "glass", "hidden"].includes(context)) {
       throw new Error("The context is quiet, glass or hidden.");
+    }
+    let annotations = given;
+    try {
+      const layer = JSON.parse(given);
+      const id = typeof layer?.id === "string" ? uniqueId(layer.id, new Set()) : null;
+      if (id !== null && id !== layer.id) annotations = JSON.stringify({ ...layer, id });
+    } catch {
+      // not a layer: the engine says why
     }
     const report = annotations === undefined ? undefined : await showLayer(annotations);
     if (focus) {
@@ -2253,12 +2279,8 @@ function bridgeHandlers() {
             const event = await Promise.race([stepped, sleep(2000).then(() => null)]);
             return event?.message ? JSON.parse(event.message) : {};
           }
-          const layers = shownLayers.layers.filter((l) => l.shown && (!within || within.includes(l.id)));
-          const items = layers.flatMap((l) => (l.items ?? []).map((i) => ({ layer: l.id, item: i.id })));
-          if (items.length === 0) return {};
-          const at = focusedItem ? items.findIndex((i) => i.layer === focusedItem.layer && i.item === focusedItem.item) : -1;
-          const next = items[at < 0 ? (direction > 0 ? 0 : items.length - 1)
-                                     : (at + direction + items.length) % items.length];
+          const next = stepFocus(shownLayers.layers, focusedItem, direction, within ?? null);
+          if (!next) return {};
           const stepped = waitFor(Events.FocusChanged);
           engine.focus(next.layer, next.item);
           const event = await Promise.race([stepped, sleep(2000).then(() => null)]);
@@ -2298,6 +2320,7 @@ function bridgeHandlers() {
         // An extension's drawing (api/2's draw.set): its params as it gave them, as `owner`'s. The
         // engine reads and checks them; its report is the answer.
         async "drawing.set"({ owner, params }) {
+          programOwners.add(String(owner));
           return engine.setDrawing(String(owner), JSON.stringify(params ?? {}));
         },
 
@@ -2310,12 +2333,14 @@ function bridgeHandlers() {
         // A session's views, focus and hover (api/2's views.set, views.clear, draw.focus and
         // draw.hover, checked by the hub), or "clear" for all of `owner`'s.
         async present({ owner, method, params }) {
+          programOwners.add(String(owner));
           engine.present(String(owner), String(method), params ?? {});
           return {};
         },
 
         // An extension's appearance over the person's state, `owner`'s: its report, or {error}.
         async "appearance.set"({ owner, params }) {
+          programOwners.add(String(owner));
           return engine.setAppearance(String(owner), JSON.stringify(params ?? {}));
         },
 

@@ -75,6 +75,9 @@ public:
         bool askedForFaces = false;   // once only
         u64 readingFaces = 0;         // the read it waits on
         bool hidden = false;
+
+        /// Once its report is out: not while its file opens, or its faces are read.
+        bool resolved() const { return report.has_value() && readingFaces == 0; }
     };
     const std::vector<Shown>& layers() const { return layers_; }
 

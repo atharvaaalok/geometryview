@@ -92,7 +92,7 @@ function frame(opcode, payload) {
 
 /// A connection to the viewer, once it has said welcome.
 export class Viewer {
-  /// The capability report: what the viewer speaks, reads and allows.
+  /// The capability report: what the viewer speaks, reads and allows; kept as `host` events say.
   welcome = null;
   /// Called once the connection closes, with nothing.
   onclose = null;
@@ -178,6 +178,8 @@ export class Viewer {
       if (message.error) reject(new ViewerError(message.error));
       else resolve(message.result);
     } else if (typeof message.method === "string") {
+      // What this program is offered changed, as the viewer did (api/2.3).
+      if (message.method === "host" && message.params && typeof message.params === "object") this.welcome = message.params;
       for (const listener of this.#listeners.get(message.method) ?? []) listener(message.params);
     }
   }

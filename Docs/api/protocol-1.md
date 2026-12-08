@@ -53,7 +53,7 @@ difference, except where this section says.
   - When a client opens a file in the app and the app hasn't joined, the launcher opens
     `geometryview://connect` with it.
   - The app's network service then connects to `ws://127.0.0.1:<port>/viewer` with run.json's token,
-    and says `hello` with `viewer: {surface: "mac"}`.
+    and says `hello` with `viewer: {surface: "mac", version}`, the app's version.
   - The service reads nothing but `~/.geometryview` (ADR 0020, decision 11). The importer and the
     OCCT workers, which parse files, stay offline: the app's helper service starts them, in a
     sandbox with no network (ADR 0023, X5, which gave the app the network for WebKit).
@@ -63,7 +63,9 @@ difference, except where this section says.
   - With no view, the app pictures what the person sees.
   - Any other view is drawn by gcli, as the MCP tools draw it on a Mac. That needs one file open,
     and gcli built; otherwise `-32005`.
-- **The capability report** gives `surface: "mac"` while the app is the viewer.
+- **The capability report** gives `surface: "mac"` while the app is the viewer, and the app's
+  version: an app older than the launcher is offered only what it does
+  ([protocol-2.md](protocol-2.md), "The handshake").
 - **Where only a page can be a viewer:** on the iPhone, on the hosted site, and wherever there is no
   app.
 
@@ -117,7 +119,7 @@ A client uses only what the report lists. A viewer that speaks none of the versi
 | `layers.clear` | `{id}`, or `{}` for all of this session's | `{}` |
 | `layers.list` | `{}` | `{layers: [{id, title, shown, resolved, items}]}`, this session's |
 | `focus` | `{layer, item, place}`, or `{}` to leave. `place` (0.10), from 1, frames that place at once; 0 or none, the whole item. | `{layer, item}`, with `place` and `places` once at a place, and the place's `title` if it gives one. `placement` and `placements` repeat them, as 0.9 named them. `-32602` for a place the item hasn't. |
-| `focus.step` | `{by, direction}` (0.10): `by` is `item` (the default) or `place`, `direction` 1 (the default) or -1 | As `focus`'s, or `{}` with nothing to focus. Items go through this session's shown layers in order, wrapping round, as `]` and `[` do through all of them; places through the focused item's, as `}` and `{` do. An item with one place, or none, answers as it is. |
+| `focus.step` | `{by, direction}` (0.10): `by` is `item` (the default) or `place`, `direction` 1 (the default) or -1 | As `focus`'s, or `{}` with nothing to focus. Items go through this session's layers that are shown and resolved, in order, wrapping round, as `]` and `[` do through all of them (the same rules everywhere: Tests/data/focus-step.json); places through the focused item's, as `}` and `{` do. An item with one place, or none, answers as it is. |
 | `focus.context` | `{context}` (0.10): `quiet`, `glass` or `hidden` | `{}`. How a focus shows the rest, shown at once but not kept: the choice the person saved in the Annotations card stays theirs. |
 | `camera.get` | `{}` | `{eye, target, up, projection, height, fov, viewport: {width, height}, clear: {left, top, right, bottom}}`. `height` is the view's height at the target, `fov` is in degrees, and `clear` is what the cards leave clear, in points. |
 | `camera.set` | Any of `eye`, `target`, `up`, `height`, `fov`, `projection` (`orthographic` or `perspective`), and `fly` | `{}`. The rest stay. Projection alone keeps the target as large. |
@@ -129,8 +131,8 @@ A client uses only what the report lists. A viewer that speaks none of the versi
 | `commands.set` | `{commands: [{id, title, key}]}` | `{shown, commands: [{id, key} or {id, refused}], problems}`. This session's commands, in place of any before. See "Commands and panels". |
 | `panels.set` | `{id, title, rows}` | As `commands.set`'s. The panel `id`, added or in place of the one before. |
 | `panels.clear` | `{id}`, or `{}` for all of this session's | `{}` |
-| `commands.list` | `{}` | `{commands: [{client: {id, name, version}, id, title, key}]}`: every program's, as the person sees them. `key` is `null` for none. |
-| `commands.run` | `{client, command}` | `{}`. Uses another program's command as the person would: it hears `command`. |
+| `commands.list` | `{}` | `{commands: [{client: {id, name, version}, id, title, key, starts?}]}`: every program's, as the person sees them. `key` is `null` for none. A package's command shown before its program runs has `starts: {id, state}`, its package and its program's state. |
+| `commands.run` | `{client, command}` | `{}`. Uses another program's command as the person would: it hears `command`. One that `starts` a program is answered once the program has it, and only while it runs: `programs.propose` starts it, asking the person where it must ([catalogues.md](catalogues.md)); otherwise `-32005`. |
 
 **A session changes only the layers it made:**
 - **Layer ids are this session's own.** Two clients' `review` layers are two layers. The viewer
@@ -140,6 +142,12 @@ A client uses only what the report lists. A viewer that speaks none of the versi
 - **Another session's layers** keep the viewer's ids, and can't be patched, cleared or focused.
 - **When a session closes,** its layers stay until the person closes the file, or another layer
   replaces them.
+- **Until the same program runs again:** a package's program, or an extension, is known by
+  its id, and as its next session says hello, the layers its last runs left go from every viewer.
+  So a program that crashed, was stopped and started, or is run again shows its layers once. A
+  program with no id, the person's own, leaves them as above.
+- **Or the launcher goes:** a viewer that joins another hub, a launcher started again or the Mac
+  app's own, drops every session's layers the last one left, as nothing is left to clear them.
 
 ### Commands and panels
 
