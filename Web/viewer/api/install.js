@@ -155,7 +155,7 @@ export function sheetFacts(checked, { catalogue, platform = null, installed = nu
 /// and in a terminal. Nothing is said to be safer than it is: a program on this computer runs as the
 /// person's own programs run; code in the viewer sees the models opened there, their shapes, names
 /// and pictures, and, where it may reach an address, may send them there and load more code from it.
-export function sheetLines({ runs, permissions, contributes, changes = [] }) {
+export function sheetLines({ runs, permissions, contributes, changes = [], notes = [] }) {
   const lines = [];
   const network = permissions?.network ?? [];
   const reads = permissions?.files?.includes("open");
@@ -175,6 +175,8 @@ export function sheetLines({ runs, permissions, contributes, changes = [] }) {
                                                                      : "It starts while it is enabled");
   }
   if (!runs?.inside && !runs?.outside) lines.push("Runs no code");
+  // What doesn't run where the package is kept, as a program where no launcher is.
+  lines.push(...(Array.isArray(notes) ? notes.filter((note) => typeof note === "string") : []));
   if (contributes) {
     const count = (n, what) => (n > 0 ? `${n} ${what}${n === 1 ? "" : "s"}` : "");
     const adds = [count(contributes.commands, "command"), count(contributes.panels, "panel"),

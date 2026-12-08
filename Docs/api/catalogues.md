@@ -160,13 +160,14 @@ and the Mac app's GeometryView menu, **Extensions…** (⇧⌘X), or its toolbar
 
 **Where the packages are kept:**
 - **Where a launcher is,** it keeps them, in `~/.geometryview`, as the CLI does: a page it opened,
-  and the Mac app, which joins the running launcher as the page opens. With none running, the Mac
-  app's page says to start one (`npx geometryview`, or `geometryview service on` to keep one
-  running).
-- **Where none is,** the hosted site, the iPhone, a page opened without one: the page keeps them in
-  the browser's IndexedDB, apart from the person's models and library, with each extension's
-  storage. Only packages that run inside the viewer, or styles, install there; one with a program
-  says it needs a launcher. A page with none installed opens nothing.
+  and the Mac app, which joins the running launcher as the page opens.
+- **Where none is,** the hosted site, the iPhone, a page opened without one, and the Mac app with
+  no launcher running: the page keeps them in the browser's IndexedDB (the Mac app in its own web
+  store), apart from the person's models and library, with each extension's storage. Only packages
+  that run inside the viewer, or styles, install there; one with a program alone isn't installed,
+  saying it needs a launcher, and one with a program besides says its program runs only where a
+  launcher keeps the package. The Mac app's page says how to have one: `npx geometryview`, or
+  `geometryview service on` to keep one running. A page with none installed opens nothing.
 
 ## The CLI
 

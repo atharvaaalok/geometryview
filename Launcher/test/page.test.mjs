@@ -85,9 +85,24 @@ async function serveCatalogues() {
     ` },
   ]);
   files["/com.example.lint.zip"] = Buffer.from(lint);
+  // Code inside and a program; and a program for one platform alone.
+  const both = zip([
+    { path: "geometryview-extension.json", text: JSON.stringify({
+      schema: "geometryview.extension/1", id: "com.example.both", name: "Both", publisher: "Someone", version: "1.0.0",
+      description: "Inside and out.", engines: { geometryview: ">=0.11.0", api: [2] }, inside: { module: "main.mjs" },
+      outside: { any: { command: "node", args: ["main.mjs"], start: "asked" } } }) },
+    { path: "main.mjs", text: "export function activate() {}" },
+  ]);
+  files["/com.example.both.zip"] = Buffer.from(both);
+  const listedOf = (id, name, bytes, platform = "any") => ({ id, name, publisher: "Someone", description: "Runs.",
+    versions: [{ version: "1.0.0", engines: { geometryview: ">=0.11.0" },
+                 packages: { [platform]: { url: `${base}/${id}.zip`, size: bytes.length,
+                                           sha256: createHash("sha256").update(bytes).digest("hex") } } }] });
   files["/default.json"] = catalogue("GeometryView examples", [
     entryOf(join(examples, "styles"), zipFolder(join(examples, "styles"))),
     entryOf(join(examples, "simulation"), zipFolder(join(examples, "simulation"))),
+    listedOf("com.example.both", "Both", both),
+    listedOf("com.example.native", "Native", both, "darwin-arm64"),
     { id: "com.example.lint", name: "Lint", publisher: "Someone", description: "Checks a design.",
       versions: [{ version: "1.0.0", engines: { geometryview: ">=0.11.0" }, permissions: { network: [], files: ["open"] },
                    packages: { any: { url: `${base}/com.example.lint.zip`, size: lint.length,
@@ -2252,6 +2267,42 @@ test("a link to an extension opens the Extensions page on its entry; the hosted 
     page.close();
     gallery.close();
     await new Promise((done) => server.close(done));
+  }
+});
+
+test("without a launcher, the Mac app's own store says a program needs the launcher, and how to run one",
+     { skip: !enabled }, async () => {
+  const page = await devtools({ open: `${viewer.address}/` });
+  try {
+    assert.ok(await page.until(`window.geometryViewExtensions !== undefined`));
+    await page.evaluate(`localStorage.setItem("geometryview.extensions.defaultCatalogue", ${JSON.stringify(catalogues.default)}); true`);
+    const said = (surface) => page.evaluate(`(async () => {
+      const store = await import("./extensions-store.js");
+      const backend = await store.pageBackend({ surface: ${JSON.stringify(surface)} });
+      const { results } = await backend.call("extensions.search", { query: "" });
+      const said = { why: results.find((r) => r.id === "com.example.native").why };
+      said.program = await backend.call("extensions.prepare", { id: "com.example.lint" }).catch((e) => e.message);
+      said.native = await backend.call("extensions.prepare", { id: "com.example.native" }).catch((e) => e.message);
+      const both = await backend.call("extensions.prepare", { id: "com.example.both" });
+      await backend.call("extensions.cancel", { ticket: both.ticket });
+      said.both = (await import("./api/install.js")).sheetLines(both);
+      return said;
+    })()`);
+    const launcher = "Start one with npx geometryview, or keep one running with geometryview service on.";
+    const mac = await said("mac");
+    assert.equal(mac.why, `No version of it runs here without GeometryView's launcher. ${launcher}`);
+    assert.equal(mac.native, `No version of Native runs here without GeometryView's launcher. ${launcher}`);
+    assert.equal(mac.program, `Lint runs a program, which needs GeometryView's launcher. ${launcher}`);
+    assert.ok(mac.both.includes("Its program runs only where GeometryView's launcher keeps the package: start one " +
+                                "with npx geometryview, or keep one running with geometryview service on, then " +
+                                "install it again"), mac.both.join("\n"));
+    const browser = await said("browser");
+    assert.match(browser.why, /runs in a browser: it needs GeometryView's launcher on a computer/);
+    assert.ok(browser.both.includes("Its program runs only where GeometryView's launcher keeps the package, on a " +
+                                    "computer: not in a browser"), browser.both.join("\n"));
+  } finally {
+    await page.evaluate(`localStorage.removeItem("geometryview.extensions.defaultCatalogue"); true`).catch(() => {});
+    page.close();
   }
 });
 
