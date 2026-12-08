@@ -432,3 +432,34 @@ test("the time a hook's answer has is the engine's, as the welcome says it", asy
     hover: Math.round(seconds("kHoverSeconds") * 1000), click: Math.round(seconds("kClickSeconds") * 1000),
     card: Math.round(seconds("kCardSeconds") * 1000) });
 });
+
+// A package's program as the runner lists it, and its manifest as the packages keep it.
+function packaged(commands, state = "stopped") {
+  const program = { id: "com.example.check", name: "check", version: "1.0.0", enabled: true, state, start: "asked" };
+  const started = [];
+  return {
+    program, started,
+    programs: { list: () => [program], start: async (id) => { started.push(id); }, stop: async () => {} },
+    packages: { of: (id) => (id === program.id ? { id, manifest: { version: "1.0.0", contributes: { commands } } } : null) },
+  };
+}
+
+test("a package's commands show before its program runs, with their keys only once it runs", async () => {
+  const viewer = fakeViewer();
+  const { program, programs, packages } = packaged([{ id: "run", title: "Run", key: "r", toolbar: "alert" },
+                                                    { id: "about", title: "About" }]);
+  const { hub } = hubWith(viewer, { programs, packages });
+  const told = () => viewer.state.asked.filter((a) => a.method === "programs").at(-1)?.params.programs[0];
+  hub.programsChanged();
+  assert.ok(await until(() => told()));
+  // Its button and its place in the menu, but no key: a key pressed by chance starts nothing.
+  assert.deepEqual(told().commands, [{ id: "run", title: "Run", toolbar: "alert" }, { id: "about", title: "About" }]);
+  // Running, before it has said its own: its key too.
+  program.state = "running";
+  hub.programsChanged();
+  assert.ok(await until(() => told().commands[0].key === "r"));
+  assert.deepEqual(told().commands[0], { id: "run", title: "Run", key: "r", toolbar: "alert" });
+  program.state = "failed";
+  hub.programsChanged();
+  assert.ok(await until(() => told().commands[0].key === undefined));
+});

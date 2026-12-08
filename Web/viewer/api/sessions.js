@@ -1781,15 +1781,17 @@ export class Sessions {
   }
 
   // Each enabled package's program that hasn't declared anything yet: its manifest's commands,
-  // shown as the program's would be, and its state, under a client number of its own.
+  // shown as the program's would be, and its state, under a client number of its own. Their keys
+  // are taken only once it runs: a key pressed by chance, or meant for another, starts nothing.
   #waiting(listed = this.#programs?.list() ?? []) {
     if (!this.#packages) return [];
     return listed.flatMap((program) => {
       if (!program.enabled) return [];
       if (this.#programSession(program.id)?.declared > 0) return [];
+      const keys = program.state === "running";
       const commands = (this.#packages.of(program.id)?.manifest?.contributes?.commands ?? [])
         .filter((command) => this.#shows(command.when))
-        .map(({ id, title, key, toolbar }) => ({ id, title, ...(key ? { key } : {}), ...(toolbar ? { toolbar } : {}) }));
+        .map(({ id, title, key, toolbar }) => ({ id, title, ...(key && keys ? { key } : {}), ...(toolbar ? { toolbar } : {}) }));
       if (!this.#waitingClients.has(program.id)) this.#waitingClients.set(program.id, this.#nextWaiting++);
       return [{ client: this.#waitingClients.get(program.id), name: program.name, version: program.version ?? "",
                 commands, panels: this.#programPanel(program, 0) }];

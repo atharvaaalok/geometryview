@@ -244,9 +244,9 @@ viewer.on("command", async ({ command }) => {
 await viewer.request("commands.set", { commands: [{ id: "check", title: "Check the design", toolbar: "alert" }] });
 ```
 
-**What the person sees:** the Run button and its key, before anything runs. Pressed, the program
-starts, and the command reaches it once it has declared it; if it hasn't in 15 seconds, the viewer
-says why, from the program's state and log. The Programs view shows the program's state, with
+**What the person sees:** the Run button, before anything runs, and its key once the program
+does. Pressed, the program starts, and the command reaches it once it has declared it; if it
+hasn't in 15 seconds, the viewer says why, from the program's state and log. The Programs view shows the program's state, with
 Start or Stop, and so does its page on the Extensions page.
 
 **Where it runs:** programs need the launcher, `npx geometryview`. The Mac app joins one by
