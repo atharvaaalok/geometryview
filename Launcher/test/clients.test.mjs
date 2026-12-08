@@ -372,7 +372,7 @@ test("protocol 2: drawings are their session's own, heard of by it alone, and go
     assert.equal(old.welcome.protocol, "1.2");
     assert.equal(old.welcome.groups, undefined);
     assert.ok(!old.welcome.methods.includes("draw.set"));
-    assert.equal(one.welcome.protocol, "2.2");
+    assert.equal(one.welcome.protocol, "2.3");
     assert.deepEqual(validate(welcomeSchema, one.welcome), []);
     assert.ok(one.welcome.groups.includes("drawing"));
     assert.ok(one.welcome.methods.includes("draw.set") && one.welcome.methods.includes("layers.set"));
@@ -1330,7 +1330,7 @@ test("an extension inside a page the launcher opened: its session at /inside, wi
     // Hello says what it is: no token, since the page vouched for it.
     const hello = await ask(1, "hello", { protocols: [2, 1], client: { name: "checks", version: "1.0" },
                                           inside: { id: "dev.checks", permissions: { network: ["https://a.example", 7] } } });
-    assert.equal(hello.result.protocol, "2.2");
+    assert.equal(hello.result.protocol, "2.3");
     assert.deepEqual(hello.result.inside, { id: "dev.checks", permissions: { network: ["https://a.example"] } });
     assert.ok(await until(() => viewer.clients.sessions.some((s) => s.name === "checks")), "listed as connected");
     // No file by path, and none of the others' commands, which are the AI app's to list and run:
