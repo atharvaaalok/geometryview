@@ -182,8 +182,15 @@ test("the CLI adds, lists, disables and removes; a program's description is link
   let said = await run("extensions", "add", folder);
   assert.equal(said.code, 0, said.err);
   assert.match(said.out, /Added Name of com\.example\.viewer 1\.0\.0 \(com\.example\.viewer\), by Tests/);
-  assert.match(said.out, /Runs inside the viewer, sandboxed: it sees none of your files/);
-  assert.match(said.out, /may reach https:\/\/api\.example\.com, and load more code from there/);
+  // What its code sees is said as it is: the models opened, and, where it may reach an address,
+  // that it may send them there.
+  assert.match(said.out, /Runs inside the viewer, sandboxed: it sees the models you open, their shapes, names and pictures, and none of your other files/);
+  assert.match(said.out, /may send what it sees to https:\/\/api\.example\.com, and load more code from there/);
+  const { sheetLines } = await import(shared("api/install.js"));
+  assert.deepEqual(sheetLines({ runs: { inside: true }, permissions: { network: [], files: ["open"] } }), [
+    "Runs inside the viewer, sandboxed: it sees the models you open, their shapes, names and pictures, and reads " +
+    "their files; none of your other files",
+    "Its code in the viewer reaches nothing on the network"]);
   assert.match(said.out, /May answer, in place of the viewer: hover/);
   assert.match(said.out, /It runs once GeometryView's launcher does/);
 

@@ -137,8 +137,9 @@ Nothing is installed without the person's click on the install sheet, and nothin
 4. **The sheet:** the package's name, publisher and id; its catalogue, marked if not GeometryView's;
    its signature's key; what it runs: nothing, code inside the viewer, or a program on this
    computer, with its command, said to read and change the person's files and reach the network as
-   their own programs can; where its code in the viewer may reach, and so load code from; what it
-   adds (commands, panels, styles, hooks). Cancel has the focus. **Install** unpacks and keeps it;
+   their own programs can; that its code in the viewer sees the models the person opens (their
+   shapes, names and pictures) and none of their other files; where that code may reach, and so
+   send what it sees to and load code from; what it adds (commands, panels, styles, hooks). Cancel has the focus. **Install** unpacks and keeps it;
    **Cancel** leaves nothing behind.
 
 An update is installed the same way, in the place of the version before, enabled or disabled as

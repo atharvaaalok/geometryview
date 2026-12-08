@@ -153,17 +153,17 @@ export function sheetFacts(checked, { catalogue, platform = null, installed = nu
 
 /// What a package does, as lines for the person, from `sheetFacts`: the same on the Extensions page
 /// and in a terminal. Nothing is said to be safer than it is: a program on this computer runs as the
-/// person's own programs run, and code in the viewer that may reach an address may load more code
-/// from it.
+/// person's own programs run; code in the viewer sees the models opened there, their shapes, names
+/// and pictures, and, where it may reach an address, may send them there and load more code from it.
 export function sheetLines({ runs, permissions, contributes, changes = [] }) {
   const lines = [];
   const network = permissions?.network ?? [];
   const reads = permissions?.files?.includes("open");
   if (runs?.inside) {
-    lines.push(reads ? "Runs inside the viewer, sandboxed: it reads the files you open in the viewer, and no others"
-                     : "Runs inside the viewer, sandboxed: it sees none of your files");
+    lines.push(`Runs inside the viewer, sandboxed: it sees the models you open, their shapes, names and pictures, ${
+      reads ? "and reads their files; none of your other files" : "and none of your other files"}`);
     lines.push(network.length > 0
-      ? `Its code in the viewer may reach ${network.join(", ")}, and load more code from there`
+      ? `Its code in the viewer may send what it sees to ${network.join(", ")}, and load more code from there`
       : "Its code in the viewer reaches nothing on the network");
   }
   if (runs?.outside) {
