@@ -761,8 +761,9 @@ viewer offers none of them, and its capability report lists none.
   launcher's `extensions.json` where one keeps them, else the web store's beside the packages (the
   page's, the iPhone's, the Mac app's own). The Mac app's settings no longer keep one; the order
   they kept is where its store's starts.
-- **Others' catalogue entries (X9):** `Tools/catalogue.mjs` writes the examples alone; entries of
-  other publishers, each with its URL and SHA-256 checked, come when the first publishes.
+- **Others' catalogue entries (X9):** built in 0.12: `Tools/catalogue.mjs` lists other publishers'
+  entries from `catalogue/listed.json` after the examples, and `--check` downloads and checks each
+  package as an install would. None is listed yet.
 - **Memory budgets:** no browser measures a Worker's memory, so it is not limited (decision 9).
 - **Reserved manifest fields:** `icon`, `readme`, `engines.api` and `contributes.settings` are
   checked when a package is installed (an `icon` or `readme` must be a file of the package) but not

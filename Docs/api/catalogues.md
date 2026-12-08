@@ -92,6 +92,14 @@ SHA-256.
   looked at. `node Tools/catalogue.mjs` makes it from the examples, each zip in `catalogue/`,
   stored uncompressed so the same files make the same bytes; a version once packed is never packed
   again, so an example that changes takes a new version.
+- **Others' packages it has looked at** are listed after the examples, as `catalogue/listed.json`
+  gives them (0.12): a JSON array of catalogue entries, each package hosted by its publisher at an
+  https URL, with its size and SHA-256 (and a signature, if signed). To be listed, a publisher
+  proposes its entry there in a pull request. `node Tools/catalogue.mjs --check`, which CI runs,
+  checks each entry as a catalogue's are, and downloads every package it lists to check it as an
+  install would: its size and SHA-256, its signature, and its manifest, whose id and version must
+  be the entry's, and whose program must be a file it holds or `node`, never a name on the `PATH`.
+  A new version is a new entry in `versions`, newest first; one already listed never changes.
 - **The person adds others** by their URL, on the Extensions page or with the CLI, 32 at most.
   Each is marked **Not checked by GeometryView**, and so is each of its entries, in the list, on
   the entry's page and on the install sheet: what it lists is its owner's to answer for.
