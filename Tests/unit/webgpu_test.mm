@@ -1286,6 +1286,60 @@ TEST_CASE("the WebGPU renderer draws extensions' drawings as Metal does") {
     }
 }
 
+// Dimensions and arrows drawn over the drive, beside parts in the style's quiet look (protocol
+// 2.3): a value on the far side, short spans with their arrows outside, a side given in the model,
+// and arrows on lines. Technical, light, and from behind, where the side still holds.
+TEST_CASE("the WebGPU renderer draws dimensions and arrows as Metal does") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::string drawings = test::driveDrawnDimensions();
+        const std::string appearances = test::driveQuiet();
+        Dawn dawn = makeDawn();
+        std::string error;
+        std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
+            dawn.instance, dawn.device, wgpu::TextureFormat::BGRA8Unorm, error);
+        REQUIRE_MESSAGE(web != nullptr, error);
+        giveLabelAtlas(*web);
+        std::unique_ptr<gpu::Renderer> metal =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(metal != nullptr);
+        const char* keep = std::getenv("GEOMETRYVIEW_WEBGPU_IMAGES");
+        for (u32 shot = 0; shot < 3; ++shot) {
+            GeoRenderOptions options = geo_default_render_options();
+            options.width = kWidth;
+            options.height = kHeight;
+            options.overlay = false;
+            options.look.color_mode = GeoColorParts;
+            options.look.style = shot == 0 ? GeoStyleTechnical : GeoStyleIllustration;
+            options.look.cast_shadow = geo_style_casts_shadow(options.look.style);
+            options.drawings = drawings.data();
+            options.drawings_length = drawings.size();
+            options.appearances = appearances.data();
+            options.appearances_length = appearances.size();
+            if (shot == 2) {
+                options.azimuth_degrees = 215.0;
+            }
+            const std::string name = std::format("dimensions-{}", shot);
+            CAPTURE(name);
+            const std::vector<u8> expected = renderWith(*metal, blob, options);
+            const std::vector<u8> image = renderWith(*web, blob, options);
+            REQUIRE(image.size() == expected.size());
+            if (keep != nullptr) {
+                engine::writePng(std::format("{}/{}-metal.png", keep, name).c_str(), expected,
+                                 kWidth, kHeight);
+                engine::writePng(std::format("{}/{}-webgpu.png", keep, name).c_str(), image, kWidth,
+                                 kHeight);
+            }
+            const Difference d = compare(image, expected);
+            CAPTURE(d.mean);
+            CAPTURE(d.changed);
+            CHECK(d.mean < 1.0);
+            CHECK(d.changed < 0.005);
+        }
+        unlink(blob.c_str());
+    }
+}
+
 // Extensions' appearances over the drive (ADR 0023): parts in colours of their own, in every style,
 // fainter, lit in the style's colour or their own, hidden and toned, and a face toned and lit, in
 // five styles, cut and in perspective.
