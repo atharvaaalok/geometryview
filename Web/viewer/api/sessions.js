@@ -1376,7 +1376,8 @@ export class Sessions {
   }
 
   // The viewer asks what to do at a hook point: each program that answers it, in order, until one
-  // answers other than `default`; its answer goes back, or `default` if all passed.
+  // answers other than `default`; its answer goes back, or `default` if all passed. A hover's
+  // `default` with a show is an answer: the viewer's own hover, and the show too (2.3).
   async #hookAsk({ ask, point, for: owners, ...asked } = {}, viewer = null) {
     if (!kHookPoints.includes(point) || !Number.isInteger(ask)) return;
     let answer = { default: true };
@@ -1385,7 +1386,7 @@ export class Sessions {
     const asking = this.#hookOwners(point).filter((s) => !Array.isArray(owners) || owners.includes(this.#owner(s)));
     for (const session of asking) {
       const reply = await this.#askHook(session, point, asked);
-      if (!reply || reply.default === true) continue;
+      if (!reply || (reply.default === true && !(point === "hover" && Array.isArray(reply.show)))) continue;
       answer = this.#hookAnswer(session, point, reply);
       owner = this.#owner(session);
       break;
@@ -1407,7 +1408,9 @@ export class Sessions {
 
   // A program's answer, as the viewer takes it: what it shows, selects, or puts in the card.
   #hookAnswer(session, point, reply) {
-    if (point === "hover") return Array.isArray(reply.show) ? { show: reply.show } : {};
+    if (point === "hover") {
+      return Array.isArray(reply.show) ? { show: reply.show, ...(reply.default === true ? { default: true } : {}) } : {};
+    }
     if (point === "click") return Array.isArray(reply.select) ? { select: reply.select } : {};
     if (!Array.isArray(reply.rows)) return {};
     return { rows: reply.rows, ...(typeof reply.title === "string" ? { title: reply.title } : {}),

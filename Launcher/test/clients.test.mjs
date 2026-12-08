@@ -806,6 +806,12 @@ test("protocol 2: hooks are asked of their programs in the person's order; late 
     assert.deepEqual(answers()[8], { ask: 15, owner: answers()[8].owner, answer: {
       rows: [{ kind: "value", key: "Mass", value: "12 g" }], title: "Bolt", program: "hooks-second" } });
 
+    // The default and a show: the viewer keeps its own hover, and shows that as well.
+    second.handle("hook.hover", () => ({ default: true, show: [{ target: { part: "#7" }, tone: "note" }] }));
+    page.emit("hook.ask", { ask: 16, point: "hover", under: {} });
+    assert.ok(await until(() => answers().length === 10));
+    assert.deepEqual(answers()[9].answer, { show: [{ target: { part: "#7" }, tone: "note" }], default: true });
+
     // When its programs go, the viewer is told no hook is answered, and asks none.
     second.close();
     first.close();

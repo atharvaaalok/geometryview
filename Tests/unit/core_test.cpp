@@ -2610,6 +2610,18 @@ TEST_CASE("hooks: hover and a click asked of a program, answered in time, or don
     rig.core.frame();
     CHECK(rig.host.summary.selection.occurrences == 2);
 
+    // Answered with the default and a show: the kit's own hover, and the show as well.
+    move(boltId, 5.5);
+    REQUIRE(asked().back().hook == GeoHookHover);
+    CHECK_FALSE(lit());
+    rig.core.answerHook("c1", asked().back().ask,
+                        R"({"default": true, "show": [{"target": {"names": ["row", "plate"]},
+                                                       "colour": "#ff0000"}]})");
+    CHECK(lit());
+    CHECK(rig.renderer.looks[3] != plain[3]);
+    rig.core.answerHook("c1", asked().back().ask, R"({"default": true})"); // answered once
+    CHECK(rig.renderer.looks[3] != plain[3]);
+
     // Answered by nobody, a click acts at once and nothing is asked.
     rig.core.setHooks(0);
     const usize asks = asked().size();
