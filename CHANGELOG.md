@@ -3,6 +3,29 @@
 What each release changed, newest first. Releases before 0.11.2 are described in their notes on
 [GitHub](https://github.com/atharvaaalok/geometryview/releases).
 
+## 0.13.1 (unreleased)
+
+A home for extensions: GeometryView's catalogue in a repository of its own, and a gallery of it.
+
+### Added
+
+- **A gallery of extensions** at [geometryview.github.io/extensions](https://geometryview.github.io/extensions/):
+  everything GeometryView's catalogue lists, searchable, each with what it works with, what it
+  reaches and its signature, a link that opens it in the viewer, and the command that installs it.
+- **A link to an extension,** `?extension=<id>`, opens the Extensions page on its entry, where the
+  person installs it or doesn't. No sheet opens by itself.
+
+### Changed
+
+- **GeometryView's catalogue has a repository of its own,**
+  [geometryview/catalogue](https://github.com/geometryview/catalogue), and viewers read it there.
+  A publisher lists an extension with a pull request adding one file; it is read as viewers read
+  it, and its package checked as an install would, before anyone looks at it. What was installed
+  from the old address is updated from the new one, and keeps what it kept; viewers before 0.13.1
+  read a copy of it kept in step at the old address.
+- **`Tools/catalogue.mjs`** packs GeometryView's examples and writes their entries into the
+  catalogue's repository (`--into`); `catalogue/listed.json` is gone.
+
 ## 0.13.0 (2026-12-07)
 
 What extensions still couldn't build: the geometry linter's four asks (phantoms, dimensions that

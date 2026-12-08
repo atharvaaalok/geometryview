@@ -206,9 +206,11 @@ simulation results or measurements, without a fork:
   nothing given, everything looks as your style says.
 
 Extensions come from the **Extensions** page: the browser's toolbar, or **Extensions…** (⇧⌘X) in
-the Mac app. It searches catalogues, lists anyone can publish at an address. GeometryView's own
-has two examples to try, a simulation viewer and two styles, and anyone else's is marked "Not
-checked by GeometryView". Nothing installs without you: the page shows what an extension does and
+the Mac app. It searches catalogues, lists anyone can publish at an address. GeometryView's own,
+also shown at [geometryview.github.io/extensions](https://geometryview.github.io/extensions/), has
+two examples to try, a simulation viewer and two styles; publishers list theirs in it with a pull
+request to [geometryview/catalogue](https://github.com/geometryview/catalogue). Anyone else's
+catalogue is marked "Not checked by GeometryView". Nothing installs without you: the page shows what an extension does and
 may reach first, and an AI app can only propose one. `geometryview extensions` does the same from
 a terminal, and adds a folder of your own.
 

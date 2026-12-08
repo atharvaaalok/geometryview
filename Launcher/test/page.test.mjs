@@ -2190,6 +2190,71 @@ test("the Run button: a linter installed from a catalogue shows its Run with a S
   }
 });
 
+test("a link to an extension opens the Extensions page on its entry; the hosted site's gallery shows the " +
+     "catalogue as text, each extension linked so", { skip: !enabled }, async () => {
+  // The gallery as the hosted site has it (Launcher/scripts/site.mjs): Web/catalogue at /extensions/,
+  // beside the viewer's api/, reading a catalogue whose text would be markup if it were taken as such.
+  const repository = new URL("../../", import.meta.url);
+  const mounts = [["/extensions/", fileURLToPath(new URL("Web/catalogue/", repository))],
+                  ["/api/", fileURLToPath(new URL("Web/viewer/api/", repository))],
+                  ["/fonts/", fileURLToPath(new URL("Launcher/web/fonts/", repository))]];
+  const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".ttf": "font/ttf" };
+  const entry = (id, name, more = {}) => ({ id, name, publisher: "Someone", description: "Draws.", keywords: [],
+    versions: [{ version: "1.0.0", engines: { geometryview: ">=0.12.0" }, permissions: { network: [] },
+                 packages: { any: { url: "https://example.com/p.zip", size: 10, sha256: "a".repeat(64) } } }], ...more });
+  const listed = JSON.stringify({ schema: "geometryview.catalogue/1", name: "GeometryView", extensions: [
+    entry("com.example.hostile", '<img src=x onerror="window.__owned = 1">Hostile',
+          { description: "<b>Bold</b> claims", keywords: ["<i>k</i>"], homepage: "javascript:window.__owned = 2" }),
+    entry("com.example.calm", "Calm", { keywords: ["style"], homepage: "https://example.com/calm" })] });
+  const server = createServer((request, response) => {
+    const path = new URL(request.url, "http://x").pathname;
+    if (path === "/catalogue.json") return response.writeHead(200, { "content-type": "application/json" }).end(listed);
+    const mount = mounts.find(([prefix]) => path.startsWith(prefix));
+    const file = mount && join(mount[1], path.slice(mount[0].length) || "index.html");
+    if (!file || !existsSync(file)) return response.writeHead(404).end();
+    response.writeHead(200, { "content-type": types[file.slice(file.lastIndexOf("."))] ?? "application/octet-stream" })
+      .end(readFileSync(file));
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const gallery = await devtools({ open: `${base}/extensions/` });
+  const page = await devtools({ open: `${viewer.address}/` });
+  try {
+    await gallery.until(`document.querySelector(".status")`);
+    await gallery.evaluate(`localStorage.setItem("geometryview.extensions.defaultCatalogue", "${base}/catalogue.json");
+                            location.reload(); true`);
+    await new Promise((done) => setTimeout(done, 300));
+    assert.ok(await gallery.until(`document.querySelectorAll(".card").length === 2`),
+              await gallery.evaluate(`document.querySelector(".status")?.textContent`));
+    // Its text is text: nothing in it ran, nothing became markup, and a homepage that isn't https isn't a link.
+    assert.deepEqual(await gallery.evaluate(`[...document.querySelectorAll(".card h2")].map((h) => h.textContent)`),
+                     ['<img src=x onerror="window.__owned = 1">Hostile', "Calm"]);
+    assert.equal(await gallery.evaluate(`window.__owned === undefined && !document.querySelector(".card img, .card b, .card i")`), true);
+    assert.deepEqual(await gallery.evaluate(`[...document.querySelectorAll(".card")].map((c) =>
+      [...c.querySelectorAll("a")].map((a) => a.getAttribute("href")))`),
+                     [["../?extension=com.example.hostile"], ["../?extension=com.example.calm", "https://example.com/calm"]]);
+    // Searched as the Extensions page searches.
+    await gallery.evaluate(`const f = document.querySelector(".search"); f.value = "style"; f.dispatchEvent(new Event("input")); true`);
+    assert.ok(await gallery.until(`document.querySelectorAll(".card").length === 1`));
+    assert.equal(await gallery.evaluate(`document.querySelector(".status").textContent`), "1 of 2 match “style”.");
+
+    // The link: the viewer's Extensions page, on the entry, and no install sheet until the person asks.
+    assert.ok(await page.until(`window.geometryViewExtensions !== undefined`));
+    await page.evaluate(`localStorage.setItem("geometryview.extensions.defaultCatalogue", ${JSON.stringify(catalogues.default)});
+                         location.href = "/?extension=com.aalok.geometryview.styles"; true`);
+    await new Promise((done) => setTimeout(done, 300));
+    assert.ok(await page.until(`document.querySelector(".extensions-page .entry h3")?.textContent === "Two styles"`),
+              await page.evaluate(`document.querySelector(".extensions-page")?.innerText ?? "no page"`));
+    assert.equal(await page.evaluate(`!document.querySelector(".sheet.extensions").hidden && !document.querySelector(".install-sheet")`), true);
+  } finally {
+    await page.evaluate(`localStorage.removeItem("geometryview.extensions.defaultCatalogue"); true`).catch(() => {});
+    await gallery.evaluate(`localStorage.removeItem("geometryview.extensions.defaultCatalogue"); true`).catch(() => {});
+    page.close();
+    gallery.close();
+    await new Promise((done) => server.close(done));
+  }
+});
+
 test("without a launcher, the page keeps packages itself: installed from a catalogue, run, there again after a " +
      "reload, uninstalled", { skip: !enabled }, async () => {
   const page = await devtools({ open: `${viewer.address}/` });
