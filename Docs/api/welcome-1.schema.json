@@ -15,6 +15,7 @@
     },
     "preview": { "type": "boolean" },
     "host": {
+      "description": "The viewer requests go to: the GeometryView it is, and where. Protocol 2.3: a Mac app older than the launcher says its own version, and is offered only what it does (protocol-2.md, \"The handshake\").",
       "type": "object",
       "required": ["version", "surface"],
       "properties": {

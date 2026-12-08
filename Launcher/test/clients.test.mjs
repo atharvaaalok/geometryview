@@ -987,8 +987,10 @@ function pythonAvailable() {
 }
 
 // The Mac app as the launcher meets it, through its network service: it joins at /viewer with the
-// token, answers each request with its handler's result, or an error, and keeps what it was asked.
-async function fakeApp(port, token, handlers = {}) {
+// token, saying its version (the launcher's, unless given), answers each request with its handler's
+// result, or an error, and keeps what it was asked.
+const launcherVersion = JSON.parse(readFileSync(new URL("../package.json", import.meta.url))).version;
+async function fakeApp(port, token, handlers = {}, { version = launcherVersion } = {}) {
   const asked = [];
   const socket = new WebSocket(`ws://127.0.0.1:${port}/viewer`);
   await new Promise((done, fail) => {
@@ -1009,7 +1011,7 @@ async function fakeApp(port, token, handlers = {}) {
     };
   });
   socket.send(JSON.stringify({ jsonrpc: "2.0", id: 0, method: "hello",
-                               params: { token, viewer: { surface: "mac", version: "0.8.0" } } }));
+                               params: { token, viewer: { surface: "mac", version } } }));
   const answer = await hello;
   const closed = new Promise((done) => socket.addEventListener("close", done));
   return { asked, answer, close: async () => { socket.close(); await closed; } };
@@ -1031,7 +1033,7 @@ test("the Mac app joins at /viewer with the token; nothing else may", async () =
     assert.equal(viewer.bridge.kind, "mac");
     const client = await connect({ home });
     try {
-      assert.equal(client.welcome.host.surface, "mac");
+      assert.deepEqual(client.welcome.host, { version: launcherVersion, surface: "mac" });
       assert.deepEqual(await client.request("describe"), { names: ["rotor.stl"] });
       assert.equal(app.asked.at(-1).method, "api.describe");
     } finally {
@@ -1039,6 +1041,23 @@ test("the Mac app joins at /viewer with the token; nothing else may", async () =
     }
   } finally {
     await app.close();
+  }
+  assert.ok(await until(() => viewer.bridge.kind === null));
+  // An app older than the launcher: programs are offered what it does, as its welcome says.
+  const older = await fakeApp(viewer.port, viewer.clientToken, {}, { version: "0.12.0" });
+  try {
+    const client = await connect({ home, protocols: [2, 1] });
+    try {
+      assert.deepEqual(client.welcome.host, { version: "0.12.0", surface: "mac" });
+      assert.equal(client.welcome.protocol, "2.1");
+      assert.ok(!client.welcome.methods.includes("views.set"));
+      await assert.rejects(client.request("draw.focus", {}), (error) => error.code === -32005);
+      assert.deepEqual(validate(welcomeSchema, client.welcome), []);
+    } finally {
+      client.close();
+    }
+  } finally {
+    await older.close();
   }
   assert.ok(await until(() => viewer.bridge.kind === null));
 });

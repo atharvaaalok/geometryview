@@ -59,9 +59,24 @@ adds:
 - `methods`: version 1's, the `scene` queries, `appearance.set`, `appearance.clear`, `draw.set`,
   `draw.clear`, `draw.focus`, `draw.hover`, `hooks.set`, `views.set`, `views.clear`, `camera.back`,
   and the HTML panels';
-- `events`: version 1's, `pointer` and `key` (0.13), and `hooks.off`.
+- `events`: version 1's, `pointer` and `key` (0.13), `hooks.off`, and `host` (2.3).
 
 A client that offers only `[1]` speaks version 1, and can't call version 2's methods (`-32601`).
+
+**The report is the viewer's** (2.3): `host` names the viewer requests go to, the page, the Mac
+app or the iPhone, and the GeometryView it is. A Mac app older than the launcher is offered only
+what it does:
+- **0.12's speaks 2.1:** no `draw.focus`, `draw.hover`, `views.set`, `views.clear`, `camera.back`
+  or `camera.frame`'s `turn`; no `scope`, `targets` or `faces` for `hooks.set`, nor
+  `hooks.scopes`; no `pointer` or `key` events; no `dimension` items, nor the welcome's `views`,
+  `drawing.mesh` and `drawing.focusMeshes`.
+- **0.11's speaks 2.0:** no `files.read` either.
+- **Asked for anyway,** each is `-32005`, saying which GeometryView offers it. So is a method the
+  viewer answers it doesn't know.
+
+**As the viewer changes** (2.3), a page reloaded or the Mac app joining or leaving, a session whose
+offer changed hears `host`, whether subscribed or not: its capability report, as `hello` would
+answer now. The JavaScript clients keep `welcome` to it.
 
 ## Scene
 
@@ -792,6 +807,9 @@ console runs an extension: `geometryViewExtensions.start({id, name, version, mod
 
 As version 1's: additions raise the minor version (`2.0`, `2.1`, …). A viewer speaks version 1
 beside version 2, and the handshake picks.
+- **2.3** added to 2.2: the capability report is the viewer's, a Mac app older than the launcher
+  offered only what it does, with `-32005` for the rest; and the `host` event as the viewer
+  changes.
 - **2.2** (GeometryView 0.13) added to 2.1: a mesh's `cap`, `outline` and `edges`, listed in
   the welcome's `drawing.mesh`; the `dimension` item, in `drawing.items`; a line's `offset`;
   `hooks.set`'s `scope`, `targets` and `faces`, listed in `hooks.scopes`, and the Annotations

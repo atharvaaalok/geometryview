@@ -53,7 +53,7 @@ difference, except where this section says.
   - When a client opens a file in the app and the app hasn't joined, the launcher opens
     `geometryview://connect` with it.
   - The app's network service then connects to `ws://127.0.0.1:<port>/viewer` with run.json's token,
-    and says `hello` with `viewer: {surface: "mac"}`.
+    and says `hello` with `viewer: {surface: "mac", version}`, the app's version.
   - The service reads nothing but `~/.geometryview` (ADR 0020, decision 11). The importer and the
     OCCT workers, which parse files, stay offline: the app's helper service starts them, in a
     sandbox with no network (ADR 0023, X5, which gave the app the network for WebKit).
@@ -63,7 +63,9 @@ difference, except where this section says.
   - With no view, the app pictures what the person sees.
   - Any other view is drawn by gcli, as the MCP tools draw it on a Mac. That needs one file open,
     and gcli built; otherwise `-32005`.
-- **The capability report** gives `surface: "mac"` while the app is the viewer.
+- **The capability report** gives `surface: "mac"` while the app is the viewer, and the app's
+  version: an app older than the launcher is offered only what it does
+  ([protocol-2.md](protocol-2.md), "The handshake").
 - **Where only a page can be a viewer:** on the iPhone, on the hosted site, and wherever there is no
   app.
 

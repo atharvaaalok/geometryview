@@ -61,7 +61,8 @@ const kHookBudgetMs = { hover: 50, click: 200, card: 200 };
 const kInsideBudgetMs = { hover: 4, click: 16, card: 16 };
 const kLateInARow = 3;
 const kHookWaitMs = 2000;
-const kOwnEvents2 = ["hooks.off", "html.message", "html.closed"];
+// `host` (2.3): what the session is offered changed, as the viewer requests go to did.
+const kOwnEvents2 = ["hooks.off", "html.message", "html.closed", "host"];
 // HTML panels (ADR 0023, decision 5): a session's pages beside the view or in a sheet, each of
 // them and each message to or from one at most so large. Sizes are in points, clamped to these.
 const kHtmlPerSession = 4;
@@ -163,8 +164,23 @@ export class ProtocolError extends Error {
   }
 }
 
-/// The capability report `hello` answers with (welcome-1.schema.json; version 2's adds `groups`
-/// and `drawing`).
+// What a viewer does from each version on, as protocol 2.2 (0.13) and 2.1 (0.12) added it: a
+// viewer before one, a Mac app not yet updated that joins a newer launcher, is offered none of it,
+// and speaks the `protocol` before. Each hook's scope, a drawing's dimensions and mesh looks, and
+// camera.frame's turn came with 0.13 too (welcome, #lacks).
+const kSince = [
+  { version: "0.13.0", protocol: "2.1", methods: ["draw.focus", "draw.hover", "views.set", "views.clear", "camera.back"],
+    events: ["pointer", "key"] },
+  { version: "0.12.0", protocol: "2.0", methods: ["files.read"], events: [] },
+];
+
+// Whether GeometryView `version` is before `than`, both x.y.z.
+function before(version, than) {
+  const a = String(version).split(".").map(Number), b = than.split(".").map(Number);
+  for (let i = 0; i < 3; ++i) if ((a[i] || 0) !== b[i]) return (a[i] || 0) < b[i];
+  return false;
+}
+
 // Bytes as base64, in Node and in a page alike.
 function base64Of(bytes) {
   if (typeof Buffer !== "undefined") return Buffer.from(bytes.buffer ?? bytes, bytes.byteOffset ?? 0, bytes.length).toString("base64");
@@ -173,13 +189,19 @@ function base64Of(bytes) {
   return btoa(binary);
 }
 
-export function welcome(version, surface = "browser", protocol = 1) {
+/// The capability report `hello` answers with (welcome-1.schema.json; version 2's adds `groups`
+/// and `drawing`): what a viewer of GeometryView `viewer`, on `surface`, does, through a hub of
+/// `version`. A viewer older than its hub is offered only what it does (kSince).
+export function welcome(version, surface = "browser", protocol = 1, viewer = version) {
   const two = protocol === 2;
+  const older = kSince.filter((since) => before(viewer, since.version));
+  const lacks = new Set(older.flatMap((since) => [...since.methods, ...since.events]));
+  const latest = older.length === 0; // 0.13's, or later
   return {
-    protocol: two ? kProtocol2 : kProtocol,
-    ...(two ? { groups: kGroups } : {}),
+    protocol: two ? (older.at(-1)?.protocol ?? kProtocol2) : before(viewer, "0.12.0") ? "1.1" : kProtocol,
+    ...(two ? { groups: kGroups.filter((group) => latest || group !== "views") } : {}),
     preview: true,
-    host: { version, surface },
+    host: { version: viewer, surface },
     schemas: ["geometryview.annotations/1"],
     annotations: {
       shapes: ["point", "polyline", "circle", "axis", "box", "mesh", "dimension"],
@@ -191,8 +213,8 @@ export function welcome(version, surface = "browser", protocol = 1) {
       // events name the item hovered.
       features: ["places", "show", "hover", "facts", "group", "detail"],
     },
-    methods: two ? [...kMethods, ...kMethods2] : kMethods,
-    events: [...kEvents, ...kOwnEvents, ...(two ? [...kEvents2, ...kOwnEvents2] : [])],
+    methods: (two ? [...kMethods, ...kMethods2] : kMethods).filter((method) => !lacks.has(method)),
+    events: [...kEvents, ...kOwnEvents, ...(two ? [...kEvents2, ...kOwnEvents2] : [])].filter((event) => !lacks.has(event)),
     ...(two ? {
       scene: { queries: kSceneQueries, triangles: kSceneTriangles },
       appearance: {
@@ -202,18 +224,17 @@ export function welcome(version, surface = "browser", protocol = 1) {
       },
       drawing: {
         most: kDrawingsPerSession,
-        items: ["line", "point", "text", "mesh", "legend", "dimension"],
+        items: ["line", "point", "text", "mesh", "legend", ...(latest ? ["dimension"] : [])],
         maps: ["viridis", "inferno", "coolwarm", "grey"],
         shapes: ["disc", "square", "diamond", "cross"],
         hidden: ["dashed", "hide", "faint", "over"],
         patterns: ["solid", "dashed", "phantom", "centre"],
         anchors: ["model", "view"],
         layouts: ["fixed", "service"],
-        mesh: ["cap", "edges", "outline"],
-        focusMeshes: kFocusMeshes,
+        ...(latest ? { mesh: ["cap", "edges", "outline"], focusMeshes: kFocusMeshes } : {}),
       },
-      views: { most: kViewsPerSession },
-      hooks: { points: kHookPoints, scopes: ["all", "own"], budgetMs: kHookBudgetMs },
+      ...(latest ? { views: { most: kViewsPerSession } } : {}),
+      hooks: { points: kHookPoints, ...(latest ? { scopes: ["all", "own"] } : {}), budgetMs: kHookBudgetMs },
       toolbar: { most: kMostToolbar, icons: kToolbarIcons },
       html: { most: kHtmlPerSession, bytes: kHtmlBytes, messageBytes: kHtmlMessageBytes,
               where: Object.keys(kHtmlSizes) },
@@ -365,6 +386,15 @@ export class Sessions {
       for (const [key, method] of [["focus", "draw.focus"], ["hover", "draw.hover"]]) {
         const holder = this.#holders[key];
         if (holder?.[key]) show("present", { owner: this.#owner(holder), method, params: holder[key] });
+      }
+      // What each session is offered is this viewer's: told it, if that changed.
+      for (const session of this.#sessions) {
+        if (!session.client) continue;
+        const report = this.#offer(session);
+        const key = JSON.stringify(report);
+        if (key === session.offered) continue;
+        session.offered = key;
+        if (session.protocol === 2) this.#deliver(session, "host", { method: "host", params: report });
       }
     };
   }
@@ -566,26 +596,55 @@ export class Sessions {
     const known = this.#identity(session);
     session.package = known && this.#packages ? this.#packages.of(known) : null;
     if (known) this.#clearLeft(known);
+    const report = this.#offer(session);
+    session.offered = JSON.stringify(report);
+    this.#answer(session, id, report);
+    this.#listSessions();
+  }
+
+  // What a session is offered, and no more, by the viewer requests go to now: an extension inside
+  // opens no file by path and runs no others' commands; a hub that opens none offers no open.
+  #offer(session) {
+    const known = this.#identity(session);
     const surface = ["mac", "iphone"].includes(this.#bridge.kind) ? this.#bridge.kind : "browser";
-    const report = welcome(this.#version, surface, session.protocol);
-    // What this session is offered, and no more: an extension inside opens no file by path and
-    // runs no others' commands; a hub that opens none offers no open.
+    const report = welcome(this.#version, surface, session.protocol, this.#viewerVersion());
     const refused = new Set([...(session.inside ? ["open", "commands.list", "commands.run"] : []),
                              ...(this.#open ? [] : ["open"])]);
     report.methods = report.methods.filter((method) => !refused.has(method));
     if (session.protocol === 2) {
       const storage = Boolean(known && this.#storage);
+      const lacks = this.#lacks();
       report.methods = [...report.methods,
                         ...(storage ? ["storage.get", "storage.set"] : []),
                         ...(session.package ? ["package.read"] : []),
-                        ...(this.#readsFiles(session) ? ["files.read"] : []),
+                        ...(this.#readsFiles(session) && !lacks.has("files.read") ? ["files.read"] : []),
                         ...(!session.inside && !session.program ? Object.keys(this.#methods) : [])];
       if (storage) report.groups = [...report.groups, "storage"];
       if (session.package) report.package = { id: session.package.id, version: session.package.manifest.version };
     }
-    this.#answer(session, id, session.inside && session.protocol === 2
-      ? { ...report, inside: session.inside, hooks: { ...report.hooks, budgetMs: this.#budget(session) } } : report);
-    this.#listSessions();
+    return session.inside && session.protocol === 2
+      ? { ...report, inside: session.inside, hooks: { ...report.hooks, budgetMs: this.#budget(session) } } : report;
+  }
+
+  // The GeometryView the viewer requests go to is: where it didn't say, as a page the launcher
+  // serves doesn't, this hub's own.
+  #viewerVersion() {
+    return this.#bridge.version ?? this.#version;
+  }
+
+  // What the viewer requests go to doesn't do, as kSince says it: methods and events, each to the
+  // version that does it.
+  #lacks() {
+    const viewer = this.#viewerVersion();
+    return new Map(kSince.filter((since) => before(viewer, since.version))
+      .flatMap((since) => [...since.methods, ...since.events].map((name) => [name, since.version])));
+  }
+
+  // What isn't offered while the viewer is older than `version`, said so.
+  #notOffered(what, version = null) {
+    const viewer = { mac: "The Mac app", iphone: "The iPhone's viewer" }[this.#bridge.kind] ?? "The viewer";
+    return new ProtocolError(Codes.NotOffered, `${viewer} here, GeometryView ${this.#viewerVersion()}, doesn't offer ` +
+                             `${what}: ${version ? `GeometryView ${version} or later does` : "a later GeometryView may"}.`);
   }
 
   // What the last runs of the program or extension known by `id` left: its layers, on every viewer.
@@ -741,8 +800,16 @@ export class Sessions {
   // A session's call, answered by the group its method is of, or, if none answers it, by what
   // the hub was given to offer (#offered).
   async #call(session, method, params) {
-    const answer = await this.#callIn(kCallGroups.get(method.split(".")[0]), session, method, params);
-    return answer === kUnanswered ? this.#offered(session, method, params) : answer;
+    const needs = session.protocol === 2 ? this.#lacks().get(method) : undefined;
+    if (needs) throw this.#notOffered(method, needs);
+    try {
+      const answer = await this.#callIn(kCallGroups.get(method.split(".")[0]), session, method, params);
+      return answer === kUnanswered ? this.#offered(session, method, params) : answer;
+    } catch (error) {
+      // The viewer doesn't know what it was asked: it is older than this hub.
+      if (error instanceof ProtocolError || error?.code !== Codes.NoMethod) throw error;
+      throw this.#notOffered(method);
+    }
   }
 
   #callIn(group, session, method, params) {
@@ -891,6 +958,9 @@ export class Sessions {
       case "camera.frame":
         if (params.turn !== undefined && typeof params.turn !== "boolean") throw invalid("turn is true or false.");
         if (params.turn !== undefined) requireTwo(session, "camera.frame's turn");
+        if (params.turn !== undefined && before(this.#viewerVersion(), "0.13.0")) {
+          throw this.#notOffered("camera.frame's turn", "0.13.0");
+        }
         return this.#page(method, params);
 
       case "camera.get":
@@ -1035,9 +1105,12 @@ export class Sessions {
       case "subscribe": {
         const events = (Array.isArray(params.events) ? params.events : [])
           .filter((e) => !kOwnEvents.includes(e) && !kOwnEvents2.includes(e));
-        const offered = session.protocol >= 2 ? [...kEvents, ...kEvents2] : kEvents;
+        const lacks = this.#lacks();
+        const offered = (session.protocol >= 2 ? [...kEvents, ...kEvents2] : kEvents).filter((event) => !lacks.has(event));
         const unknown = events.filter((event) => !offered.includes(event));
         if (unknown.length > 0) {
+          const needs = unknown.map((event) => lacks.get(event)).find(Boolean);
+          if (needs) throw this.#notOffered(unknown.join(", "), needs);
           throw new ProtocolError(Codes.NotOffered, `Not offered: ${unknown.join(", ")}.`, { events: offered });
         }
         session.events = new Set(events);
@@ -1079,6 +1152,10 @@ export class Sessions {
         }
         if (targets.length > 0 && params.scope !== "own") {
           throw new ProtocolError(Codes.InvalidParams, 'A hook\'s targets are for the scope "own".');
+        }
+        if ((params.scope !== undefined || params.faces !== undefined || params.targets !== undefined) &&
+            before(this.#viewerVersion(), "0.13.0")) {
+          throw this.#notOffered("a hook's scope", "0.13.0");
         }
         const own = params.scope === "own";
         session.scope = { own, faces: params.faces ?? !own, targets };

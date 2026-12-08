@@ -277,3 +277,58 @@ test("what a program sets as the viewer changes reaches the new one, and every o
   assert.deepEqual([...last.state.drawings.keys()], ["c1/d"]);
   one.connection.close();
 });
+
+test("the welcome is the viewer's: an older Mac app is offered what it does, and a session is told as the viewer changes", async () => {
+  const page = fakeViewer();
+  const { bridge, hub } = hubWith(page);
+  const one = program(hub, "tok", "one");
+  const first = (await one.hello()).result;
+  assert.deepEqual(first.host, { version: "0.13.1", surface: "browser" });
+  assert.ok(first.methods.includes("views.set") && first.events.includes("pointer") && first.hooks.scopes);
+  assert.ok(first.events.includes("host"));
+
+  // A Mac app of 0.12 joins: the session hears what it is offered now.
+  const app = fakeViewer({ handlers: { "scene.query": () => { throw Object.assign(new Error("The viewer does not know scene.query."), { code: Codes.NoMethod }); } } });
+  bridge.attach(app.connection, { kind: "mac", version: "0.12.0" });
+  assert.ok(await until(() => one.heard.some((m) => m.method === "host")));
+  const told = one.heard.find((m) => m.method === "host").params;
+  assert.deepEqual(told.host, { version: "0.12.0", surface: "mac" });
+  assert.equal(told.protocol, "2.1");
+  for (const method of ["draw.focus", "draw.hover", "views.set", "views.clear", "camera.back"]) {
+    assert.ok(!told.methods.includes(method), method);
+  }
+  assert.ok(told.methods.includes("draw.set") && told.methods.includes("files.read"));
+  assert.ok(!told.events.includes("pointer") && !told.events.includes("key"));
+  assert.equal(told.hooks.scopes, undefined);
+  assert.equal(told.views, undefined);
+  assert.ok(!told.drawing.items.includes("dimension") && told.drawing.mesh === undefined);
+  // A session that says hello now is welcomed so.
+  const two = program(hub, "tok", "two");
+  const second = (await two.hello()).result;
+  assert.deepEqual(second, told);
+
+  // What it doesn't do is not offered, saying what does it; one it doesn't know is not either.
+  const notOffered = (answer) => answer.error?.code === Codes.NotOffered && /GeometryView/.test(answer.error.message);
+  assert.ok(notOffered(await two.request("views.set", { id: "v", at: [0, 0, 0], size: 1 })));
+  assert.ok(notOffered(await two.request("camera.back", {})));
+  assert.ok(notOffered(await two.request("subscribe", { events: ["pointer"] })));
+  assert.ok(notOffered(await two.request("hooks.set", { points: ["hover"], scope: "own" })));
+  assert.ok(notOffered(await two.request("camera.frame", { box: { min: [0, 0, 0], max: [1, 1, 1] }, turn: true })));
+  assert.equal((await two.request("hooks.set", { points: ["hover"] })).error, undefined);
+  assert.ok(notOffered(await two.request("scene.box", { nodes: [0] })), "the viewer's -32601");
+  assert.ok(!app.state.asked.some((a) => a.method === "present"));
+
+  // It goes: the page is the viewer again, and the sessions hear so.
+  const heard = one.heard.filter((m) => m.method === "host").length;
+  app.connection.close();
+  assert.ok(await until(() => one.heard.filter((m) => m.method === "host").length > heard));
+  assert.deepEqual(one.heard.findLast((m) => m.method === "host").params, first);
+  // A viewer that changes and offers the same says nothing.
+  const again = one.heard.length;
+  const other = fakeViewer();
+  bridge.attach(other.connection);
+  await sleep(30);
+  assert.ok(!one.heard.slice(again).some((m) => m.method === "host"));
+  one.connection.close();
+  two.connection.close();
+});
