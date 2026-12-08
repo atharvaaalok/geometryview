@@ -1076,19 +1076,32 @@ export class Sessions {
       }
 
       // Every program's commands, as the person sees them, for MCP's run_command: the AI app's,
-      // and a program's outside; an extension inside hears of none but its own.
-      case "commands.list":
+      // and a program's outside; an extension inside hears of none but its own. A package's,
+      // shown before its program runs, says which it `starts`.
+      case "commands.list": {
         if (session.inside) throw new ProtocolError(Codes.NotOffered, "An extension inside the viewer lists no others' commands.");
+        const listed = this.#programs?.list() ?? [];
+        const starts = (client) => {
+          const id = this.#waitingPackage(client);
+          return { id, state: listed.find((p) => p.id === id)?.state };
+        };
         return {
-          commands: this.#declaring().flatMap((s) => s.commands.map((command) => ({
+          commands: [...this.#declaring().flatMap((s) => s.commands.map((command) => ({
             client: { id: s.id, ...s.client }, id: command?.id, title: command?.title,
             key: this.#keys.get(`${s.id} ${command?.id}`) ?? null,
-          }))),
+          }))), ...this.#waiting(listed).flatMap((program) => program.commands.map((command) => ({
+            client: { id: program.client, name: program.name, version: program.version }, id: command.id,
+            title: command.title, key: this.#keys.get(`${program.client} ${command.id}`) ?? null,
+            starts: starts(program.client),
+          })))],
         };
+      }
 
       // Uses a program's command as the person would.
       case "commands.run": {
         if (session.inside) throw new ProtocolError(Codes.NotOffered, "An extension inside the viewer runs no others' commands.");
+        const waiting = this.#waitingPackage(params.client);
+        if (waiting !== undefined) return this.#runWaiting(waiting, params.command);
         const owner = [...this.#sessions].find((s) => s.id === params.client && s.client);
         if (!owner || !owner.commands.some((command) => command?.id === params.command)) {
           throw new ProtocolError(Codes.InvalidParams, `No program has the command ${params.command}.`);
@@ -1798,6 +1811,29 @@ export class Sessions {
     });
   }
 
+  // The package a client number shown before its program ran is, or undefined.
+  #waitingPackage(client) {
+    return [...this.#waitingClients].find(([, number]) => number === client)?.[0];
+  }
+
+  // A package's command, as listed before its program ran, run for the AI app: held for the
+  // program until it declares it, as the person's press is, and answered once it has. Only a
+  // program that runs, or has, takes it: programs.propose starts one, asking the person where it
+  // must; another program may not.
+  #runWaiting(id, command) {
+    const program = this.#programs?.list().find((p) => p.id === id);
+    const offered = [...(this.#packages?.of(id)?.manifest?.contributes?.commands ?? []),
+                     ...(this.#programSession(id)?.commands ?? [])];
+    if (!program || !offered.some((c) => c?.id === command)) {
+      throw new ProtocolError(Codes.InvalidParams, `No program has the command ${command}.`);
+    }
+    if (program.state !== "running") {
+      throw new ProtocolError(Codes.NotOffered, `${program.name} isn't running, so it can't take ${command}: ` +
+                              "programs.propose starts it, asking the person where it must.");
+    }
+    return new Promise((resolve, reject) => this.#press(id, command, { resolve, reject }));
+  }
+
   // A package's program's state, and Start or Stop: a panel of its own, if it has room for one.
   #programPanel(program, panels) {
     if (!program || panels >= kMostPanels) return [];
@@ -1847,34 +1883,40 @@ export class Sessions {
   }
 
   // A package's command pressed before its program declared it: started, and the command held for
-  // it. If it hasn't declared the command in kPressWaitMs, the person is told why.
-  #press(id, command) {
+  // it. If it hasn't declared the command in kPressWaitMs, the person is told why; or, run for the
+  // AI app, `waiter` is.
+  #press(id, command, waiter = null) {
     const program = this.#programs.list().find((p) => p.id === id);
     if (!program) return;
     const session = this.#programSession(id);
     if (session?.commands.some((c) => c?.id === command)) {
       this.#deliver(session, "command", { method: "command", params: { command } });
+      waiter?.resolve({});
       return;
     }
-    clearTimeout(this.#pressed.get(id)?.timer);
-    const pressed = { command };
-    pressed.timer = setTimeout(() => {
+    const before = this.#pressed.get(id);
+    if (before) {
+      clearTimeout(before.timer);
+      before.waiter?.reject(new ProtocolError(Codes.InvalidParams, `${program.name} was given ${command} before it took ${before.command}.`));
+    }
+    const pressed = { command, waiter };
+    const fail = (text) => {
       if (this.#pressed.get(id) !== pressed) return;
+      clearTimeout(pressed.timer);
       this.#pressed.delete(id);
+      if (waiter) waiter.reject(new ProtocolError(Codes.Internal, text));
+      else this.#notice(text);
+    };
+    pressed.timer = setTimeout(() => {
       const now = this.#programs.list().find((p) => p.id === id) ?? program;
       const why = now.state === "failed" || now.state === "restarting" ? ` ${now.why}`
         : now.state === "running" ? " It is running, but didn't offer that command." : ` It is ${now.state}.`;
-      this.#notice(`${program.name} didn't take the command in ${kPressWaitMs / 1000} seconds.${why} Its log: ${now.log}`);
+      fail(`${program.name} didn't take the command in ${kPressWaitMs / 1000} seconds.${why} Its log: ${now.log}`);
     }, kPressWaitMs);
     pressed.timer.unref?.();
     this.#pressed.set(id, pressed);
     if (program.state !== "running") this.#notice(`Starting ${program.name}…`, 2);
-    this.#programs.start(id).catch((error) => {
-      if (this.#pressed.get(id) !== pressed) return;
-      clearTimeout(pressed.timer);
-      this.#pressed.delete(id);
-      this.#notice(`${program.name} didn't start: ${error?.message ?? error}`);
-    });
+    this.#programs.start(id).catch((error) => fail(`${program.name} didn't start: ${error?.message ?? error}`));
   }
 
   // A package's program declared its commands: one pressed before it did reaches it now.
@@ -1885,6 +1927,7 @@ export class Sessions {
     clearTimeout(pressed.timer);
     this.#pressed.delete(id);
     this.#deliver(session, "command", { method: "command", params: { command: pressed.command } });
+    pressed.waiter?.resolve({});
   }
 
   // A line for the person, in the viewer: for `seconds`.
@@ -1907,8 +1950,7 @@ export class Sessions {
     if (event === "model" && this.#programs) this.#filesOpen(Array.isArray(params?.files) ? params.files : []);
     // Start or Stop, in the panel the hub adds to a package's program.
     if (event === "command" && params?.panel === kProgramPanel) {
-      const id = params.client >= kWaitingClients
-        ? [...this.#waitingClients].find(([, client]) => client === params.client)?.[0]
+      const id = params.client >= kWaitingClients ? this.#waitingPackage(params.client)
         : [...this.#sessions].find((s) => s.id === params.client)?.program?.id;
       if (id && (params.command === "start" || params.command === "stop")) this.#startOrStop(id, params.command);
       return;
@@ -1916,7 +1958,7 @@ export class Sessions {
     // A package's command, pressed before its program declared it: the program is started, and
     // told once it has.
     if (event === "command" && params?.client >= kWaitingClients) {
-      const id = [...this.#waitingClients].find(([, client]) => client === params.client)?.[0];
+      const id = this.#waitingPackage(params.client);
       if (id && typeof params.command === "string" && params.command !== "#first") this.#press(id, params.command);
       return;
     }

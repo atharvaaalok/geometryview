@@ -253,13 +253,15 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
       return bridge.request("extensions.propose", { id: params.id, ...(typeof params.catalogue === "string"
         ? { catalogue: params.catalogue } : {}) }, { timeoutMs: 10 * 60_000 });
     },
-    // An AI app asks to start a program. One the person starts themselves (`start: "asked"`)
-    // starts only once they say so in the viewer; another, stopped, starts as it would anyway.
+    // An AI app asks to start a program. One the person starts themselves (`start: "asked"`),
+    // or stopped, or that ended or failed, starts only once they say so in the viewer; another,
+    // waiting for a model or starting again, starts as it would anyway.
     "programs.propose": async (params) => {
       const id = String(params.id ?? "");
       const program = runner?.list().find((p) => p.id === id);
       if (!program) throw new Error(`There is no package ${id} installed that runs a program here.`);
-      if (program.state !== "running" && program.start === "asked") {
+      if (program.state !== "running" &&
+          (program.start === "asked" || ["stopped", "exited", "failed"].includes(program.state))) {
         const outside = outsideFor(packages.get(id).manifest, platform);
         if (bridge.pages.length === 0) await launch?.(`${address}/?token=${token}`);
         const answer = await bridge.request("programs.propose", {

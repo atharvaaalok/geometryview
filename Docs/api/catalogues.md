@@ -203,7 +203,7 @@ token), not to programs a package runs:
 | `extensions.propose` | `id`, `catalogue?` | `{installed, version?, name?}`, once the person chose |
 | `programs.list` | | `{programs: [{id, name, version, start, enabled, state, why, pid?, log}]}` |
 | `programs.start`, `programs.stop` | `id` | as `programs.list`, once it has started or ended; `programs.start` an error saying why it can't |
-| `programs.propose` | `id` | `{started, programs}`: an `asked` program, once the person chose; another, started |
+| `programs.propose` | `id` | `{started, programs}`: an `asked` program, or one stopped, ended or failed, once the person chose; another, started |
 
 ## The viewer's calls on the launcher
 

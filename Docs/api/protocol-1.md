@@ -131,8 +131,8 @@ A client uses only what the report lists. A viewer that speaks none of the versi
 | `commands.set` | `{commands: [{id, title, key}]}` | `{shown, commands: [{id, key} or {id, refused}], problems}`. This session's commands, in place of any before. See "Commands and panels". |
 | `panels.set` | `{id, title, rows}` | As `commands.set`'s. The panel `id`, added or in place of the one before. |
 | `panels.clear` | `{id}`, or `{}` for all of this session's | `{}` |
-| `commands.list` | `{}` | `{commands: [{client: {id, name, version}, id, title, key}]}`: every program's, as the person sees them. `key` is `null` for none. |
-| `commands.run` | `{client, command}` | `{}`. Uses another program's command as the person would: it hears `command`. |
+| `commands.list` | `{}` | `{commands: [{client: {id, name, version}, id, title, key, starts?}]}`: every program's, as the person sees them. `key` is `null` for none. A package's command shown before its program runs has `starts: {id, state}`, its package and its program's state. |
+| `commands.run` | `{client, command}` | `{}`. Uses another program's command as the person would: it hears `command`. One that `starts` a program is answered once the program has it, and only while it runs: `programs.propose` starts it, asking the person where it must ([catalogues.md](catalogues.md)); otherwise `-32005`. |
 
 **A session changes only the layers it made:**
 - **Layer ids are this session's own.** Two clients' `review` layers are two layers. The viewer

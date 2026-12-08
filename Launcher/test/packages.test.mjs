@@ -16,6 +16,7 @@ import { Runner } from "../src/runner.mjs";
 import { launchAgent, serviceOff, serviceOn, serviceStatus, systemdUnit } from "../src/service.mjs";
 import { shared } from "../src/shared.mjs";
 import { kVersion, startViewer } from "../src/web.mjs";
+import { tools } from "../src/tools.mjs";
 import { validate } from "./json-schema.mjs";
 
 const { checkManifest, satisfies } = await import(shared("api/manifest.js"));
@@ -435,6 +436,80 @@ test("a package's commands show before its program runs; pressed, it starts, and
     await assert.rejects(person.request("panels.set", { id: "geometryview.program", title: "Mine", rows: [] }), /viewer's own/);
     person.close();
   } finally {
+    await viewer.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("an AI app runs a package's command before its program runs: the person agrees to start it first", async () => {
+  const home = mkdtempSync(join(tmpdir(), "geometryview-run-"));
+  const packages = new Packages(home, { version: kVersion });
+  packages.add(writePackage(join(home, "tool"), base("com.example.tool", {
+    outside: { any: { command: "node", args: ["tool.mjs"], start: "asked" } },
+    contributes: { commands: [{ id: "run", title: "Run the tool", key: "t" }] },
+  }), {
+    "tool.mjs": `
+      import { connect } from ${JSON.stringify(client)};
+      const viewer = await connect({ protocols: [2] });
+      viewer.on("command", ({ command }) => viewer.request("storage.set", { values: { heard: command } }));
+      await viewer.request("commands.set", { commands: [{ id: "run", title: "Run the tool", key: "t" }] });
+      setInterval(() => {}, 1000);
+    `,
+  }));
+  packages.add(writePackage(join(home, "always"), base("com.example.always", {
+    outside: { any: { command: "node", args: ["idle.mjs"] } },
+  }), { "idle.mjs": "setInterval(() => {}, 1000);" }));
+  const viewer = await startViewer({ home, runFile: true });
+  let agree = false;
+  const page = answeringPage({ "programs.propose": () => ({ started: agree }) });
+  const proposed = () => page.asked.filter((a) => a.method === "programs.propose").map((a) => a.params.name);
+  const tool = (name) => tools.find((t) => t.name === name);
+  const homeBefore = process.env.GEOMETRYVIEW_HOME;
+  process.env.GEOMETRYVIEW_HOME = home;
+  const agent = await connect({ home, protocols: [2] });
+  try {
+    viewer.bridge.attach(page.connection);
+    const stateOf = (id) => viewer.runner.list().find((p) => p.id === id).state;
+    assert.ok(await until(() => stateOf("com.example.always") === "running"));
+    // Listed, marked as starting its program.
+    assert.ok(await until(async () => /: run \(Run the tool, starts its program\)/.test((await tool("run_command").call({}))[0].text)),
+              (await tool("run_command").call({}))[0].text);
+    const listed = (await agent.request("commands.list")).commands.find((c) => c.id === "run");
+    assert.deepEqual(listed.starts, { id: "com.example.tool", state: "stopped" });
+    // Run by another program, it isn't started: only the person may start it.
+    await assert.rejects(agent.request("commands.run", { client: listed.client.id, command: "run" }),
+                         (error) => error.code === -32005 && /isn't running/.test(error.message));
+    assert.equal(stateOf("com.example.tool"), "stopped");
+
+    // The person says no: nothing runs.
+    assert.match((await tool("run_command").call({ command: "run" }))[0].text, /The user chose not to start Name of com\.example\.tool/);
+    assert.deepEqual(proposed(), ["Name of com.example.tool"]);
+    assert.equal(stateOf("com.example.tool"), "stopped");
+    // They agree: it starts, and the command reaches it once it has declared it.
+    agree = true;
+    assert.equal((await tool("run_command").call({ command: "Run the tool" }))[0].text,
+                 "Started Name of com.example.tool, and ran its run (Run the tool).");
+    const stored = join(home, "storage/com.example.tool.json");
+    assert.ok(await until(() => {
+      try {
+        return JSON.parse(readFileSync(stored, "utf8")).heard === "run";
+      } catch {
+        return false;
+      }
+    }));
+
+    // A program that starts by itself isn't asked about; once the person stopped it, it is.
+    agree = false;
+    assert.match((await tool("start_program").call({ id: "com.example.always" }))[0].text, /is running/);
+    assert.equal(proposed().length, 2);
+    await viewer.runner.stop("com.example.always");
+    assert.match((await tool("start_program").call({ id: "com.example.always" }))[0].text, /The user chose not to start/);
+    assert.deepEqual(proposed().slice(2), ["Name of com.example.always"]);
+    assert.equal(stateOf("com.example.always"), "stopped");
+  } finally {
+    agent.close();
+    if (homeBefore === undefined) delete process.env.GEOMETRYVIEW_HOME;
+    else process.env.GEOMETRYVIEW_HOME = homeBefore;
     await viewer.close();
     rmSync(home, { recursive: true, force: true });
   }

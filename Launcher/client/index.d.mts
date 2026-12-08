@@ -473,7 +473,16 @@ export interface Methods {
   "commands.set": [{ commands: Command[] }, Declared];
   "commands.list": [
     Record<string, never>,
-    { commands: Array<{ client: { id: string; name: string; version?: string }; id: string; title: string; key: Key | null }> },
+    {
+      commands: Array<{
+        client: { id: string; name: string; version?: string };
+        id: string;
+        title: string;
+        key: Key | null;
+        /** A package's command shown before its program runs: running it needs the program running. */
+        starts?: { id: string; state: string };
+      }>;
+    },
   ];
   "commands.run": [{ client: string; command: string }, Record<string, never>];
   "panels.set": [Panel, Declared];
