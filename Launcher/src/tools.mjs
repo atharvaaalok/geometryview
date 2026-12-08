@@ -698,8 +698,9 @@ export const tools = [
         const [chosen] = matches;
         const what = `${chosen.id}${chosen.title && chosen.title !== chosen.id ? ` (${chosen.title})` : ""}`;
         // Its program isn't running: started first, as start_program does, asking the user where
-        // it must; the command reaches it once it has declared it.
-        if (chosen.starts) {
+        // it must; the command reaches it once it has declared it. One running that hasn't
+        // declared yet is only waited for.
+        if (chosen.starts && chosen.starts.state !== "running") {
           const { started } = await viewer.request("programs.propose", { id: chosen.starts.id });
           if (!started) return [{ type: "text", text: `The user chose not to start ${chosen.client.name}, so its ${chosen.id} didn't run.` }];
           await viewer.request("commands.run", { client: chosen.client.id, command: chosen.id });
@@ -854,6 +855,6 @@ tools.push(...extensionTools);
 // one whose program isn't running yet "(…, starts its program)".
 function commandLine({ client, id, title, key, starts }) {
   const about = [title && title !== id ? title : null, key ? `key ${key.replace("shift+", "⇧").toUpperCase()}` : null,
-                 starts ? "starts its program" : null].filter(Boolean).join(", ");
+                 starts && starts.state !== "running" ? "starts its program" : null].filter(Boolean).join(", ");
   return `- ${client.name}${client.version ? ` ${client.version}` : ""}: ${id}${about ? ` (${about})` : ""}`;
 }

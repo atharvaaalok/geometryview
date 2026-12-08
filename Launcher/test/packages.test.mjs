@@ -479,6 +479,18 @@ test("an AI app runs a package's command before its program runs: the person agr
   packages.add(writePackage(join(home, "always"), base("com.example.always", {
     outside: { any: { command: "node", args: ["idle.mjs"] } },
   }), { "idle.mjs": "setInterval(() => {}, 1000);" }));
+  // One that starts by itself, and offers its command only a while after.
+  packages.add(writePackage(join(home, "late"), base("com.example.late", {
+    outside: { any: { command: "node", args: ["late.mjs"] } },
+    contributes: { commands: [{ id: "go", title: "Go" }] },
+  }), {
+    "late.mjs": `
+      import { connect } from ${JSON.stringify(client)};
+      const viewer = await connect({ protocols: [2] });
+      setTimeout(() => viewer.request("commands.set", { commands: [{ id: "go", title: "Go" }] }), 4000);
+      setInterval(() => {}, 1000);
+    `,
+  }));
   const viewer = await startViewer({ home, runFile: true });
   let agree = false;
   const page = answeringPage({ "programs.propose": () => ({ started: agree }) });
@@ -500,6 +512,14 @@ test("an AI app runs a package's command before its program runs: the person agr
     await assert.rejects(agent.request("commands.run", { client: listed.client.id, command: "run" }),
                          (error) => error.code === -32005 && /isn't running/.test(error.message));
     assert.equal(stateOf("com.example.tool"), "stopped");
+
+    // One running that hasn't offered its command yet isn't started again, nor said to be: the
+    // command waits for it.
+    assert.ok(await until(() => stateOf("com.example.late") === "running"));
+    assert.equal((await agent.request("commands.list")).commands.find((c) => c.id === "go").starts?.state, "running");
+    assert.doesNotMatch((await tool("run_command").call({}))[0].text, /: go \(Go, starts its program\)/);
+    assert.equal((await tool("run_command").call({ command: "go" }))[0].text, "Ran Name of com.example.late's go (Go).");
+    assert.deepEqual(proposed(), []);
 
     // The person says no: nothing runs.
     assert.match((await tool("run_command").call({ command: "run" }))[0].text, /The user chose not to start Name of com\.example\.tool/);
