@@ -208,15 +208,16 @@ enum Automation {
         report("detail card: " + texts.joined(separator: "|"))
     }
 
-    /// With `--programs-check`, once a program's command has a toolbar button: presses it, with
-    /// the mouse events a click makes (Launcher/test/app.test.mjs).
+    /// With `--programs-check` or `--join-check`, once a program's command has a toolbar button
+    /// (a package's Run, before its program runs, in a join's): presses it, with the mouse events
+    /// a click makes (Launcher/test/app.test.mjs).
     private static var buttonPressed = false
     static func pressProgramButton(
         _ buttons: [Toolbar.ProgramButton],
         in window: NSWindow,
         toolbar: Toolbar
     ) {
-        guard checkingPrograms, !buttonPressed, let first = buttons.first else {
+        guard checkingPrograms || checkingJoin, !buttonPressed, let first = buttons.first else {
             return
         }
         buttonPressed = true

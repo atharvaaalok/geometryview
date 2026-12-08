@@ -45,6 +45,31 @@ const until = async (check, ms) => {
   return check();
 };
 
+// A linter, as glint ships: its program a file of its package, started when the person presses
+// its Run, which shows while a STEP file is open; it reads the file and draws on the model.
+const lint = Buffer.from(zip([
+  { path: "geometryview-extension.json", text: JSON.stringify({
+    schema: "geometryview.extension/1", id: "com.example.lint", name: "Lint", publisher: "Example", version: "1.0.0",
+    description: "Checks a design.", engines: { geometryview: ">=0.11.0", api: [2] },
+    outside: { any: { command: "bin/lint", start: "asked" } }, permissions: { files: ["open"] },
+    contributes: { commands: [{ id: "run", title: "Run the linter", toolbar: "alert", when: { files: ["step"] } }] } }) },
+  { path: "bin/lint", mode: 0o100755, text: `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/../lint.mjs"\n` },
+  { path: "lint.mjs", text: `
+    import { connect } from ${JSON.stringify(new URL("../client/index.mjs", import.meta.url).href)};
+    const viewer = await connect({ protocols: [2] });
+    viewer.on("command", async ({ command }) => {
+      if (command !== "run") return;
+      const read = await viewer.request("files.read", { document: 0, offset: 0, length: 12 });
+      const { min, max } = await viewer.request("describe");
+      const drawn = await viewer.request("draw.set", { id: "findings", items: [
+        { kind: "line", points: [min, max], colour: "#ff0000", width: 4 }] });
+      await viewer.request("storage.set", { values: { header: Buffer.from(read.bytes, "base64").toString(), drawn } });
+    });
+    await viewer.request("commands.set", { commands: [{ id: "run", title: "Run the linter", toolbar: "alert" }] });
+    setInterval(() => {}, 1000);
+  ` },
+]));
+
 const plist = (entries) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>${entries}</dict></plist>
@@ -84,12 +109,16 @@ before(async () => {
     { path: "dusk.json", text: JSON.stringify({ schema: "geometryview.style/1", name: "Dusk", base: "clay" }) },
   ]));
   catalogueServer = createServer((request, response) => {
-    const files = { "/dusk.zip": dusk, "/catalogue.json": Buffer.from(JSON.stringify({
+    const base = `http://127.0.0.1:${catalogueServer.address().port}`;
+    const files = { "/dusk.zip": dusk, "/lint.zip": lint, "/catalogue.json": Buffer.from(JSON.stringify({
       schema: "geometryview.catalogue/1", name: "Test catalogue", extensions: [{
         id: "com.example.dusk", name: "Dusk", publisher: "Example", description: "A dusky style.",
         versions: [{ version: "1.0.0", engines: { geometryview: ">=0.10.0" }, packages: { any: {
-          url: `http://127.0.0.1:${catalogueServer.address().port}/dusk.zip`, size: dusk.length,
-          sha256: createHash("sha256").update(dusk).digest("hex") } } }] }] })) };
+          url: `${base}/dusk.zip`, size: dusk.length, sha256: createHash("sha256").update(dusk).digest("hex") } } }] }, {
+        id: "com.example.lint", name: "Lint", publisher: "Example", description: "Checks a design.",
+        versions: [{ version: "1.0.0", engines: { geometryview: ">=0.11.0" }, permissions: { network: [], files: ["open"] },
+                     packages: { any: { url: `${base}/lint.zip`, size: lint.length,
+                                        sha256: createHash("sha256").update(lint).digest("hex") } } }] }] })) };
     const body = files[request.url];
     if (!body) return response.writeHead(404).end();
     // Read by the app's own store too, in WebKit, from the extensions' origin.
@@ -634,5 +663,58 @@ test("the Mac app keeps its own extensions where no launcher runs, and runs them
     assert.ok(await until(() => /^styles listed: Dusk$/m.test(text()), 60_000), text());
   } finally {
     await quit();
+  }
+});
+
+test("the Mac app's Run button: a package's program, from a catalogue, starts as the person presses its Run, " +
+     "on a launcher that starts after the app and on one already running", { skip: !enabled }, async () => {
+  await viewer?.close();
+  viewer = null;
+  const id = "com.example.lint";
+  const stored = join(home, "storage", `${id}.json`);
+  const kept = () => {
+    try {
+      return JSON.parse(readFileSync(stored, "utf8"));
+    } catch {
+      return null;
+    }
+  };
+  const said = join(folder, "run.log");
+  const text = () => readFileSync(said, "utf8");
+  // Installed from a catalogue, as the person's Install does: nothing runs yet.
+  viewer = await startViewer({ home, runFile: true,
+                               defaultCatalogue: `http://127.0.0.1:${catalogueServer.address().port}/catalogue.json` });
+  const { ticket } = await viewer.catalogues.prepare({ id });
+  await viewer.catalogues.install(ticket);
+  assert.equal(viewer.runner.list().find((p) => p.id === id).state, "stopped");
+  await viewer.close();
+  viewer = null;
+  for (const order of ["later", "running"]) {
+    writeFileSync(said, "");
+    rmSync(stored, { force: true });
+    const fresh = join(folder, `run-${order}.step`);
+    copyFileSync(model, fresh);
+    try {
+      if (order === "running") viewer = await startViewer({ home, runFile: true });
+      await run("open", ["-n", "-a", copy, "--env", `GEOMETRYVIEW_HOME=${home}`, "--stdout", said, "--stderr", said,
+                         fresh, "--args", "--join-check"]);
+      if (order === "later") {
+        assert.ok(await until(() => /^programs could not join/m.test(text()), 60_000), text());
+        viewer = await startViewer({ home, runFile: true });
+      }
+      // Joined, its Run shows with the STEP file open; the check presses it, as the person would.
+      assert.ok(await until(() => /^programs joined$/m.test(text()), 60_000), `${order}: ${text()}`);
+      assert.ok(await until(() => /^programs pressed the toolbar's Run the linter$/m.test(text()), 30_000), `${order}: ${text()}`);
+      // Its program starts, is given the command, reads the file the app holds, and draws.
+      assert.ok(await until(() => kept()?.drawn, 30_000), `${order}: ${JSON.stringify(viewer.runner.list())} ${text().slice(-600)}`);
+      assert.equal(kept().header, "ISO-10303-21");
+      assert.equal(kept().drawn.items, 1, JSON.stringify(kept()));
+      assert.equal(viewer.runner.list().find((p) => p.id === id).state, "running");
+      await viewer.runner.stop(id);
+    } finally {
+      await quit();
+      await viewer?.close();
+      viewer = null;
+    }
   }
 });
