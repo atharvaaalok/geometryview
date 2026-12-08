@@ -102,8 +102,9 @@ const kDeclaredBytes = 32 << 10;
 const kEncoder = new TextEncoder();
 const kMostDeclaring = 16;
 // A package's commands, shown before its program runs (0.12), go to the viewer as a program's
-// would, under client numbers no session has: from here up, one a package.
-const kWaitingClients = 0x40000000;
+// would, under client numbers no session has: from here up, one a package, below the 10^9 the
+// core reads a client number up to (annotate/programs.cpp).
+const kWaitingClients = 900_000_000;
 // How long a command pressed before its program ran waits for the program to declare it.
 const kPressWaitMs = 15_000;
 // The panel the hub adds to a package's program in the Programs view: its state, and Start or

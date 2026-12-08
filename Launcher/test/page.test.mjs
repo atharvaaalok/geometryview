@@ -59,9 +59,38 @@ async function serveCatalogues() {
                                              sha256: createHash("sha256").update(bytes).digest("hex") } } }] };
   };
   const catalogue = (name, entries) => Buffer.from(JSON.stringify({ schema: "geometryview.catalogue/1", name, extensions: entries }));
+  // A linter, as glint ships: its program a file of its package, started when the person presses
+  // its Run, which shows while a STEP file is open; it reads the file and draws on the model.
+  const lint = zip([
+    { path: "geometryview-extension.json", text: JSON.stringify({
+      schema: "geometryview.extension/1", id: "com.example.lint", name: "Lint", publisher: "Someone", version: "1.0.0",
+      description: "Checks a design.", engines: { geometryview: ">=0.11.0", api: [2] },
+      outside: { any: { command: "bin/lint", start: "asked" } }, permissions: { files: ["open"] },
+      contributes: { commands: [{ id: "run", title: "Run the linter", toolbar: "alert", when: { files: ["step"] } }] } }) },
+    { path: "bin/lint", mode: 0o100755, text: `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/../lint.mjs"\n` },
+    { path: "lint.mjs", text: `
+      import { connect } from ${JSON.stringify(new URL("../client/index.mjs", import.meta.url).href)};
+      const viewer = await connect({ protocols: [2] });
+      viewer.on("command", async ({ command }) => {
+        if (command !== "run") return;
+        const read = await viewer.request("files.read", { document: 0, offset: 0, length: 12 });
+        const { min, max } = await viewer.request("describe");
+        const drawn = await viewer.request("draw.set", { id: "findings", items: [
+          { kind: "line", points: [min, max], colour: "#ff0000", width: 4 }] });
+        await viewer.request("storage.set", { values: { header: Buffer.from(read.bytes, "base64").toString(), drawn } });
+      });
+      await viewer.request("commands.set", { commands: [{ id: "run", title: "Run the linter", toolbar: "alert" }] });
+      setInterval(() => {}, 1000);
+    ` },
+  ]);
+  files["/com.example.lint.zip"] = Buffer.from(lint);
   files["/default.json"] = catalogue("GeometryView examples", [
     entryOf(join(examples, "styles"), zipFolder(join(examples, "styles"))),
     entryOf(join(examples, "simulation"), zipFolder(join(examples, "simulation"))),
+    { id: "com.example.lint", name: "Lint", publisher: "Someone", description: "Checks a design.",
+      versions: [{ version: "1.0.0", engines: { geometryview: ">=0.11.0" }, permissions: { network: [], files: ["open"] },
+                   packages: { any: { url: `${base}/com.example.lint.zip`, size: lint.length,
+                                      sha256: createHash("sha256").update(lint).digest("hex") } } }] },
   ]);
   const dusk = zip([
     { path: "geometryview-extension.json", text: JSON.stringify({
@@ -1687,6 +1716,73 @@ test("the Extensions page: a package found, installed through its sheet, disable
     }
     viewer.catalogues.remove(catalogues.theirs);
     await page.evaluate(`__ext.sheet() && (__ext.sheet().hidden = true)`).catch(() => {});
+    client.close();
+    page.close();
+  }
+});
+
+test("the Run button: a linter installed from a catalogue shows its Run with a STEP file open; pressed, its program " +
+     "starts, reads the file and draws; stopped from the Extensions page", { skip: !enabled }, async () => {
+  const page = await devtools();
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "ai" } });
+  const id = "com.example.lint";
+  const state = () => viewer.runner.list().find((p) => p.id === id)?.state;
+  const stored = join(launcherHome, "storage", `${id}.json`);
+  const kept = () => {
+    try {
+      return JSON.parse(readFileSync(stored, "utf8"));
+    } catch {
+      return null;
+    }
+  };
+  const waitFor = async (check, ms = 15_000) => {
+    for (const end = Date.now() + ms; Date.now() < end;) {
+      if (await check()) return true;
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    return check();
+  };
+  try {
+    await page.evaluate(extensionsUi);
+    // Installed as an AI app proposes it: the sheet says what it runs, and that it reads the files
+    // opened.
+    const answer = client.request("extensions.propose", { id });
+    const sheet = await page.until(`document.querySelector(".install-sheet .proposed") && __ext.sheetText()`);
+    assert.match(sheet, /Runs a program on this computer: bin\/lint/);
+    assert.match(sheet, /It is given the files you open in the viewer/);
+    assert.match(sheet, /It starts when you start it/);
+    await page.evaluate(`document.querySelector(".install-sheet .confirm").click()`);
+    assert.deepEqual(await answer, { installed: true, version: "1.0.0", name: "Lint" });
+    await page.evaluate(`document.querySelector(".sheet.extensions .close, .sheet.extensions button.pill[aria-label='Close']")?.click(); true`);
+    assert.equal(state(), "stopped", "nothing runs until the person presses Run");
+
+    // A STEP file opens: its Run shows in the toolbar, though nothing runs.
+    await client.request("open", { path: model });
+    const run = `[...document.querySelectorAll(".toolbar .program[data-tool]")].find((b) => b.dataset.tool.endsWith(":run"))`;
+    assert.ok(await page.until(`${run} !== undefined`), "the Run button shows");
+    assert.equal(state(), "stopped");
+
+    // Pressed, as the person would: it starts, is given the command, reads the file and draws.
+    const at = await page.evaluate(`(() => { const r = ${run}.getBoundingClientRect();
+                                            return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    await page.click(at.x, at.y);
+    assert.ok(await waitFor(() => kept()?.drawn), `${state()} ${JSON.stringify(kept())}`);
+    assert.equal(state(), "running");
+    assert.equal(kept().header, "ISO-10303-21");
+    assert.deepEqual(kept().drawn, { drawing: "findings", items: 1, drawn: 1 });
+
+    // Stopped from its page among the Extensions page's installed: its Run stays, to start it again.
+    await page.evaluate("__ext.open()");
+    await page.evaluate(`__ext.tab("Installed")`);
+    await page.until(`__ext.rows().some((r) => r.name === "Lint" && r.marks.includes("Running"))`);
+    await page.evaluate(`__ext.openRow("Lint")`);
+    await page.until(`document.querySelector(".extensions-page .entry")`);
+    await page.evaluate(`__ext.press("Stop")`);
+    assert.ok(await page.until(`__ext.status() === "Lint's program is stopped."`), await page.evaluate("__ext.status()"));
+    assert.equal(state(), "stopped");
+    assert.ok(await page.until(`${run} !== undefined`), "its Run shows again");
+  } finally {
+    viewer.packages.remove(id);
     client.close();
     page.close();
   }

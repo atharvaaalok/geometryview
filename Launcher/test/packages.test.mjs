@@ -374,7 +374,7 @@ test("a package's commands show before its program runs; pressed, it starts, and
     // Nothing open: only the command that isn't for a kind of file, under a client no session has.
     assert.ok(await until(() => shown()["Name of com.example.lint"]?.commands.join() === "about"), JSON.stringify(shown()));
     const waiting = shown()["Name of com.example.lint"].client;
-    assert.ok(waiting >= 0x40000000);
+    assert.ok(waiting >= 900_000_000);
     assert.deepEqual(shown()["Name of com.example.broken"].commands, ["go"]);
     assert.equal(viewer.runner.list().find((p) => p.id === "com.example.lint").state, "stopped");
     // Each package's program has its state in the Programs view, and Start.
@@ -403,7 +403,7 @@ test("a package's commands show before its program runs; pressed, it starts, and
     assert.match(notices()[0], /^Starting Name of com\.example\.lint/);
     // Its own commands now, under its session's client.
     const running = shown()["Name of com.example.lint"];
-    assert.ok(running.client < 0x40000000);
+    assert.ok(running.client < 900_000_000);
     assert.deepEqual(running.commands, ["run", "about"]);
     assert.deepEqual([running.state, running.button], ["Running", "stop"]);
     // Closed, the program's Run goes with the STEP file, as its manifest says.
@@ -414,7 +414,7 @@ test("a package's commands show before its program runs; pressed, it starts, and
     // Stop, in its panel: it ends, and its manifest's commands and Start show again.
     page.emit("command", { client: running.client, command: "stop", panel: "geometryview.program" });
     assert.ok(await until(() => shown()["Name of com.example.lint"]?.state === "Stopped"), JSON.stringify(shown()));
-    assert.ok(shown()["Name of com.example.lint"].client >= 0x40000000);
+    assert.ok(shown()["Name of com.example.lint"].client >= 900_000_000);
     // Start there, then Stop from the Extensions page, which answers once it has.
     page.emit("command", { client: shown()["Name of com.example.lint"].client, command: "start", panel: "geometryview.program" });
     assert.ok(await until(() => shown()["Name of com.example.lint"]?.state === "Running"), JSON.stringify(shown()));
