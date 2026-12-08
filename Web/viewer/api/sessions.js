@@ -276,6 +276,11 @@ export class Sessions {
   // The layers sessions known by an id left as they closed, as the viewer knows them, to that id:
   // the next session with the id clears them as it says hello.
   #leftLayers = new Map();
+  // When each thing a session shows was set, counted across the hub, so a viewer that becomes the
+  // newest is shown it all in the order the last one was; and the sessions whose focus and hover
+  // show now, of the one of each a viewer has.
+  #stamp = 1;
+  #holders = { focus: null, hover: null };
 
   /// `bridge` reaches the viewer: `request(method, params, {waitMs, timeoutMs})`, `connected`,
   /// `kind` ("browser", "mac" or "iphone"), and `onevent` and `onattach`, which the hub sets; where there may
@@ -332,20 +337,34 @@ export class Sessions {
       const anything = () => this.#declaring().length > 0 || this.#waiting().length > 0;
       if (this.#programs) this.#quietly(this.#followFiles().then(() => (anything() ? this.#declare() : null)), "programs");
       else if (anything()) this.#quietly(this.#declare(), "programs");
-      // Programs' layers, drawings, appearances and HTML panels, as they were: a page reloaded
-      // shows them again, and so does one that is the newest now.
+      // Programs' layers, drawings, appearances, views and HTML panels, as they were: a page
+      // reloaded shows them again, and so does one that is the newest now. In the order they were
+      // set, every session's together, so the same wins where two give the same; and what is still
+      // on its way to the viewer before, which is kept as it is asked for.
       const show = (method, params) =>
         this.#quietly(this.#bridge.request(method, params, { waitMs: 0, timeoutMs: 10_000 }), method);
+      const shows = [];
       for (const session of this.#sessions) {
+        const owner = this.#owner(session);
+        const add = (key, method, params) => shows.push({ at: session.stamps.get(key) ?? 0, method, params });
         for (const document of session.layers.values()) {
-          show("annotations", { text: JSON.stringify({ ...document, id: this.#layerId(session, document.id) }) });
+          add(`layer ${document.id}`, "annotations",
+              { text: JSON.stringify({ ...document, id: this.#layerId(session, document.id) }) });
         }
-        for (const params of session.drawings.values()) show("drawing.set", { owner: this.#owner(session), params });
-        for (const params of session.appearances.values()) show("appearance.set", { owner: this.#owner(session), params });
-        for (const params of session.views.values()) show("present", { owner: this.#owner(session), method: "views.set", params });
-        if (session.focus) show("present", { owner: this.#owner(session), method: "draw.focus", params: session.focus });
-        if (session.hover) show("present", { owner: this.#owner(session), method: "draw.hover", params: session.hover });
-        for (const shown of session.html.values()) show("html.show", shown);
+        for (const params of session.drawings.values()) add(`drawing ${params.id}`, "drawing.set", { owner, params });
+        for (const params of session.appearances.values()) {
+          add(`appearance ${params.id}`, "appearance.set", { owner, params });
+        }
+        for (const params of session.views.values()) {
+          add(`view ${params.id}`, "present", { owner, method: "views.set", params });
+        }
+        for (const shown of session.html.values()) add(`html ${shown.id}`, "html.show", shown);
+      }
+      for (const { method, params } of shows.sort((a, b) => a.at - b.at)) show(method, params);
+      // The one focus and hover a viewer has: their holders', once their drawings are there.
+      for (const [key, method] of [["focus", "draw.focus"], ["hover", "draw.hover"]]) {
+        const holder = this.#holders[key];
+        if (holder?.[key]) show("present", { owner: this.#owner(holder), method, params: holder[key] });
       }
     };
   }
@@ -396,6 +415,7 @@ export class Sessions {
                       appearances: new Map(), // the same
                       views: new Map(), // id to its view, in the order set
                       focus: null, hover: null, // its drawn item focused and hovered, as sent
+                      stamps: new Map(), // "<kind> <id>" to when what it shows was set (#stamp)
                       commands: [], panels: new Map(), declared: 0,
                       hooks: new Set(), late: new Map(), asks: new Map(), // hook points, late answers, asks out
                       hooksOff: new Set(), // taken from it for answering late
@@ -417,6 +437,7 @@ export class Sessions {
       if (session.declared > 0) this.#quietly(this.#declare(), "programs");
       // Its hook points pass to the next in order, or back to the viewer; what it was asked, too.
       for (const finish of [...session.asks.values()]) finish(null, false);
+      for (const key of ["focus", "hover"]) if (this.#holders[key] === session) this.#holders[key] = null;
       if (session.hooks.size > 0) {
         session.hooks.clear();
         this.#quietly(this.#hooksChanged(), "hooks.set");
@@ -585,6 +606,34 @@ export class Sessions {
     }
   }
 
+  // Keeps what a session asks a viewer to show as it asks, stamped, so a viewer that becomes the
+  // newest before the answer comes is shown it too; `send()` asks. Refused, it is taken back, and
+  // what was there before stays. One kept in place, as the viewer keeps layers and drawings set
+  // again, keeps its first stamp; the others go last, as the viewer has them.
+  async #keep(session, kept, kind, id, value, send, { last = true } = {}) {
+    const key = `${kind} ${id}`;
+    const before = { had: kept.has(id), value: kept.get(id), stamp: session.stamps.get(key) };
+    const stamp = last || !before.had ? this.#stamp++ : before.stamp;
+    if (last) kept.delete(id);
+    kept.set(id, value);
+    session.stamps.set(key, stamp);
+    try {
+      return await send();
+    } catch (error) {
+      // Gone with the viewer it went to, it is still shown on the next, which was shown it.
+      if (!error?.gone && kept.get(id) === value && session.stamps.get(key) === stamp) {
+        if (before.had) {
+          kept.set(id, before.value);
+          session.stamps.set(key, before.stamp);
+        } else {
+          kept.delete(id);
+          session.stamps.delete(key);
+        }
+      }
+      throw error;
+    }
+  }
+
   // A picture: what the person sees, or a view asked for (viewOf), with a layer and item of this
   // session's own. The viewer pictures what the person sees; other views of a file open there are
   // drawn by gcli, as the MCP tools draw them on a Mac.
@@ -683,8 +732,9 @@ export class Sessions {
       throw new ProtocolError(Codes.InvalidParams,
                               `A client's layer id is ${kLayerIdLength - viewerId.length + document.id.length} characters at most.`);
     }
-    const report = await this.#page("annotations", { text: JSON.stringify({ ...document, id: viewerId }) });
-    session.layers.set(document.id, document);
+    const report = await this.#keep(session, session.layers, "layer", document.id, document,
+                                    () => this.#page("annotations", { text: JSON.stringify({ ...document, id: viewerId }) }),
+                                    { last: false });
     return this.#ownIds(session, report);
   }
 
@@ -875,10 +925,9 @@ export class Sessions {
           throw new ProtocolError(Codes.OverLimit, `A session shows ${kViewsPerSession} views at most: clear one first.`);
         }
         const view = { id: params.id, at: params.at, size: params.size, ...(params.letter ? { letter: params.letter } : {}) };
-        await this.#page("present", { owner: this.#owner(session), method, params: view });
         // Set again, it goes last: the last set shows.
-        session.views.delete(view.id);
-        session.views.set(view.id, view);
+        await this.#keep(session, session.views, "view", view.id, view,
+                         () => this.#page("present", { owner: this.#owner(session), method, params: view }));
         return {};
       }
 
@@ -1061,9 +1110,12 @@ export class Sessions {
         if (!session.drawings.has(params.id) && session.drawings.size >= kDrawingsPerSession) {
           throw new ProtocolError(Codes.OverLimit, `A session shows ${kDrawingsPerSession} drawings at most: clear one first.`);
         }
-        const report = await this.#page("drawing.set", { owner: this.#owner(session), params });
-        if (report?.error) throw new ProtocolError(Codes.InvalidParams, report.error);
-        session.drawings.set(params.id, withKeptMeshes(params, session.drawings.get(params.id)));
+        const report = await this.#keep(session, session.drawings, "drawing", params.id,
+                                        withKeptMeshes(params, session.drawings.get(params.id)), async () => {
+          const answer = await this.#page("drawing.set", { owner: this.#owner(session), params });
+          if (answer?.error) throw new ProtocolError(Codes.InvalidParams, answer.error);
+          return answer;
+        }, { last: false });
         const { owner, ...rest } = report ?? {};
         return rest;
       }
@@ -1080,7 +1132,10 @@ export class Sessions {
         else session.drawings.delete(params.id);
         // Its focus and hover go with the drawing, as the viewer lets them go.
         for (const key of ["focus", "hover"]) {
-          if (session[key] && (params.id === undefined || session[key].drawing === params.id)) session[key] = null;
+          if (session[key] && (params.id === undefined || session[key].drawing === params.id)) {
+            session[key] = null;
+            if (this.#holders[key] === session) this.#holders[key] = null;
+          }
         }
         return {};
       }
@@ -1104,9 +1159,22 @@ export class Sessions {
           }
           item = { drawing: params.drawing, item: params.item, ...(focus && params.meshes ? { meshes: params.meshes } : {}) };
         }
+        // The viewer has one of each: the last set, by any session, until it is left. Kept as it is
+        // asked, as #keep keeps the rest.
         const key = focus ? "focus" : "hover";
-        if (item || session[key]) await this.#page("present", { owner: this.#owner(session), method, params: item ?? {} });
+        const before = { item: session[key], holder: this.#holders[key] };
         session[key] = item;
+        if (item) this.#holders[key] = session;
+        else if (before.holder === session) this.#holders[key] = null;
+        try {
+          if (item || before.item) await this.#page("present", { owner: this.#owner(session), method, params: item ?? {} });
+        } catch (error) {
+          if (!error?.gone && session[key] === item) {
+            session[key] = before.item;
+            this.#holders[key] = before.holder;
+          }
+          throw error;
+        }
         return {};
       }
 
@@ -1120,11 +1188,12 @@ export class Sessions {
         if (!session.appearances.has(params.id) && session.appearances.size >= kAppearancesPerSession) {
           throw new ProtocolError(Codes.OverLimit, `A session shows ${kAppearancesPerSession} appearances at most: clear one first.`);
         }
-        const report = await this.#page("appearance.set", { owner: this.#owner(session), params });
-        if (report?.error) throw new ProtocolError(Codes.InvalidParams, report.error);
         // Set again, it goes last, as the viewer has it: it wins where another gives the same.
-        session.appearances.delete(params.id);
-        session.appearances.set(params.id, params);
+        const report = await this.#keep(session, session.appearances, "appearance", params.id, params, async () => {
+          const answer = await this.#page("appearance.set", { owner: this.#owner(session), params });
+          if (answer?.error) throw new ProtocolError(Codes.InvalidParams, answer.error);
+          return answer;
+        });
         const { owner, ...rest } = report ?? {};
         return rest;
       }
@@ -1186,7 +1255,9 @@ export class Sessions {
         }
         const shown = { owner: this.#owner(session), id: params.id, title: (params.title ?? "").slice(0, kHtmlTitleLength),
                         html: params.html, where, ...size, program: session.client?.name ?? "" };
+        session.html.delete(params.id);
         session.html.set(params.id, shown);
+        session.stamps.set(`html ${params.id}`, this.#stamp++);
         if (!this.#bridge.connected) return { shown: false };
         await this.#page("html.show", shown);
         return { shown: true };
@@ -1748,6 +1819,7 @@ export class Sessions {
         session.views.clear();
         session.focus = session.hover = null;
       }
+      this.#holders = { focus: null, hover: null };
       return;
     }
     // The viewer asks programs what a hook point does.

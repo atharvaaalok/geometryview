@@ -451,6 +451,10 @@ What the viewer does for its own annotations' items, a session may do for its dr
 - **One of each at a time:** the last set, by any session, until it is left. The person's focus on
   an annotation comes first, and the session's shows again once it is left.
 - **They go with their drawing,** as it is cleared, and with the session.
+- **Another viewer shows the same:** one that becomes the viewer requests go to, a page reloaded
+  or the Mac app joining, is shown every session's layers, drawings, appearances and views in the
+  order they were set, what was still on its way to the last one too, and the one focus and hover
+  that show now.
 
 ```json
 { "jsonrpc": "2.0", "id": 9, "method": "draw.focus",

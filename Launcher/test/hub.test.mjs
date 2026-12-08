@@ -195,3 +195,85 @@ test("a session with no identity leaves its layers, as before, for another to ke
   assert.deepEqual([...viewer.state.layers.keys()].sort(), ["c1:review", "c2:review"]);
   second.connection.close();
 });
+
+test("a newer viewer is shown what programs show in the order they showed it, and only the focus and hover held now", async () => {
+  const older = fakeViewer();
+  const { bridge, hub } = hubWith(older);
+  const one = program(hub, "tok", "one");
+  const two = program(hub, "tok", "two");
+  await one.hello();
+  await two.hello();
+  const items = [{ kind: "point", at: [0, 0, 0] }];
+  await one.request("draw.set", { id: "d", items });
+  await two.request("draw.set", { id: "d", items });
+  // The later session sets first; the earlier one's, set after, win.
+  await two.request("appearance.set", { id: "a", items: [{ target: { part: "#1" }, colour: "#ff0000" }] });
+  await one.request("appearance.set", { id: "a", items: [{ target: { part: "#1" }, colour: "#00ff00" }] });
+  await two.request("views.set", { id: "v", at: [0, 0, 0], size: 1 });
+  await one.request("views.set", { id: "v", at: [0, 0, 0], size: 1 });
+  await two.request("draw.focus", { drawing: "d", item: 0 });
+  await one.request("draw.focus", { drawing: "d", item: 0 });
+  await two.request("draw.hover", { drawing: "d", item: 0 });
+  await one.request("layers.set", layer("later"));
+  await two.request("layers.set", layer("earlier"));
+  const shown = ({ state }) => ({ appearance: state.appearances.at(-1), view: state.views.at(-1)?.owner,
+                                  focus: state.focus?.owner ?? null, hover: state.hover?.owner ?? null,
+                                  layers: [...state.layers.keys()] });
+  const before = shown(older);
+  assert.deepEqual(before, { appearance: { owner: "c1", id: "a", colour: "#00ff00" }, view: "c1", focus: "c1",
+                             hover: "c2", layers: ["c1:later", "c2:earlier"] });
+  const newer = fakeViewer();
+  bridge.attach(newer.connection);
+  assert.ok(await until(() => newer.state.layers.size === 2 && newer.state.hover !== null));
+  await sleep(20);
+  assert.deepEqual(shown(newer), before);
+
+  // Another takes the focus, and leaves it: no one's shows, here or on a viewer newer still.
+  await two.request("draw.focus", { drawing: "d", item: 0 });
+  await two.request("draw.focus", {});
+  assert.equal(newer.state.focus, null);
+  const newest = fakeViewer();
+  bridge.attach(newest.connection);
+  assert.ok(await until(() => newest.state.layers.size === 2 && newest.state.hover !== null));
+  await sleep(20);
+  assert.deepEqual(shown(newest), { ...before, focus: null });
+  one.connection.close();
+  two.connection.close();
+});
+
+test("what a program sets as the viewer changes reaches the new one, and every one after", async () => {
+  const slow = fakeViewer({ delay: { "drawing.set": 60, annotations: 60, "appearance.set": 60 } });
+  const { bridge, hub } = hubWith(slow);
+  const one = program(hub, "tok", "one");
+  await one.hello();
+  const point = { kind: "point", at: [0, 0, 0] };
+  await one.request("draw.set", { id: "d", items: [point] });
+  const drawn = one.request("draw.set", { id: "d", items: [point, point, point] });
+  const shown = one.request("layers.set", layer("findings", [{ id: "x", title: "X" }]));
+  const coloured = one.request("appearance.set", { id: "a", items: [{ target: { part: "#1" }, colour: "#00ff00" }] });
+  await sleep(10);
+  const newer = fakeViewer();
+  bridge.attach(newer.connection);
+  const answers = await Promise.all([drawn, shown, coloured]);
+  assert.deepEqual(answers.map((a) => a.error), [undefined, undefined, undefined]);
+  await sleep(20);
+  assert.equal(newer.state.drawings.get("c1/d"), 3);
+  assert.equal(newer.state.layers.get("c1:findings")?.items.length, 1);
+  assert.equal(newer.state.appearances.at(-1)?.colour, "#00ff00");
+  const newest = fakeViewer();
+  bridge.attach(newest.connection);
+  assert.ok(await until(() => newest.state.drawings.get("c1/d") === 3 && newest.state.layers.has("c1:findings") &&
+                              newest.state.appearances.length === 1));
+
+  // One the viewer refuses is not kept: the next viewer isn't shown it.
+  const refusing = fakeViewer({ handlers: { "drawing.set": () => ({ error: "Not a drawing." }) } });
+  bridge.attach(refusing.connection);
+  await sleep(20);
+  const refused = await one.request("draw.set", { id: "bad", items: [point] });
+  assert.equal(refused.error.code, Codes.InvalidParams);
+  const last = fakeViewer();
+  bridge.attach(last.connection);
+  await sleep(30);
+  assert.deepEqual([...last.state.drawings.keys()], ["c1/d"]);
+  one.connection.close();
+});
