@@ -105,6 +105,23 @@ const kMostDeclaring = 16;
 // would, under client numbers no session has: from here up, one a package, below the 10^9 the
 // core reads a client number up to (annotate/programs.cpp).
 const kWaitingClients = 900_000_000;
+
+// The group each method is of, by its first word, for #call; and what a group's handler gives
+// for a method it doesn't answer.
+const kCallGroups = new Map([
+  ...["hello", "open", "describe", "structure"].map((word) => [word, "model"]),
+  ...["layers"].map((word) => [word, "layers"]),
+  ...["focus"].map((word) => [word, "focus"]),
+  ...["camera", "section", "picture", "pick", "scene"].map((word) => [word, "view"]),
+  ...["commands", "panels"].map((word) => [word, "commands"]),
+  ...["subscribe", "hooks"].map((word) => [word, "events"]),
+  ...["draw", "appearance"].map((word) => [word, "drawings"]),
+  ...["html"].map((word) => [word, "html"]),
+  ...["package", "files"].map((word) => [word, "files"]),
+  ...["storage"].map((word) => [word, "storage"]),
+]);
+const kUnanswered = Symbol("unanswered");
+
 // How long a command pressed before its program ran waits for the program to declare it.
 const kPressWaitMs = 15_000;
 // The panel the hub adds to a package's program in the Programs view: its state, and Start or
@@ -610,7 +627,31 @@ export class Sessions {
     return this.#ownIds(session, report);
   }
 
+  // A session's call, answered by the group its method is of, or, if none answers it, by what
+  // the hub was given to offer (#offered).
   async #call(session, method, params) {
+    const answer = await this.#callIn(kCallGroups.get(method.split(".")[0]), session, method, params);
+    return answer === kUnanswered ? this.#offered(session, method, params) : answer;
+  }
+
+  #callIn(group, session, method, params) {
+    switch (group) {
+      case "model": return this.#modelCall(session, method, params);
+      case "layers": return this.#layersCall(session, method, params);
+      case "focus": return this.#focusCall(session, method, params);
+      case "view": return this.#viewCall(session, method, params);
+      case "commands": return this.#commandsCall(session, method, params);
+      case "events": return this.#eventsCall(session, method, params);
+      case "drawings": return this.#drawingsCall(session, method, params);
+      case "html": return this.#htmlCall(session, method, params);
+      case "files": return this.#filesCall(session, method, params);
+      case "storage": return this.#storageCall(session, method, params);
+      default: return kUnanswered;
+    }
+  }
+
+  // Saying hello again, opening a file by its path, and what is open.
+  async #modelCall(session, method, params) {
     switch (method) {
       case "hello":
         throw new ProtocolError(Codes.InvalidRequest, "Hello was said already.");
@@ -635,6 +676,14 @@ export class Sessions {
           ...(Number.isInteger(params.document) ? { document: params.document } : {}),
         });
 
+      default:
+        return kUnanswered;
+    }
+  }
+
+  // A session's own annotation layers.
+  async #layersCall(session, method, params) {
+    switch (method) {
       case "layers.set": {
         if (typeof params.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(params.id)) {
           throw new ProtocolError(Codes.InvalidParams, "A layer needs an id: letters, digits and . _ : -");
@@ -679,6 +728,14 @@ export class Sessions {
         };
       }
 
+      default:
+        return kUnanswered;
+    }
+  }
+
+  // Focus, and stepping through items.
+  async #focusCall(session, method, params) {
+    switch (method) {
       case "focus": {
         if (params.item === undefined || params.item === null || params.item === "") {
           return this.#page("focus", {});
@@ -711,6 +768,14 @@ export class Sessions {
         return this.#page("focus.context", { context: params.context });
       }
 
+      default:
+        return kUnanswered;
+    }
+  }
+
+  // The camera, the section, pictures, picks and the geometry queries.
+  async #viewCall(session, method, params) {
+    switch (method) {
       case "camera.get":
       case "camera.set":
       case "camera.frame":
@@ -735,6 +800,14 @@ export class Sessions {
         return method === "scene.at" ? this.#ownIds(session, answer) : answer;
       }
 
+      default:
+        return kUnanswered;
+    }
+  }
+
+  // Commands and panels: a session's own, and every program's for MCP's run_command.
+  async #commandsCall(session, method, params) {
+    switch (method) {
       case "commands.set": {
         if (!Array.isArray(params.commands)) throw new ProtocolError(Codes.InvalidParams, "commands is an array.");
         this.#fits(params.commands, session.panels);
@@ -789,6 +862,14 @@ export class Sessions {
         return {};
       }
 
+      default:
+        return kUnanswered;
+    }
+  }
+
+  // What a session hears: events it subscribes to, and the hook points it answers.
+  async #eventsCall(session, method, params) {
+    switch (method) {
       case "subscribe": {
         const events = (Array.isArray(params.events) ? params.events : [])
           .filter((e) => !kOwnEvents.includes(e) && !kOwnEvents2.includes(e));
@@ -801,6 +882,41 @@ export class Sessions {
         return { events: [...session.events] };
       }
 
+      // The hook points this session answers, in place of those it answered before.
+      case "hooks.set": {
+        if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, "hooks.set is protocol 2's: say hello with protocols [2, 1].");
+        if (!Array.isArray(params.points) || params.points.some((point) => typeof point !== "string")) {
+          throw new ProtocolError(Codes.InvalidParams, `A hook's points are a list: ${kHookPoints.join(", ")}.`);
+        }
+        const unknown = params.points.filter((point) => !kHookPoints.includes(point));
+        if (unknown.length > 0) {
+          throw new ProtocolError(Codes.NotOffered, `Not offered: ${unknown.join(", ")}.`, { points: kHookPoints });
+        }
+        // A package's are those its manifest contributes, as the person saw them when adding it.
+        const allowed = session.package?.manifest.contributes.hooks;
+        const unlisted = allowed ? params.points.filter((point) => !allowed.includes(point)) : [];
+        if (unlisted.length > 0) {
+          throw new ProtocolError(Codes.NotOffered, `Its manifest doesn't contribute ${unlisted.join(", ")}: add it to ` +
+                                  "contributes.hooks.", { points: allowed });
+        }
+        session.hooks = new Set(params.points);
+        session.late.clear();
+        for (const point of params.points) session.hooksOff.delete(point);
+        if (session.declared === 0) session.declared = this.#declarations++;
+        await this.#hooksChanged();
+        // Each point: this session's to answer, or another's first in the person's order.
+        return { points: Object.fromEntries([...session.hooks].map((point) =>
+          [point, this.#hookOwners(point)[0] === session ? "owner" : "waiting"])) };
+      }
+
+      default:
+        return kUnanswered;
+    }
+  }
+
+  // A session's drawings and appearances.
+  async #drawingsCall(session, method, params) {
+    switch (method) {
       case "draw.set": {
         if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, "draw.set is protocol 2's: say hello with protocols [2, 1].");
         if (typeof params.id !== "string" || params.id.length > kDrawingIdLength ||
@@ -863,6 +979,14 @@ export class Sessions {
         return {};
       }
 
+      default:
+        return kUnanswered;
+    }
+  }
+
+  // A session's HTML panels.
+  async #htmlCall(session, method, params) {
+    switch (method) {
       case "html.show": {
         if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, "html.show is protocol 2's: say hello with protocols [2, 1].");
         if (typeof params.id !== "string" || params.id.length > kDrawingIdLength ||
@@ -930,33 +1054,14 @@ export class Sessions {
         return {};
       }
 
-      // The hook points this session answers, in place of those it answered before.
-      case "hooks.set": {
-        if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, "hooks.set is protocol 2's: say hello with protocols [2, 1].");
-        if (!Array.isArray(params.points) || params.points.some((point) => typeof point !== "string")) {
-          throw new ProtocolError(Codes.InvalidParams, `A hook's points are a list: ${kHookPoints.join(", ")}.`);
-        }
-        const unknown = params.points.filter((point) => !kHookPoints.includes(point));
-        if (unknown.length > 0) {
-          throw new ProtocolError(Codes.NotOffered, `Not offered: ${unknown.join(", ")}.`, { points: kHookPoints });
-        }
-        // A package's are those its manifest contributes, as the person saw them when adding it.
-        const allowed = session.package?.manifest.contributes.hooks;
-        const unlisted = allowed ? params.points.filter((point) => !allowed.includes(point)) : [];
-        if (unlisted.length > 0) {
-          throw new ProtocolError(Codes.NotOffered, `Its manifest doesn't contribute ${unlisted.join(", ")}: add it to ` +
-                                  "contributes.hooks.", { points: allowed });
-        }
-        session.hooks = new Set(params.points);
-        session.late.clear();
-        for (const point of params.points) session.hooksOff.delete(point);
-        if (session.declared === 0) session.declared = this.#declarations++;
-        await this.#hooksChanged();
-        // Each point: this session's to answer, or another's first in the person's order.
-        return { points: Object.fromEntries([...session.hooks].map((point) =>
-          [point, this.#hookOwners(point)[0] === session ? "owner" : "waiting"])) };
-      }
+      default:
+        return kUnanswered;
+    }
+  }
 
+  // Its package's files, and the open files' bytes.
+  async #filesCall(session, method, params) {
+    switch (method) {
       // A file of its package, as bytes in base64: what it needs that isn't in its module.
       case "package.read": {
         if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, "package.read is protocol 2's: say hello with protocols [2, 1].");
@@ -987,6 +1092,14 @@ export class Sessions {
         return { document, offset, size: answer.size, bytes: answer.bytes };
       }
 
+      default:
+        return kUnanswered;
+    }
+  }
+
+  // What an extension keeps from one run to the next.
+  async #storageCall(session, method, params) {
+    switch (method) {
       // What an extension keeps from one run to the next, by its id: JSON values by key.
       case "storage.get": {
         const id = this.#storageOf(session);
@@ -1013,17 +1126,22 @@ export class Sessions {
       }
 
       default:
-        if (Object.hasOwn(this.#methods, method) && !session.inside && !session.program) {
-          try {
-            return await this.#methods[method](params);
-          } catch (error) {
-            if (error instanceof ProtocolError) throw error;
-            throw new ProtocolError(Codes.InvalidParams, error.message);
-          }
-        }
-        throw new ProtocolError(kMethods.includes(method) ? Codes.NotOffered : Codes.NoMethod,
-                                `This viewer offers no ${method}.`);
+        return kUnanswered;
     }
+  }
+
+  // A method the hub was given to offer, for the person's own programs; or none.
+  async #offered(session, method, params) {
+    if (Object.hasOwn(this.#methods, method) && !session.inside && !session.program) {
+      try {
+        return await this.#methods[method](params);
+      } catch (error) {
+        if (error instanceof ProtocolError) throw error;
+        throw new ProtocolError(Codes.InvalidParams, error.message);
+      }
+    }
+    throw new ProtocolError(kMethods.includes(method) ? Codes.NotOffered : Codes.NoMethod,
+                            `This viewer offers no ${method}.`);
   }
 
   // Changes an extension's storage: values by key, null taking one away, within its limits.
