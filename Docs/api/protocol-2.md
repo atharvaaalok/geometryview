@@ -92,8 +92,8 @@ nothing to measure has `min` and `max` null.
 
 ```json
 { "document": 0, "node": 12, "faces": [
-    { "face": "#203", "area": 412.5, "center": [10, 4.2, 30], "normal": [0, 0, 1] },
-    { "face": "#204", "area": 96.1, "center": [12, 0, 18.5] } ] }
+    { "face": "#203", "kind": "plane", "area": 412.5, "center": [10, 4.2, 30], "normal": [0, 0, 1] },
+    { "face": "#204", "kind": "cylinder", "area": 96.1, "center": [12, 0, 18.5] } ] }
 ```
 
 - `face` names it as layers do: `"#id"`, the file's id, where the file keeps them (a STEP file);
@@ -540,8 +540,11 @@ answered before; `hooks.set {"points": []}` none.
 
 ```json
 { "jsonrpc": "2.0", "id": 4, "method": "hooks.set", "params": { "points": ["hover", "click"] } }
-→ { "points": { "hover": "owner", "click": "waiting" } }
+→ { "points": { "hover": "owner", "click": "owner" } }
 ```
+
+Each point is `"owner"`, asked first, or `"waiting"` behind another program (below, "One owner a
+point").
 
 **The viewer asks, and the program answers.** At each point, the launcher sends the program a
 request of its own, with an id, and the program answers it as the viewer answers the program's:
