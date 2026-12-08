@@ -133,6 +133,7 @@
       "required": ["points", "budgetMs"],
       "properties": {
         "points": { "$ref": "#/$defs/names" },
+        "scopes": { "description": "0.13: the scopes hooks.set takes, all and own.", "$ref": "#/$defs/names" },
         "budgetMs": {
           "type": "object",
           "properties": {

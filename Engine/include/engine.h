@@ -260,7 +260,8 @@ typedef enum GeoEventKind {
     GeoEventDrawing = 20,
     // A hook point programs answer (geo_engine_set_hooks) asks what to do: done, the ask's
     // number, answered with geo_engine_answer_hook; total, the GeoHook; message, what is under the
-    // pointer as JSON, as GeoAskPick answers it, a click's with "shift": true where extended.
+    // pointer as JSON, as GeoAskPick answers it, a click's with "shift": true where extended,
+    // and, with scopes given (geo_engine_set_hook_scopes), "for": the owners to ask, in order.
     GeoEventHookAsk = 21,
 } GeoEventKind;
 
@@ -551,6 +552,13 @@ void geo_engine_set_hooks(GeoEngine* engine, uint32_t hooks);
 /// viewer does without the hook, {} for nothing.
 void geo_engine_answer_hook(GeoEngine* engine, const char* owner, uint32_t ask, const char* text,
                             size_t length);
+
+/// Whom each hook point is asked of, by what is under the pointer: `length` bytes of JSON, a list
+/// of {owner, points, scope: "all" or "own", faces, targets} (Docs/api/protocol-2.md, "Hooks").
+/// Hover and a click are asked only over what some scope takes in, a session's own drawings'
+/// items and layers' items and its targets' parts for "own", and the ask's message says whose
+/// ("for"). Until this is given, every point is asked of everything.
+void geo_engine_set_hook_scopes(GeoEngine* engine, const char* json, size_t length);
 
 // ---- What programs declare for the person to use (ADR 0020, decision 12) -----------------------
 

@@ -174,6 +174,7 @@ struct Command {
         Ask,
         SetReports,
         SetPrograms,
+        SetHookScopes, // its `text`
         SetTakenKeys,
         SetProgramsWidth,
         UseProgram,
@@ -308,6 +309,7 @@ struct GeoEngine final : engine::Host {
             break;
         case Command::Kind::SetAnnotations:
         case Command::Kind::SetPrograms:
+        case Command::Kind::SetHookScopes:
             std::free(command.text.bytes);
             break;
         case Command::Kind::SetDrawing:
@@ -728,6 +730,10 @@ struct GeoEngine final : engine::Host {
                 break;
             case Command::Kind::SetPrograms:
                 core->setPrograms({command->text.bytes, command->text.length});
+                std::free(command->text.bytes);
+                break;
+            case Command::Kind::SetHookScopes:
+                core->setHookScopes({command->text.bytes, command->text.length});
                 std::free(command->text.bytes);
                 break;
             case Command::Kind::SetTakenKeys:
@@ -1375,6 +1381,20 @@ void geo_engine_ask(GeoEngine* engine, uint32_t ask, GeoQuestion question, doubl
 void geo_engine_query(GeoEngine* engine, uint32_t ask, const char* method, const char* params,
                       size_t length) {
     postOwned(engine, Command::Kind::Query, method, ask, params, length);
+}
+
+void geo_engine_set_hook_scopes(GeoEngine* engine, const char* json, size_t length) {
+    Command command{};
+    command.kind = Command::Kind::SetHookScopes;
+    command.text.bytes = static_cast<char*>(std::malloc(std::max<size_t>(length, 1)));
+    if (command.text.bytes == nullptr) {
+        return;
+    }
+    if (length != 0) {
+        std::memcpy(command.text.bytes, json, length);
+    }
+    command.text.length = length;
+    engine->post(command);
 }
 
 void geo_engine_set_programs(GeoEngine* engine, const char* json, size_t length) {

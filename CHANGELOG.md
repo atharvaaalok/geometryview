@@ -16,6 +16,16 @@ What extensions still couldn't build.
 - **Dimensions** (protocol 2.2): a drawing's `dimension` item measures from `from` to `to`, its line
   standing off by `offset` points with extension lines and arrows, its value its `text` or its
   length, set beside it by the label service without a pin. A line takes an `offset` too.
+- **Hooks of one's own** (protocol 2.2): `hooks.set` takes `scope: "own"`, with `targets`, so a
+  session is asked of hover and clicks only over its own drawings' and layers' items and the parts
+  it names, as the pointer moves between bodies (`faces: true` for faces); elsewhere the viewer
+  hovers and clicks at once. The Annotations list's hover is asked as hover. An appearance's `lit`
+  takes a colour.
+
+### Fixed
+
+- **Hover no longer blinks** at a face's edge while a program answers it: the answer shown stays
+  until the next.
 
 ### Changed
 

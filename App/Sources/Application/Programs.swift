@@ -493,6 +493,12 @@ final class Programs {
             // The hook points programs answer; each is asked with a hook.ask event.
             let points = params["points"] as? [String] ?? []
             hookPoints = points
+            // Hover and clicks asked only over what some answering session's scope takes in.
+            if let scopes = params["scopes"] as? [Any],
+                let json = try? JSONSerialization.data(withJSONObject: scopes)
+            {
+                engine.setHookScopes(json)
+            }
             engine.setHooks(
                 (points.contains("hover") ? GeoHookHover.rawValue : 0)
                     | (points.contains("click") ? GeoHookClick.rawValue : 0)
@@ -1283,12 +1289,16 @@ final class Programs {
                 break
             }
             let shift = under.removeValue(forKey: "shift") as? Bool ?? false
+            let owners = under.removeValue(forKey: "for") as? [String]
             var params: [String: Any] = [
                 "ask": Int(ask), "point": hook == GeoHookHover.rawValue ? "hover" : "click",
                 "under": withPaths(under),
             ]
             if shift {
                 params["shift"] = true
+            }
+            if let owners {
+                params["for"] = owners
             }
             if Automation.isRunning {
                 hooksAsked[Int(ask)] = ProcessInfo.processInfo.systemUptime

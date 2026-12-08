@@ -188,16 +188,24 @@ std::optional<nav::SurfaceHit> Core::surfaceOf(const render::PixelHit& pixel, do
 // What hover lights up: a tree row the pointer is over, or else the surface under the pointer;
 // while a program answers hover, what it says, the default held back until it does.
 void Core::refreshHover() {
-    const bool hooked = (hooked_ & GeoHookHover) != 0;
+    bool hooked = (hooked_ & GeoHookHover) != 0;
     if (hooked && !hoveredNode_) {
-        std::string under = "{}";
-        if (markHover_ != 0) {
-            under = describeMark(markHover_ - 1);
+        HookSubject subject = hoverSubject();
+        const HookAsked asked = hookAsked(GeoHookHover, subject);
+        if (!asked.any) {
+            // In no answering session's scope: the viewer's own hover, at once.
+            if (hoverAsk_) {
+                clearHoverAnswer();
+                hoverAsk_.reset();
+            }
+            kitHovers(true);
+            hooked = false;
         } else {
-            under = partUnder(hoveredId_);
-        }
-        if (!hoverAsk_ || hoverAsk_->under != under) {
-            askHover(std::move(under));
+            std::string under = asked.faces ? subject.under : subject.body;
+            if (!hoverAsk_ || hoverAsk_->under != under) {
+                askHover(std::move(under), std::move(subject.body),
+                         hookScoped_ ? asked.owners : std::string());
+            }
         }
     }
     const std::pair<u32, u32> range = hoveredNode_ ? interaction_.nodeRange(*hoveredNode_)
@@ -211,7 +219,9 @@ void Core::refreshHover() {
     // an item, a part, or nothing. The kit's item is said as a pick says it while hover is a
     // program's, so holding back the kit's preview changes nothing said.
     std::optional<std::pair<model::NodeRef, u32>> part;
-    std::string item = hooked && markHover_ != 0 ? describeMark(markHover_ - 1) : hooks_->hovered();
+    std::string item = (hooked_ & GeoHookHover) != 0 && markHover_ != 0
+                           ? describeMark(markHover_ - 1)
+                           : hooks_->hovered();
     if (item.empty() && markHover_ != 0 && drawnMark(markHover_ - 1)) {
         item = describeMark(markHover_ - 1); // a drawing's item
     }
@@ -1340,6 +1350,8 @@ void Core::syncScene() {
     drawingsDirty_ = drawingsDirty_ || !drawings_.empty();
     appearances_.sceneChanged();
     appearancesDirty_ = appearancesDirty_ || !appearances_.empty();
+    scopeRanges_.assign(hookScopes_.size(), std::nullopt); // hooks' targets, too
+    scopeAddresses_.clear();
     if (meshes_) {
         renderer_.syncScene(drawnScene());
     } else {
@@ -2100,6 +2112,7 @@ render::ViewState Core::frameView() const {
     render::ViewState view = render::makeView(camera_, viewport_, marks_.reach(bounds_));
     view.uniforms.hoverFirst = hover_.first;
     view.uniforms.markFocus = drawingFocus_.markFocus;
+    render::setLitColors(view.uniforms, applied_.litColors);
     view.uniforms.hoverEnd = hover_.second;
     view.uniforms.ghostPickable = tool_ == GeoToolGhost ? 1 : 0;
     view.uniforms.hoverHides = tool_ == GeoToolHide ? 1 : 0;

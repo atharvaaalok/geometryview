@@ -163,9 +163,11 @@ any of:
 | `tone` | The style's colour for a tone; a colour in the same item wins | ✓ | ✓ |
 | `opacity` | 0 to 1: fainter, in its own colour, as a ghost is drawn, but still found by the pointer, as a ghost isn't; on a part the person ghosts, the ghost's opacity times this; 0 hides it | ✓ | |
 | `hidden` | `true` hides it; `false` undoes an earlier item's hiding, never the person's | ✓ | ✓ |
-| `lit` | `true` lights it as hover lights a part | ✓ | ✓ |
+| `lit` | `true` lights it as hover lights a part; `"#rrggbb"`, in that colour rather than the style's (0.13) | ✓ | ✓ |
 
-An item that gives a face a colour or an opacity is skipped, and said.
+An item that gives a face a colour or an opacity is skipped, and said. **Lit colours:** seven
+can show at once; past them, parts are lit in the style's colour. A face lit in a colour takes it
+for its whole part: two faces of one part lit in two colours show the later's.
 
 **What wins:**
 - **Fields apart:** a later item, or a later appearance, wins over an earlier one for each field
@@ -470,6 +472,30 @@ request of its own, with an id, and the program answers it as the viewer answers
 session's drawing as `{drawing, item}`, and anything else, or nothing, as `{}`. Any point may be
 answered `{"default": true}`: what the viewer does without the hook.
 
+**A session's own (0.13).** `hooks.set` may say what hover and clicks are asked about:
+
+```json
+{ "method": "hooks.set", "params": { "points": ["hover"], "scope": "own",
+                                     "targets": [{ "part": "#57" }, { "names": ["drive", "cover"] }] } }
+```
+
+| Param | What | Default |
+|---|---|---|
+| `scope` | `all`: asked over everything, as before; `own`: only over this session's own items, its drawings' and its layers', and the parts its `targets` name | `all` |
+| `targets` | With `own`: up to 1,000 targets, as layers name them, with `document` for a file other than the first; the parts within each are its own | None |
+| `faces` | Asked again as the pointer moves from face to face of a part; `false`, only as it moves to another body | `true` for `all`, `false` for `own` |
+
+- **Elsewhere, nothing waits:** over what no session's scope takes in, the viewer's own hover and
+  click happen at once, as with no hook, and no one is asked. Those whose scope does take it in
+  are asked, in the person's order; the rest are passed over.
+- **The Annotations list too:** hovering a row of a layer's item asks hover, as the pointer over the
+  item would, with `under` `{layer, item}`. A session scoped to its own is asked of its own
+  layers' rows.
+- **Asked by body,** the answer shown stays while the pointer crosses a face's edge. Asked by face,
+  it stays until the next answer comes, so hover doesn't blink there either.
+- **The welcome says so:** `hooks.scopes` lists `all` and `own`. A viewer before 0.13 asks of
+  everything, and refuses neither `scope` nor `targets`: it doesn't read them.
+
 **A card's controls** (toggles, choices and buttons) tell the program as a panel's do: a `command`
 event, `{"command": "thin", "panel": "card", "value": true}`.
 
@@ -668,7 +694,9 @@ console runs an extension: `geometryViewExtensions.start({id, name, version, mod
 As version 1's: additions raise the minor version (`2.0`, `2.1`, …). A viewer speaks version 1
 beside version 2, and the handshake picks.
 - **2.2** (GeometryView 0.13) added to 2.1: a mesh's `cap`, `outline` and `edges`, listed in
-  the welcome's `drawing.mesh`; the `dimension` item, in `drawing.items`; and a line's `offset`.
+  the welcome's `drawing.mesh`; the `dimension` item, in `drawing.items`; a line's `offset`;
+  `hooks.set`'s `scope`, `targets` and `faces`, listed in `hooks.scopes`, and the Annotations
+  list's hover asked as hover; and `lit` in a colour.
 - **2.1** (GeometryView 0.12) added to 2.0 (0.11): `files.read`, an open file's bytes, offered to
   the person's own programs and to packages whose manifest asks for `permissions.files: ["open"]`;
   and what version 1.2 added.

@@ -2070,9 +2070,10 @@ function bridgeHandlers() {
           selected: selection.selected.map((s) => ({ ...placed(s.document, s.node), ...(s.face !== undefined ? { face: s.face } : {}) })),
         }, ...(focus ? { focus } : {}) });
       } else if (event.kind === Events.HookAsk) {
-        const { shift, ...under } = JSON.parse(event.message);
+        const { shift, for: owners, ...under } = JSON.parse(event.message);
         sendProtocolEvent("hook.ask", { ask: event.done, point: event.total === Hooks.Hover ? "hover" : "click",
-                                        under: pickWithPath(under), ...(shift ? { shift: true } : {}) });
+                                        under: pickWithPath(under), ...(shift ? { shift: true } : {}),
+                                        ...(Array.isArray(owners) ? { for: owners } : {}) });
       }
       // Every drawing went, as everything closed: the launcher lets its copies go.
       if (event.kind === Events.Drawing) sendProtocolEvent("drawings.cleared", {});
@@ -2133,8 +2134,10 @@ function bridgeHandlers() {
           return {};
         },
 
-        // The hook points programs answer; each is asked with a hook.ask event.
-        async "hooks.set"({ points = [] }) {
+        // The hook points programs answer; each is asked with a hook.ask event, hover and clicks
+        // only over what some answering session's scope takes in, when the hub says (0.13).
+        async "hooks.set"({ points = [], scopes }) {
+          if (Array.isArray(scopes)) engine.setHookScopes(JSON.stringify(scopes));
           engine.setHooks((points.includes("hover") ? Hooks.Hover : 0) | (points.includes("click") ? Hooks.Click : 0) |
                           (points.includes("card") ? Hooks.Card : 0));
           return {};

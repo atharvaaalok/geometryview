@@ -122,7 +122,9 @@ public:
     void focus(std::string_view layer, std::string_view item) { kit_.focus(layer, item); }
     /// The item whose row in the Annotations list is under the pointer (geo_engine_hover_item);
     /// an empty `item` for none. While nothing is focused it shows as its focus would.
-    void hoverItem(std::string_view layer, std::string_view item) { kit_.hoverRow(layer, item); }
+    /// The Annotations list's row under the pointer, its layer's and item's ids; empty for none.
+    /// While a program answers hover, asked of it as the pointer over the item would be.
+    void hoverItem(std::string_view layer, std::string_view item);
     /// Focuses the next item, or the one before, through the shown layers in order.
     void focusStep(i32 step) { kit_.focusStep(step); }
     /// Frames the focused item's next place, or the one before: each place it gives, in order, else
@@ -157,6 +159,10 @@ public:
     void setHooks(u32 hooks);
     /// `owner`'s answer to the hook ask `ask`, as JSON.
     void answerHook(std::string owner, u32 ask, std::string_view text);
+    /// What each answering session is asked about (protocol-2.md, "Hooks"), as JSON: a list of
+    /// {owner, points, scope, faces, targets}. Hover and a click are asked only over what some
+    /// session's scope takes in, and say whose (`for`). None, as at first, asks of everything.
+    void setHookScopes(std::string_view json);
 
     // ---- What programs declare for the person to use (annotate/programs.h, core_programs.cpp)
     /// Every connected program's commands and panels at once, as the launcher sends them;
@@ -593,6 +599,7 @@ private:
     struct HoverAsk {
         u32 ask = 0;
         std::string under; // what is under the pointer, as asked: a new one is asked again
+        std::string body;  // the same without its face: an answer stays while only that changes
         double deadline = 0.0;
         bool fallen = false; // the default shows: answered so, or not answered in time
         bool answered = false;
@@ -615,6 +622,50 @@ private:
         double deadline = 0.0;
         bool settled = false;
     };
+    // A session's scope: whose items and which targets it is asked about, and whether from face
+    // to face of a part.
+    struct HookScope {
+        std::string owner; // its drawings' owner; its layers' ids start with it and a colon
+        u32 points = 0;    // GeoHook bits
+        bool own = false;  // only its own items and targets; else everything
+        bool faces = true;
+        std::vector<annotate::AppearanceItem::Named> targets;
+    };
+    // What hover or a click is asked about: what is under, and what a scope may take in of it.
+    struct HookSubject {
+        std::string under;             // as asked, with its face
+        std::string body;              // without its face
+        std::string owner;             // a drawing's item's owner
+        std::string layer;             // a layer's item's layer
+        std::optional<u32> occurrence; // a part's, global
+    };
+    // Of the sessions answering `point`, those whose scope takes the subject in: their owners as
+    // a JSON list, whether any is, and whether any is asked from face to face.
+    struct HookAsked {
+        std::string owners;
+        bool any = false;
+        bool faces = false;
+    };
+    HookAsked hookAsked(u32 point, const HookSubject& subject) const;
+    bool inTargets(usize scope, u32 occurrence) const;
+    /// What is under the pointer, or the list's row hovered, as hover asks of it.
+    HookSubject hoverSubject() const;
+    /// The subject of the mark `mark`: an item of a layer or of a drawing.
+    HookSubject markSubject(u32 mark) const;
+    /// The subject of the part with pick id `id`.
+    HookSubject partSubject(u32 id) const;
+    /// The kit hears what is hovered of its own, the list's row or an item under the pointer, or,
+    /// while a program's answer is awaited or shows, nothing.
+    void kitHovers(bool shows);
+    std::vector<HookScope> hookScopes_;
+    bool hookScoped_ = false;
+    mutable std::vector<std::optional<std::vector<std::pair<u32, u32>>>> scopeRanges_;
+    mutable std::vector<std::unique_ptr<annotate::Addresses>> scopeAddresses_;
+    struct ListRow {
+        std::string layer, item;
+        bool operator==(const ListRow&) const = default;
+    };
+    std::optional<ListRow> listRow_;
     u32 hooked_ = 0;
     u32 nextHookAsk_ = 1;
     std::optional<HoverAsk> hoverAsk_;
@@ -630,13 +681,12 @@ private:
     void readCard(std::string_view owner, std::string_view text);
     /// Whether the default hover is held back for an answer.
     bool hoverHeld() const { return hoverAsk_ && !hoverAsk_->fallen; }
-    /// What is under the pointer changed to `under`: asked again, the default held back.
-    void askHover(std::string under);
+    /// What is under the pointer changed to `under`: asked again, the default held back. An
+    /// answer shown for the same body stays until the next comes. `owners` says whose to ask.
+    void askHover(std::string under, std::string body, const std::string& owners);
     /// The default hover shows for what was asked, and any answer shown goes.
     void hoverFalls();
     void clearHoverAnswer();
-    /// The part with pick id `id`, as a pick answer names it without its point; {} for none.
-    std::string partUnder(u32 id) const;
     /// A click, asked of its program; false if no program answers clicks.
     bool askClick(const ClickAsk& click, double x, double y, bool shift);
     void clickDefault(const ClickAsk& click);

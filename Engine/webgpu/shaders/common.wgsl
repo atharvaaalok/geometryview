@@ -43,6 +43,7 @@ struct Frame {
     classifyGroup: u32,
     sampleOffset: vec2f,
     markFocus: u32,
+    litColors: array<vec4u, 2>,
 }
 
 // StyleUniforms.
@@ -184,6 +185,7 @@ const kStateOpen = 0x200u;
 const kStateNoEdges = 0x400u;
 // A composed copy's: no outline of its own (kTagQuiet).
 const kStateNoOutline = 0x800u;
+const kStateLitColorShift = 12u;
 // A closed part with a face hidden or ghosted is opened: it draws both sides, as an open surface.
 const kStateOpened = 0x230u; // kStateFaceHidden | kStateFaceGhost | kStateOpen
 

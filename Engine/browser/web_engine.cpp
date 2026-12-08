@@ -801,6 +801,13 @@ EMSCRIPTEN_KEEPALIVE void geo_web_set_hooks(u32 hooks) {
     web.core->setHooks(hooks);
 }
 
+/// Whom each hook point is asked of, `length` bytes of JSON (geo_engine_set_hook_scopes).
+EMSCRIPTEN_KEEPALIVE void geo_web_set_hook_scopes(const char* json, u32 length) {
+    if (web.core) {
+        web.core->setHookScopes({json, length});
+    }
+}
+
 /// `owner`'s answer to the hook ask `ask`, `length` bytes of JSON at `text`, as
 /// geo_engine_answer_hook.
 EMSCRIPTEN_KEEPALIVE void geo_web_answer_hook(const char* owner, u32 ask, const char* text,

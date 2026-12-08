@@ -177,6 +177,10 @@ enum StateFlags : uint32_t {
     kStateNoEdges = 1u << 10,
     // Occurrence only, and only in a composed copy: no outline of its own (kTagQuiet).
     kStateNoOutline = 1u << 11,
+    // A composed copy's, with kStateLit or a face lit: which of FrameUniforms.litColors lights it,
+    // 0 for the style's hover colour.
+    kStateLitColorShift = 12,
+    kStateLitColorMask = 0x7u << 12,
     // A closed part with a face hidden or ghosted is opened: its inside shows through the gap, so
     // it draws both sides, as an open surface does, and has no cap where a section cuts it.
     kStateOpened = kStateFaceHidden | kStateFaceGhost | kStateOpen,
@@ -591,4 +595,7 @@ struct FrameUniforms {
     // The annotation item focused, as MarkSegment.mark plus one, kMarkFocusElsewhere for one with
     // no marks, or 0: other items' marks step back, or show as their aside says.
     uint32_t markFocus;
+    // The colours extensions light parts in (kStateLitColorMask), RGBA8 with red in the low byte,
+    // four to a vector: the first unused, a part lit without one taking the style's hover colour.
+    simd_uint4 litColors[2];
 };

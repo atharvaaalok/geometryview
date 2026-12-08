@@ -51,6 +51,7 @@ const kMethods2 = ["draw.set", "draw.clear", "appearance.set", "appearance.clear
 // and how long its answer may take from outside. Late, the default shows; three late in a row, the
 // hook is the session's no longer. An answer not come in kHookWaitMs is not waited for.
 const kHookPoints = ["hover", "click", "card"];
+const kHookTargets = 1000; // a session's hook scope's targets, at most
 const kHookBudgetMs = { hover: 50, click: 200, card: 200 };
 // An extension inside the viewer answers without a socket between: its answers have less time.
 const kInsideBudgetMs = { hover: 4, click: 16, card: 16 };
@@ -192,7 +193,7 @@ export function welcome(version, surface = "browser", protocol = 1) {
         layouts: ["fixed", "service"],
         mesh: ["cap", "edges", "outline"],
       },
-      hooks: { points: kHookPoints, budgetMs: kHookBudgetMs },
+      hooks: { points: kHookPoints, scopes: ["all", "own"], budgetMs: kHookBudgetMs },
       toolbar: { most: kMostToolbar, icons: kToolbarIcons },
       html: { most: kHtmlPerSession, bytes: kHtmlBytes, messageBytes: kHtmlMessageBytes,
               where: Object.keys(kHtmlSizes) },
@@ -369,6 +370,7 @@ export class Sessions {
                       commands: [], panels: new Map(), declared: 0,
                       hooks: new Set(), late: new Map(), asks: new Map(), // hook points, late answers, asks out
                       hooksOff: new Set(), // taken from it for answering late
+                      scope: { own: false, faces: true, targets: [] }, // what hover and clicks ask it of
                       html: new Map(), // its HTML panels: id to what the viewer was asked to show
                       window: [], outstanding: 0, waiting: [], pending: new Map() };
     this.#sessions.add(session);
@@ -903,6 +905,26 @@ export class Sessions {
           throw new ProtocolError(Codes.NotOffered, `Its manifest doesn't contribute ${unlisted.join(", ")}: add it to ` +
                                   "contributes.hooks.", { points: allowed });
         }
+        // What it is asked about: everything, or its own drawings' and layers' items and its
+        // targets' parts (0.13); from face to face of a part, or as the pointer moves between
+        // bodies, which its own are unless it says.
+        if (params.scope !== undefined && params.scope !== "all" && params.scope !== "own") {
+          throw new ProtocolError(Codes.InvalidParams, 'A hook\'s scope is "all" or "own".');
+        }
+        if (params.faces !== undefined && typeof params.faces !== "boolean") {
+          throw new ProtocolError(Codes.InvalidParams, "A hook's faces is true or false.");
+        }
+        const targets = params.targets ?? [];
+        if (!Array.isArray(targets) || targets.length > kHookTargets ||
+            targets.some((target) => !target || typeof target !== "object" || Array.isArray(target))) {
+          throw new ProtocolError(Codes.InvalidParams, `A hook's targets are a list of at most ${kHookTargets}, ` +
+                                  "each named as a layer names one.");
+        }
+        if (targets.length > 0 && params.scope !== "own") {
+          throw new ProtocolError(Codes.InvalidParams, 'A hook\'s targets are for the scope "own".');
+        }
+        const own = params.scope === "own";
+        session.scope = { own, faces: params.faces ?? !own, targets };
         session.hooks = new Set(params.points);
         session.late.clear();
         for (const point of params.points) session.hooksOff.delete(point);
@@ -1224,11 +1246,17 @@ export class Sessions {
     const points = kHookPoints.filter((point) => hooked.some((s) => s.hooks.has(point)));
     // The Programs view says who answers what, and in which order.
     if (declare && this.#bridge.connected) this.#quietly(this.#declare(), "programs");
-    const key = points.join(" ");
+    // Each session's scope, so the viewer asks hover and clicks only over what one takes in, and
+    // says whose to ask.
+    const scopes = hooked.map((s) => ({
+      owner: this.#owner(s), points: [...s.hooks], scope: s.scope.own ? "own" : "all", faces: s.scope.faces,
+      ...(s.scope.targets.length > 0 ? { targets: s.scope.targets } : {}),
+    }));
+    const key = JSON.stringify({ points, scopes });
     if (key === this.#hooked || !this.#bridge.connected) return;
     this.#hooked = key;
     try {
-      await this.#bridge.request("hooks.set", { points }, { waitMs: 0, timeoutMs: 10_000 });
+      await this.#bridge.request("hooks.set", { points, scopes }, { waitMs: 0, timeoutMs: 10_000 });
     } catch {
       this.#hooked = null; // told again at the next change
     }
@@ -1236,11 +1264,13 @@ export class Sessions {
 
   // The viewer asks what to do at a hook point: each program that answers it, in order, until one
   // answers other than `default`; its answer goes back, or `default` if all passed.
-  async #hookAsk({ ask, point, ...asked } = {}, viewer = null) {
+  async #hookAsk({ ask, point, for: owners, ...asked } = {}, viewer = null) {
     if (!kHookPoints.includes(point) || !Number.isInteger(ask)) return;
     let answer = { default: true };
     let owner = "";
-    for (const session of this.#hookOwners(point)) {
+    // Those whose scope takes in what is under, where the viewer says (0.13); else every one.
+    const asking = this.#hookOwners(point).filter((s) => !Array.isArray(owners) || owners.includes(this.#owner(s)));
+    for (const session of asking) {
       const reply = await this.#askHook(session, point, asked);
       if (!reply || reply.default === true) continue;
       answer = this.#hookAnswer(session, point, reply);

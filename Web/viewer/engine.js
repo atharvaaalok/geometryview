@@ -437,6 +437,17 @@ export class Engine {
   // Which hook points programs answer, as Hooks bits: each is asked with a HookAsk event.
   setHooks(hooks) { this.#module._geo_web_set_hooks(hooks); }
 
+  // Whom each hook point is asked of, by what is under the pointer: JSON, a list of {owner, points,
+  // scope, faces, targets} (engine.h, geo_engine_set_hook_scopes).
+  setHookScopes(json) {
+    const m = this.#module;
+    const bytes = new TextEncoder().encode(json);
+    const pointer = m._malloc(Math.max(bytes.length, 1));
+    m.HEAPU8.set(bytes, pointer);
+    m._geo_web_set_hook_scopes(pointer, bytes.length);
+    m._free(pointer);
+  }
+
   // `owner`'s answer, as text, to the hook ask `ask` (Docs/api/protocol-2.md, "Hooks").
   answerHook(owner, ask, text) {
     const m = this.#module;

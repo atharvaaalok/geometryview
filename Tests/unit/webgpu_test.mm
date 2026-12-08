@@ -1357,7 +1357,8 @@ TEST_CASE("the WebGPU renderer draws extensions' drawings as Metal does") {
 }
 
 // Extensions' appearances over the drive (ADR 0023): parts in colours of their own, in every style,
-// fainter, lit, hidden and toned, and a face toned and lit, in five styles, cut and in perspective.
+// fainter, lit in the style's colour or their own, hidden and toned, and a face toned and lit, in
+// five styles, cut and in perspective.
 TEST_CASE("the WebGPU renderer shows extensions' appearances as Metal does") {
     @autoreleasepool {
         const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
@@ -1367,6 +1368,7 @@ TEST_CASE("the WebGPU renderer shows extensions' appearances as Metal does") {
             {{"target": {{"names": ["drive", "housing"]}}, "colour": "#d03030"}},
             {{"target": {{"names": ["drive", "Stator_Core"]}}, "colour": "#2060c0", "opacity": 0.4}},
             {{"target": {{"names": ["drive", "winding"]}}, "lit": true}},
+            {{"target": {{"names": ["drive", "widget"]}}, "lit": "#20c040"}},
             {{"target": {{"names": ["drive", "Magnet 1"]}}, "hidden": true}},
             {{"target": {{"names": ["drive", "widget"]}}, "tone": "critical"}},
             {{"target": {{"names": ["drive", "gizmo"]}}, "opacity": 0.6}}]}},

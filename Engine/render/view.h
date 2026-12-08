@@ -7,6 +7,7 @@
 #include "shaders/shared/gpu_types.h"
 
 #include <array>
+#include <span>
 
 namespace geo::render {
 
@@ -68,6 +69,15 @@ inline constexpr float kEdgeFloorPoints = 1.0f;
 /// zero: distant geometry then keeps its precision. Orthographic depth hugs the scene bounds.
 ViewState makeView(const nav::Camera& camera, const nav::Viewport& viewport,
                    const Aabb& sceneBounds);
+
+/// Gives `uniforms` the colours extensions light parts in, RGB each, as annotate::Applied lists
+/// them: the first is kStateLitColorMask's 1. Past seven, the rest are the style's.
+inline void setLitColors(FrameUniforms& uniforms, std::span<const u32> colors) {
+    for (u32 k = 0; k < 8; ++k) {
+        const u32 color = k >= 1 && k - 1 < colors.size() ? colors[k - 1] | 0xFF000000u : 0u;
+        uniforms.litColors[k / 4][k % 4] = color;
+    }
+}
 
 /// A second view drawn over a square of the first, a focused item's detail view (ADR 0022 #7):
 /// its own frame, `side` pixels square, and where it goes, in whole pixels of the first. Picks

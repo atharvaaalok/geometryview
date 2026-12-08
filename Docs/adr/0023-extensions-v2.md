@@ -324,6 +324,22 @@ buttons", is the reference.
 - **`keys`** are version 1's commands' keys, unchanged.
 - **Nothing installed, nothing asked:** with no hook set, the engine takes none of these paths.
 
+**As built (0.13, one's own):**
+- **The engine knows each session's scope** (`geo_engine_set_hook_scopes`): its owner, its points,
+  `all` or `own`, its targets and whether it is asked by face. It asks hover and a click only over
+  what some scope takes in, and names whom (`for`); the hub asks those alone, in the person's
+  order. Elsewhere the default is at once, as with no hook. An `own` scope takes in its drawings'
+  items by owner, its layers' items by the `c<n>:` prefix their ids carry, and its targets' parts,
+  resolved once a scene as occurrence ranges.
+- **By body, or by face without the blink:** an `own` scope is asked as the pointer moves between
+  bodies. One asked by face keeps the answer shown while the next ask, for another face of the
+  same body, waits.
+- **The Annotations list's hover is the hook's:** `Core::hoverItem` holds the row and asks it as
+  `{layer, item}`; the kit's preview follows only the default.
+- **`lit` in a colour:** up to seven at once, in `FrameUniforms.litColors`, picked by three state
+  bits (`kStateLitColorMask`) a surface's vertex carries to its fragment. Seven, since a part's
+  state word had three bits to spare; past them, the style's colour. A face takes its part's.
+
 ### 4. Two runtimes
 
 **Outside: programs, as now.** Any language, on a desktop, through the launcher. New: the launcher
@@ -714,6 +730,8 @@ sheet of its own.
 - **Place-specific shapes:** the linter draws each place's shapes when its own focus reaches that
   place, through Drawing, and clears them after. No core feature.
 - **A "light" hover:** the `hover` hook answers "light these occurrences, in this colour at 30%".
+  *Built (0.13):* a hook scoped to the linter's own items and targets, asked by body, the list's
+  hover through it, and `lit` in its colour (above, "As built (0.13, one's own)").
 - **Phantom meshes (another position of a part):** a mesh with opacity 0.35, dashed edges and
   `hide: faint`, through Drawing. *Built (0.13):* `cap: false`, `edges` with a look of their own,
   and `outline` (below, "As built (0.13, phantoms)").
@@ -744,7 +762,7 @@ pin looks if they want them.
 | X0 | This ADR, and its drafts made the reference | Built: the drafts became the reference documents above, and went |
 | X1 | The kit split: the annotate code onto a capability layer and hook points, no visible change; the layer check keeps the kit to them | Built, but for four capabilities the kit still calls privately (below) |
 | X2 | `api/2` Appearance and Drawing with explicit looks; colour maps and a legend; the cost of replacing a large mesh each time step | Built: appearances, drawings of lines, points, text, meshes and legends, colour maps; a drawn mesh's own edges, outline and cap, dimensions and lines that stand off, in 0.13; not images |
-| X3 | Hooks, from outside; the person's order | Built: hover, click, card, toolbar; the order in the Programs view |
+| X3 | Hooks, from outside; the person's order | Built: hover, click, card, toolbar; the order in the Programs view; scoped to one's own and the list's hover, in 0.13 |
 | X4 | The inside runtime on the page and the iPhone: a frame with an opaque origin per extension, its Worker inside; permissions | Built: the sandbox, one hub a viewer, network origins, budgets, safe mode |
 | X5 | The Mac runtime: the spike (a hover's round trip within 4 ms, start cost, memory), then the hidden WKWebView, or JavaScriptCore if it doesn't fit | Built: WebKit, the app with the network and the helpers behind an offline service; both hubs |
 | X6 | HTML panels; the simulation viewer example, in JavaScript on `api/2` | Built: panels sandboxed off the network, on every surface; the simulation viewer |

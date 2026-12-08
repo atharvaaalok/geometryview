@@ -2482,6 +2482,169 @@ TEST_CASE("hooks: hover and a click asked of a program, answered in time, or don
     unlink(blob.c_str());
 }
 
+TEST_CASE("hooks scoped to a session's own: asked over its items and targets alone, by body") {
+    Rig rig;
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    rig.core.resize(800, 600, 2.0f);
+    REQUIRE(rig.core.frame().has_value());
+    scene::Scene opened;
+    {
+        const int in = open(blob.c_str(), O_RDONLY);
+        REQUIRE(in >= 0);
+        std::vector<std::shared_ptr<scene::Segment>> segments;
+        std::string error;
+        REQUIRE_MESSAGE(scene::openCacheFile(in, segments, error), error);
+        close(in);
+        scene::Document& added = opened.document(opened.addDocument());
+        for (std::shared_ptr<scene::Segment>& segment : segments) {
+            REQUIRE_MESSAGE(added.add(std::move(segment), error), error);
+        }
+    }
+    const u32 boltId = opened.document(0).idBase(0) + 1; // its first face, then its second
+    const u32 plateId = opened.document(0).idBase(3) + 1;
+    struct Asked {
+        u32 ask;
+        u32 hook;
+        std::string under;
+    };
+    const auto asked = [&] {
+        std::vector<Asked> out;
+        for (usize e = 0; e < rig.host.events.size(); ++e) {
+            if (rig.host.events[e] == GeoEventHookAsk) {
+                out.push_back({rig.host.dones[e], rig.host.totals[e], rig.host.messages[e]});
+            }
+        }
+        return out;
+    };
+    std::optional<engine::Frame> last;
+    bool shownLit = false;
+    const auto lit = [&] {
+        if (std::optional<engine::Frame> frame = rig.core.frame()) {
+            shownLit = frame->view.uniforms.hoverEnd != frame->view.uniforms.hoverFirst;
+            last = std::move(frame);
+        }
+        return shownLit;
+    };
+    // Hover is found as a frame is drawn.
+    const auto move = [&](u32 id, double at) {
+        rig.renderer.pixel = render::PixelHit{id, 10.0};
+        rig.core.pointer({GeoPointerMove, GeoButtonNone, 100, 100, 0, 0, at});
+        lit();
+    };
+    const auto click = [&](u32 id, double at) {
+        rig.renderer.pixel = render::PixelHit{id, 10.0};
+        rig.core.pointer({GeoPointerDown, GeoButtonLeft, 100, 100, 0, 0, at});
+        rig.core.pointer({GeoPointerUp, GeoButtonLeft, 100, 100, 0, 0, at + 0.05});
+    };
+
+    // c1 answers hover and clicks over the bolts it names; c3 hover over its own layers' and
+    // drawings' items.
+    rig.core.setHooks(GeoHookHover | GeoHookClick);
+    rig.core.setHookScopes(std::format(
+        R"([{{"owner": "c1", "points": ["hover", "click"], "scope": "own",
+             "targets": [{{"part": "#{}"}}]}},
+           {{"owner": "c3", "points": ["hover"], "scope": "own"}}])",
+        bolt));
+
+    // Over the plate, which no scope takes in: nothing asked, lit at once.
+    move(plateId, 1.0);
+    CHECK(lit());
+    CHECK(asked().empty());
+
+    // Over a bolt: asked of c1 alone, by body, so without its face.
+    move(boltId, 2.0);
+    CHECK_FALSE(lit());
+    REQUIRE(asked().size() == 1);
+    CHECK(asked()[0].under.starts_with(R"({"document": 0, "node": )"));
+    CHECK(asked()[0].under.ends_with(R"(, "for": ["c1"]})"));
+    CHECK(asked()[0].under.find("face") == std::string::npos);
+    // Its answer lights the bolt in a colour of its own.
+    rig.core.answerHook(
+        "c1", asked()[0].ask,
+        std::format(R"({{"show": [{{"target": {{"part": "#{}"}}, "lit": "#2060d0"}}]}})", bolt));
+    lit();
+    REQUIRE(last.has_value());
+    const u32 index = (rig.renderer.words[0].flags & kStateLitColorMask) >> kStateLitColorShift;
+    CHECK((rig.renderer.words[0].flags & kStateLit) != 0);
+    CHECK(index == 1);
+    CHECK(last->view.uniforms.litColors[0][1] == 0xFFD06020u);
+    CHECK(last->view.uniforms.litColors[0][2] == 0u);
+
+    // Another face of the same bolt: not asked again, and the answer stays.
+    move(boltId + 1, 3.0);
+    CHECK(asked().size() == 1);
+    CHECK((rig.renderer.words[0].flags & kStateLit) != 0);
+
+    // A click on the plate is the viewer's at once; on a bolt, c1's to answer.
+    click(plateId, 4.0);
+    rig.core.frame();
+    CHECK(asked().size() == 1);
+    CHECK(rig.host.summary.selection.occurrences == 1);
+    click(boltId, 5.0);
+    REQUIRE(asked().size() == 2);
+    CHECK(asked()[1].hook == GeoHookClick);
+    CHECK(asked()[1].under.ends_with(R"(, "face": 0, "for": ["c1"]})"));
+    rig.core.answerHook("c1", asked()[1].ask, R"({"default": true})");
+
+    // The Annotations list's row of c3's layer: asked of c3, as the pointer over it would be.
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "c3:checks",
+        "title": "Checks", "items": [{"id": "b", "title": "Bolts"}]})");
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "notes",
+        "title": "Notes", "items": [{"id": "n", "title": "Note"}]})");
+    lit();
+    usize count = asked().size();
+    rig.core.hoverItem("c3:checks", "b");
+    REQUIRE(asked().size() == count + 1);
+    CHECK(asked().back().hook == GeoHookHover);
+    CHECK(asked().back().under == R"({"layer": "c3:checks", "item": "b", "for": ["c3"]})");
+    // Another's layer's row: nothing asked.
+    rig.core.hoverItem("notes", "n");
+    CHECK(asked().size() == count + 1);
+    rig.core.hoverItem("", "");
+
+    // Its own drawing's item under the pointer: asked of c3; another's, of nobody. The layers go
+    // first, so the drawings' items are the only marks.
+    rig.core.clearAnnotations("c3:checks");
+    rig.core.clearAnnotations("notes");
+    rig.core.setDrawing("c3", 1, R"({"id": "d", "items": [{"kind": "point", "at": [0, 0, 0]}]})");
+    rig.core.setDrawing("c4", 2, R"({"id": "d", "items": [{"kind": "point", "at": [0, 0, 0]}]})");
+    lit();
+    count = asked().size();
+    move(kMarkIdBase + 0, 6.0);
+    REQUIRE(asked().size() == count + 1);
+    CHECK(asked().back().under == R"({"owner": "c3", "drawing": "d", "item": 0, "for": ["c3"]})");
+    move(kMarkIdBase + 1, 7.0);
+    CHECK(asked().size() == count + 1);
+
+    // Asked from face to face where a scope says so, the answer shown staying meanwhile.
+    rig.core.setHookScopes(std::format(
+        R"([{{"owner": "c1", "points": ["hover"], "scope": "own", "faces": true,
+             "targets": [{{"part": "#{}"}}]}}])",
+        bolt));
+    count = asked().size();
+    move(boltId, 8.0);
+    REQUIRE(asked().size() == count + 1);
+    CHECK(asked().back().under.ends_with(R"(, "face": 0, "for": ["c1"]})"));
+    rig.core.answerHook(
+        "c1", asked().back().ask,
+        std::format(R"({{"show": [{{"target": {{"part": "#{}"}}, "lit": true}}]}})", bolt));
+    lit();
+    move(boltId + 1, 9.0);
+    REQUIRE(asked().size() == count + 2);
+    CHECK(asked().back().under.ends_with(R"(, "face": 1, "for": ["c1"]})"));
+    lit();
+    CHECK((rig.renderer.words[0].flags & kStateLit) != 0);
+
+    // Unscoped, as before 0.13: everything asked, and no one said.
+    rig.core.setHookScopes("");
+    move(plateId, 10.0);
+    REQUIRE(asked().size() == count + 3);
+    CHECK(asked().back().under.find("for") == std::string::npos);
+    unlink(blob.c_str());
+}
+
 TEST_CASE("hooks: the card, a program's rows, asked as the selection changes") {
     Rig rig;
     int bolt = 0;

@@ -65,6 +65,8 @@ struct SurfaceVertex {
     @location(4) @interpolate(linear) depth: f32,
     // How far along its map a drawing's field puts the point, 0 to 1, or below 0 for none.
     @location(6) field: f32,
+    // RGBA8, lit in by an extension; 0 for the style's hover colour.
+    @location(7) @interpolate(flat) litColor: u32,
 }
 
 // A surface, its vertices shared by the triangles that meet at them.
@@ -84,13 +86,15 @@ struct LinedVertex {
     // Where in its triangle a pixel lies, linear on screen, so distances to the sides are exact.
     @location(5) @interpolate(linear) corner: vec3f,
     @location(6) field: f32,
+    @location(7) @interpolate(flat) litColor: u32,
 }
 
 @vertex
 fn linedVertex(@builtin(vertex_index) index: u32) -> LinedVertex {
     let v = pullVertex(index & kCornerMask);
     let corner = select(vec3f(0.0), vec3f(1.0), vec3u(index >> kCornerShift) == vec3u(0u, 1u, 2u));
-    return LinedVertex(v.position, v.normal, v.id, v.flags, v.world, v.depth, corner, v.field);
+    return LinedVertex(v.position, v.normal, v.id, v.flags, v.world, v.depth, corner, v.field,
+                       v.litColor);
 }
 
 // The vertex at index slot << kSlotShift | vertex within the meshlet.
@@ -163,6 +167,8 @@ fn pullVertex(index: u32) -> SurfaceVertex {
     let litUp = select(0u, kFlagLit, faceLit(state, face));
     out.flags = flags | open | select(0u, kFlagShell, shell) | select(0u, kFlagFaceGhost, faceGhost) |
                 annotation | litUp | (tag << 8u) | (look << 16u);
+    let litIndex = (state.flags >> kStateLitColorShift) & 7u;
+    out.litColor = select(0u, frame.litColors[litIndex / 4u][litIndex % 4u], litUp != 0u);
     // A drawing's field: its look's second texel is where its values start in the palette.
     out.field = -1.0;
     if ((state.flags & kStateField) != 0u) {
@@ -472,7 +478,8 @@ fn linedFragment(in: LinedVertex, @builtin(front_facing) frontFacing: bool) -> S
     if (kSection && sectionCuts(in.world)) {
         discard;
     }
-    let v = SurfaceVertex(in.position, in.normal, in.id, in.flags, in.world, in.depth, in.field);
+    let v = SurfaceVertex(in.position, in.normal, in.id, in.flags, in.world, in.depth, in.field,
+                          in.litColor);
     return shade(v, frontFacing, centreOf(in.depth), lines);
 }
 
@@ -632,6 +639,8 @@ fn shade(in: SurfaceVertex, frontFacing: bool, depth: f32, lines: f32) -> Surfac
 
     let hovered = in.id >= frame.hoverFirst && in.id < frame.hoverEnd;
     let litUp = (in.flags & kFlagLit) != 0u; // an extension's, as hover lights a part
+    // In the extension's colour, if it gave one; hovered, in the style's.
+    let lift = select(style.hover, texelColor(in.litColor), !hovered && in.litColor != 0u);
     if (kShellLayer == 1u) {
         // The shell's far walls lie under everything, over the sheet they are mixed into.
         let wall = mix(color, style.sheetTop, 0.55);
@@ -640,7 +649,7 @@ fn shade(in: SurfaceVertex, frontFacing: bool, depth: f32, lines: f32) -> Surfac
     }
     if (kShellLayer == 3u) {
         if (hovered || litUp) {
-            color = mix(color, style.hover, style.hoverAmount * select(1.0, 0.5, selected));
+            color = mix(color, lift, style.hoverAmount * select(1.0, 0.5, selected));
         }
         return SurfaceOutput(vec4f(color, 1.0 - 0.8 * frame.seeThrough), in.id, depth,
                              vec2u(0u, kTagShell | tag));
@@ -662,7 +671,7 @@ fn shade(in: SurfaceVertex, frontFacing: bool, depth: f32, lines: f32) -> Surfac
                    (in.flags & kFlagFaceGhost) != 0u;
         var alpha = select(select(0.0, style.ghostAlpha, skin), 1.0, ownLook) * own;
         if (hovered || litUp) {
-            color = mix(color, style.hover, style.hoverAmount);
+            color = mix(color, lift, style.hoverAmount);
         }
         if (hovered && !kFadedPass) {
             alpha = max(alpha, style.ghostAlpha) * 1.6;
@@ -677,7 +686,7 @@ fn shade(in: SurfaceVertex, frontFacing: bool, depth: f32, lines: f32) -> Surfac
         color = mix(color, style.hideTint, 0.6);
     } else if (hovered || litUp) {
         // On a selection hover lifts only half as much, so the selection stays readable.
-        color = mix(color, style.hover, style.hoverAmount * select(1.0, 0.5, selected));
+        color = mix(color, lift, style.hoverAmount * select(1.0, 0.5, selected));
     }
     return SurfaceOutput(vec4f(color, 1.0), in.id, depth, vec2u(tag));
 }

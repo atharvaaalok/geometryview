@@ -301,6 +301,7 @@ bool prepareOffscreen(render::Backend& backend,
     out.view.uniforms.aoRadius = float(0.025 * simd_length(bounds.max - bounds.min));
     out.view.uniforms.aoSamples = 12;
     out.view.uniforms.markFocus = markFocus;
+    render::setLitColors(out.view.uniforms, applied.litColors);
     // The picture's own section, planes or axis cuts, else the focus's.
     render::Section section;
     if (options.section_planes != nullptr && options.section_plane_count > 0) {

@@ -284,6 +284,15 @@ final class EngineHandle {
         geo_engine_set_hooks(engine, hooks)
     }
 
+    /// Whom each hook point is asked of, by what is under the pointer, as JSON
+    /// (geo_engine_set_hook_scopes).
+    func setHookScopes(_ json: Data) {
+        json.withUnsafeBytes { bytes in
+            let text = bytes.baseAddress?.assumingMemoryBound(to: CChar.self)
+            geo_engine_set_hook_scopes(engine, text, bytes.count)
+        }
+    }
+
     /// `owner`'s answer to the hook ask `ask`, as JSON ("" for the default's).
     func answerHook(owner: String, ask: UInt32, answer: Data) {
         answer.withUnsafeBytes { bytes in

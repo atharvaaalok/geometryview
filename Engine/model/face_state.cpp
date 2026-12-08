@@ -78,7 +78,7 @@ void FaceState::setFaceTone(u32 occurrence, u32 face, u8 code) {
     version_ = nextVersion();
 }
 
-void FaceState::setLit(u32 occurrence, u32 face) {
+void FaceState::setLit(u32 occurrence, u32 face, u8 color) {
     if (occurrence >= words_.size()) {
         return;
     }
@@ -88,6 +88,11 @@ void FaceState::setLit(u32 occurrence, u32 face) {
         faceBytes_[pageFor(occurrence) + face] |= u8(kFaceLit);
     } else {
         return;
+    }
+    if (color != 0) {
+        u32& flags = words_[occurrence].flags;
+        flags = (flags & ~u32(kStateLitColorMask)) |
+                ((u32(color) << kStateLitColorShift) & kStateLitColorMask);
     }
     version_ = nextVersion();
 }
