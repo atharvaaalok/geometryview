@@ -640,9 +640,10 @@ body.phone .tree.notes .row.layer .actions ~ .count, body.phone .tree.notes .row
 .extensions-page .entry h3, .install-sheet h3 { margin: 4px 0 0; font-size: var(--text-heading); font-weight: 600; }
 .extensions-page .byline { margin: 0; color: var(--muted); font-size: var(--text-s); }
 .extensions-page p.description { margin: 0; font-size: var(--text-m); }
-.extensions-page dl.facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 4px 0; font-size: var(--text-s); }
+.extensions-page dl.facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 4px 0; font-size: var(--text-s); }
 .extensions-page dt { color: var(--muted); }
-.extensions-page dd { margin: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.extensions-page dd { margin: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; min-width: 0; }
+.extensions-page dd > * { min-width: 0; overflow-wrap: anywhere; } /* a long address wraps, not overflows */
 .extensions-page ul.abilities { margin: 0; padding-left: 16px; }
 .extensions-page .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .extensions-page .why { color: var(--muted); font-size: var(--text-s); }

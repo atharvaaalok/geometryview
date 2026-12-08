@@ -55,6 +55,7 @@ async function serveCatalogues() {
     const manifest = JSON.parse(readFileSync(join(folder, "geometryview-extension.json"), "utf8"));
     files[`/${manifest.id}.zip`] = Buffer.from(bytes);
     return { id: manifest.id, name: manifest.name, publisher: manifest.publisher, description: manifest.description,
+             ...(manifest.homepage ? { homepage: manifest.homepage } : {}), // as Tools/catalogue.mjs keeps it
              versions: [{ version: manifest.version, engines: manifest.engines, permissions: manifest.permissions ?? {},
                           packages: { any: { url: `${base}/${manifest.id}.zip`, size: bytes.length,
                                              sha256: createHash("sha256").update(bytes).digest("hex") } } }] };
@@ -2115,6 +2116,12 @@ test("the Extensions page: a package found, installed through its sheet, disable
     assert.deepEqual(await page.until(`__ext.rows().length === 1 && __ext.rows()`), [{ name: "Two styles", marks: [] }]);
     await page.evaluate(`__ext.openRow("Two styles")`);
     assert.ok(await page.until(`document.querySelector(".extensions-page .entry h3")?.textContent === "Two styles"`));
+    // Its long homepage wraps inside the page, rather than running past its edge.
+    assert.deepEqual(await page.evaluate(`(() => {
+      const entry = document.querySelector(".extensions-page .entry").getBoundingClientRect();
+      const link = [...document.querySelectorAll(".extensions-page dl.facts a")].find((a) => a.href.startsWith("https://"));
+      return { link: Boolean(link), inside: Boolean(link) && link.getBoundingClientRect().right <= entry.right + 0.5 };
+    })()`), { link: true, inside: true });
     await page.evaluate(`__ext.press("Install…")`);
     const sheet = await page.until(`__ext.sheetText()`);
     assert.ok(sheet.startsWith(`Install Two styles ${exampleManifest("styles").version}?`), sheet);
