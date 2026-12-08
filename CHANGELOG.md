@@ -3,7 +3,7 @@
 What each release changed, newest first. Releases before 0.11.2 are described in their notes on
 [GitHub](https://github.com/atharvaaalok/geometryview/releases).
 
-## 0.13.1 (unreleased)
+## 0.13.1 (2026-12-07)
 
 A home for extensions: GeometryView's catalogue in a repository of its own, and a gallery of it.
 
