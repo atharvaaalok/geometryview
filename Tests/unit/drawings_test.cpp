@@ -168,6 +168,59 @@ TEST_CASE("a dimension has from and to in the model; an offset is a line's or a 
     CHECK(drawing.items[10].standOff == 6.0f);
 }
 
+TEST_CASE("a line may have an arrow at its start, its end or both, as a dimension's are drawn") {
+    const scene::Scene scene;
+    const Drawing drawing = read(R"({"id": "d", "items": [
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "arrows": "middle"},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0], [1, 1, 0]], "closed": true,
+         "arrows": "end"},
+        {"kind": "point", "at": [0, 0, 0], "arrows": "both"},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "arrows": 2},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0], [1, 0, 0], [1, 2, 0]], "arrows": "start",
+         "offset": 4},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0], [1, 0, 0], [1, 2, 0]], "arrows": "end"},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0], [1, 2, 0]], "arrows": "both"}]})");
+    REQUIRE(drawing.items.size() == 7);
+    CHECK(drawing.skipped == std::vector<std::string>{
+                                 "Item 0: its arrows are not start, end or both.",
+                                 "Item 1: a closed line has no ends for arrows.",
+                                 "Item 2: a point has no arrows; a line has.",
+                                 "Item 3: its arrows are not start, end or both.",
+                             });
+    Drawings drawings;
+    drawings.set("c1", drawing, scene);
+    Marks marks;
+    std::vector<DrawnItem> items;
+    drawings.build(scene, marks, items);
+    // Each arrow two strokes, its tip at the line's end, pointing out of it, from the nearest
+    // point that isn't the end; standing off with the line; never drawn outside, as a short
+    // dimension's are.
+    const auto arrowsOf = [&](u32 mark) {
+        std::vector<const MarkSegment*> out;
+        for (const MarkSegment& s : marks.segments) {
+            if (s.mark == mark && strokeOf(s) == kStrokeArrow) {
+                out.push_back(&s);
+                CHECK((s.flags & kMarkDimension) == 0);
+            }
+        }
+        return out;
+    };
+    const std::vector<const MarkSegment*> start = arrowsOf(0), end = arrowsOf(1),
+                                          both = arrowsOf(2);
+    REQUIRE(start.size() == 2);
+    CHECK(start[0]->a.x == 0.0f);
+    CHECK(start[0]->b.x == 1.0f);
+    CHECK((start[1]->flags & kMarkSecond) != 0);
+    CHECK(((start[0]->flags & kMarkStandMask) >> kMarkStandShift) == kStandLine);
+    REQUIRE(end.size() == 2);
+    CHECK(end[0]->a.y == 2.0f);
+    CHECK(end[0]->b.x == 1.0f);
+    CHECK(end[0]->b.y == 0.0f);
+    REQUIRE(both.size() == 4);
+    CHECK(both[0]->a.x == 0.0f);
+    CHECK(both[2]->a.y == 2.0f);
+}
+
 TEST_CASE("a dimension's side is a direction in the model, to one side of its line") {
     const Drawing drawing = read(R"({"id": "d", "items": [
         {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0], "side": [0, 0, 0]},

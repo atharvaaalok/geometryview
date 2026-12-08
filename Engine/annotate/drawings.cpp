@@ -432,6 +432,17 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
                 ok = false;
                 why = "its at is not two or three numbers within a thousand kilometres";
             }
+        } else if (name == "arrows") {
+            std::string arrows;
+            text(r, arrows);
+            if (arrows == "start" || arrows == "end" || arrows == "both") {
+                out.arrows = arrows == "start" ? DrawItem::Arrows::Start
+                             : arrows == "end" ? DrawItem::Arrows::End
+                                               : DrawItem::Arrows::Both;
+            } else {
+                ok = false;
+                why = "its arrows are not start, end or both";
+            }
         } else if (name == "closed") {
             if (r.peek() == Kind::Bool) {
                 r.boolean(out.closed);
@@ -693,6 +704,16 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
     if ((from || to || side) && out.kind != DrawItem::Kind::Dimension) {
         why = fmt("a {} has no {}; a dimension has", kind, from ? "from" : to ? "to" : "side");
         return false;
+    }
+    if (out.arrows != DrawItem::Arrows::None) {
+        if (out.kind != DrawItem::Kind::Line) {
+            why = fmt("a {} has no arrows; a line has", kind);
+            return false;
+        }
+        if (out.closed) {
+            why = "a closed line has no ends for arrows";
+            return false;
+        }
     }
     if (standsOff && out.kind != DrawItem::Kind::Line && out.kind != DrawItem::Kind::Dimension) {
         why = out.kind == DrawItem::Kind::Text
@@ -1469,6 +1490,25 @@ void Drawings::build(const scene::Scene& scene, Marks& marks, std::vector<DrawnI
                     std::transform(item.points.begin(), item.points.end(), points.begin(),
                                    [&](const Point& p) { return place(frame, p); });
                     strokes.line(points, item.closed, stand);
+                    // An arrow at an end, pointing out of the line, drawn as a dimension's is,
+                    // from the nearest point that isn't the end.
+                    const auto arrow = [&](auto first, auto last) {
+                        const auto tail = std::find_if(std::next(first), last, [&](const Vec3& p) {
+                            return simd_any(p != *first);
+                        });
+                        if (tail != last) {
+                            strokes.stroke(*first, *tail, 0.0, kStrokeArrow, stand);
+                            strokes.stroke(*first, *tail, 0.0, kStrokeArrow, stand | kMarkSecond);
+                        }
+                    };
+                    if (item.arrows == DrawItem::Arrows::Start ||
+                        item.arrows == DrawItem::Arrows::Both) {
+                        arrow(points.begin(), points.end());
+                    }
+                    if (item.arrows == DrawItem::Arrows::End ||
+                        item.arrows == DrawItem::Arrows::Both) {
+                        arrow(points.rbegin(), points.rend());
+                    }
                 }
                 if (const std::optional<Aabb> box = strokes.bounds()) {
                     widen(*box);

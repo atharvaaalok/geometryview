@@ -49,6 +49,7 @@ struct DrawItem {
     enum class Kind : u8 { Line, Point, Text, Mesh, Legend, Dimension };
     enum class Shape : u8 { Disc, Square, Diamond, Cross }; // a point's
     enum class Align : u8 { Start, Middle, End };           // a text's, along its line
+    enum class Arrows : u8 { None, Start, End, Both };      // a line's, at its ends
     Kind kind = Kind::Line;
     std::string id; // its own, if it has one: unique in its drawing
     // A mesh given by its id alone: its points and triangles are those it had in the drawing's
@@ -58,6 +59,7 @@ struct DrawItem {
     std::vector<Point> points;
     std::vector<u32> triangles; // a mesh's: three indices into its points a triangle
     bool closed = false;        // a line's: back to its first point
+    Arrows arrows = Arrows::None;
     float size = 0.0f;          // a point's across, a text's height, in points; 0 for the style's
     Shape shape = Shape::Disc;
     std::string text;
