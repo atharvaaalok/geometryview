@@ -168,11 +168,12 @@ export class ProtocolError extends Error {
   }
 }
 
-// What a viewer does from each version on, as protocol 2.2 (0.13) and 2.1 (0.12) added it: a
-// viewer before one, a Mac app not yet updated that joins a newer launcher, is offered none of it,
-// and speaks the `protocol` before. Each hook's scope, a drawing's dimensions and mesh looks, and
-// camera.frame's turn came with 0.13 too (welcome, #lacks).
+// What a viewer does from each version on, as protocol 2.3 (0.14), 2.2 (0.13) and 2.1 (0.12) added
+// it: a viewer before one, a Mac app not yet updated that joins a newer launcher, is offered none of
+// it, and speaks the `protocol` before. Each hook's scope, a drawing's dimensions and mesh looks, and
+// camera.frame's turn came with 0.13 too; an appearance's quiet with 0.14 (welcome, #lacks).
 const kSince = [
+  { version: "0.14.0", protocol: "2.2", methods: [], events: [] },
   { version: "0.13.0", protocol: "2.1", methods: ["draw.focus", "draw.hover", "views.set", "views.clear", "camera.back"],
     events: ["pointer", "key"] },
   { version: "0.12.0", protocol: "2.0", methods: ["files.read"], events: [] },
@@ -200,7 +201,8 @@ export function welcome(version, surface = "browser", protocol = 1, viewer = ver
   const two = protocol === 2;
   const older = kSince.filter((since) => before(viewer, since.version));
   const lacks = new Set(older.flatMap((since) => [...since.methods, ...since.events]));
-  const latest = older.length === 0; // 0.13's, or later
+  const latest = !before(viewer, "0.13.0"); // 0.13's, or later
+  const quiet = !before(viewer, "0.14.0");
   return {
     protocol: two ? (older.at(-1)?.protocol ?? kProtocol2) : before(viewer, "0.12.0") ? "1.1" : kProtocol,
     ...(two ? { groups: kGroups.filter((group) => latest || group !== "views") } : {}),
@@ -223,7 +225,7 @@ export function welcome(version, surface = "browser", protocol = 1, viewer = ver
       scene: { queries: kSceneQueries, triangles: kSceneTriangles },
       appearance: {
         most: kAppearancesPerSession,
-        parts: ["colour", "tone", "opacity", "quiet", "hidden", "lit"],
+        parts: ["colour", "tone", "opacity", ...(quiet ? ["quiet"] : []), "hidden", "lit"],
         faces: ["tone", "hidden", "lit"],
       },
       drawing: {
