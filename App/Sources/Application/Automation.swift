@@ -338,6 +338,11 @@ enum Automation {
         {
             report("extensions panel picture: \(png.base64EncodedString())")
         }
+        // No WebRTC in the frame that holds the page either: none in any frame of its web view.
+        let rtc = await window.htmlPanels.evaluateForChecks(
+            "return typeof RTCPeerConnection + '/' + typeof webkitRTCPeerConnection"
+        )
+        report("extensions panel rtc: \(rtc as? String ?? "unknown")")
         let shown = window.htmlPanels.report
         if let data = try? JSONSerialization.data(withJSONObject: shown, options: [.sortedKeys]) {
             report("extensions panel shown: \(String(decoding: data, as: UTF8.self))")
@@ -400,6 +405,11 @@ enum Automation {
                 try? await Task.sleep(for: .milliseconds(50))
             }
             window.extensions.stop("dev.geometryview.checks")
+            // No WebRTC in the host's page, as in each frame it makes.
+            let rtc = await window.extensions.evaluateForChecks(
+                "return typeof RTCPeerConnection + '/' + typeof webkitRTCPeerConnection"
+            )
+            report("extensions host rtc: \(rtc as? String ?? "unknown")")
             // What a package from a catalogue may not reach, asked of the network service as the
             // page asks it for one: an address on this computer, and a name only its network
             // answers. Refused before any request.

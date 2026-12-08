@@ -217,6 +217,10 @@ test("extensions run inside the Mac app, sandboxed, on its own hub and then on t
     assert.deepEqual({ ...panel, trip: undefined }, { origin: "null", rtc: "undefined", parent: "SecurityError",
                                                       fetch: "refused", open: "null", fonts: true, ink: "#231e16",
                                                       trips: 21, trip: undefined }, text());
+    // No WebRTC in any frame of the web views that run extensions' code: the frame that holds the
+    // panel's page, and the extensions' host.
+    assert.match(text(), /^extensions panel rtc: undefined\/undefined$/m);
+    assert.match(text(), /^extensions host rtc: undefined\/undefined$/m);
     const shown = JSON.parse(/^extensions panel shown: (.*)$/m.exec(text())?.[1] ?? "[]");
     assert.deepEqual(shown.map((s) => [s.id, s.sheet, s.width, s.web]).sort(),
                      [["controls", false, 286, 160], ["sheet", true, 400, 200]]);
