@@ -1364,7 +1364,8 @@ export class Sessions {
       owner: this.#owner(s), points: [...s.hooks], scope: s.scope.own ? "own" : "all", faces: s.scope.faces,
       ...(s.scope.targets.length > 0 ? { targets: s.scope.targets } : {}),
     }));
-    const key = JSON.stringify({ points, scopes });
+    // None is "", as a page that attaches starts: it is told nothing until a program hooks.
+    const key = points.length > 0 ? JSON.stringify({ points, scopes }) : "";
     if (key === this.#hooked || !this.#bridge.connected) return;
     this.#hooked = key;
     try {
