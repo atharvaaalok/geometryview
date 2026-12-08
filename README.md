@@ -209,10 +209,11 @@ Extensions come from the **Extensions** page: the browser's toolbar, or **Extens
 the Mac app. It searches catalogues, lists anyone can publish at an address. GeometryView's own,
 also shown at [geometryview.github.io/extensions](https://geometryview.github.io/extensions/), has
 two examples to try, a simulation viewer and two styles; publishers list theirs in it with a pull
-request to [geometryview/catalogue](https://github.com/geometryview/catalogue). Anyone else's
-catalogue is marked "Not checked by GeometryView". Nothing installs without you: the page shows what an extension does and
-may reach first, and an AI app can only propose one. `geometryview extensions` does the same from
-a terminal, and adds a folder of your own.
+request to [geometryview/catalogue](https://github.com/geometryview/catalogue); another
+publisher's is marked "Listed by GeometryView, code not reviewed": its files are checked, its code
+isn't. Anyone else's catalogue is marked "Not checked by GeometryView". Nothing installs without
+you: the page shows what an extension does and may reach first, and an AI app can only propose one.
+`geometryview extensions` does the same from a terminal, and adds a folder of your own.
 
 A layer looks the same on every surface, in every style, and in the pictures AI apps get.
 `geometryview annotate-check` checks one, or a program's drawings, in every view, style and size its

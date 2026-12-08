@@ -7,7 +7,7 @@
 //
 // A page with nothing installed opens nothing: a count in localStorage says whether to.
 
-import { allowedUrl, catalogueAddress, checkCatalogue, kCatalogueBytes, kDefaultCatalogue, pickVersion,
+import { allowedUrl, catalogueAddress, checkCatalogue, kCatalogueBytes, kDefaultCatalogue, listedOnly, pickVersion,
          searchCatalogues } from "./api/catalogue.js";
 import { checkPackage, isUpdate, sheetFacts } from "./api/install.js";
 import { inflateInBrowser } from "./api/zip.js";
@@ -219,6 +219,7 @@ export async function pageBackend({ version = null, onChange = () => {}, surface
       id: kept.id, name: manifest.name, publisher: manifest.publisher, version: manifest.version,
       description: manifest.description ?? "", homepage: manifest.homepage ?? "", enabled: kept.enabled, linked: false,
       problems: [], catalogue: kept.catalogue ? { url: kept.catalogue, checked: checked(kept.catalogue) } : null,
+      listed: Boolean(kept.catalogue) && listedOnly(checked(kept.catalogue), manifest.publisher),
       signed: Boolean(kept.publisherKey), permissions: manifest.permissions,
       runs: { inside: Boolean(manifest.inside), outside: false },
       contributes: { commands: manifest.contributes.commands.length, panels: manifest.contributes.panels.length,
@@ -278,6 +279,7 @@ export async function pageBackend({ version = null, onChange = () => {}, surface
           return {
             id: entry.id, name: entry.name, publisher: entry.publisher, description: entry.description,
             keywords: entry.keywords, icon: entry.icon, homepage: entry.homepage, catalogue,
+            listed: listedOnly(catalogue.checked, entry.publisher),
             version: pick?.version ?? entry.versions[0].version, runs: Boolean(pick),
             why: pick ? "" : runsNot("it"),
             permissions: pick?.permissions ?? entry.versions[0].permissions,

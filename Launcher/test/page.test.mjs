@@ -2130,6 +2130,23 @@ test("the Extensions page: a package found, installed through its sheet, disable
     assert.ok(await page.until(`__ext.status().startsWith("Two styles is uninstalled.")`));
     assert.equal(viewer.packages.get(id), null);
 
+    // Another publisher's entry in GeometryView's own catalogue: listed by it, its files checked, its
+    // code not reviewed; so marked in Find, on its page and on the sheet.
+    await page.evaluate(`__ext.tab("Find"); __ext.search("lint")`);
+    assert.deepEqual(await page.until(`__ext.rows().length === 1 && __ext.rows()[0].name === "Lint" && __ext.rows()`),
+                     [{ name: "Lint", marks: ["Listed by GeometryView, code not reviewed"] }]);
+    await page.evaluate(`__ext.openRow("Lint")`);
+    assert.match(await page.until(`document.querySelector(".extensions-page .entry")?.innerText`),
+                 /by Someone · com\.example\.lint[\s\S]*From\s+GeometryView examples\s*Listed by GeometryView, code not reviewed/);
+    await page.evaluate(`__ext.press("Install…")`);
+    const listed = await page.until(`__ext.sheetText()`);
+    assert.match(listed, /by Someone · com\.example\.lint/);
+    assert.match(listed, /Listed by GeometryView: its files are checked, its code isn't reviewed\. What it does is its publisher's /);
+    await page.evaluate(`[...document.querySelectorAll(".install-sheet button.pill")].find((b) => b.textContent === "Cancel").click()`);
+    await page.until(`!document.querySelector(".install-sheet")`);
+    assert.equal(viewer.packages.get("com.example.lint"), null);
+    await page.evaluate(`__ext.tab("Installed")`);
+
     // Another's catalogue: added, and marked, with what it lists, and on the sheet.
     await page.evaluate(`__ext.tab("Catalogues")`);
     await page.until(`document.querySelector(".extensions-page input.url")`);
@@ -2483,7 +2500,7 @@ test("a link to an extension opens the Extensions page on its entry; the hosted 
   const listed = JSON.stringify({ schema: "geometryview.catalogue/1", name: "GeometryView", extensions: [
     entry("com.example.hostile", '<img src=x onerror="window.__owned = 1">Hostile',
           { description: "<b>Bold</b> claims", keywords: ["<i>k</i>"], homepage: "javascript:window.__owned = 2" }),
-    entry("com.example.calm", "Calm", { keywords: ["style"], homepage: "https://example.com/calm" })] });
+    entry("com.example.calm", "Calm", { publisher: "GeometryView", keywords: ["style"], homepage: "https://example.com/calm" })] });
   const server = createServer((request, response) => {
     const path = new URL(request.url, "http://x").pathname;
     if (path === "/catalogue.json") return response.writeHead(200, { "content-type": "application/json" }).end(listed);
@@ -2511,6 +2528,11 @@ test("a link to an extension opens the Extensions page on its entry; the hosted 
     assert.deepEqual(await gallery.evaluate(`[...document.querySelectorAll(".card")].map((c) =>
       [...c.querySelectorAll("a")].map((a) => a.getAttribute("href")))`),
                      [["../?extension=com.example.hostile"], ["../?extension=com.example.calm", "https://example.com/calm"]]);
+    // Another publisher's is listed by GeometryView, its code not reviewed; GeometryView's own is not marked.
+    assert.deepEqual(await gallery.evaluate(`[...document.querySelectorAll(".card")].map((c) =>
+      [c.querySelector(".publisher").textContent, c.querySelector(".listed")?.textContent ?? null])`),
+                     [["by Someone · com.example.hostile", "Listed by GeometryView: its files are checked, its code isn't reviewed."],
+                      ["by GeometryView · com.example.calm", null]]);
     // Searched as the Extensions page searches.
     await gallery.evaluate(`const f = document.querySelector(".search"); f.value = "style"; f.dispatchEvent(new Event("input")); true`);
     assert.ok(await gallery.until(`document.querySelectorAll(".card").length === 1`));

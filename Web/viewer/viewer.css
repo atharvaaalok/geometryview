@@ -634,6 +634,7 @@ body.phone .tree.notes .row.layer .actions ~ .count, body.phone .tree.notes .row
                          font-size: var(--text-xs); color: var(--muted); background: var(--sheet-sunk); }
 .extensions-page .mark.unchecked { background: var(--tomato-wash); border-color: #d9a493; color: var(--ink); }
 .extensions-page .mark.update { background: var(--cream); border-color: var(--mustard); color: var(--ink); }
+.extensions-page .mark.listed { background: var(--cream); border-color: var(--mustard); color: var(--ink); }
 .extensions-page .mark.bad { color: #a2381f; }
 .extensions-page .entry { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .extensions-page .entry h3, .install-sheet h3 { margin: 4px 0 0; font-size: var(--text-heading); font-weight: 600; }

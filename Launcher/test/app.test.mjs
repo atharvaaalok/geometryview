@@ -632,6 +632,8 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     assert.match(sheet, /Install Dusk 1\.0\.0\? \| An AI app proposed this/);
     assert.match(sheet, /From \| Test catalogue/);
     assert.doesNotMatch(sheet, /Not checked/); // the default catalogue's place, here this test's
+    // Another publisher's, in it: listed, its code not reviewed.
+    assert.match(sheet, /Listed by GeometryView: its files are checked, its code isn't reviewed\./);
     assert.match(sheet, /Adds 1 style/);
     assert.equal(viewer.packages.get("com.example.dusk").catalogue, viewer.catalogues.urls()[0]);
     assert.ok(await until(() => said().includes("styles listed: Dusk"), 10_000), said().slice(-400));

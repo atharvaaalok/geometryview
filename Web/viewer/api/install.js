@@ -10,7 +10,7 @@
 // - A package from a catalogue reaches no address on this computer or its network: only one the
 //   person adds from a folder of their own may.
 
-import { catalogueAddress, keyFingerprint, sha256Hex, verifySignature } from "./catalogue.js";
+import { catalogueAddress, keyFingerprint, listedOnly, sha256Hex, verifySignature } from "./catalogue.js";
 import { checkManifest, compareVersions, kManifestFile, localOrigin, namedOnPath, outsideFor } from "./manifest.js";
 import { unzip } from "./zip.js";
 
@@ -71,6 +71,10 @@ export async function checkPackage({ entry, pick, catalogue, fetchBytes, inflate
   if (manifest.id !== entry.id || manifest.version !== pick.version) {
     throw new Error(`The package is ${manifest.id} ${manifest.version}; its catalogue says ${entry.id} ${pick.version}.`);
   }
+  // The publisher the list and the sheet show is the one its manifest names.
+  if (manifest.publisher !== entry.publisher) {
+    throw new Error(`The package's publisher is ${manifest.publisher}; its catalogue says ${entry.publisher}.`);
+  }
   for (const path of [manifest.inside?.module, ...manifest.contributes.panels.map((p) => p.page),
                       ...manifest.contributes.styles, manifest.icon, manifest.readme].filter(Boolean)) {
     if (!byPath.has(path)) throw new Error(`${manifest.name}'s manifest names ${path}, which its package doesn't have.`);
@@ -121,7 +125,7 @@ export function sheetFacts(checked, { catalogue, platform = null, installed = nu
   return {
     id: manifest.id, name: manifest.name, publisher: manifest.publisher, version: manifest.version,
     description: manifest.description, homepage: manifest.homepage ?? "", license: manifest.license ?? "",
-    catalogue, permissions: manifest.permissions,
+    catalogue, listed: listedOnly(catalogue?.checked, manifest.publisher), permissions: manifest.permissions,
     runs: {
       inside: Boolean(manifest.inside),
       outside: outside ? { command: outside.command, args: outside.args ?? [], start: outside.start ?? "enabled" } : false,

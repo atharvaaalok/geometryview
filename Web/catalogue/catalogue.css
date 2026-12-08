@@ -28,6 +28,7 @@
   --cream: #fff4d6;
   --cobalt-wash: #dde6f4;
   --tomato-wash: #f8ddd3;
+  --mustard: #f4b829;
   --line: 1.5px;
   --radius-card: 12px;
   --radius-chip: 8px;
@@ -125,6 +126,15 @@ nav { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 22px; }
 .card .version { color: var(--muted); font-size: 12px; }
 .card .publisher { margin: 0; color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; }
 .card .description { margin: 0; }
+.card .listed {
+  align-self: flex-start;
+  margin: 0;
+  padding: 1px 8px;
+  border: 1px solid var(--mustard);
+  border-radius: var(--radius-chip);
+  background: var(--cream);
+  font-size: 11.5px;
+}
 
 .keywords { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .keywords li {
