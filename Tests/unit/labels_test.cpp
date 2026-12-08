@@ -100,6 +100,14 @@ Marks dimension(Vec3 from, Vec3 to, const char* text, u32 mark = 0, Tone tone = 
     return marks;
 }
 
+// A drawing's dimension from `from` to `to`, standing `offset` points off them, its value "40".
+Marks drawnDimension(Vec3 from, Vec3 to, float offset) {
+    Marks marks = dimension(from, to, "40");
+    marks.items.push_back({kDrawnLayer, 0, std::nullopt, {}});
+    marks.texts[0].offset = offset;
+    return marks;
+}
+
 // The middle of the glyphs' box: their cells' tops and bottoms, the first's pen to the last's end.
 simd_float2 middleOf(const std::vector<LabelGlyph>& glyphs) {
     const LabelGlyph& first = glyphs.front();
@@ -177,8 +185,7 @@ TEST_CASE("a drawing's dimension's value stands off with its line, in its own si
     const float gap = 6.0f;
     // A level line from 75 to 125 pixels across, at 50 down, standing 10 points (20 pixels) up the
     // screen; its value beside it there, 10 points high, red at half opacity.
-    Marks marks = dimension(at(-0.5, 0, 0), at(0.5, 0, 0), "40");
-    marks.texts[0].offset = 10.0f;
+    Marks marks = drawnDimension(at(-0.5, 0, 0), at(0.5, 0, 0), 10.0f);
     marks.texts[0].size = 10.0f;
     marks.texts[0].color = 0xFF0000FFu;
     marks.texts[0].opacity = 0.5f;
@@ -190,11 +197,18 @@ TEST_CASE("a drawing's dimension's value stands off with its line, in its own si
     CHECK(middleOf(stood.glyphs).y == doctest::Approx(50.0f - 20.0f - half - gap).epsilon(1e-4));
     CHECK(stood.glyphs[0].ink == 0x800000FFu);
 
-    // Standing the other way, below its points, its value still above its line.
+    // Standing the other way, below its points, its value below its line, on its far side from
+    // what it measures; above it, between the line and its points, only where there is no room.
     marks.texts[0].offset = -10.0f;
     const LabelLayout below = layoutLabels(marks, view);
     REQUIRE(below.glyphs.size() == 2);
-    CHECK(middleOf(below.glyphs).y == doctest::Approx(50.0f + 20.0f - half - gap).epsilon(1e-4));
+    CHECK(middleOf(below.glyphs).y == doctest::Approx(50.0f + 20.0f + half + gap).epsilon(1e-4));
+    CHECK(checkLayout(marks, view, below).valuesInside == 0);
+    LabelView low = view;
+    low.insets.bottom = 26.0;
+    const LabelLayout inside = layoutLabels(marks, low);
+    REQUIRE(inside.glyphs.size() == 2);
+    CHECK(middleOf(inside.glyphs).y == doctest::Approx(50.0f + 20.0f - half - gap).epsilon(1e-4));
 
     // Stood off the view: left out.
     marks.texts[0].offset = 60.0f;
@@ -928,14 +942,6 @@ TEST_CASE("the layout check finds what is wrong, and the turn measures steadines
     CHECK(steadiness.steady());
     CHECK(steadiness.unclean == 0);
     CHECK(layoutProblemsJson(clean, &steadiness).starts_with("{\"labels\": "));
-}
-
-// A drawing's dimension from `from` to `to`, standing `offset` points off them, its value "40".
-Marks drawnDimension(Vec3 from, Vec3 to, float offset) {
-    Marks marks = dimension(from, to, "40");
-    marks.items.push_back({kDrawnLayer, 0, std::nullopt, {}});
-    marks.texts[0].offset = offset;
-    return marks;
 }
 
 TEST_CASE("the layout check finds a drawing's dimension's arrows crossing, and its value inside") {

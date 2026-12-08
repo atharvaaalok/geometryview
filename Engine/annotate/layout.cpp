@@ -991,8 +991,9 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         }
     }
 
-    // Dimensions' values: beside their line's middle on the side preferred, else the other, else
-    // slid in from the edge; left out where none of those is free.
+    // Dimensions' values: beside their line's middle on the side preferred, or a drawing's on its
+    // line's far side from its points, else the other, else slid in from the edge; left out where
+    // none of those is free.
     for (u32 k = 0; k < marks.texts.size(); ++k) {
         const MarkText& text = marks.texts[k];
         if (cut((text.from + text.to) * 0.5, view.sectionPlanes) ||
@@ -1006,9 +1007,10 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         if (!clear.holds(on->middle)) {
             continue; // its line's middle is off the view, or nowhere (a degenerate camera)
         }
-        const double nx = on->across.x, ny = on->across.y;
         // A drawing's dimension's line stands off its points, as the shaders draw it; its value is
-        // set beside it there, at its own height.
+        // set beside it there, at its own height, on its far side from them first.
+        const double side = text.offset < 0.0f ? -1.0 : 1.0;
+        const double nx = side * on->across.x, ny = side * on->across.y;
         const simd_float2 line = on->line;
         if (text.offset != 0.0f && !clear.holds(line)) {
             continue;
