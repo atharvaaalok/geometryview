@@ -522,12 +522,16 @@ test("a program drives the Mac app through the launcher, and hears what happens 
   }
 
   // A program that answers hover and clicks (api/2's hooks): the check moves the pointer to the
-  // middle of the view and clicks there. The program is asked both, with the part there, and what
-  // its answer to the click names is selected.
+  // middle of the view and clicks there, then presses a key GeometryView doesn't use. The program is
+  // asked both, with the part there, and what its answer to the click names is selected; it hears
+  // the pointer and the key.
   const hooker = await connect({ home, client: { name: "hooker" }, protocols: [2] });
   const asked = { hover: [], click: [], card: [] };
   const selections = [];
   hooker.on("selection", (params) => selections.push(params.count));
+  const pointer = [], keys = [];
+  hooker.on("pointer", (params) => pointer.push(params));
+  hooker.on("key", (params) => keys.push(params));
   hooker.handle("hook.hover", ({ under }) => {
     asked.hover.push(under);
     return {};
@@ -543,7 +547,7 @@ test("a program drives the Mac app through the launcher, and hears what happens 
   try {
     const { min, max } = await hooker.request("describe");
     await hooker.request("camera.frame", { box: { min, max } });
-    await hooker.subscribe(["selection"]);
+    await hooker.subscribe(["selection", "pointer", "key"]);
     assert.deepEqual(await hooker.request("hooks.set", { points: ["hover", "click", "card"] }),
                      { points: { hover: "owner", click: "owner", card: "owner" } });
     assert.ok(await until(() => said().includes("programs hooked: clicked the view"), 5000), said().slice(-400));
@@ -552,6 +556,13 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     assert.ok(Number.isInteger(under.part) && under.path.length > 0, JSON.stringify(under));
     assert.equal(shift, false);
     assert.ok(asked.hover.some((u) => u.part === under.part), JSON.stringify(asked.hover));
+    // The pointer, as it moved, pressed and let go, with the part under it; and the key.
+    assert.ok(await until(() => pointer.some((p) => p.kind === "up"), 5000), JSON.stringify(pointer));
+    const down = pointer.find((p) => p.kind === "down");
+    assert.deepEqual([down.button, down.buttons, down.under.part], ["left", ["left"], under.part], JSON.stringify(down));
+    assert.ok(pointer.some((p) => p.kind === "move"), JSON.stringify(pointer));
+    assert.ok(await until(() => keys.length > 0, 5000), JSON.stringify(keys));
+    assert.deepEqual(keys[0], { key: "j", modifiers: [] });
     assert.ok(await until(() => selections.at(-1) >= 1, 5000), JSON.stringify(selections));
     // The card is asked about what that selected, each placed.
     assert.ok(await until(() => asked.card.some((c) => c.selection.selected[0]?.path?.length > 0), 5000),
