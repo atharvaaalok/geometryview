@@ -282,12 +282,34 @@ export interface DrawField {
   range?: [number, number];
 }
 
+/** (api/2, 0.13) A mesh's edges in a look of their own: its creases, its border and its outline,
+ *  each field the mesh's where not given, at an opacity of 1. */
+export interface DrawEdges {
+  colour?: string;
+  color?: string;
+  tone?: Tone;
+  opacity?: number;
+  width?: number;
+  pattern?: DrawLook["pattern"];
+  hidden?: DrawLook["hidden"];
+  lift?: number;
+}
+
 /** (api/2) An item of a drawing. */
 export type DrawItem = DrawLook & {
   /** 1 to 64 letters, digits and . _ : -, unique in its drawing. */
   id?: string;
 } & (
-    | { kind: "line"; points: DrawnPoint[]; closed?: boolean }
+    | {
+        kind: "line";
+        points: DrawnPoint[];
+        closed?: boolean;
+        /** (0.13) In points: each stroke stands off square to itself on the screen, so a line
+         *  along an edge is drawn beside it. */
+        offset?: number;
+        /** (2.3) An arrow at its first point, its last, or both. */
+        arrows?: "start" | "end" | "both";
+      }
     | { kind: "point"; at: DrawnPoint; shape?: "disc" | "square" | "diamond" | "cross"; size?: number }
     | {
         kind: "text";
@@ -306,6 +328,13 @@ export type DrawItem = DrawLook & {
         triangles: number[];
         /** Values at its points, drawn through a colour map in place of its colour. */
         field?: DrawField;
+        /** (0.13) False: open where a section cuts it, its inside showing, rather than capped. */
+        cap?: boolean;
+        /** (0.13) False: no outline round it; a part in front of it keeps its own. */
+        outline?: boolean;
+        /** (0.13) False: none of its edges; or its creases, border and outline in a look of their
+         *  own. The style's without it. */
+        edges?: false | DrawEdges;
       }
     | {
         /** A mesh kept from the drawing's last version by its id: its points and triangles. */
@@ -314,6 +343,9 @@ export type DrawItem = DrawLook & {
         positions?: undefined;
         triangles?: undefined;
         field?: DrawField;
+        cap?: boolean;
+        outline?: boolean;
+        edges?: false | DrawEdges;
       }
     | {
         /** A key to a colour map, on the view: `at` its top left, in points. */
@@ -328,6 +360,25 @@ export type DrawItem = DrawLook & {
         bar?: [number, number];
         direction?: "up" | "right";
         size?: number;
+      }
+    | {
+        /** (0.13) A dimension between two points in the model: a line, an arrow at each end, and
+         *  its value beside it. Never on the view. */
+        kind: "dimension";
+        from: Point;
+        to: Point;
+        /** In points: the line stands off its points, square to itself on the screen, toward up
+         *  the screen (or `side`), with an extension line from each; negative, the other way.
+         *  Between the points without it. */
+        offset?: number;
+        /** Its value: the distance between its points in the model's units, in four figures,
+         *  without it. */
+        text?: string;
+        /** Its value's height, in points. */
+        size?: number;
+        /** (2.3) A direction in the model, `[x, y, z]`, it stands off toward, in place of up the
+         *  screen. */
+        side?: Point;
       }
   );
 
@@ -395,7 +446,10 @@ export interface AppearanceItem {
   tone?: Tone;
   opacity?: number;
   hidden?: boolean;
-  lit?: boolean;
+  /** True: lit as hover lights a part; (0.13) "#rrggbb": in that colour, not the style's. */
+  lit?: boolean | string;
+  /** (2.3) True: the style's quiet look; false: the part's own look again. A part's, not a face's. */
+  quiet?: boolean;
 }
 
 export interface Appearance {
@@ -436,6 +490,85 @@ export interface Focus {
   placements?: number;
 }
 
+/** (api/2) What a package's code may reach (Docs/api/packages.md, "A package"). */
+export interface Permissions {
+  /** Origins its code inside the viewer may fetch from. */
+  network?: string[];
+  /** `["open"]`: the files the person opens, which files.read gives it. */
+  files?: "open"[];
+}
+
+/** (api/2) A program one of the person's packages runs, as the launcher has it
+ *  (Docs/api/packages.md, "Programs"). */
+export interface ProgramState {
+  id: string;
+  name: string;
+  version: string;
+  /** When the launcher starts it: while enabled, once a model is open, or when the person asks. */
+  start: "enabled" | "model" | "asked";
+  enabled: boolean;
+  state: "running" | "restarting" | "stopped" | "exited" | "failed" | "waiting" | "disabled";
+  /** Why it stopped or failed; "" if nothing is to be said. */
+  why: string;
+  /** While it runs. */
+  pid?: number;
+  /** Where its output goes. */
+  log: string;
+}
+
+/** (api/2) A catalogue as the launcher reads it; `checked` is GeometryView's own. */
+export interface CatalogueRef {
+  url: string;
+  name: string;
+  checked: boolean;
+}
+
+/** (api/2) A catalogue's entry, as a search finds it (Docs/api/catalogues.md, "AI apps"). */
+export interface CatalogueEntry {
+  id: string;
+  name: string;
+  publisher: string;
+  description: string;
+  keywords: string[];
+  icon?: string;
+  homepage?: string;
+  catalogue: CatalogueRef;
+  /** The newest version that runs here; else the newest. */
+  version: string;
+  /** Whether a version of it runs here; `why` it doesn't, if not. */
+  runs: boolean;
+  why: string;
+  permissions?: Permissions;
+  /** The version installed, if one is. */
+  installed: string | null;
+  /** Whether `version` updates the one installed from this catalogue. */
+  update: boolean;
+}
+
+/** (api/2) A package installed, as the Extensions page shows it. */
+export interface InstalledExtension {
+  id: string;
+  name: string;
+  publisher: string;
+  version: string;
+  description: string;
+  homepage: string;
+  enabled: boolean;
+  /** Read from the person's folder, where it is. */
+  linked: boolean;
+  /** Why its manifest can't be read now, if it can't: it runs nothing. */
+  problems: string[];
+  /** Where it came from: none for one added from a folder. */
+  catalogue: { url: string; checked: boolean } | null;
+  signed: boolean;
+  permissions: Permissions;
+  /** Code inside the viewer, and the program on this computer, if any. */
+  runs: { inside: boolean; outside: false | { command: string; args: string[]; start: ProgramState["start"] } };
+  /** How many of each it adds, and the hook points it may answer. */
+  contributes: { commands: number; panels: number; styles: number; hooks: HookPoint[] } | null;
+  program: { state: ProgramState["state"]; why: string } | null;
+}
+
 /** Each method's params and result. */
 export interface Methods {
   open: [{ path: string; add?: boolean; where?: "app" | "browser" }, Description];
@@ -466,6 +599,8 @@ export interface Methods {
    *  marked with `letter`; the last set shows, while the person focuses nothing with a view. */
   "views.set": [{ id: string; at: Point; size: number; letter?: string }, Record<string, never>];
   "views.clear": [{ id?: string }, Record<string, never>];
+  /** Up to six planes. (api/2, 2.3) The session's own: shown in place of the person's, kept,
+   *  while it lives, until the person changes theirs; `[]` for the person's again. */
   section: [{ planes: Plane[] }, Record<string, never>];
   picture: [Record<string, unknown>, { png: string; width: number; height: number }];
   pick: [{ x: number; y: number }, PickResult];
@@ -529,6 +664,47 @@ export interface Methods {
    *  `permissions.files: ["open"]`. */
   "files.read": [{ document?: number; offset?: number; length?: number },
                  { document: number; offset: number; size: number; bytes: string }];
+  /** (api/2) A file of its own package, base64: 12 MB at most. For a package's program and an
+   *  extension inside. */
+  "package.read": [{ path: string }, { bytes: string; size: number }];
+  /** (api/2) What it kept, by key: those asked for, or all. For a package's program and an
+   *  extension inside, kept in ~/.geometryview/storage/<id>.json. */
+  "storage.get": [{ keys?: string[] }, { values: Record<string, unknown> }];
+  /** (api/2) JSON values kept by key, `null` taking a key away: 1 MB, 1000 keys and keys of 128
+   *  characters at most. Writes land in order. */
+  "storage.set": [{ values: Record<string, unknown> }, Record<string, never>];
+  /** (api/2) The launcher's, as the rest below, for the person's own programs (its token), not a
+   *  package's: the programs the person's packages run. */
+  "programs.list": [Record<string, never>, { programs: ProgramState[] }];
+  /** (api/2) Starts one, answering once it has; an error says why it can't. */
+  "programs.start": [{ id: string }, { programs: ProgramState[] }];
+  /** (api/2) Stops one, answering once it has ended. */
+  "programs.stop": [{ id: string }, { programs: ProgramState[] }];
+  /** (api/2) Starts one: one the person starts themselves (`start: "asked"`) once they agree in
+   *  the viewer. */
+  "programs.propose": [{ id: string }, { started: boolean; programs: ProgramState[] }];
+  /** (api/2) Entries across the person's catalogues, best first: every word found; all without one. */
+  "extensions.search": [{ query?: string }, { results: CatalogueEntry[] }];
+  /** (api/2) The packages installed, and the updates their catalogues have. */
+  "extensions.list": [
+    Record<string, never>,
+    {
+      installed: InstalledExtension[];
+      updates: Array<{ id: string; name: string; installed: string; version: string; catalogue: string }>;
+    },
+  ];
+  /** (api/2) The person's catalogues: how many entries each lists and how many it left out, and
+   *  why. `fresh` reads each again. */
+  "extensions.catalogues": [
+    { fresh?: boolean },
+    { catalogues: Array<CatalogueRef & { count: number; left: number; problems: string[]; error: string }> },
+  ];
+  /** (api/2) Shows the install sheet in the viewer, and answers once the person chose: within 10
+   *  minutes. */
+  "extensions.propose": [
+    { id: string; catalogue?: string },
+    { installed: boolean; version?: string; name?: string; why?: string },
+  ];
 }
 
 /** Each event's params. */
@@ -577,8 +753,12 @@ export type HookUnder = Omit<Extract<PickResult, { node: number }>, "point"> | E
 /** (api/2) The viewer's questions a program answers with `handle`, each with its answer. */
 export interface Hooks {
   /** What hover lights: appearance items, shown while the pointer stays; `default`: the viewer's
-   *  own (or the next program's in order); `{}`: nothing. 50 ms from outside. */
-  "hook.hover": [{ under: HookUnder }, { show: AppearanceItem[] } | { default: true } | Record<string, never>];
+   *  own (or the next program's in order), and (2.3) with `show`, the viewer's and these too;
+   *  `{}`: nothing. 50 ms from outside. */
+  "hook.hover": [
+    { under: HookUnder },
+    { show: AppearanceItem[]; default?: true } | { default: true } | Record<string, never>,
+  ];
   /** What a click selects, in place of the selection; `default`, or `{}` for nothing. 200 ms. */
   "hook.click": [{ under: HookUnder; shift: boolean }, { select: Target[] } | { default: true } | Record<string, never>];
   /** The detail card: rows, as a panel's, under a title, in place of the viewer's card; `{}`: no

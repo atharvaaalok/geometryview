@@ -15,6 +15,9 @@ const layerSchema = json("Docs/api/annotations-1.schema.json");
 const welcomeSchema = json("Docs/api/welcome-1.schema.json");
 const reference = read("Docs/api/annotations-1.md");
 const protocol = read("Docs/api/protocol-1.md");
+const protocol2 = read("Docs/api/protocol-2.md");
+const packagesDoc = read("Docs/api/packages.md");
+const cataloguesDoc = read("Docs/api/catalogues.md");
 const adr = read("Docs/adr/0020-extensions.md");
 const examples = readdirSync(new URL("Docs/api/examples/", root)).filter((name) =>
   name.endsWith(".annotations.json"),
@@ -83,6 +86,75 @@ const section = (text, heading) => {
 // The first column of a Markdown table's rows, without backticks: the names it lists, in order.
 const firstColumn = (text) =>
   [...text.matchAll(/^\| `([^`]+)` \|/gm)].map((match) => match[1]);
+// A paragraph of a Markdown document, from where it starts to the blank line after.
+const paragraph = (text, start) => {
+  const at = text.indexOf(start);
+  assert.ok(at >= 0, `no "${start}"`);
+  const end = text.indexOf("\n\n", at);
+  return text.slice(at, end < 0 ? undefined : end);
+};
+// The rows of the first table after `marker`, each a list of its cells, without its header and rule.
+const table = (text, marker = "") => {
+  const at = text.indexOf(marker);
+  assert.ok(at >= 0, `no "${marker}"`);
+  const lines = text.slice(at).split("\n");
+  const start = lines.findIndex((line) => line.startsWith("|"));
+  assert.ok(start >= 0, `no table after "${marker}"`);
+  const end = lines.findIndex((line, i) => i > start && !line.startsWith("|"));
+  return lines.slice(start + 2, end < 0 ? undefined : end)
+    .map((row) => row.split("|").slice(1, -1).map((cell) => cell.trim()));
+};
+// The names a cell gives in backticks: "`colour` (or `color`)" gives colour and color.
+const named = (cell) => [...cell.matchAll(/`([A-Za-z]+)`/g)].map((match) => match[1]);
+// The fields an item's Fields cell gives: in each part between "; ", the names before its first
+// colon, past which is what they take ("`shape`: `disc` (the default), `square` …" gives shape).
+const fieldsGiven = (cell) => cell.split("; ").flatMap((part) => named(part.split(":")[0]));
+// The methods a passage names: "`storage.get {keys?}`" names storage.get.
+const methodsNamed = (text) =>
+  [...text.matchAll(/`([a-z]+\.[a-z][A-Za-z]*)(?: \{[^`]*\})?`/g)].map((match) => match[1]);
+
+// The client's types, read as far as the tests need: a declaration, its comments left out.
+const declaration = (types, name) => {
+  const at = types.search(new RegExp(`^export (?:interface|type) ${name}\\b`, "m"));
+  assert.ok(at >= 0, `no type ${name} in client/index.d.mts`);
+  const end = types.indexOf("\nexport ", at + 1);
+  return types.slice(at, end < 0 ? undefined : end).replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+};
+// Each `{ … }` at the top level of a declaration: an interface's body, or the members of a union.
+const objects = (text) => {
+  const found = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === "{" && depth++ === 0) start = i;
+    if (text[i] === "}" && --depth === 0) found.push(text.slice(start, i + 1));
+  }
+  return found;
+};
+// The fields an object type names at its own level, each with its type: `{ a?: { b: X }; c: Y }`
+// names a and c.
+const fieldsOf = (object) => {
+  const fields = new Map();
+  let depth = 0;
+  let field = null;
+  for (const match of object.matchAll(/[{[(]|[}\])]|;|([A-Za-z]+)\??:/g)) {
+    const [token, name] = match;
+    const end = () => {
+      if (field) fields.set(field.name, object.slice(field.from, match.index).trim());
+      field = null;
+    };
+    if (name !== undefined) {
+      if (depth === 1 && !field) field = { name, from: match.index + token.length };
+    } else if (token === ";") {
+      if (depth === 1) end();
+    } else if ("{[(".includes(token)) {
+      depth += 1;
+    } else if (--depth === 0) {
+      end();
+    }
+  }
+  return fields;
+};
 
 test("every example is a valid version 1 layer", () => {
   assert.ok(examples.length >= 6, "an example for each kind of extension in ADR 0020");
@@ -201,10 +273,75 @@ test("the client's types (client/index.d.mts) name what the schema and the proto
   // Every method the launcher answers, and every event it sends.
   const methods = [...types.slice(types.indexOf("export interface Methods"), types.indexOf("/** Each event's params. */"))
     .matchAll(/^  "?([a-z.]+)"?: \[/gm)].map((m) => m[1]);
-  const report = welcome("0.8.0", "browser", 2); // version 2's, which has every method
-  // And files.read, offered to the person's programs and packages that ask for it.
-  assert.deepEqual(methods.toSorted(), [...report.methods.filter((m) => m !== "hello"), "files.read"].toSorted());
+  const report = welcome("0.8.0", "browser", 2); // version 2's, which has every method offered to all
+  // And those a session's welcome lists only where it is offered them: files.read, storage and its
+  // package's files, to a package's code (packages.md); the programs' and catalogues', the
+  // launcher's, to the person's own programs (packages.md, "From a program"; catalogues.md).
+  const offered = [
+    methodsNamed(section(packagesDoc, "## What a package's code may reach")),
+    methodsNamed(paragraph(packagesDoc, "**From a program:**")),
+    table(section(cataloguesDoc, "## AI apps")).flatMap(([method]) => methodsNamed(method)),
+  ];
+  for (const found of offered) assert.ok(found.length > 0, "the docs name the methods they offer");
+  assert.deepEqual(methods.toSorted(), [...new Set([...report.methods.filter((m) => m !== "hello"), ...offered.flat()])].toSorted());
+  // protocol-2.md's list of what is in it names none the types don't.
+  const at = protocol2.indexOf("**What is in it so far:**");
+  const listed = methodsNamed(protocol2.slice(at, protocol2.indexOf("\n## ", at)));
+  assert.ok(at >= 0 && listed.length > 0, "protocol-2.md lists what is in it");
+  assert.deepEqual(listed.filter((m) => !methods.includes(m)), []);
   const events = [...types.slice(types.indexOf("export interface Events"), types.indexOf("export type EventName"))
     .matchAll(/^  "?([a-z.]+)"?: /gm)].map((m) => m[1]);
   assert.deepEqual(events.toSorted(), report.events.toSorted());
+});
+
+test("the client's drawing and appearance types give the fields protocol-2.md does, and no others", async () => {
+  const types = read("Launcher/client/index.d.mts");
+  const { welcome } = await import("../src/clients.mjs");
+  const report = welcome("0.8.0", "browser", 2);
+  const fields = (name) => fieldsOf(objects(declaration(types, name))[0]);
+  const lacking = (wanted, has, what) => assert.deepEqual(wanted.filter((name) => !has.has(name)), [], what);
+  const drawing = section(protocol2, "### Items");
+
+  // Each kind of item has the fields its row in the Items table gives, and no others but its kind
+  // and what every item has: an id, and a look's.
+  const members = objects(declaration(types, "DrawItem"));
+  const kindOf = (member) => /\bkind: "([a-z]+)"/.exec(member)?.[1];
+  const every = members.filter((member) => !kindOf(member)).flatMap((member) => [...fieldsOf(member).keys()]);
+  const forms = (kind) => members.filter((member) => kindOf(member) === kind).map(fieldsOf);
+  const rows = table(drawing).map(([kind, given]) => [named(kind)[0], fieldsGiven(given)]);
+  const kinds = rows.map(([kind]) => kind);
+  assert.deepEqual([...new Set(members.map(kindOf).filter(Boolean))].toSorted(), kinds.toSorted());
+  assert.deepEqual(report.drawing.items.toSorted(), kinds.toSorted());
+  for (const [kind, given] of rows) {
+    const typed = new Set(forms(kind).flatMap((form) => [...form.keys()]));
+    for (const name of ["kind", ...every]) typed.delete(name);
+    assert.deepEqual([...typed].toSorted(), [...new Set(given)].toSorted(),
+                     `a ${kind}'s fields: in protocol-2.md's Items table, and in DrawItem's`);
+  }
+
+  // A mesh's cap, outline and edges, in each form of one, and its edges' look of their own.
+  const meshTable = table(drawing, "**A mesh's cap, outline and edges**");
+  for (const form of forms("mesh")) {
+    lacking(meshTable.flatMap(([field]) => named(field)), form, "a mesh's cap, outline and edges");
+    lacking(report.drawing.mesh, form, "the welcome's drawing.mesh");
+    assert.match(form.get("edges"), /\bDrawEdges\b/);
+  }
+  const edges = meshTable.find(([field]) => named(field)[0] === "edges");
+  const edgesLook = /`\{([^}`]+)\}`/.exec(edges?.[1] ?? "");
+  assert.ok(edgesLook, "the edges row gives its look as `{…}`");
+  lacking(edgesLook[1].split(/,\s*|\s+or\s+/).map((name) => name.trim()), fields("DrawEdges"), "an edges look");
+  // A mesh's field, and a legend.
+  lacking(table(drawing, "**A mesh's field**").flatMap(([field]) => named(field)), fields("DrawField"), "a field");
+  lacking(table(drawing, "**A legend**").flatMap(([field]) => named(field)), forms("legend")[0], "a legend");
+
+  // A look: the Looks table's fields, and no others.
+  const looks = table(section(protocol2, "### Looks")).flatMap(([field]) => named(field));
+  assert.deepEqual([...fields("DrawLook").keys()].toSorted(), looks.toSorted(), "a look's fields");
+
+  // An appearance's item gives what the Appearance table does, besides the targets it names.
+  const appearance = table(section(protocol2, "## Appearance")).flatMap(([field]) => named(field));
+  const item = fields("AppearanceItem");
+  const gives = [...item].filter(([, type]) => !/\bTarget\b/.test(type)).map(([name]) => name);
+  assert.deepEqual(gives.toSorted(), appearance.toSorted(), "an appearance item's fields");
+  lacking([...report.appearance.parts, ...report.appearance.faces], item, "the welcome's appearance");
 });
