@@ -366,7 +366,14 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
     const float2 wobble = wobbleOffset(pixel, style);
     q -= float2(wobble.x, -wobble.y);
     const float4 clip = aboutA || dotShape != 0 ? clipA : mix(clipA, clipB, t);
-    v.position = float4(q / halfViewport * clip.w, clip.z, clip.w);
+    // Outside a short dimension, its arrows and the line run on past them are as deep as the line
+    // would be there, so they show where the face it lies on does.
+    float depth = clip.z / clip.w;
+    if (outside && spanLength > 1e-4) {
+        const float u = dot(q - screenA, span) / (spanLength * spanLength);
+        depth = saturate(mix(clipA.z / clipA.w, clipB.z / clipB.w, u));
+    }
+    v.position = float4(q / halfViewport * clip.w, depth * clip.w, clip.w);
     v.across = side * halfWidth;
     v.along = screenAlong || aboutA || dotShape != 0
                   ? t * lineLength

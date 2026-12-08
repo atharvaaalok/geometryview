@@ -91,9 +91,9 @@ inline std::string driveDrawings() {
 }
 
 // Dimensions and arrows over the drive (protocol 2.3): one standing off below its line, its value
-// on the far side; two too short for their arrows inside, drawn outside, the value beside; one
-// standing off to a side given in the model, outward from any view; and lines with arrows at their
-// start, their end and both.
+// on the far side; three too short for their arrows inside, drawn outside, the value beside, one on
+// a face that comes toward the eye; one standing off to a side given in the model, outward from any
+// view; and lines with arrows at their start, their end and both.
 inline std::string driveDrawnDimensions() {
     return R"([{"id": "dimensions", "items": [
         {"kind": "dimension", "from": [0, 0, 0], "to": [40, 0, 0], "offset": -10,
@@ -102,6 +102,8 @@ inline std::string driveDrawnDimensions() {
          "tone": "accent"},
         {"kind": "dimension", "from": [36, 2, 6], "to": [36, 2, 10], "offset": 14,
          "colour": "#d03030"},
+        {"kind": "dimension", "from": [8, 0, 3], "to": [10, 0, 3], "colour": "#208040",
+         "hidden": "hide"},
         {"kind": "dimension", "from": [40, 0, 6], "to": [40, 30, 6], "offset": 8,
          "side": [1, 0, 0], "colour": "#106080"},
         {"kind": "line", "points": [[-8, -4, 0], [-8, -4, 16]], "arrows": "end",

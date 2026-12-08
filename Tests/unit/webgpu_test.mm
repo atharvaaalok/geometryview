@@ -1336,6 +1336,34 @@ TEST_CASE("the WebGPU renderer draws dimensions and arrows as Metal does") {
             CHECK(d.mean < 1.0);
             CHECK(d.changed < 0.005);
         }
+        // A short dimension on the housing's front, which comes toward the eye: drawn hidden where
+        // the model hides it, its arrows outside and the line past them are seen, as on Metal.
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = kWidth;
+        options.height = kHeight;
+        options.overlay = false;
+        options.look.style = GeoStyleTechnical;
+        options.look.cast_shadow = false;
+        const auto red = [&](const char* hidden) {
+            const std::string drawn = std::format(
+                R"([{{"id": "short", "items": [{{"kind": "dimension", "from": [30, 0, 3],
+                    "to": [32, 0, 3], "colour": "#ff0000", "hidden": "{}"}}]}}])",
+                hidden);
+            options.drawings = drawn.data();
+            options.drawings_length = drawn.size();
+            const std::vector<u8> pixels = renderWith(*web, blob, options);
+            usize count = 0;
+            for (usize p = 0; p + 3 < pixels.size(); p += 4) { // BGRA
+                count += pixels[p + 2] > 180 && pixels[p + 1] < 90 && pixels[p] < 90 ? 1 : 0;
+            }
+            return count;
+        };
+        const usize over = red("over");
+        const usize seen = red("hide");
+        CAPTURE(over);
+        CAPTURE(seen);
+        REQUIRE(over > 100);
+        CHECK(double(seen) > 0.95 * double(over));
         unlink(blob.c_str());
     }
 }

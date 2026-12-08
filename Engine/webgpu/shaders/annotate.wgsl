@@ -400,7 +400,14 @@ fn markVertex(@builtin(vertex_index) vertexId: u32,
     if (!aboutA && dotShape == 0u) {
         clip = mix(clipA, clipB, t);
     }
-    v.position = vec4f(q / halfViewport * clip.w, clip.z, clip.w);
+    // Outside a short dimension, its arrows and the line run on past them are as deep as the line
+    // would be there, so they show where the face it lies on does.
+    var depth = clip.z / clip.w;
+    if (outside && spanLength > 1e-4) {
+        let u = dot(q - screenA, span) / (spanLength * spanLength);
+        depth = saturate(mix(clipA.z / clipA.w, clipB.z / clipB.w, u));
+    }
+    v.position = vec4f(q / halfViewport * clip.w, depth * clip.w, clip.w);
     v.across = side * halfWidth;
     if (screenAlong || aboutA || dotShape != 0u) {
         v.along = t * lineLength;
