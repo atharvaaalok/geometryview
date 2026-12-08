@@ -317,8 +317,9 @@ async function structure(data) {
   }
 }
 
-// Packs an annotation layer's meshes, the request the engine wrote, as an STL file is packed, and
-// posts the cache file made. Nothing is kept: the same meshes shown again are packed again.
+// Packs an annotation layer's meshes, or a program's drawings', the request the engine wrote, as an
+// STL file is packed, and posts the cache file made. The page keeps this worker for the next request,
+// and keeps the last few cache files itself.
 async function packMeshes(data) {
   try {
     const step = await supervisor(false);

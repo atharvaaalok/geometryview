@@ -726,6 +726,19 @@ test("protocol 2: a program draws on the model and the view, and hears of its it
     assert.ok(await pickedThere((picked) => picked.part === part.part), "see-through, it is clicked through");
     await client.request("draw.clear", { id: "box" });
     assert.ok(await pickedThere((picked) => picked.part === part.part), "cleared, the part is there");
+    // Drawn again as it was: the page kept what it packed, and doesn't pack it again.
+    const packs = await page.evaluate("geometryViewMeshPacks()");
+    assert.ok(packs.packed >= 1 && packs.kept >= 1, JSON.stringify(packs));
+    await client.request("draw.set", { id: "box", items: [{ kind: "mesh", ...box, tone: "accent" }] });
+    let again = {};
+    for (const end = Date.now() + 10000; Date.now() < end && again.drawing === undefined;) {
+      await new Promise((done) => setTimeout(done, 50));
+      again = await client.request("pick", { x, y: yMiddle });
+    }
+    assert.deepEqual(again, { drawing: "box", item: 0 });
+    assert.equal((await page.evaluate("geometryViewMeshPacks()")).packed, packs.packed, "packed once, kept since");
+    await client.request("draw.clear", { id: "box" });
+    assert.ok(await pickedThere((picked) => picked.part === part.part), "cleared again, the part is there");
 
     await client.request("draw.set", { id: "again", items: [
       { kind: "line", anchor: "view", points: [[x - 80, yMiddle], [x + 80, yMiddle]], colour: "#ff0000", width: 8 }] });
