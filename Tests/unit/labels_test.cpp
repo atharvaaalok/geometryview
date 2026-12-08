@@ -215,6 +215,46 @@ TEST_CASE("a drawing's dimension's value stands off with its line, in its own si
     CHECK(layoutLabels(marks, view).glyphs.empty());
 }
 
+TEST_CASE("a drawing's dimension too short for its value has it in line, past its arrows outside") {
+    const LabelView view = flatView();
+    const float em = kLabelPoints * 2.0f, gap = 6.0f, halfWidth = 0.6f * em;
+    // Ten pixels, five points, standing 10 points (20 pixels) up: its arrows outside its line, run
+    // on 15 points (30 pixels) past each; its value right of it, a gap past that, in line.
+    Marks marks = drawnDimension(at(-0.1, 0, 0), at(0.1, 0, 0), 10.0f);
+    marks.texts[0].outside = true;
+    const LabelLayout layout = layoutLabels(marks, view);
+    REQUIRE(layout.glyphs.size() == 2);
+    CHECK(middleOf(layout.glyphs).x == doctest::Approx(100.0f + 5.0f + 30.0f + gap + halfWidth));
+    CHECK(middleOf(layout.glyphs).y == doctest::Approx(30.0f));
+    const LayoutProblems problems = checkLayout(marks, view, layout);
+    CHECK(problems.crossedArrows == 0);
+    CHECK(problems.valuesInside == 0);
+    CHECK(problems.clean());
+
+    // Near the view's right edge: left of it.
+    marks = drawnDimension(at(1.5, 0, 0), at(1.7, 0, 0), 10.0f);
+    marks.texts[0].outside = true;
+    const LabelLayout left = layoutLabels(marks, view);
+    REQUIRE(left.glyphs.size() == 2);
+    CHECK(middleOf(left.glyphs).x == doctest::Approx(180.0f - 5.0f - 30.0f - gap - halfWidth));
+
+    // Upright, from 15 to 25 pixels down: its value below it first.
+    marks = drawnDimension(at(0, 0.5, 0), at(0, 0.7, 0), 0.0f);
+    marks.texts[0].outside = true;
+    const LabelLayout upright = layoutLabels(marks, view);
+    REQUIRE(upright.glyphs.size() == 2);
+    const float capHalf = 0.349f * em;
+    CHECK(middleOf(upright.glyphs).x == doctest::Approx(100.0f));
+    CHECK(middleOf(upright.glyphs).y == doctest::Approx(20.0f + 5.0f + 30.0f + gap + capHalf));
+
+    // Long enough for its arrows inside, and its value between its points: as before.
+    marks = drawnDimension(at(-0.5, 0, 0), at(0.5, 0, 0), 10.0f);
+    marks.texts[0].outside = true;
+    const LabelLayout roomy = layoutLabels(marks, view);
+    REQUIRE(roomy.glyphs.size() == 2);
+    CHECK(middleOf(roomy.glyphs).x == doctest::Approx(100.0f));
+}
+
 TEST_CASE("values take their tone's colour, a halo of the sheet's, and step back for a focus") {
     LabelView view = flatView();
     Marks marks = dimension(at(-0.5, 0.5, 0), at(0.5, 0.5, 0), "1", 0, Tone::Critical);

@@ -233,6 +233,10 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
     const float2 span = screenB - screenA;
     const float spanLength = length(span);
     const float endOn = 2.0 * pt; // an axis shorter than this on screen is seen end on
+    // A drawing's dimension too short on screen for its arrows inside: they go outside it,
+    // pointing in, and its line runs on past them.
+    const bool outside =
+        own && (s.flags & kMarkDimension) != 0 && spanLength < float(kArrowsInsidePoints) * pt;
     Pattern pattern = builtInPattern(kSolid);
     uint dotShape = 0;
     if (stroke == kStrokeLine) {
@@ -247,7 +251,13 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
                 *(const device MarkPattern*)&marks[(s.look & kMarkPatternMask) - 1];
             pattern = {given.on0, given.on1, given.period};
         }
-        screenAlong = onView || extension;
+        screenAlong = onView || extension || outside;
+        if (outside) {
+            const float2 d = spanLength > 1e-4 ? span / spanLength : float2(1.0, 0.0);
+            const float past = float(kArrowPoints + kDimensionStubPoints) * pt;
+            p0 = screenA - d * past;
+            p1 = screenB + d * past;
+        }
     } else if (stroke == kStrokeDot) {
         // A shape about a, `width` across, with a pixel more each way for its soft edge.
         const float reach = 0.5 * width + 1.0;
@@ -279,13 +289,15 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
         p1 = screenA + d * reach;
         width = min(width, base);
     } else if (stroke == kStrokeArrow) {
-        // From the tip back toward the other end, turned 18 degrees to one side.
-        const float2 back = spanLength > 1e-4 ? span / spanLength : float2(1.0, 0.0);
+        // From the tip back toward the other end, turned 18 degrees to one side; outside, away
+        // from it.
+        const float2 toward = spanLength > 1e-4 ? span / spanLength : float2(1.0, 0.0);
+        const float2 back = outside ? -toward : toward;
         const float turn = second ? -0.3142 : 0.3142;
         const float2 d = float2(back.x * cos(turn) - back.y * sin(turn),
                                 back.x * sin(turn) + back.y * cos(turn));
         p0 = screenA;
-        p1 = screenA + d * 9.0 * pt;
+        p1 = screenA + d * float(kArrowPoints) * pt;
         width = min(width, base);
     } else {
         return v;

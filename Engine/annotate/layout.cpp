@@ -301,9 +301,9 @@ public:
     void setRing(const Ring& ring) { ring_ = ring; }
     const Ring& ring() const { return ring_; }
 
-    // Whether the box overlaps anything, or a leader, a stroke not `owner`'s or the ring crosses
-    // it.
-    bool blocks(const Rect& box, u32 owner = UINT32_MAX) const {
+    // Whether the box overlaps anything, or a leader, a stroke or the ring crosses it. A stroke of
+    // `owner`'s, a dimension's whose value `ink` is, may cross the box, its halo, but not the ink.
+    bool blocks(const Rect& box, u32 owner = UINT32_MAX, const Rect& ink = {}) const {
         if (ring_.active() && ring_.touches(box)) {
             return true;
         }
@@ -314,9 +314,10 @@ public:
                 return boxes_[index].overlaps(box);
             case kLeader:
                 return crosses(leaders_[index].a, leaders_[index].b, box);
-            default:
-                return strokes_[index].owner != owner &&
-                       crosses(strokes_[index].a, strokes_[index].b, box);
+            default: {
+                const Leader& stroke = strokes_[index];
+                return crosses(stroke.a, stroke.b, stroke.owner == owner ? ink : box);
+            }
             }
         });
     }
@@ -629,16 +630,25 @@ std::optional<DimensionOnView> dimensionOnView(const MarkText& text, const Label
     on.across = simd_make_float2(float(nx), float(ny));
     on.line = m.pixel + on.across * (text.offset * view.pixelsPerPoint);
     on.span = float(length);
+    on.outside = text.outside && on.span < float(kArrowsInsidePoints) * view.pixelsPerPoint;
     return on;
 }
 
-// The strokes of a drawing's dimension on the view, as the shaders draw them: its line, and the
-// extension lines out to it from its points.
+// How far a dimension's line runs on past each end, its arrows outside it.
+float runOn(const DimensionOnView& on, float pixelsPerPoint) {
+    return on.outside ? float(kArrowPoints + kDimensionStubPoints) * pixelsPerPoint : 0.0f;
+}
+
+// The strokes of a drawing's dimension on the view, as the shaders draw them: its line, run on
+// past its arrows outside it, and the extension lines out to it from its points.
 template <typename F>
 void dimensionStrokes(const MarkText& text, const DimensionOnView& on, float pixelsPerPoint,
                       F&& each) {
     const simd_float2 off = on.line - on.middle;
-    each(on.from + off, on.to + off);
+    const simd_float2 along =
+        on.span > 1e-3f ? (on.to - on.from) / on.span : simd_make_float2(0.0f, 0.0f);
+    const float past = runOn(on, pixelsPerPoint);
+    each(on.from + off - along * past, on.to + off + along * past);
     const float offset = text.offset * pixelsPerPoint, gap = 2.0f * pixelsPerPoint;
     if (std::abs(offset) > gap) {
         const float sign = offset < 0.0f ? -1.0f : 1.0f;
@@ -1035,10 +1045,42 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         // and this is its only shape: one pin's width and a gap farther out.
         const simd_float2 past =
             simd_make_float2(float(nx), float(ny)) * (reach + 2.0f * (s.pin + s.gap));
-        std::array<simd_float2, 8> tries = {line + across,       line - across,
-                                            line + past,         line - past,
-                                            slid(line + across), slid(line - across)};
-        usize tried = 6;
+        std::array<simd_float2, 12> tries{};
+        usize tried = 0;
+        const auto add = [&](std::initializer_list<simd_float2> more) {
+            for (const simd_float2 c : more) {
+                tries[tried++] = c;
+            }
+        };
+        // A drawing's dimension's value may go beside its line outside its points, in line past
+        // the arrow and the line run on there: to the right first, else the lower end. It goes
+        // there first where it doesn't fit between them.
+        const simd_float2 along =
+            on->span > 1e-3f ? (on->to - on->from) / on->span : simd_make_float2(1.0f, 0.0f);
+        const float alongHalf = std::abs(along.x) * halfWidth + std::abs(along.y) * ts.capHalf;
+        const simd_float2 ahead = std::abs(along.x) > 1e-3f
+                                      ? along * (along.x > 0.0f ? 1.0f : -1.0f)
+                                      : along * (along.y > 0.0f ? 1.0f : -1.0f);
+        const float beside = 0.5f * on->span + runOn(*on, view.pixelsPerPoint) + s.gap + alongHalf;
+        const bool cramped = text.outside && 2.0f * (alongHalf + s.gap) > on->span;
+        if (cramped) {
+            add({line + ahead * beside, line - ahead * beside});
+        }
+        if (text.offset == 0.0f) {
+            add({line + across, line - across, line + past, line - past, slid(line + across),
+                 slid(line - across)});
+        } else {
+            // Standing off, between its line and its points only where nothing else is free; slid
+            // in from the edge only as far as its line.
+            add({line + across, line + past});
+            if (const simd_float2 c = slid(line + across); dot(c - line, across) > 0.0f) {
+                add({c});
+            }
+            if (text.outside && !cramped) {
+                add({line + ahead * beside, line - ahead * beside});
+            }
+            add({line - across, line - past, slid(line - across)});
+        }
         // Within a detail view's ring, just outside it too, either side.
         if (const Ring& ring = taken.ring(); ring.active() && ring.encloses(line)) {
             const simd_float2 n = simd_make_float2(float(nx), float(ny));
@@ -1049,11 +1091,12 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         for (usize t = 0; t < tried; ++t) {
             const simd_float2 c = tries[t];
             const Rect box = ts.text(c, text.text.size());
-            if (box.inside(clear) && !taken.blocks(box, k)) {
+            const simd_float4 ink = textInk(c, text.text.size(), ts.em);
+            if (box.inside(clear) && !taken.blocks(box, k, {ink.x, ink.y, ink.z, ink.w})) {
                 taken.add(box);
                 out.valueBoxes.push_back(box.rect());
                 out.valueTexts.push_back(k);
-                out.valueInks.push_back(textInk(c, text.text.size(), ts.em));
+                out.valueInks.push_back(ink);
                 const float alpha = alphaOf(text.mark) * text.opacity;
                 texts.push_back({text.text, c, ts.em, inkOf(text.color, text.tone, alpha),
                                  inks.sheet(c.y, alpha)});

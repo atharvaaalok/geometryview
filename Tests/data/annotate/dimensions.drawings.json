@@ -1,0 +1,16 @@
+[
+  {
+    "id": "dimensions",
+    "items": [
+      { "kind": "dimension", "from": [-60, -30, 0], "to": [60, -30, 0], "offset": 16, "colour": "#d03030" },
+      { "kind": "dimension", "from": [-60, -30, 0], "to": [60, -30, 0], "offset": -16, "colour": "#2060d0" },
+      { "kind": "dimension", "from": [60, -30, -30], "to": [60, -30, 0], "offset": 16, "colour": "#109040" },
+      { "kind": "dimension", "from": [60, -30, -30], "to": [60, -30, 0], "offset": -16, "colour": "#e07000" },
+      { "kind": "dimension", "from": [-50, -30, -30], "to": [-47, -30, -30], "offset": -14 },
+      { "kind": "dimension", "from": [-20, -30, -30], "to": [-15, -30, -30], "offset": -14 },
+      { "kind": "dimension", "from": [10, -30, -30], "to": [18, -30, -30], "offset": -14 },
+      { "kind": "dimension", "from": [-40, -30, -15], "to": [-27.6544, -30, -15], "colour": "#802080" },
+      { "kind": "dimension", "from": [20, -30, -15], "to": [25, -30, -15], "colour": "#802080" }
+    ]
+  }
+]

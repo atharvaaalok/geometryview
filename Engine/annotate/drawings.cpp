@@ -1446,8 +1446,9 @@ void Drawings::build(const scene::Scene& scene, Marks& marks, std::vector<DrawnI
                 // Its line between its points, an arrow at each end, standing off them on screen
                 // by its offset, an extension line out from each; its value, its own text or its
                 // length, set beside its line by the label service, with no pin.
+                // Where its line is too short for its arrows inside, they go outside it.
                 StrokeWriter strokes(marks, mark, flags, {look.width, color, lookWord});
-                const u32 stand = standing(kStandLine, item.standOff);
+                const u32 stand = standing(kStandLine, item.standOff) | u32(kMarkDimension);
                 const Vec3 p0 = simd_make_double3(item.points[0][0], item.points[0][1],
                                                   item.points[0][2]),
                            p1 = simd_make_double3(item.points[1][0], item.points[1][1],
@@ -1468,7 +1469,7 @@ void Drawings::build(const scene::Scene& scene, Marks& marks, std::vector<DrawnI
                                        standing(kStandFromB, item.standOff));
                     }
                     marks.texts.push_back({from, to, value, mark, tone, look.color, look.opacity,
-                                           item.size, item.standOff});
+                                           item.size, item.standOff, true});
                 }
                 if (const std::optional<Aabb> box = strokes.bounds()) {
                     widen(*box);

@@ -204,6 +204,11 @@ TEST_CASE("a dimension builds its line, arrows and extension lines standing off,
         CHECK(strokeOf(*first[k]) == kStrokeArrow);
         CHECK(stand(*first[k]) == kStandLine);
     }
+    // Its line and arrows, drawn outside where its line is too short for them; its extension
+    // lines, not.
+    for (usize k = 0; k < 7; ++k) {
+        CHECK(((first[k]->flags & kMarkDimension) != 0) == (k < 5));
+    }
     CHECK(first[1]->a.x == 0.0f);
     CHECK(first[3]->a.x == 3.0f);
     CHECK((first[2]->flags & kMarkSecond) != 0);
@@ -221,6 +226,7 @@ TEST_CASE("a dimension builds its line, arrows and extension lines standing off,
     CHECK(marks.texts[0].mark == 0);
     CHECK(marks.texts[0].offset == 12.0f);
     CHECK(marks.texts[0].color == 0xFFFF0000u);
+    CHECK(marks.texts[0].outside);
     CHECK(marks.pins.empty());
     // Its own text, its own size and tone; on its points, no extension lines.
     CHECK(marks.texts[1].text == render::codePoints("Gap"));

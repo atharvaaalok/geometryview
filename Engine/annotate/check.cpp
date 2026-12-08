@@ -240,7 +240,7 @@ LayoutProblems checkLayout(const Marks& marks, const LabelView& view, const Labe
         if (cutAway || !on || !contains(clear, on->middle, 0.0f)) {
             continue;
         }
-        if (on->span < float(kArrowsInsidePoints) * view.pixelsPerPoint) {
+        if (!text.outside && on->span < float(kArrowsInsidePoints) * view.pixelsPerPoint) {
             ++problems.crossedArrows;
         }
     }

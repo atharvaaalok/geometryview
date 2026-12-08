@@ -35,6 +35,7 @@ const kMarkHideAside = 0x1000u;
 const kMarkOwn = 0x2000u;
 const kMarkToneColor = 0x4000u;
 const kMarkView = 0x8000u;
+const kMarkDimension = 0x800u;
 const kMarkStandShift = 16u;
 const kMarkStandMask = 0x30000u;
 const kMarkOffsetShift = 18u;
@@ -67,6 +68,10 @@ const kSolid = 0u;
 const kDashed = 1u;
 const kPhantom = 2u;
 const kCentre = 3u;
+
+const kArrowPoints = 9u;
+const kArrowsInsidePoints = 22u;
+const kDimensionStubPoints = 6u;
 
 const kRoleWidth = array<f32, 4>(1.0, 0.7, 0.6, 1.6);
 const kSeenPattern = array<u32, 4>(0u, 2u, 0u, 0u);
@@ -268,6 +273,10 @@ fn markVertex(@builtin(vertex_index) vertexId: u32,
     let span = screenB - screenA;
     let spanLength = length(span);
     let endOn = 2.0 * pt;
+    // A drawing's dimension too short on screen for its arrows inside: they go outside it,
+    // pointing in, and its line runs on past them.
+    let outside = own && (s.flags & kMarkDimension) != 0u &&
+                  spanLength < f32(kArrowsInsidePoints) * pt;
     var pattern = builtInPattern(kSolid);
     var dotShape = 0u;
     if (stroke == kStrokeLine) {
@@ -278,7 +287,13 @@ fn markVertex(@builtin(vertex_index) vertexId: u32,
         } else if ((s.look & kMarkPatternMask) != 0u) {
             pattern = givenPattern((s.look & kMarkPatternMask) - 1u);
         }
-        screenAlong = onView || extension;
+        screenAlong = onView || extension || outside;
+        if (outside) {
+            let d = select(vec2f(1.0, 0.0), span / spanLength, spanLength > 1e-4);
+            let past = f32(kArrowPoints + kDimensionStubPoints) * pt;
+            p0 = screenA - d * past;
+            p1 = screenB + d * past;
+        }
     } else if (stroke == kStrokeDot) {
         let reach = 0.5 * width + 1.0;
         p0 = screenA - vec2f(reach, 0.0);
@@ -310,11 +325,12 @@ fn markVertex(@builtin(vertex_index) vertexId: u32,
         p1 = screenA + d * reach;
         width = min(width, base);
     } else if (stroke == kStrokeArrow) {
-        let back = select(vec2f(1.0, 0.0), span / spanLength, spanLength > 1e-4);
+        let toward = select(vec2f(1.0, 0.0), span / spanLength, spanLength > 1e-4);
+        let back = select(toward, -toward, outside);
         let turn = select(0.3142, -0.3142, second);
         let d = vec2f(back.x * cos(turn) - back.y * sin(turn), back.x * sin(turn) + back.y * cos(turn));
         p0 = screenA;
-        p1 = screenA + d * 9.0 * pt;
+        p1 = screenA + d * f32(kArrowPoints) * pt;
         width = min(width, base);
     } else {
         return v;

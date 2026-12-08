@@ -146,8 +146,9 @@ struct DimensionOnView {
     /// Square to the line, a unit: the side a positive offset stands it off toward, the one facing
     /// up the screen; straight up where it is seen end on.
     simd_float2 across;
-    simd_float2 line;  // its line's middle, standing off by its offset
-    float span = 0.0f; // its line's length
+    simd_float2 line;     // its line's middle, standing off by its offset
+    float span = 0.0f;    // its line's length
+    bool outside = false; // its arrows outside its line, which runs on past them (MarkText)
 };
 
 /// Where `text`'s dimension stands in `view`; none where its middle or its points are behind the

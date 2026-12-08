@@ -94,6 +94,9 @@ struct MarkText {
     float opacity = 1.0f;
     float size = 0.0f; // points; 0 for the labels'
     float offset = 0.0f;
+    /// A drawing's: its arrows go outside its line where it is too short on screen for them
+    /// inside, and its line runs on past them, as the shaders draw it (kMarkDimension).
+    bool outside = false;
 };
 
 /// Text an extension places itself (api/2 drawings' fixed text): at a point in the model or on the

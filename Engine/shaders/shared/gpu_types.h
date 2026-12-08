@@ -269,6 +269,9 @@ enum MarkFlags : uint32_t {
     kMarkToneColor = 1u << 14,
     // With kMarkOwn: anchored on the view, a and b in points from its top left, over the model.
     kMarkView = 1u << 15,
+    // With kMarkOwn, in place of kMarkHideIdle: a dimension's line or arrow, drawn outside where
+    // its line is too short on screen for its arrows inside (DimensionArrows).
+    kMarkDimension = 1u << 11,
     // With kMarkOwn: it stands off its points on screen (MarkStand), square to the line from a to
     // b, toward the side facing up the screen, by its offset: a dimension's, or a line's.
     kMarkStandShift = 16, // MarkStand, two bits
@@ -308,10 +311,12 @@ enum MarkLookBits : uint32_t {
 
 // A dimension's arrows (kStrokeArrow), in points: each kArrowPoints long, turned 18 degrees either
 // side of its line. Two fit inside a line at least kArrowsInsidePoints long on screen, with room
-// between them.
+// between them; in a shorter one, a drawing's go outside it, pointing in, and its line runs on
+// kDimensionStubPoints past each (kMarkDimension).
 enum DimensionArrows : uint32_t {
     kArrowPoints = 9,
     kArrowsInsidePoints = 22,
+    kDimensionStubPoints = 6,
 };
 
 // How an own mark shows where the model hides it.
