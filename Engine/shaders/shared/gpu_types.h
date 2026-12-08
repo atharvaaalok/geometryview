@@ -306,6 +306,14 @@ enum MarkLookBits : uint32_t {
     kMarkBiasMask = 0xFFFu << 20,
 };
 
+// A dimension's arrows (kStrokeArrow), in points: each kArrowPoints long, turned 18 degrees either
+// side of its line. Two fit inside a line at least kArrowsInsidePoints long on screen, with room
+// between them.
+enum DimensionArrows : uint32_t {
+    kArrowPoints = 9,
+    kArrowsInsidePoints = 22,
+};
+
 // How an own mark shows where the model hides it.
 enum MarkHidden : uint32_t {
     kHiddenDashed = 0, // dashed, at half its opacity, as the style draws a hidden line

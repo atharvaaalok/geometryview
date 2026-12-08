@@ -8,8 +8,11 @@
 #include "annotate/marks.h"
 #include "base/types.h"
 
+#include <functional>
 #include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace geo::annotate {
 
@@ -26,6 +29,11 @@ struct LayoutProblems {
     /// of the layout's own (a crowded view leaves some out, ADR 0020 decision 7), so not in
     /// clean(); `annotate-check` reports them.
     u32 crowded = 0;
+    /// Drawings' dimensions on the view whose line is too short for its two arrows, drawn inside
+    /// it, which then cross; and their values set between their line and their points, over what
+    /// they measure. Reported, as `crowded` is, and not in clean().
+    u32 crossedArrows = 0;
+    u32 valuesInside = 0;
     u32 labels = 0, pins = 0, counts = 0, values = 0; // what was laid out
     /// FNV-1a over what is drawn, glyph by glyph: the same layout, natively and in WebAssembly, has
     /// the same hash, and any label moved, changed or added changes it.
@@ -73,10 +81,39 @@ FocusSeen checkFocus(const Marks& marks, const LabelView& view, const LabelLayou
                      std::optional<Aabb> box);
 
 /// What was measured, as JSON: `{labels, pins, counts, values, hash, overlaps, outside, crossings,
-/// missing, stray, crowded}`, the hash as 16 hex digits; with `steadiness: {frames, mostMoves,
-/// focusMoves, backAndForth, unclean}` and `focus: {pinned, shown, onView, valuesLeftOut, seen}` if
-/// they were measured.
+/// missing, stray, crowded, crossedArrows, valuesInside}`, the hash as 16 hex digits; with
+/// `steadiness: {frames, mostMoves, focusMoves, backAndForth, unclean}` and `focus: {pinned,
+/// shown, onView, valuesLeftOut, seen}` if they were measured.
 std::string layoutProblemsJson(const LayoutProblems& problems, const Steadiness* steadiness,
                                const FocusSeen* focus = nullptr);
+
+/// What only the picture drawn shows, from each pixel's pick id: dimensions' values and labels
+/// whose ink lies over a stroke, and values over the model's outline, where it meets the sheet or
+/// one part meets another.
+struct InkProblems {
+    u32 valuesOverStrokes = 0;
+    u32 labelsOverStrokes = 0;
+    u32 valuesOverOutline = 0;
+};
+
+/// The ink of what the layout placed, to hold against the picture's pixels (LabelLayout's
+/// valueInks and labelInks).
+struct InkBoxes {
+    std::vector<simd_float4> values, labels;
+};
+
+/// What of `layout` is held against the pixels: every label, and drawings' dimensions' values. A
+/// layer's dimension can't stand off what it measures (annotations-1.md), so its value is often
+/// on the model's lines, and isn't held to them.
+InkBoxes inkBoxes(const Marks& marks, const LabelLayout& layout);
+
+/// Holds `boxes` against the pick ids drawn, `width` by `height`, a row at a time. `partOf` says
+/// which part of the model an id below kMarkIdBase is of, 0 for none.
+InkProblems checkInk(const InkBoxes& boxes, std::span<const u32> ids, u32 width, u32 height,
+                     const std::function<u32(u32)>& partOf);
+
+/// `json`, layoutProblemsJson's, with `{valuesOverStrokes, labelsOverStrokes,
+/// valuesOverOutline}` added.
+std::string withInkProblems(std::string json, const InkProblems& problems);
 
 } // namespace geo::annotate
