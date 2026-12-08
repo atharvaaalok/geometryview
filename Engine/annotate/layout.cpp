@@ -108,10 +108,10 @@ public:
                      dy = dot(d, up_);
         const double scale = 0.5 * viewport_.height / halfHeight_;
         if (!perspective_) {
-            return simd_make_double2(dx, -dy) * scale;
+            return simd_double2{dx, -dy} * scale;
         }
         const double depth = dot(offset, forward_), dd = dot(d, forward_);
-        return simd_make_double2(dx * depth - x * dd, -(dy * depth - y * dd)) *
+        return simd_double2{dx * depth - x * dd, -(dy * depth - y * dd)} *
                (scale / (depth * depth));
     }
 

@@ -1494,7 +1494,7 @@ void Drawings::build(const scene::Scene& scene, Marks& marks, std::vector<DrawnI
                     // from the nearest point that isn't the end.
                     const auto arrow = [&](auto first, auto last) {
                         const auto tail = std::find_if(std::next(first), last, [&](const Vec3& p) {
-                            return simd_any(p != *first);
+                            return !simd_all(p == *first);
                         });
                         if (tail != last) {
                             strokes.stroke(*first, *tail, 0.0, kStrokeArrow, stand);
