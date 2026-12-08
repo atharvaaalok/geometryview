@@ -54,7 +54,9 @@ A folder with a manifest at its root, `geometryview-extension.json`
   command on the `PATH`. `start` is `enabled` (the default: while the package is enabled), `model`
   (once a model is open) or `asked` (when the person starts it).
 - **`permissions.network`:** the origins the extension may reach, https, or http on this
-  computer. Nothing else is asked for: a program outside runs as the person's programs do.
+  computer. One on this computer or its network is reached only by a package the person adds from
+  a folder of their own ([catalogues.md](catalogues.md), Installing). Nothing else is asked for: a
+  program outside runs as the person's programs do.
 - **`permissions.files`:** `["open"]`, the files the person opens in the viewer, which
   `files.read` gives its code (below; 0.12, so with `engines.geometryview` `>=0.12.0`).
 - **`contributes`:** what it adds.

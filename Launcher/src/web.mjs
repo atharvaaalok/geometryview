@@ -294,9 +294,11 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
   let runs = null;
   const insidePackages = () => packages.list().filter((entry) => entry.enabled && entry.manifest?.inside).flatMap((entry) => {
     try {
+      // One the person added from a folder of their own, not from a catalogue, may reach an address
+      // on this computer or its network, as it develops.
       return [{ id: entry.id, name: entry.manifest.name, version: entry.version,
                 module: packages.read(entry.id, entry.manifest.inside.module, 8 << 20).toString("utf8"),
-                permissions: { network: entry.manifest.permissions.network } }];
+                permissions: { network: entry.manifest.permissions.network }, own: !entry.catalogue }];
     } catch {
       return []; // its module went since: it runs once it is back
     }

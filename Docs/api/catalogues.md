@@ -131,9 +131,13 @@ Nothing is installed without the person's click on the install sheet, and nothin
    parts are refused, as are more than 20,000 files or 512 MB.
 3. **Its manifest is checked** ([packages.md](packages.md)), and must be the entry's id and version.
    Each file it names must be in the package, and the program it runs here a file it holds, marked
-   runnable. Its `network` may name no address on this computer
-   or its network (`localhost`, `127.0.0.1`, `192.168.…`, `.local` and the like): only a package
-   the person adds from a folder of their own may, to develop one.
+   runnable. Its `network` may name no address on this computer or its network: loopback,
+   private, link-local, multicast, broadcast, reserved and benchmarking addresses, IPv4 and IPv6
+   (`localhost`, `127.0.0.1`, `192.168.…`, `[fd00::1]`), names of one label (`router`), and names
+   under `.local`, `.localhost`, `.internal`, `.home.arpa`, `.lan` and the like, a trailing dot or
+   not. Only a package the person adds from a folder of their own may, to develop one. Its code in
+   the viewer is held to this again each time it fetches, in the page and in the Mac app's network
+   service.
 4. **The sheet:** the package's name, publisher and id; its catalogue, marked if not GeometryView's;
    its signature's key; what it runs: nothing, code inside the viewer, or a program on this
    computer, with its command, said to read and change the person's files and reach the network as

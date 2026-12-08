@@ -207,6 +207,11 @@ test("extensions run inside the Mac app, sandboxed, on its own hub and then on t
       nested: "undefined/undefined", parts: true, paths: 0, trip: undefined,
     });
     assert.deepEqual(hits, ["/yes"], "the network it may reach, and no other: its HTML panel's page reached none");
+    // A package from a catalogue reaches no address on this computer or its network: the network
+    // service refuses it, as the page does.
+    const packaged = [...text().matchAll(/^extensions packaged fetch: (.*)$/gm)].map((m) => m[1]);
+    assert.deepEqual(packaged, [`http://127.0.0.1:${listed.address().port}`, "https://router."].map((origin) =>
+      `fetch: ${origin} is on this computer or its network: only a package you add from a folder of your own may reach it.`));
     // Its HTML panel: a card beside the view, the page in it sandboxed, talking to its extension.
     const panel = JSON.parse(/^extensions panel: (.*)$/m.exec(text())?.[1] ?? "null");
     assert.deepEqual({ ...panel, trip: undefined }, { origin: "null", rtc: "undefined", parent: "SecurityError",

@@ -400,6 +400,16 @@ enum Automation {
                 try? await Task.sleep(for: .milliseconds(50))
             }
             window.extensions.stop("dev.geometryview.checks")
+            // What a package from a catalogue may not reach, asked of the network service as the
+            // page asks it for one: an address on this computer, and a name only its network
+            // answers. Refused before any request.
+            for (url, origin) in [("\(listed)/packaged", listed), ("https://router./packaged", "https://router.")] {
+                let answer = await window.programs.fetch([
+                    "url": url, "method": "GET", "headers": [[String]](), "origins": [origin], "own": false,
+                ])
+                let said = (try? JSONSerialization.jsonObject(with: Data(answer.utf8))) as? [String: Any]
+                report("extensions packaged fetch: \(said?["error"] as? String ?? "reached")")
+            }
             await checkPanel(window, other: other)
             // Hover answered by an extension, the pointer sweeping the model where nothing covers it.
             try? await window.extensions.start([

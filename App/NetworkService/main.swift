@@ -268,6 +268,15 @@ final class Link: NSObject, NetworkService, URLSessionWebSocketDelegate, @unchec
             answer(["error": "fetch: not an origin this extension may reach."])
             return
         }
+        // One on this computer or its network only for a package the person added from a folder
+        // of their own, or one started by hand, as the page says.
+        guard object["own"] as? Bool == true || !Self.local(host: url.host ?? "") else {
+            answer([
+                "error": "fetch: \(origin) is on this computer or its network: only a package you add "
+                    + "from a folder of your own may reach it."
+            ])
+            return
+        }
         let method = (object["method"] as? String ?? "GET").uppercased()
         guard Self.fetchMethods.contains(method) else {
             answer(["error": "fetch: \(method) is not offered."])
@@ -326,6 +335,88 @@ final class Link: NSObject, NetworkService, URLSessionWebSocketDelegate, @unchec
         }
         let shown = host.contains(":") ? "[\(host)]" : host
         return url.port.map { "\(scheme)://\(shown):\($0)" } ?? "\(scheme)://\(shown)"
+    }
+
+    /// Names only a network of one's own answers, as Web/viewer/api/manifest.js lists them.
+    private static let localSuffixes = [
+        "localhost", "local", "localdomain", "internal", "intranet", "lan", "home", "home.arpa",
+        "corp", "private", "test", "invalid",
+    ]
+
+    /// Whether a host is on this computer or a network of its own rather than the internet, as
+    /// Web/viewer/api/manifest.js's localOrigin says: a name of one label or under a local suffix;
+    /// an IPv4 address that isn't the internet's, in any form a resolver reads (0x7f.1 is
+    /// 127.0.0.1); an IPv6 address that isn't, or holds such an IPv4 address. A trailing dot
+    /// counts for nothing; anything unreadable counts as local.
+    static func local(host given: String) -> Bool {
+        var host = given.lowercased()
+        if host.hasPrefix("["), host.hasSuffix("]") {
+            host = String(host.dropFirst().dropLast())
+        }
+        while host.hasSuffix(".") {
+            host.removeLast()
+        }
+        if host.isEmpty {
+            return true
+        }
+        if host.contains(":") {
+            var address = in6_addr()
+            let bare = String(host.split(separator: "%", maxSplits: 1).first ?? "")
+            guard inet_pton(AF_INET6, bare, &address) == 1 else {
+                return true
+            }
+            return local(v6: withUnsafeBytes(of: &address) { Array($0) })
+        }
+        var address = in_addr()
+        if inet_aton(host, &address) == 1 {
+            let value = UInt32(bigEndian: address.s_addr)
+            return local(v4: [UInt8(value >> 24), UInt8(value >> 16 & 0xff), UInt8(value >> 8 & 0xff)])
+        }
+        if !host.contains(".") {
+            return true
+        }
+        return localSuffixes.contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
+    // An IPv4 address's first three numbers.
+    private static func local(v4 numbers: [UInt8]) -> Bool {
+        let (a, b, c) = (numbers[0], numbers[1], numbers[2])
+        return a == 0 || a == 10 || a == 127 || a >= 224 || (a == 100 && (64...127).contains(b))
+            || (a == 169 && b == 254) || (a == 172 && (16...31).contains(b)) || (a == 192 && b == 168)
+            || (a == 192 && b == 0 && (c == 0 || c == 2)) || (a == 192 && b == 88 && c == 99)
+            || (a == 198 && (b == 18 || b == 19)) || (a == 198 && b == 51 && c == 100)
+            || (a == 203 && b == 0 && c == 113)
+    }
+
+    // An IPv6 address's sixteen bytes.
+    private static func local(v6 bytes: [UInt8]) -> Bool {
+        let group = { (i: Int) in Int(bytes[2 * i]) << 8 | Int(bytes[2 * i + 1]) }
+        let zero = { (from: Int, to: Int) in (from..<to).allSatisfy { group($0) == 0 } }
+        let holds = { (at: Int) in local(v4: Array(bytes[at..<at + 3])) }
+        if zero(0, 6) {
+            return true  // unspecified, loopback, and IPv4-compatible
+        }
+        if zero(0, 5) && group(5) == 0xffff {
+            return holds(12)  // IPv4-mapped
+        }
+        if group(0) == 0x64 && group(1) == 0xff9b {
+            return zero(2, 6) ? holds(12) : group(2) == 1  // NAT64, and its local use
+        }
+        if group(0) == 0x2002 {
+            return holds(2)  // 6to4
+        }
+        if group(0) == 0x100 && zero(1, 4) {
+            return true  // discard
+        }
+        if group(0) == 0x2001 && (group(1) == 0xdb8 || (group(1) == 2 && group(2) == 0)) {
+            return true  // documentation, benchmarking
+        }
+        if group(0) == 0x3fff && group(1) < 0x1000 {
+            return true  // documentation
+        }
+        let first = group(0)
+        return first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80 || first & 0xffc0 == 0xfec0
+            || first & 0xff00 == 0xff00
     }
 
     // The person's own home, which the sandbox lets this read the run folder of, not the

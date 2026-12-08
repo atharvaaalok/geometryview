@@ -11,29 +11,11 @@
 //   person adds from a folder of their own may.
 
 import { catalogueAddress, keyFingerprint, sha256Hex, verifySignature } from "./catalogue.js";
-import { checkManifest, compareVersions, kManifestFile, namedOnPath, outsideFor } from "./manifest.js";
+import { checkManifest, compareVersions, kManifestFile, localOrigin, namedOnPath, outsideFor } from "./manifest.js";
 import { unzip } from "./zip.js";
 
-/// Whether `origin` is on this computer or a private network: loopback, link-local, the private
-/// ranges, `.local` and `.localhost` names. Anything unreadable counts as local.
-export function localOrigin(origin) {
-  let host;
-  try {
-    host = new URL(origin).hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  } catch {
-    return true;
-  }
-  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host === "0.0.0.0") return true;
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
-    const [a, b] = host.split(".").map(Number);
-    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
-           (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
-  }
-  if (host.includes(":")) {
-    return host === "::" || host === "::1" || /^f[cd]/.test(host) || /^fe[89ab]/.test(host) || host.startsWith("::ffff:");
-  }
-  return false;
-}
+/// Whether an origin is on this computer or a network of its own (api/manifest.js).
+export { localOrigin };
 
 /// Whether `version` would update `installed`: newer, never older or the same.
 export const isUpdate = (version, installed) => Boolean(installed) && compareVersions(version, installed) > 0;

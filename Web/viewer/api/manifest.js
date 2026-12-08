@@ -319,6 +319,84 @@ export function checkManifest(json, { version = null } = {}) {
   return { manifest: problems.length === 0 ? manifest : null, problems };
 }
 
+// Names only a network of one's own answers: special-use (RFC 6761, 6762 and 8375), ICANN's
+// .internal for private use, and the suffixes home and office networks commonly give themselves.
+const kLocalSuffixes = ["localhost", "local", "localdomain", "internal", "intranet", "lan", "home", "home.arpa",
+                        "corp", "private", "test", "invalid"];
+
+/// Whether `origin` is on this computer or a network of its own rather than the internet: a name
+/// of one label, or under a suffix such networks use (`.local`, `.internal`, `.home.arpa`, `.lan`
+/// and the like); an IPv4 address that is this network, loopback, private, shared, link-local,
+/// for documentation or benchmarking, multicast, reserved or broadcast; an IPv6 address that is
+/// unspecified, loopback, unique-local, link-local, site-local, multicast or for documentation, or
+/// holds one of those IPv4 addresses. A trailing dot counts for nothing. Anything unreadable
+/// counts as local.
+export function localOrigin(origin) {
+  try {
+    return localHost(new URL(origin).hostname);
+  } catch {
+    return true;
+  }
+}
+
+/// As `localOrigin`, for a host as a URL's hostname gives it.
+export function localHost(given) {
+  const host = String(given).toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  if (host.includes(":")) return localIPv6(host);
+  const address = ipv4(host);
+  if (address) return localIPv4(address);
+  if (!host.includes(".")) return true;
+  return kLocalSuffixes.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+}
+
+// An IPv4 address's four numbers, or null.
+function ipv4(text) {
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(text)) return null;
+  const parts = text.split(".").map(Number);
+  return parts.every((part) => part <= 255) ? parts : null;
+}
+
+function localIPv4([a, b, c]) {
+  return a === 0 || a === 10 || a === 127 || a >= 224 || // this network, private, loopback; multicast, reserved, broadcast
+         (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+         (a === 192 && b === 168) || (a === 192 && b === 0 && (c === 0 || c === 2)) || (a === 192 && b === 88 && c === 99) ||
+         (a === 198 && (b === 18 || b === 19)) || (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113);
+}
+
+// An IPv6 address's eight groups, or null.
+function ipv6(text) {
+  let host = text.split("%")[0];
+  const tail = /(\d+\.\d+\.\d+\.\d+)$/.exec(host);
+  if (tail) {
+    const parts = ipv4(tail[1]);
+    if (!parts) return null;
+    host = `${host.slice(0, -tail[1].length)}${((parts[0] << 8) | parts[1]).toString(16)}:${((parts[2] << 8) | parts[3]).toString(16)}`;
+  }
+  const halves = host.split("::");
+  if (halves.length > 2) return null;
+  const groups = (half) => (half ? half.split(":") : []);
+  const head = groups(halves[0]);
+  const rest = halves.length === 2 ? groups(halves[1]) : [];
+  const all = halves.length === 2 ? [...head, ...Array(Math.max(0, 8 - head.length - rest.length)).fill("0"), ...rest] : head;
+  return all.length === 8 && all.every((group) => /^[0-9a-f]{1,4}$/.test(group)) ? all.map((group) => parseInt(group, 16)) : null;
+}
+
+function localIPv6(text) {
+  const g = ipv6(text);
+  if (!g) return true;
+  const holds = (hi, lo) => localIPv4([g[hi] >> 8, g[hi] & 0xff, g[lo] >> 8, g[lo] & 0xff]);
+  const zero = (from, to) => g.slice(from, to).every((group) => group === 0);
+  if (zero(0, 6)) return true; // unspecified, loopback, and IPv4-compatible
+  if (zero(0, 5) && g[5] === 0xffff) return holds(6, 7); // IPv4-mapped
+  if (g[0] === 0x64 && g[1] === 0xff9b) return zero(2, 6) ? holds(6, 7) : g[2] === 1; // NAT64, and its local use
+  if (g[0] === 0x2002) return holds(1, 2); // 6to4
+  if (g[0] === 0x100 && zero(1, 4)) return true; // discard
+  if (g[0] === 0x2001 && (g[1] === 0xdb8 || (g[1] === 2 && g[2] === 0))) return true; // documentation, benchmarking
+  if (g[0] === 0x3fff && g[1] < 0x1000) return true; // documentation
+  return (g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xffc0) === 0xfec0 ||
+         (g[0] & 0xff00) === 0xff00; // unique-local, link-local, site-local, multicast
+}
+
 /// The outside program for a platform: its own entry, else `any`'s, else null.
 export function outsideFor(manifest, platform) {
   return manifest?.outside?.[platform] ?? manifest?.outside?.any ?? null;

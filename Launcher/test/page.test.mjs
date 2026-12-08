@@ -1479,6 +1479,60 @@ async function origins() {
   return { listed, other, visits, close: () => servers.forEach((server) => server.close()) };
 }
 
+test("a package's code inside reaches no address on this computer or its network, but one the person added from " +
+     "a folder of their own may", { skip: !enabled }, async () => {
+  const page = await devtools({ open: `${viewer.address}/` });
+  const network = await origins();
+  // Names and addresses only this computer or its network answers: refused before any request.
+  const local = [
+    "https://router", "https://foo.internal", "https://x.home.arpa", "https://localhost.", "https://x.local.",
+    "https://x.lan", "https://224.0.0.1", "https://255.255.255.255", "https://198.18.0.1"];
+  try {
+    assert.ok(await page.until(`window.geometryViewExtensions !== undefined`));
+    // Each says what its fetches found in a panel, which the page's handler hears.
+    const tried = await page.evaluate(`(async () => {
+      const module = (tries) => "export async function activate(viewer) { const r = {};" +
+        "for (const at of " + JSON.stringify(tries) + ") { try { await fetch(at + '/x'); r[at] = 'reached'; }" +
+        " catch (e) { r[at] = String(e.message); } }" +
+        "const text = '@' + JSON.stringify(r) + '@'; const rows = [];" +
+        "for (let at = 0; at < text.length; at += 900) rows.push({ kind: 'text', text: text.slice(at, at + 900) });" +
+        "await viewer.request('panels.set', { id: 'r', title: 'R', rows }); }";
+      await geometryViewExtensions.start({ id: "dev.first", name: "first", version: "1", module: "export function activate() {}" });
+      await geometryViewExtensions.stop("dev.first");
+      const viewer = await import("/viewer.js");
+      const said = {};
+      const programs = viewer.handlers.programs;
+      viewer.handlers.programs = async (params) => {
+        for (const program of params?.programs ?? []) {
+          for (const panel of program.panels ?? []) {
+            const found = /^@(\{.*\})@$/s.exec((panel.rows ?? []).map((row) => row.text ?? "").join(""));
+            if (found) said[program.name] = JSON.parse(found[1]);
+          }
+        }
+        return programs(params);
+      };
+      const listed = [${JSON.stringify(network.listed)}, ...${JSON.stringify(local)}];
+      await geometryViewExtensions.run([
+        { id: "com.example.listed", name: "listed", version: "1.0.0", module: module(listed), permissions: { network: listed } },
+        { id: "com.example.own", name: "own", version: "1.0.0", module: module([${JSON.stringify(network.listed)}]),
+          permissions: { network: [${JSON.stringify(network.listed)}] }, own: true }]);
+      for (let i = 0; i < 200 && Object.keys(said).length < 2; ++i) await new Promise((done) => setTimeout(done, 50));
+      await geometryViewExtensions.run([]);
+      viewer.handlers.programs = programs;
+      return said;
+    })()`);
+    for (const origin of [network.listed, ...local]) {
+      assert.equal(tried.listed?.[origin], `fetch: ${origin} is on this computer or its network: only a package you ` +
+                                            "add from a folder of your own may reach it.", JSON.stringify(tried));
+    }
+    assert.deepEqual(tried.own, { [network.listed]: "reached" });
+    assert.deepEqual(network.visits, ["0/x"], "the one the person added reached it; the other, nothing");
+  } finally {
+    network.close();
+    page.close();
+  }
+});
+
 test("an extension inside the viewer runs in a sandbox, through the launcher's hub, and is stopped when busy", { skip: !enabled }, async () => {
   const page = await devtools();
   const network = await origins();

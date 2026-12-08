@@ -215,13 +215,26 @@ test("a program from a catalogue stays runnable; it never goes back, reaches no 
     // A package from a catalogue may not reach this computer or its network.
     const { localOrigin } = await import(shared("api/install.js"));
     for (const origin of ["http://[::1]:8000", "https://[fd00::1]", "https://[fe80::1]", "https://10.0.0.1", "https://172.20.0.1",
-                          "https://169.254.169.254", "https://printer.local", "https://app.localhost", "not a url"]) {
+                          "https://169.254.169.254", "https://printer.local", "https://app.localhost", "not a url",
+                          // Names of one label, and the suffixes local networks use, a trailing dot or not.
+                          "https://router", "https://foo.internal", "https://x.home.arpa", "https://localhost.",
+                          "https://x.local.", "https://x.lan", "https://nas.home", "https://wiki.corp",
+                          // Multicast, broadcast, reserved, benchmarking and documentation addresses.
+                          "https://224.0.0.1", "https://255.255.255.255", "https://240.0.0.1", "https://198.18.0.1",
+                          "https://192.0.2.5", "https://0x7f.1", "https://2130706433",
+                          // IPv6: unspecified, multicast, documentation, and private IPv4 addresses within.
+                          "https://[::]", "https://[ff02::1]", "https://[2001:db8::1]", "https://[fec0::1]",
+                          "https://[::ffff:192.168.0.1]", "https://[::ffff:127.0.0.1]", "https://[64:ff9b::a00:1]",
+                          "https://[2002:c0a8:101::1]"]) {
       assert.equal(localOrigin(origin), true, origin);
     }
-    for (const origin of ["https://example.com", "https://fdexample.com", "https://172.32.0.1", "https://8.8.8.8"]) {
+    for (const origin of ["https://example.com", "https://example.com.", "https://fdexample.com", "https://172.32.0.1",
+                          "https://8.8.8.8", "https://local.example.com", "https://[2606:4700::1111]",
+                          "https://[::ffff:8.8.8.8]"]) {
       assert.equal(localOrigin(origin), false, origin);
     }
-    for (const origin of ["http://127.0.0.1:9000", "http://localhost:47700", "https://192.168.1.4", "https://printer.local"]) {
+    for (const origin of ["http://127.0.0.1:9000", "http://localhost:47700", "https://192.168.1.4", "https://printer.local",
+                          "https://router", "https://nas.lan.", "https://224.0.0.1"]) {
       offer("/default.json", "1.2.0", tool("1.2.0", { permissions: { network: [origin] } }));
       await catalogues.list({ fresh: true });
       await assert.rejects(catalogues.prepare({ id: "com.example.tool" }), /on this computer or its network/, origin);

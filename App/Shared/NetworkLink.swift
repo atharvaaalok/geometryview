@@ -17,9 +17,10 @@ import Foundation
     /// app is told each time it appears or changes, as a launcher starts (0.12).
     func watch(folder: String?)
     /// Fetches for an extension inside the app (ADR 0023, X5): `request` is JSON, `{url, method,
-    /// headers: [[name, value]], body (base64 or null), origins}`; the reply is JSON, `{status,
+    /// headers: [[name, value]], body (base64 or null), origins, own}`; the reply is JSON, `{status,
     /// statusText, headers, body (base64)}` or `{error}`. Only to an origin of `origins` (https,
-    /// or http on this computer), without cookies, following no redirect.
+    /// or http on this computer), and to one on this computer or its network only if `own`, a
+    /// package the person added from a folder of their own; without cookies, following no redirect.
     func fetch(_ request: String, reply: @escaping @Sendable (String) -> Void)
     /// Opens an extension's session to the launcher's hub, while joined (ADR 0023, X5): the
     /// extensions inside the app are the hub's, as its programs are. Its first message is its

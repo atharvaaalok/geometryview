@@ -474,8 +474,10 @@ test("extensions inside run in one viewer, the newest; it is told as packages ch
   try {
     const first = fakePage();
     viewer.bridge.attach(first.connection);
+    // Added by the person from a folder of their own, not from a catalogue: it may reach an address
+    // on this computer or its network.
     assert.deepEqual(first.runs(), [[{ id: "com.example.one", name: "Name of com.example.one", version: "1.0.0", module,
-                                      permissions: { network: ["https://one.example"] } }]]);
+                                      permissions: { network: ["https://one.example"] }, own: true }]]);
     // Added while it runs: told again, with both.
     packages.add(writePackage(join(home, "two"), base("com.example.two", { inside: { module: "main.mjs" } }),
                               { "main.mjs": "export function activate() {}" }));
