@@ -9,8 +9,8 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "0.12.0"
-    CURRENT_PROJECT_VERSION: "18"
+    MARKETING_VERSION: "0.13.0"
+    CURRENT_PROJECT_VERSION: "19"
 targets:
   GeometryViewShell:
     type: application

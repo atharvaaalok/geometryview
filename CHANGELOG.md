@@ -3,9 +3,11 @@
 What each release changed, newest first. Releases before 0.11.2 are described in their notes on
 [GitHub](https://github.com/atharvaaalok/geometryview/releases).
 
-## 0.13.0 (unreleased)
+## 0.13.0 (2026-12-07)
 
-What extensions still couldn't build.
+What extensions still couldn't build: the geometry linter's four asks (phantoms, dimensions that
+stand off, a hover of its own, shapes for each place), a program's own close views, focus and
+hover, and the pointer and keys.
 
 ### Added
 
@@ -43,6 +45,8 @@ What extensions still couldn't build.
   until the next.
 - **Pins keep clear of a drawing's fixed text,** as the protocol said: a pin, or a count, under it
   is left out, as under the view cube. A legend's title no longer touches its top value.
+- **protocol-2.md's examples** now run against the viewer as written; two that didn't match what
+  it answers were corrected (`hooks.set`'s answer, `scene.faces`'s `kind`).
 
 ### Changed
 
