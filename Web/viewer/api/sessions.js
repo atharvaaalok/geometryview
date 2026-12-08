@@ -302,8 +302,11 @@ export class Sessions {
       this.#quietly(this.#hooksChanged({ declare: false }), "hooks.set"); // declared below, if anything is
       if (this.sessions.length > 0) this.#listSessions();
       this.#following = false;
-      if (this.#programs) this.#quietly(this.#followFiles().then(() => this.#declare()), "programs");
-      else if (this.#declaring().length > 0) this.#quietly(this.#declare(), "programs");
+      // What programs declare, and packages' commands before their programs run, if there are any:
+      // a viewer that starts has none to clear.
+      const anything = () => this.#declaring().length > 0 || this.#waiting().length > 0;
+      if (this.#programs) this.#quietly(this.#followFiles().then(() => (anything() ? this.#declare() : null)), "programs");
+      else if (anything()) this.#quietly(this.#declare(), "programs");
       // Programs' layers, drawings, appearances and HTML panels, as they were: a page reloaded
       // shows them again, and so does one that is the newest now.
       const show = (method, params) =>
