@@ -297,7 +297,7 @@ test("the client's types (client/index.d.mts) name what the schema and the proto
 test("the client's drawing and appearance types give the fields protocol-2.md does, and no others", async () => {
   const types = read("Launcher/client/index.d.mts");
   const { welcome } = await import("../src/clients.mjs");
-  const report = welcome("0.8.0", "browser", 2);
+  const report = welcome("0.8.0", "browser", 2, "99.0.0"); // to a viewer that does everything
   const fields = (name) => fieldsOf(objects(declaration(types, name))[0]);
   const lacking = (wanted, has, what) => assert.deepEqual(wanted.filter((name) => !has.has(name)), [], what);
   const drawing = section(protocol2, "### Items");
