@@ -12,7 +12,7 @@ import { Events } from "./engine.js";
 import { Flags as ItemFlags, Kinds, Targets } from "./gallery-core.js";
 import { forget as forgetKeptKey } from "./kept.js";
 import { libraryEntries } from "./library.js";
-import { applyLook, canvas, engine, errors, fixtures, forgetImport, forgetRecent, galleryFor, galleryShown,
+import { applyLook, canvas, engine, errors, fixtureAt, galleryFor, galleryShown,
          galleryToolbar, handlers, importing, importStarted, importWorkers, lastImport, library, libraryStore,
          look, lookCard, masthead, model, moved, names, navigation, openFromFolder, opensStarted, params,
          phone, refinement, refinements, reopenRecent, run, samples, sendProtocolEvent, setGalleryPoster,
@@ -86,20 +86,23 @@ async function runImportTest() {
 // nothing happens with the Library showing. Reports each step. With keep, what an earlier run kept
 // is left, so the first open shows whether it lasted. Two layers beside the file, of the same id,
 // show with it; in a folder on a disk, one written later shows too.
+//
+// It touches only what it made: its folder, its file's kept import and its Recent entry. The
+// person's Recent is put back as it found it, a file of the same name's entry included.
 async function runLibraryTest() {
   const name = params.get("file") ?? "pack.step";
   const stem = name.replace(/\.[^.]*$/, "");
   const besideLayer = (title) => JSON.stringify({ schema: "geometryview.annotations/1", id: "beside", title,
                                                   model: { name }, items: [{ id: "a", title: "A" }] });
   const layersShown = () => shownLayers.layers.map((l) => `${l.id}:${l.title}`).sort();
-  if (!params.has("keep")) await forgetImport(name);
   const keptBefore = (await libraryEntries()).map((e) => e.name);
+  const recentBefore = [...await libraryStore.recent()];
   let id;
   if (libraryStore.kind === "shell") {
     id = (await libraryStore.folders.folders()).find((f) => f.name === "library-test")?.id;
     if (!id) throw new Error("The shell connected no test folder.");
   } else {
-    const bytes = await (await fetch(`${fixtures}step/${name}`)).blob();
+    const bytes = await (await fetch(fixtureAt(`step/${name}`))).blob();
     const opfs = await navigator.storage.getDirectory();
     await opfs.removeEntry("library-test", { recursive: true }).catch(() => {});
     const folder = await opfs.getDirectoryHandle("library-test", { create: true });
@@ -121,6 +124,9 @@ async function runLibraryTest() {
       : await libraryStore.folders.adoptHandle(folder);
   }
   await showConnected([id]);
+  // Its file's kept import, from an earlier run, so the first open imports it.
+  const ownKey = await forChecks.keyInFolder(id, `sub/${name}`);
+  if (!params.has("keep")) await forgetKeptKey(ownKey);
   const listed = (await libraryStore.folders.list(id, "")).map((e) => e.name).sort();
   // A gallery's walk: its folders and model files, by path.
   const walked = [];
@@ -171,10 +177,14 @@ async function runLibraryTest() {
 
   if (!params.has("keep")) {
     await libraryStore.folders.disconnect(id);
-    await forgetRecent(name);
+    await libraryStore.forget(name);
+    await forgetKeptKey(ownKey);
     const opfs = await navigator.storage.getDirectory();
     await opfs.removeEntry("library-test", { recursive: true }).catch(() => {});
   }
+  // The person's Recent as it was, oldest first, so each goes back in its place.
+  for (const entry of [...recentBefore].reverse()) await libraryStore.remember(entry);
+  await library.refresh();
   await post({ backend: libraryStore.kind, origin: location.origin, keptBefore, listed, walked, firstMs, imported,
                beside, besideLate, stayedOnLibrary, stillOnLibrary: !library.element.hidden || phone,
                recentFirst: recent[0]?.key,
@@ -190,7 +200,7 @@ async function runThumbsTest() {
   const files = (params.get("files") ?? "gallery-drive,gallery-motor").split(",");
   const count = Number(params.get("count") ?? 40);
   const thumbnailer = new Thumbnailer({ recycleMB: Number(params.get("recycle") ?? 256) });
-  const blobs = await Promise.all(files.map(async (f) => (await fetch(`${fixtures}${f}.geoblob`)).blob()));
+  const blobs = await Promise.all(files.map(async (f) => (await fetch(fixtureAt(`${f}.geoblob`))).blob()));
   const spec = { pixels: Number(params.get("size") ?? 256), style: Number(params.get("style") ?? 0),
                  colorMode: 1, pixelsPerPoint: 2, lineScale: 0.5 };
   const times = [];
@@ -226,7 +236,7 @@ async function runThumbsTest() {
 // an import cancelled soon after it starts, which stops with its slices out.
 async function runWorkerTest() {
   const name = params.get("file") ?? "pack.step";
-  const file = new File([await (await fetch(`${fixtures}step/${name}`)).blob()], name);
+  const file = new File([await (await fetch(fixtureAt(`step/${name}`))).blob()], name);
   const worker = new Worker(new URL("./import-worker.js", import.meta.url), { type: "module" });
   const ask = (message, onSegment = () => {}) => new Promise((resolve) => {
     worker.onmessage = ({ data }) => {

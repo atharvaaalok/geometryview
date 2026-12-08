@@ -2260,15 +2260,28 @@ test("the Run button: a linter installed from a catalogue shows its Run with a S
 });
 
 // The viewer's files as a static host serves them, as GitHub Pages does: no headers of its own.
-// `more` answers other paths.
+// `more` answers other paths: text as a page, bytes as they are. What a scripted check posts to
+// /report comes to `report()`.
 async function serveStatic(more = {}) {
   const mounts = [...viewerMounts()].sort((a, b) => b[0].length - a[0].length);
   const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css",
                   ".wasm": "application/wasm", ".webmanifest": "application/manifest+json",
                   ".json": "application/json", ".ttf": "font/ttf", ".png": "image/png", ".svg": "image/svg+xml" };
+  let reported;
+  const reports = new Promise((done) => { reported = done; });
   const server = createServer((request, response) => {
     const path = decodeURIComponent(new URL(request.url, "http://x").pathname);
-    if (Object.hasOwn(more, path)) return response.writeHead(200, { "content-type": "text/html" }).end(more[path]);
+    if (request.method === "POST" && path === "/report") {
+      let body = "";
+      request.setEncoding("utf8");
+      request.on("data", (chunk) => { body += chunk; });
+      request.on("end", () => { response.end(); reported(JSON.parse(body)); });
+      return;
+    }
+    if (Object.hasOwn(more, path)) {
+      return response.writeHead(200, { "content-type": typeof more[path] === "string" ? "text/html" : "application/octet-stream" })
+        .end(more[path]);
+    }
     const mount = mounts.find(([prefix]) => path.startsWith(prefix));
     const file = mount && join(mount[1], path.slice(mount[0].length) || "index.html");
     if (!file || !file.startsWith(mount[1]) || !existsSync(file) || !statSync(file).isFile()) {
@@ -2277,8 +2290,142 @@ async function serveStatic(more = {}) {
     response.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream" }).end(readFileSync(file));
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
-  return { base: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((done) => server.close(done)) };
+  return { base: `http://127.0.0.1:${server.address().port}`, report: () => reports,
+           close: () => new Promise((done) => server.close(done)) };
 }
+
+// Unregisters the service worker a page served by serveStatic registered, and closes it.
+async function leave(page) {
+  await page?.evaluate("navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister())))")
+    .catch(() => {});
+  page?.close();
+}
+
+test("a link opens models from the viewer's own site alone", { skip: !enabled }, async () => {
+  const asked = [];
+  const other = createServer((request, response) => { asked.push(request.url); response.end("solid x\nendsolid x\n"); });
+  await new Promise((done) => other.listen(0, "127.0.0.1", done));
+  const elsewhere = `127.0.0.1:${other.address().port}`;
+  try {
+    for (const query of [`model=box&fixtures=http://${elsewhere}/`, `import=box.stl&fixtures=http://${elsewhere}/`,
+                         `import=/${elsewhere}/box.stl&fixtures=/`, `model=/${elsewhere}/box&fixtures=/`]) {
+      const page = await devtools({ open: `${viewer.address}/?${query}` });
+      try {
+        const said = await page.until(`(() => {
+          const card = document.querySelector("section.card.status");
+          return card && !card.hidden && /another site/.test(card.textContent) ? card.textContent : null;
+        })()`);
+        assert.match(String(said), /That did not open.*This link names a model on another site: GeometryView opens a link's models from its own site alone\./,
+                     query);
+      } finally {
+        page.close();
+      }
+    }
+    assert.deepEqual(asked, [], "nothing was asked of the other site");
+  } finally {
+    await new Promise((done) => other.close(done));
+  }
+});
+
+// What is kept in a page's origin-private file system, by key, as kept.js keeps it.
+const keptHelpers = `
+  const keptFolder = async (name) => (await (await navigator.storage.getDirectory())
+    .getDirectoryHandle("library2", { create: true })).getDirectoryHandle(name, { create: true });
+  const writeKept = async (key, note) => {
+    for (const [folder, file, text] of [["blobs", key + ".geoblob", "x"], ["notes", key + ".json", JSON.stringify({ key, ...note })]]) {
+      const out = await (await (await keptFolder(folder)).getFileHandle(file, { create: true })).createWritable();
+      await out.write(text);
+      await out.close();
+    }
+  };
+  const readNote = async (key) => {
+    try { return JSON.parse(await (await (await (await keptFolder("notes")).getFileHandle(key + ".json")).getFile()).text()); }
+    catch { return null; }
+  };`;
+
+test("fresh imports a link's fixture again, and leaves what was kept of the person's own file of its name",
+     { skip: !enabled }, async () => {
+  const stl = readFileSync(join(fixtures, "models/tiny_one_triangle.stl"));
+  const host = await serveStatic({ "/fixtures/tiny.stl": stl });
+  let page = await devtools({ open: `${host.base}/` });
+  try {
+    assert.ok(await page.until(`navigator.serviceWorker.controller !== null && window.geometryViewExtensions !== undefined`));
+    // The person's own tiny.stl, kept; and the fixture's, from an earlier visit.
+    const keys = await page.evaluate(`(async () => {${keptHelpers}
+      const viewer = await import("/viewer.js");
+      const kept = await import("/kept.js");
+      const of = (modified, size) => kept.keyOf({ source: "file", path: "tiny.stl", size, modified,
+                                                 version: viewer.engine.cacheVersion, revision: kept.meshRevisionOf("tiny.stl") });
+      const keys = { person: await of(5, 2048), fixture: await of(1, ${stl.length}) };
+      await writeKept(keys.person, { name: "tiny.stl", size: 2048, lastModified: 5, marker: "person's" });
+      await writeKept(keys.fixture, { name: "tiny.stl", size: ${stl.length}, lastModified: 1, marker: "earlier" });
+      return keys;
+    })()`);
+    await page.evaluate(`location.href = "${host.base}/?import=tiny.stl&fresh"`);
+    assert.ok(await page.until(`window.geometryViewExtensions !== undefined`));
+    const found = await page.evaluate(`(async () => {${keptHelpers}
+      const viewer = await import("/viewer.js");
+      const result = await viewer.importing;
+      return { result: result?.type ?? null, person: (await readNote("${keys.person}"))?.marker ?? null,
+               fixture: (await readNote("${keys.fixture}"))?.marker ?? null };
+    })()`);
+    assert.deepEqual(found, { result: "done", person: "person's", fixture: null },
+                     "imported again, and the person's own kept as it was");
+  } finally {
+    await leave(page);
+    await host.close();
+  }
+});
+
+test("the Library's scripted check touches only what it made: the person's Recent and kept imports stay as they were",
+     { skip: !enabled }, async () => {
+  const host = await serveStatic({ "/fixtures/step/pack.step": readFileSync(join(fixtures, "models/gp52c_flange.step")) });
+  const page = await devtools({ open: `${host.base}/` });
+  try {
+    assert.ok(await page.until(`navigator.serviceWorker.controller !== null && window.geometryViewExtensions !== undefined`));
+    // Twelve recent files, the most Recent holds, one of them named as the check's; the person's
+    // own pack.step kept, and the oldest's kept as the first Library kept them, by name.
+    const before = await page.evaluate(`(async () => {${keptHelpers}
+      const viewer = await import("/viewer.js");
+      const kept = await import("/kept.js");
+      for (let i = 0; i < 12; ++i) {
+        const name = i === 5 ? "pack.step" : "part-" + i + ".step";
+        await viewer.libraryStore.remember({ key: name, name, where: "Kept in this browser", openedAt: 1000 + i });
+      }
+      const person = await kept.keyOf({ source: "file", path: "pack.step", size: 2048, modified: 5,
+                                        version: viewer.engine.cacheVersion });
+      await writeKept(person, { name: "pack.step", size: 2048, lastModified: 5, marker: "person's" });
+      const old = await (await navigator.storage.getDirectory()).getDirectoryHandle("library", { create: true });
+      for (const file of ["part-0.step.geoblob", "part-0.step.json"]) {
+        const out = await (await old.getFileHandle(file, { create: true })).createWritable();
+        await out.write("{}");
+        await out.close();
+      }
+      return { person, recent: (await viewer.libraryStore.recent()).map((r) => r.key) };
+    })()`);
+    await page.evaluate(`location.href = "${host.base}/?test=library&label=own"`);
+    const report = await Promise.race([host.report(), new Promise((done) => setTimeout(() => done(null), 120_000))]);
+    assert.ok(report, "the check sent no report");
+    assert.equal(report.error, undefined, report.error);
+    assert.equal(report.imported, true, "its file imported first");
+    assert.equal(report.reopenedFromCache, true, "and from its kept import from Recent");
+    const after = await page.evaluate(`(async () => {${keptHelpers}
+      const viewer = await import("/viewer.js");
+      const kept = await import("/kept.js");
+      const old = await (await navigator.storage.getDirectory()).getDirectoryHandle("library", { create: true });
+      const has = async (file) => old.getFileHandle(file).then(() => true, () => false);
+      return { recent: (await viewer.libraryStore.recent()).map((r) => r.key),
+               person: (await readNote("${before.person}"))?.marker ?? null,
+               names: (await kept.notes()).map((note) => note.name).sort(),
+               old: await has("part-0.step.geoblob") && await has("part-0.step.json") };
+    })()`);
+    assert.deepEqual(after, { recent: before.recent, person: "person's", names: ["pack.step"], old: true },
+                     "the person's Recent and kept imports as they were, and nothing of the check's");
+  } finally {
+    await leave(page);
+    await host.close();
+  }
+});
 
 test("served as GitHub Pages serves it, the viewer runs on a page of its own: framed, it says so, links to itself " +
      "and stops; its service worker keeps it from being framed at all", { skip: !enabled }, async () => {
@@ -2315,9 +2462,7 @@ test("served as GitHub Pages serves it, the viewer runs on a page of its own: fr
     })`);
     assert.equal(framed, null, "the frame was refused before the page loaded in it");
   } finally {
-    await page?.evaluate("navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister())))")
-      .catch(() => {});
-    page?.close();
+    await leave(page);
     framing.close();
     await host.close();
   }
