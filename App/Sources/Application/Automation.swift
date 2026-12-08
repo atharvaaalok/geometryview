@@ -566,6 +566,9 @@ enum Automation {
     /// With `--store-check [catalogue]`, the app's own store, with no launcher: its packages run,
     /// as a check's run otherwise runs none; given a catalogue, Dusk is installed from it there.
     static var checkingStore: Bool { CommandLine.arguments.contains("--store-check") }
+    /// Whether this is a test's copy of the app, under a bundle id of its own: never the person's
+    /// own, in any build. Only a test's copy presses Install on a sheet or empties its store.
+    static var testCopy: Bool { Bundle.main.bundleIdentifier != "com.aalok.geometryview" }
 
     /// With `--programs-check`, once a program answers hover and clicks: moves the pointer to the
     /// middle of the clear area and clicks there, as a person would, so the program is asked both
@@ -655,8 +658,13 @@ enum Automation {
 
     /// With `--programs-check`, as an AI app proposes a package: once the install sheet shows,
     /// reports what it says and presses Install, as a person would (Launcher/test/app.test.mjs).
+    /// Only in a test's copy of the app: the person's own leaves the sheet to the person.
     static func useProposal(_ sheet: ExtensionsSheet) {
         guard checkingPrograms || checkingStore else {
+            return
+        }
+        guard testCopy else {
+            report("extensions sheet: only a test's copy of the app presses Install")
             return
         }
         Task {
@@ -700,7 +708,7 @@ enum Automation {
         let url = String(decoding: quoted, as: UTF8.self).dropFirst().dropLast()
         // It starts from an empty store, which only a test's copy of the app may: never the
         // person's own.
-        guard Bundle.main.bundleIdentifier != "com.aalok.geometryview" else {
+        guard testCopy else {
             report("store check: only a test's copy of the app runs it")
             return
         }
