@@ -39,7 +39,7 @@ void StrokeWriter::stroke(Vec3 a, Vec3 b, double along, u32 stroke, u32 more) {
     }
 }
 
-void StrokeWriter::line(std::span<const Vec3> points, bool closed) {
+void StrokeWriter::line(std::span<const Vec3> points, bool closed, u32 more) {
     double along = 0.0;
     const usize count = points.size();
     const usize strokes = count < 2 ? 0 : count - 1 + (closed ? 1 : 0);
@@ -57,7 +57,8 @@ void StrokeWriter::line(std::span<const Vec3> points, bool closed) {
     for (usize k = 0; k < strokes; ++k) {
         const bool smoothAfter = strokes > 1 && smooth(k);
         stroke(at(k), at(k + 1), along, kStrokeLine,
-               (smoothBefore ? u32(kMarkSmoothA) : 0u) | (smoothAfter ? u32(kMarkSmoothB) : 0u));
+               more | (smoothBefore ? u32(kMarkSmoothA) : 0u) |
+                   (smoothAfter ? u32(kMarkSmoothB) : 0u));
         along += simd_length(at(k + 1) - at(k));
         smoothBefore = smoothAfter;
     }

@@ -265,6 +265,19 @@ enum MarkFlags : uint32_t {
     kMarkToneColor = 1u << 14,
     // With kMarkOwn: anchored on the view, a and b in points from its top left, over the model.
     kMarkView = 1u << 15,
+    // With kMarkOwn: it stands off its points on screen (MarkStand), square to the line from a to
+    // b, toward the side facing up the screen, by its offset: a dimension's, or a line's.
+    kMarkStandShift = 16, // MarkStand, two bits
+    kMarkStandMask = 0x3u << 16,
+    kMarkOffsetShift = 18, // its offset, in quarter points, signed, in the fourteen bits above
+};
+
+// How a stroke stands off its points (kMarkStandMask).
+enum MarkStand : uint32_t {
+    kStandNone = 0,
+    kStandLine = 1,  // both ends moved by the offset
+    kStandFromA = 2, // an extension line out from a, from a gap off it to just past the offset
+    kStandFromB = 3, // the same from b
 };
 
 enum MarkStroke : uint32_t {

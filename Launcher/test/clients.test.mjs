@@ -360,7 +360,7 @@ test("protocol 2: drawings are their session's own, heard of by it alone, and go
     assert.ok(one.welcome.groups.includes("drawing"));
     assert.ok(one.welcome.methods.includes("draw.set") && one.welcome.methods.includes("layers.set"));
     assert.equal(one.welcome.drawing.most, 64);
-    assert.deepEqual(one.welcome.drawing.items, ["line", "point", "text", "mesh", "legend"]);
+    assert.deepEqual(one.welcome.drawing.items, ["line", "point", "text", "mesh", "legend", "dimension"]);
     assert.deepEqual(one.welcome.drawing.maps, ["viridis", "inferno", "coolwarm", "grey"]);
     await assert.rejects(old.request("draw.set", { id: "d", items: [] }), (error) => error.code === -32601);
 

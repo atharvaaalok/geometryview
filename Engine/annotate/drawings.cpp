@@ -379,7 +379,8 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
     r.beginObject();
     LookPatch own;
     std::string name, kind, layout;
-    bool ok = true, hasKind = false, hasOffset = false;
+    bool ok = true, hasKind = false, hasOffset = false, standsOff = false;
+    std::optional<Point> from, to; // a dimension's
     u32 dimensions = 3;
     // A legend's map and range, kept apart until its kind is known.
     render::ColourMap legendMap = *render::namedColourMap("viridis");
@@ -464,6 +465,21 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
             } else {
                 ok = false;
                 why = "its align is not start, middle or end";
+            }
+        } else if (name == "offset" && r.peek() == Kind::Number) {
+            // A line's or a dimension's: how far it stands off its points, in points.
+            standsOff = true;
+            if (!numberIn(r, out.standOff, -kMaxPoints, kMaxPoints)) {
+                ok = false;
+                why = "its offset is not a number of points within 1,000";
+            }
+        } else if (name == "from" || name == "to") {
+            Point p;
+            if (drawnPoint(r, p, dimensions)) {
+                (name == "from" ? from : to) = p;
+            } else {
+                ok = false;
+                why = fmt("its {} is not two or three numbers within a thousand kilometres", name);
             }
         } else if (name == "offset") {
             hasOffset = true;
@@ -647,16 +663,44 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
     common.over(out.look);
     own.over(out.look);
     if (!hasKind || (kind != "line" && kind != "point" && kind != "text" && kind != "mesh" &&
-                     kind != "legend")) {
-        why = hasKind ? fmt("its kind, {}, is not line, point, text, mesh or legend", kind)
-                      : "it has no kind: line, point, text, mesh or legend";
+                     kind != "legend" && kind != "dimension")) {
+        why = hasKind
+                  ? fmt("its kind, {}, is not line, point, text, mesh, legend or dimension", kind)
+                  : "it has no kind: line, point, text, mesh, legend or dimension";
         return false;
     }
-    out.kind = kind == "line"    ? DrawItem::Kind::Line
-               : kind == "point" ? DrawItem::Kind::Point
-               : kind == "text"  ? DrawItem::Kind::Text
-               : kind == "mesh"  ? DrawItem::Kind::Mesh
-                                 : DrawItem::Kind::Legend;
+    out.kind = kind == "line"        ? DrawItem::Kind::Line
+               : kind == "point"     ? DrawItem::Kind::Point
+               : kind == "text"      ? DrawItem::Kind::Text
+               : kind == "mesh"      ? DrawItem::Kind::Mesh
+               : kind == "dimension" ? DrawItem::Kind::Dimension
+                                     : DrawItem::Kind::Legend;
+    if ((from || to) && out.kind != DrawItem::Kind::Dimension) {
+        why = fmt("a {} has no {}; a dimension has", kind, from ? "from" : "to");
+        return false;
+    }
+    if (standsOff && out.kind != DrawItem::Kind::Line && out.kind != DrawItem::Kind::Dimension) {
+        why = out.kind == DrawItem::Kind::Text
+                  ? "a text's offset is two numbers, in points, right and down"
+                  : fmt("a {} has no offset", kind);
+        return false;
+    }
+    if (out.kind == DrawItem::Kind::Dimension) {
+        // Between its two points, in the model, its value set beside it.
+        if (!from || !to || !out.points.empty()) {
+            why = "a dimension has from and to, and no other points";
+            return false;
+        }
+        if (out.look.onView) {
+            why = "a dimension is drawn in the model, not on the view";
+            return false;
+        }
+        if (hasOffset) {
+            why = "a dimension's offset is one number, in points, how far it stands off";
+            return false;
+        }
+        out.points = {*from, *to};
+    }
     if (!meshKey.empty() && out.kind != DrawItem::Kind::Mesh) {
         why = fmt("a {} has no {}; a mesh has", kind, meshKey);
         return false;
@@ -737,7 +781,8 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
         why = "a line has two points or more";
         return false;
     }
-    if (out.kind != DrawItem::Kind::Line && out.points.size() != 1) {
+    if (out.kind != DrawItem::Kind::Line && out.kind != DrawItem::Kind::Dimension &&
+        out.points.size() != 1) {
         why = fmt("a {} has one point, its at", kind);
         return false;
     }
@@ -746,9 +791,9 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
         return false;
     }
     if (hasOffset && out.kind != DrawItem::Kind::Text) {
-        why = fmt("a {} has no offset: only a text moves off its point, and lift stands a line "
-                  "off a face",
-                  kind);
+        why = out.kind == DrawItem::Kind::Line
+                  ? "a line's offset is one number, in points, how far it stands off"
+                  : fmt("a {} has no offset", kind);
         return false;
     }
     if (dimensions < 3 && !out.look.onView) {
@@ -1366,10 +1411,45 @@ void Drawings::build(const scene::Scene& scene, Marks& marks, std::vector<DrawnI
             case DrawItem::Kind::Line: {
                 StrokeWriter strokes(marks, mark, flags, {look.width, color, lookWord});
                 std::vector<Vec3> points(item.points.size());
+                // Standing off its points, each stroke square to itself on screen.
+                const u32 stand = item.standOff != 0.0f ? standing(kStandLine, item.standOff) : 0u;
                 for (const std::array<float, 12>& frame : frames) {
                     std::transform(item.points.begin(), item.points.end(), points.begin(),
                                    [&](const Point& p) { return place(frame, p); });
-                    strokes.line(points, item.closed);
+                    strokes.line(points, item.closed, stand);
+                }
+                if (const std::optional<Aabb> box = strokes.bounds()) {
+                    widen(*box);
+                }
+                break;
+            }
+            case DrawItem::Kind::Dimension: {
+                // Its line between its points, an arrow at each end, standing off them on screen
+                // by its offset, an extension line out from each; its value, its own text or its
+                // length, set beside its line by the label service, with no pin.
+                StrokeWriter strokes(marks, mark, flags, {look.width, color, lookWord});
+                const u32 stand = standing(kStandLine, item.standOff);
+                const Vec3 p0 = simd_make_double3(item.points[0][0], item.points[0][1],
+                                                  item.points[0][2]),
+                           p1 = simd_make_double3(item.points[1][0], item.points[1][1],
+                                                  item.points[1][2]);
+                const std::vector<u32> value = render::codePoints(
+                    item.text.empty() ? tickText(simd_distance(p0, p1)) : item.text);
+                for (const std::array<float, 12>& frame : frames) {
+                    const Vec3 from = placed(frame, p0), to = placed(frame, p1);
+                    strokes.stroke(from, to, 0.0, kStrokeLine, stand);
+                    for (const auto& [head, tail] : {std::pair{from, to}, std::pair{to, from}}) {
+                        strokes.stroke(head, tail, 0.0, kStrokeArrow, stand);
+                        strokes.stroke(head, tail, 0.0, kStrokeArrow, stand | kMarkSecond);
+                    }
+                    if (item.standOff != 0.0f) {
+                        strokes.stroke(from, to, 0.0, kStrokeLine,
+                                       standing(kStandFromA, item.standOff));
+                        strokes.stroke(from, to, 0.0, kStrokeLine,
+                                       standing(kStandFromB, item.standOff));
+                    }
+                    marks.texts.push_back({from, to, value, mark, tone, look.color, look.opacity,
+                                           item.size, item.standOff});
                 }
                 if (const std::optional<Aabb> box = strokes.bounds()) {
                     widen(*box);

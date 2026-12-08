@@ -13,6 +13,9 @@ What extensions still couldn't build.
   section cuts it; `outline: false`, with no outline round it; and `edges` with a look of their
   own (colour or tone, width, pattern, how they show where hidden), its creases, border and
   outline drawn as its own lines, the outline found again as the view turns. Or `edges: false`, none.
+- **Dimensions** (protocol 2.2): a drawing's `dimension` item measures from `from` to `to`, its line
+  standing off by `offset` points with extension lines and arrows, its value its `text` or its
+  length, set beside it by the label service without a pin. A line takes an `offset` too.
 
 ### Changed
 

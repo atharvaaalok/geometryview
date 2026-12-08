@@ -1285,6 +1285,12 @@ TEST_CASE("the WebGPU renderer draws extensions' drawings as Metal does") {
             {"kind": "mesh", "positions": [54, 20, 0, 64, 20, 0, 59, 30, 0, 59, 25, 16],
              "triangles": [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3], "colour": "#d06020",
              "outline": false, "edges": false},
+            {"kind": "dimension", "from": [-6, -14, 0], "to": [52, -14, 0], "offset": 14,
+             "colour": "#6040a0"},
+            {"kind": "dimension", "from": [64, 20, 0], "to": [64, 30, 0], "offset": -10,
+             "text": "10", "tone": "accent", "size": 8},
+            {"kind": "line", "points": [[0, 32, 0], [40, 32, 0]], "offset": 6,
+             "pattern": "dashed", "colour": "#106080"},
             )" + fieldSheet(30, 50, 34, 50, 22, "\"viridis\"") +
                                      R"(]},
           {"id": "hud", "look": {"anchor": "view"}, "items": [

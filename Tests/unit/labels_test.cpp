@@ -171,6 +171,35 @@ TEST_CASE("values are left out where cut away, off the view or behind the eye") 
     CHECK(layoutLabels(dimension(at(-0.1, 0, 2), at(0.1, 0, 2), "40"), view).glyphs.empty());
 }
 
+TEST_CASE("a drawing's dimension's value stands off with its line, in its own size and colour") {
+    const LabelView view = flatView();
+    const float gap = 6.0f;
+    // A level line from 75 to 125 pixels across, at 50 down, standing 10 points (20 pixels) up the
+    // screen; its value beside it there, 10 points high, red at half opacity.
+    Marks marks = dimension(at(-0.5, 0, 0), at(0.5, 0, 0), "40");
+    marks.texts[0].offset = 10.0f;
+    marks.texts[0].size = 10.0f;
+    marks.texts[0].color = 0xFF0000FFu;
+    marks.texts[0].opacity = 0.5f;
+    const LabelLayout stood = layoutLabels(marks, view);
+    REQUIRE(stood.glyphs.size() == 2);
+    const float em = 20.0f, half = 0.349f * em;
+    CHECK(stood.glyphs[0].scale == doctest::Approx(em / render::kLabelAtlasEm));
+    CHECK(middleOf(stood.glyphs).x == doctest::Approx(100.0f).epsilon(1e-4));
+    CHECK(middleOf(stood.glyphs).y == doctest::Approx(50.0f - 20.0f - half - gap).epsilon(1e-4));
+    CHECK(stood.glyphs[0].ink == 0x800000FFu);
+
+    // Standing the other way, below its points, its value still above its line.
+    marks.texts[0].offset = -10.0f;
+    const LabelLayout below = layoutLabels(marks, view);
+    REQUIRE(below.glyphs.size() == 2);
+    CHECK(middleOf(below.glyphs).y == doctest::Approx(50.0f + 20.0f - half - gap).epsilon(1e-4));
+
+    // Stood off the view: left out.
+    marks.texts[0].offset = 60.0f;
+    CHECK(layoutLabels(marks, view).glyphs.empty());
+}
+
 TEST_CASE("values take their tone's colour, a halo of the sheet's, and step back for a focus") {
     LabelView view = flatView();
     Marks marks = dimension(at(-0.5, 0.5, 0), at(0.5, 0.5, 0), "1", 0, Tone::Critical);

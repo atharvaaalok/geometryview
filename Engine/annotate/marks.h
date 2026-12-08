@@ -88,6 +88,12 @@ struct MarkText {
     std::vector<u32> text; // its code points
     u32 mark = 0;          // its item's place among the items
     Tone tone = Tone::Note;
+    // A drawing's dimension's (protocol-2.md, "A dimension"): its own colour, opacity and height,
+    // and how far its line stands off its points, in points toward the side facing up the screen.
+    std::optional<u32> color{}; // RGBA8; its tone's without
+    float opacity = 1.0f;
+    float size = 0.0f; // points; 0 for the labels'
+    float offset = 0.0f;
 };
 
 /// Text an extension places itself (api/2 drawings' fixed text): at a point in the model or on the

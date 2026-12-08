@@ -183,7 +183,7 @@ export function welcome(version, surface = "browser", protocol = 1) {
       },
       drawing: {
         most: kDrawingsPerSession,
-        items: ["line", "point", "text", "mesh", "legend"],
+        items: ["line", "point", "text", "mesh", "legend", "dimension"],
         maps: ["viridis", "inferno", "coolwarm", "grey"],
         shapes: ["disc", "square", "diamond", "cross"],
         hidden: ["dashed", "hide", "faint", "over"],

@@ -218,11 +218,12 @@ session that set it: only that session can replace or clear it, or hear of its i
 
 | Kind | Fields | Draws |
 |---|---|---|
-| `line` | `points`: two or more; `closed`: back to the first | Strokes between the points |
+| `line` | `points`: two or more; `closed`: back to the first; `offset` (below, "A dimension") | Strokes between the points |
 | `point` | `at`; `shape`: `disc` (the default), `square`, `diamond` or `cross`; `size` in points: 6, or 10 for a cross | A dot, or a cross. It stands off a face by half its size, so one on a face shows whole. |
 | `text` | `at`; `text`: 1 to 1,000 characters; `layout`, `size`, `offset`, `align` (below) | Text, on the engine's atlas |
 | `mesh` | `positions`: `x, y, z` a point, flat, three points or more; `triangles`: three indices into them a triangle, counter-clockwise seen from outside; `cap`, `outline`, `edges` (below) | A surface in the model, drawn as parts are (below) |
 | `legend` | `at`: `[x, y]` on the view; `range`; `map`, `title`, `ticks`, `bar`, `direction` (below) | A key to a colour map: a bar of its colours, ticked, with values and a title |
+| `dimension` | `from`, `to`: points in the model; `offset`, `text`, `size` (below) | A dimension line between them, an arrow at each end, its value beside it |
 
 **An item's `id`**, if it has one, is 1 to 64 letters, digits and `. _ : -`, another than its
 drawing's other items'. A mesh with an id keeps its points: drawn again by its id alone, with no
@@ -291,6 +292,26 @@ A phantom, a part where it could be, is see-through, open where cut, and lined i
 - **A new time step is a new field:** drawn again with the same positions and triangles and other
   values, the mesh isn't packed again, and only its values reach the GPU. Give the mesh an id and
   send its values alone (below).
+
+**A dimension** measures from one point to another in the model, as a drawing does:
+
+```json
+{ "kind": "dimension", "from": [0, 0, 0], "to": [120, 0, 0], "offset": 24 }
+```
+
+- **Its line stands off its points** by `offset`, in points, square to itself on the screen,
+  toward the side facing up the screen; a negative offset, the other way. An extension line runs
+  out from each point, from a small gap off it to just past the line. Without an offset, the line
+  is drawn between the points, with no extension lines.
+- **Its value** is `text`, or the distance between its points in the model's units, in four
+  figures. The label service sets it beside its line on the side facing up the screen, as the
+  kit's dimensions are set, with no pin. Where it can't fit, it goes on the other side, or slides
+  in from the view's edge, or is left out, the line still drawn. `size` is its height in points.
+- **Its look is its own:** colour or tone, opacity and width are its line's, its arrows' and its
+  value's. `pattern`, `hidden` and `lift` are its line's.
+- **A line stands off its points too,** given an `offset`: each of its strokes square to itself on
+  the screen, so a line along a part's edge can be drawn beside it, not on it.
+- **It can't be on the view:** text there is placed where it is put.
 
 **A legend** is always on the view, `at` its top left, in points from the view's top left:
 
@@ -647,7 +668,7 @@ console runs an extension: `geometryViewExtensions.start({id, name, version, mod
 As version 1's: additions raise the minor version (`2.0`, `2.1`, …). A viewer speaks version 1
 beside version 2, and the handshake picks.
 - **2.2** (GeometryView 0.13) added to 2.1: a mesh's `cap`, `outline` and `edges`, listed in
-  the welcome's `drawing.mesh`.
+  the welcome's `drawing.mesh`; the `dimension` item, in `drawing.items`; and a line's `offset`.
 - **2.1** (GeometryView 0.12) added to 2.0 (0.11): `files.read`, an open file's bytes, offered to
   the person's own programs and to packages whose manifest asks for `permissions.files: ["open"]`;
   and what version 1.2 added.

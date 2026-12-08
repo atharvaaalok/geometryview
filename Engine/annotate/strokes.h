@@ -10,7 +10,9 @@
 #include "math/geometry.h"
 #include "shaders/shared/gpu_types.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <optional>
 #include <span>
 #include <vector>
@@ -23,6 +25,13 @@ inline constexpr Frame kIdentityFrame = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
 
 /// `p` placed by `frame`.
 Vec3 placed(const Frame& frame, Vec3 p);
+
+/// A stroke's flags for standing off its points (MarkStand) by `points`, toward the side facing
+/// up the screen.
+inline u32 standing(MarkStand stand, float points) {
+    const i32 quarters = i32(std::lround(std::clamp(points, -2047.0f, 2047.0f) * 4.0f));
+    return (u32(stand) << kMarkStandShift) | ((u32(quarters) & 0x3FFFu) << kMarkOffsetShift);
+}
 
 /// What an extension's stroke gives beyond its flags: MarkSegment's width in points (in b.w),
 /// colour and look word. All 0 for the kit's, which look as their tone and role say.
@@ -42,8 +51,9 @@ public:
     void stroke(Vec3 a, Vec3 b, double along, u32 stroke, u32 more = 0);
     /// Straight strokes through `points`, the length along them running on from one to the next,
     /// each end that turns less than 12 degrees into its neighbour marked smooth. A drawing turns
-    /// the same seen from anywhere, near enough, so this is known here, once.
-    void line(std::span<const Vec3> points, bool closed);
+    /// the same seen from anywhere, near enough, so this is known here, once. `more` goes into
+    /// each stroke's flags.
+    void line(std::span<const Vec3> points, bool closed, u32 more = 0);
 
     /// The box of the strokes written in the model, if any were.
     std::optional<Aabb> bounds() const {

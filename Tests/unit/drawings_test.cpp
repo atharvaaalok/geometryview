@@ -4,6 +4,7 @@
 #include "annotate/drawings.h"
 #include "base/fmt.h"
 #include "render/colour_maps.h"
+#include "render/labels.h"
 
 #include <doctest/doctest.h>
 
@@ -105,7 +106,7 @@ TEST_CASE("an item that can't be drawn is skipped in its place, and said; the re
           std::vector<std::string>{
               "Item 0: a line has two points or more.",
               "Item 1: its colour is not \"#rrggbb\" or \"#rrggbbaa\".",
-              "Item 2: its kind, wave, is not line, point, text, mesh or legend.",
+              "Item 2: its kind, wave, is not line, point, text, mesh, legend or dimension.",
               "Item 3: a point in the model is three numbers; two are for the view.",
               "Item 4: the label service lays out text in the model, not on the view.",
               "Item 5: one on the view has no frame.",
@@ -116,8 +117,7 @@ TEST_CASE("an item that can't be drawn is skipped in its place, and said; the re
               "Item 11: its triangles are not indices into its positions.",
               "Item 12: a triangle's index is past its positions.",
               "Item 13: a line has no triangles.",
-              "Item 15: a line has no offset: only a text moves off its point, and lift stands "
-              "a line off a face.",
+              "Item 15: a line's offset is one number, in points, how far it stands off.",
               "Item 16: its pattern is not a pattern's name, or a dash list in points of 2, 4, 6 "
               "or 8 lengths, or 1 or 3, which repeat.",
           });
@@ -130,6 +130,121 @@ TEST_CASE("an item that can't be drawn is skipped in its place, and said; the re
     CHECK(mesh.points.size() == 3);
     CHECK(mesh.points[1] == Point{1, 0, 0});
     CHECK(mesh.triangles == std::vector<u32>{2, 1, 0});
+}
+
+TEST_CASE("a dimension has from and to in the model; an offset is a line's or a dimension's") {
+    const Drawing drawing = read(R"({"id": "d", "items": [
+        {"kind": "dimension", "from": [0, 0, 0]},
+        {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0], "points": [[0, 0, 0]]},
+        {"kind": "dimension", "from": [0, 0], "to": [1, 0], "anchor": "view"},
+        {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0], "offset": [0, 8]},
+        {"kind": "dimension", "from": [0, 0, 0], "to": "far"},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "from": [0, 0, 0]},
+        {"kind": "point", "at": [0, 0, 0], "offset": 3},
+        {"kind": "text", "at": [0, 0, 0], "text": "A", "offset": 3},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "offset": 2000},
+        {"kind": "dimension", "from": [0, 0, 0], "to": [3, 4, 0], "offset": -12.5,
+         "text": "5 m", "size": 14},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "offset": 6}]})");
+    REQUIRE(drawing.items.size() == 11);
+    CHECK(drawing.skipped ==
+          std::vector<std::string>{
+              "Item 0: a dimension has from and to, and no other points.",
+              "Item 1: a dimension has from and to, and no other points.",
+              "Item 2: a dimension is drawn in the model, not on the view.",
+              "Item 3: a dimension's offset is one number, in points, how far it stands off.",
+              "Item 4: its to is not two or three numbers within a thousand kilometres.",
+              "Item 5: a line has no from; a dimension has.",
+              "Item 6: a point has no offset.",
+              "Item 7: a text's offset is two numbers, in points, right and down.",
+              "Item 8: its offset is not a number of points within 1,000.",
+          });
+    const DrawItem& dimension = drawing.items[9];
+    CHECK(dimension.kind == DrawItem::Kind::Dimension);
+    CHECK(dimension.points == std::vector<Point>{{0, 0, 0}, {3, 4, 0}});
+    CHECK(dimension.standOff == -12.5f);
+    CHECK(dimension.text == "5 m");
+    CHECK(drawing.items[10].standOff == 6.0f);
+}
+
+TEST_CASE("a dimension builds its line, arrows and extension lines standing off, and its value") {
+    const scene::Scene scene;
+    Drawings drawings;
+    drawings.set("c1", read(R"({"id": "d", "items": [
+        {"kind": "dimension", "from": [0, 0, 0], "to": [3, 4, 0], "offset": 12, "color": "#0000ff"},
+        {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0], "text": "Gap", "size": 14,
+         "tone": "caution"},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0], [1, 1, 0]], "offset": -2.25}]})"),
+                 scene);
+    Marks marks;
+    std::vector<DrawnItem> items;
+    drawings.build(scene, marks, items);
+    REQUIRE(items.size() == 3);
+    const auto stand = [](const MarkSegment& s) {
+        return (s.flags & kMarkStandMask) >> kMarkStandShift;
+    };
+    const auto offset = [](const MarkSegment& s) {
+        return float(i32(s.flags) >> kMarkOffsetShift) / 4.0f;
+    };
+
+    // Standing 12 points off: its line, two arrows of two strokes, and an extension line from
+    // each point, each in its own colour.
+    std::vector<const MarkSegment*> first;
+    for (const MarkSegment& s : marks.segments) {
+        if (s.mark == 0) {
+            first.push_back(&s);
+        }
+    }
+    REQUIRE(first.size() == 7);
+    CHECK(strokeOf(*first[0]) == kStrokeLine);
+    CHECK(stand(*first[0]) == kStandLine);
+    CHECK(offset(*first[0]) == 12.0f);
+    for (usize k = 1; k < 5; ++k) {
+        CHECK(strokeOf(*first[k]) == kStrokeArrow);
+        CHECK(stand(*first[k]) == kStandLine);
+    }
+    CHECK(first[1]->a.x == 0.0f);
+    CHECK(first[3]->a.x == 3.0f);
+    CHECK((first[2]->flags & kMarkSecond) != 0);
+    CHECK(stand(*first[5]) == kStandFromA);
+    CHECK(stand(*first[6]) == kStandFromB);
+    CHECK(offset(*first[6]) == 12.0f);
+    for (const MarkSegment* s : first) {
+        CHECK((s->flags & kMarkOwn) != 0);
+        CHECK(s->color == 0xFFFF0000u);
+    }
+
+    // Its value: its length, set by the label service from its line, standing off with it.
+    REQUIRE(marks.texts.size() == 2);
+    CHECK(marks.texts[0].text == render::codePoints("5"));
+    CHECK(marks.texts[0].mark == 0);
+    CHECK(marks.texts[0].offset == 12.0f);
+    CHECK(marks.texts[0].color == 0xFFFF0000u);
+    CHECK(marks.pins.empty());
+    // Its own text, its own size and tone; on its points, no extension lines.
+    CHECK(marks.texts[1].text == render::codePoints("Gap"));
+    CHECK(marks.texts[1].size == 14.0f);
+    CHECK(marks.texts[1].tone == Tone::Caution);
+    CHECK_FALSE(marks.texts[1].color.has_value());
+    usize second = 0;
+    for (const MarkSegment& s : marks.segments) {
+        if (s.mark == 1) {
+            ++second;
+            CHECK(offset(s) == 0.0f);
+        }
+    }
+    CHECK(second == 5);
+
+    // A line standing off: each of its strokes, by its offset, the other way.
+    usize line = 0;
+    for (const MarkSegment& s : marks.segments) {
+        if (s.mark == 2) {
+            ++line;
+            CHECK(stand(s) == kStandLine);
+            CHECK(offset(s) == -2.25f);
+        }
+    }
+    CHECK(line == 2);
 }
 
 TEST_CASE("a drawing without an id or items, or past a limit, is refused whole") {

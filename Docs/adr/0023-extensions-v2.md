@@ -174,6 +174,15 @@ base, and the iPhone, with no launcher, has no packages until X8.
   from 1 to 126, and ghosts' from 1 to 62.
 - **`edges: false`**, and `edges` with a look, set `kStateNoEdges`, which the edge passes skip.
 
+**As built (0.13, dimensions):**
+- **A `dimension` item `{from, to, offset, text}`:** its line, an arrow at each end, an extension
+  line from each point, and its value set by the label service from its line, as the kit's
+  dimensions' are (`MarkText`, now with its own colour, opacity, size and offset), with no pin.
+- **Standing off is the shaders' work:** a stroke carries how it stands off (`kMarkStandMask`) and
+  by how many quarter points (`kMarkOffsetShift`) in its flags, and the marks' vertex shader moves
+  its two ends on screen square to it, toward the side facing up the screen, as the layout sets the
+  value. A turning view sends nothing again. A line's `offset` uses the same bits on each stroke.
+
 **As built (X2, fields):**
 - **Fields are on drawn meshes, not on the model's parts.** A part's packed vertices are welded,
   split at creases, reordered and copied between meshlets, and a refinement replaces them, so
@@ -709,7 +718,8 @@ sheet of its own.
   `hide: faint`, through Drawing. *Built (0.13):* `cap: false`, `edges` with a look of their own,
   and `outline` (below, "As built (0.13, phantoms)").
 - **Dimension stand-offs:** lines and text placed by the linter with offsets in points, using the
-  label service for the value if it likes.
+  label service for the value if it likes. *Built (0.13):* the `dimension` item and a line's
+  `offset` (above, "As built (0.13, dimensions)").
 
 **A simulation viewer:** per-vertex scalars on parts through a colour map with a legend
 (Appearance); time steps by sending the next field, batched by frame; its controls as an HTML panel.
@@ -733,7 +743,7 @@ pin looks if they want them.
 |---|---|---|
 | X0 | This ADR, and its drafts made the reference | Built: the drafts became the reference documents above, and went |
 | X1 | The kit split: the annotate code onto a capability layer and hook points, no visible change; the layer check keeps the kit to them | Built, but for four capabilities the kit still calls privately (below) |
-| X2 | `api/2` Appearance and Drawing with explicit looks; colour maps and a legend; the cost of replacing a large mesh each time step | Built: appearances, drawings of lines, points, text, meshes and legends, colour maps; a drawn mesh's own edges, outline and cap in 0.13; not images |
+| X2 | `api/2` Appearance and Drawing with explicit looks; colour maps and a legend; the cost of replacing a large mesh each time step | Built: appearances, drawings of lines, points, text, meshes and legends, colour maps; a drawn mesh's own edges, outline and cap, dimensions and lines that stand off, in 0.13; not images |
 | X3 | Hooks, from outside; the person's order | Built: hover, click, card, toolbar; the order in the Programs view |
 | X4 | The inside runtime on the page and the iPhone: a frame with an opaque origin per extension, its Worker inside; permissions | Built: the sandbox, one hub a viewer, network origins, budgets, safe mode |
 | X5 | The Mac runtime: the spike (a hover's round trip within 4 ms, start cost, memory), then the hidden WKWebView, or JavaScriptCore if it doesn't fit | Built: WebKit, the app with the network and the helpers behind an offline service; both hubs |

@@ -903,11 +903,21 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
                 ny = -ny;
             }
         }
-        const float halfWidth = 0.5f * float(text.text.size()) * render::kLabelAdvance * s.em;
-        const float reach = float(std::abs(nx)) * halfWidth + float(std::abs(ny)) * s.capHalf;
+        // A drawing's dimension's line stands off its points that way, as the shaders draw it; its
+        // value is set beside it there, at its own height.
+        const simd_float2 line =
+            m.pixel + simd_make_float2(float(nx), float(ny)) * (text.offset * view.pixelsPerPoint);
+        if (text.offset != 0.0f && !clear.holds(line)) {
+            continue;
+        }
+        const Sizes own(text.size > 0.0f ? view.pixelsPerPoint * text.size / kLabelPoints
+                                         : view.pixelsPerPoint);
+        const Sizes& ts = text.size > 0.0f ? own : s;
+        const float halfWidth = 0.5f * float(text.text.size()) * render::kLabelAdvance * ts.em;
+        const float reach = float(std::abs(nx)) * halfWidth + float(std::abs(ny)) * ts.capHalf;
         const simd_float2 across = simd_make_float2(float(nx), float(ny)) * (reach + s.gap);
         const auto slid = [&](simd_float2 c) {
-            const Rect box = s.text(c, text.text.size());
+            const Rect box = ts.text(c, text.text.size());
             if (box.x1 - box.x0 <= clear.x1 - clear.x0) {
                 c.x += std::max(clear.x0 - box.x0, 0.0f) - std::max(box.x1 - clear.x1, 0.0f);
             }
@@ -920,26 +930,26 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         // and this is its only shape: one pin's width and a gap farther out.
         const simd_float2 past =
             simd_make_float2(float(nx), float(ny)) * (reach + 2.0f * (s.pin + s.gap));
-        std::array<simd_float2, 8> tries = {m.pixel + across,       m.pixel - across,
-                                            m.pixel + past,         m.pixel - past,
-                                            slid(m.pixel + across), slid(m.pixel - across)};
+        std::array<simd_float2, 8> tries = {line + across,       line - across,
+                                            line + past,         line - past,
+                                            slid(line + across), slid(line - across)};
         usize tried = 6;
         // Within a detail view's ring, just outside it too, either side.
-        if (const Ring& ring = taken.ring(); ring.active() && ring.encloses(m.pixel)) {
+        if (const Ring& ring = taken.ring(); ring.active() && ring.encloses(line)) {
             const simd_float2 n = simd_make_float2(float(nx), float(ny));
-            tries[tried++] = m.pixel + n * (ring.exit(m.pixel, n) + reach + s.gap);
-            tries[tried++] = m.pixel - n * (ring.exit(m.pixel, -n) + reach + s.gap);
+            tries[tried++] = line + n * (ring.exit(line, n) + reach + s.gap);
+            tries[tried++] = line - n * (ring.exit(line, -n) + reach + s.gap);
         }
         bool placed = false;
         for (usize t = 0; t < tried; ++t) {
             const simd_float2 c = tries[t];
-            const Rect box = s.text(c, text.text.size());
+            const Rect box = ts.text(c, text.text.size());
             if (box.inside(clear) && !taken.blocks(box)) {
                 taken.add(box);
                 out.valueBoxes.push_back(box.rect());
-                const float alpha = alphaOf(text.mark);
-                texts.push_back(
-                    {text.text, c, s.em, inks.tone(text.tone, alpha), inks.sheet(c.y, alpha)});
+                const float alpha = alphaOf(text.mark) * text.opacity;
+                texts.push_back({text.text, c, ts.em, inkOf(text.color, text.tone, alpha),
+                                 inks.sheet(c.y, alpha)});
                 placed = true;
                 break;
             }
