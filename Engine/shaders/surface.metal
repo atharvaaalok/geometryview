@@ -100,7 +100,6 @@ struct SurfaceVertex {
     float field;
     uint id [[flat]];
     uint flags [[flat]]; // state flags in the low byte, the body's tag in the next, its look above
-    uint litColor [[flat]]; // RGBA8, lit in by an extension; 0 for the style's hover colour
 };
 
 // What the fragment stage sees: the vertex without its clip distances.
@@ -111,7 +110,6 @@ struct SurfaceFragmentIn {
     float field;
     uint id [[flat]];
     uint flags [[flat]];
-    uint litColor [[flat]]; // RGBA8, lit in by an extension; 0 for the style's hover colour
 };
 
 struct SurfaceOutput {
@@ -319,10 +317,12 @@ decodeVertex(const device Meshlet& m, const device GpuDefinition& definition,
     out.flags = flags | open | (shell ? kFlagShell : 0) | (faceGhost ? kFlagFaceGhost : 0) |
                 (annotation ? kFlagAnnotation : 0) | (litUp ? kFlagLit : 0) | tag << 8 |
                 (look & kLookIndex) << 16;
+    // A drawing's field: its look's second texel is where its values start in the palette. A part
+    // with none that an extension lights in a colour of its own carries which in its place, as -1
+    // less its index in FrameUniforms.litColors (-2 to -8): a value more to each vertex costs a
+    // large model's every frame, lit or not.
     const uint litIndex = (state.flags & kStateLitColorMask) >> kStateLitColorShift;
-    out.litColor = litUp ? frame.litColors[litIndex / 4][litIndex % 4] : 0;
-    // A drawing's field: its look's second texel is where its values start in the palette.
-    out.field = -1.0;
+    out.field = litUp && litIndex != 0 ? -1.0 - float(litIndex) : -1.0;
     if ((state.flags & kStateField) != 0) {
         out.field = as_type<float>(palette[palette[(look & kLookIndex) * 3 + 1] + vertexIndex]);
     }
@@ -770,7 +770,9 @@ static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant Fram
     const bool hovered = in.id >= frame.hoverFirst && in.id < frame.hoverEnd;
     const bool litUp = (in.flags & kFlagLit) != 0; // an extension's, as hover lights a part
     // In the extension's colour, if it gave one; hovered, in the style's.
-    const float3 lift = !hovered && in.litColor != 0 ? texelColor(in.litColor) : style.hover;
+    const uint litIndex = litUp && in.field < -1.5 ? min(uint(round(-1.0 - in.field)), 7u) : 0;
+    const uint litColor = frame.litColors[litIndex / 4][litIndex % 4];
+    const float3 lift = !hovered && litColor != 0 ? texelColor(litColor) : style.hover;
     if (kShellLayer == kShellBack) {
         // The shell's far walls lie under everything, over the sheet they are mixed into.
         const float3 wall = mix(color, style.sheetTop, 0.55);

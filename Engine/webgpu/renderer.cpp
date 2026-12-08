@@ -346,7 +346,7 @@ struct Renderer::State {
     wgpu::ComputePipeline occlusion;
     wgpu::RenderPipeline sheet, resolve;
     // By whether the style draws outlines: without, the tag search and the fold are left out.
-    std::array<wgpu::RenderPipeline, 2> composite;
+    std::array<std::array<wgpu::RenderPipeline, 2>, 2> composite; // [outlines][quiet]
     std::unordered_map<u32, wgpu::RenderPipeline> pipelines;
     wgpu::Sampler linearClamp;
 
@@ -417,6 +417,7 @@ struct Renderer::State {
     u64 stateVersion = ~u64(0);
     bool hasGhosts = false, hasShells = false;
     bool hasFaded = false;     // a part faded by an opacity of its own (kStateFaded)
+    bool hasQuiet = false;     // a drawing's mesh with no outline of its own (kStateNoOutline)
     bool hasSelection = false; // a part or a face, whose edges a style without creases highlights
 
     // Natively, map callbacks run when the renderer processes events at each frame; in the
@@ -690,11 +691,13 @@ struct Renderer::State {
         wgpu::ColorTargetState output{};
         output.format = outputFormat;
         for (const bool outlines : {false, true}) {
-            const wgpu::ConstantEntry entries[] = {constant("kOutlines", outlines)};
-            composite[outlines] =
-                screenPipeline(postModule, "compositeFragment", compositePipelineLayout, &output, 1,
-                               nullptr, outlines ? "composite" : "composite without outlines",
-                               entries);
+            for (const bool quiet : {false, true}) {
+                const wgpu::ConstantEntry entries[] = {constant("kOutlines", outlines),
+                                                       constant("kQuiet", quiet)};
+                composite[outlines][quiet] = screenPipeline(
+                    postModule, "compositeFragment", compositePipelineLayout, &output, 1, nullptr,
+                    outlines ? "composite" : "composite without outlines", entries);
+            }
         }
 
         // The overlay takes away the ink beneath it, by its alpha; the cube writes pick ids and
@@ -1520,6 +1523,7 @@ struct Renderer::State {
         std::vector<GpuState> gpu(std::max<usize>(words.size(), 1));
         hasGhosts = false;
         hasFaded = false;
+        hasQuiet = false;
         hasShells = false;
         hasSelection = false;
         for (usize o = 0; o < words.size(); ++o) {
@@ -1530,6 +1534,8 @@ struct Renderer::State {
                                     (words[o].flags & kStateHidden) == 0);
             hasSelection =
                 hasSelection || (words[o].flags & (kStateSelected | kStateFaceSelected)) != 0;
+            hasQuiet = hasQuiet || ((words[o].flags & kStateNoOutline) != 0 &&
+                                    (words[o].flags & kStateHidden) == 0);
             hasShells = hasShells || (look & kLookShell) != 0;
         }
         states = buffer(gpu.size() * sizeof(GpuState), U::Storage | U::CopyDst, "states");
@@ -2199,7 +2205,7 @@ struct Renderer::State {
     // The accumulated colour, inked, shaded and outlined, over the sheet, into the pass's target.
     void encodeComposite(wgpu::RenderPassEncoder& pass) {
         const u32 offset = u32(kViewSlot * kUniformStride);
-        pass.SetPipeline(composite[render::drawsOutlines(style)]);
+        pass.SetPipeline(composite[render::drawsOutlines(style)][hasQuiet]);
         pass.SetBindGroup(0, sceneGroup, 1, &offset);
         pass.SetBindGroup(1, compositeGroup);
         pass.Draw(3);

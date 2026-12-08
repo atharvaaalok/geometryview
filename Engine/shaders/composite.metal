@@ -21,6 +21,9 @@ using namespace metal;
 // Whether the style draws outlines. Without them the search below would find nothing: its nearest
 // samples are half a pixel away, where a line of no width covers nothing.
 constant bool kOutlines [[function_constant(8)]];
+// Whether some body has no outline of its own (kTagQuiet): only then are its borders asked whose
+// they are, which costs the search below its depth reads.
+constant bool kQuiet [[function_constant(16)]];
 
 constant float2 kDirections[8] = {
     float2(1.0, 0.0),  float2(0.7071, 0.7071),   float2(0.0, 1.0),  float2(-0.7071, 0.7071),
@@ -89,7 +92,7 @@ fragment CompositeOut compositeFragment(float4 position [[position]],
             // At a quiet body's border, the line is the nearer body's: none where it is the
             // quiet one, nor against the background.
             bool drawn = n.r != c.r;
-            if (drawn && (quietSolid(c.r) || quietSolid(n.r))) {
+            if (kQuiet && drawn && (quietSolid(c.r) || quietSolid(n.r))) {
                 // Depth is stored reversed: the nearer is the greater.
                 const bool nearer =
                     n.r == 0 || (c.r != 0 && depths.read(at(p)).r >= depths.read(at(p + o)).r);
@@ -101,7 +104,7 @@ fragment CompositeOut compositeFragment(float4 position [[position]],
                 solid = max(solid, lineCover(background || cut ? style.silhouette : style.partLine,
                                              distance));
             }
-            if (n.g != c.g && !quietGhost(c.g) && !quietGhost(n.g)) {
+            if (n.g != c.g && !(kQuiet && (quietGhost(c.g) || quietGhost(n.g)))) {
                 // The shell's outline is stronger than a ghost's, at the shell's own opacity, but
                 // never weaker than 0.6 k.
                 const bool background = c.g == 0 || n.g == 0;
@@ -114,8 +117,8 @@ fragment CompositeOut compositeFragment(float4 position [[position]],
     // A body folding in front of itself, such as a boss before its own plate: a step in depth
     // within one body. A step, not a kink: the second difference must be large in world terms and
     // large against the slope, so a curved surface seen edge on does not ink its facets.
-    if (kOutlines && style.fold > 0.0 && c.r != 0 && (c.r & kTagCap) == 0 && !quietSolid(c.r) &&
-        solid < 1.0) {
+    if (kOutlines && style.fold > 0.0 && c.r != 0 && (c.r & kTagCap) == 0 &&
+        !(kQuiet && quietSolid(c.r)) && solid < 1.0) {
         const int s = max(1, int(round(style.pixelsPerPoint)));
         const int2 left = p - int2(s, 0), right = p + int2(s, 0);
         const int2 down = p + int2(0, s), up = p - int2(0, s);

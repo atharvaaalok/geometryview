@@ -24,6 +24,7 @@ enum FunctionConstant : NSUInteger {
     kConstantLabelInk = 13,
     kConstantMarkOver = 14,
     kConstantFadedPass = 15,
+    kConstantQuiet = 16,
 };
 
 struct Pipelines {
@@ -61,7 +62,7 @@ struct Pipelines {
     // Inks the colour, then copies sample 0 of ids, depth and tags out of tile memory.
     id<MTLRenderPipelineState> resolveTile;
     // By whether the style draws outlines: without, the tag search and the fold are left out.
-    id<MTLRenderPipelineState> composite[2];
+    id<MTLRenderPipelineState> composite[2][2]; // [outlines][quiet]
     // Labels over the composited frame: their halos, then their ink.
     id<MTLRenderPipelineState> label[2];
     // A detail view's frame, copied into its square before the labels (ADR 0022 #7).

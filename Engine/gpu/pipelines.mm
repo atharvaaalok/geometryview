@@ -275,9 +275,10 @@ public:
     // Outlines and print texture, over the resolved image: each pixel's result is premultiplied
     // ink plus the colour beneath times the second source, what remains of it. Alpha blends the
     // same way, so a frame on a clear sheet comes out premultiplied.
-    id<MTLRenderPipelineState> composite(bool outlines) {
+    id<MTLRenderPipelineState> composite(bool outlines, bool quiet) {
         MTLFunctionConstantValues* constants = [MTLFunctionConstantValues new];
         [constants setConstantValue:&outlines type:MTLDataTypeBool atIndex:kConstantOutlines];
+        [constants setConstantValue:&quiet type:MTLDataTypeBool atIndex:kConstantQuiet];
         MTL4RenderPipelineDescriptor* descriptor = [MTL4RenderPipelineDescriptor new];
         descriptor.vertexFunctionDescriptor = function(@"sheetVertex");
         descriptor.fragmentFunctionDescriptor = function(@"compositeFragment", constants);
@@ -462,8 +463,11 @@ bool Pipelines::create(id<MTLDevice> device, id<MTLLibrary> library) {
                            {.blended = true, .ids = false, .clearsInk = true},
                            "Could not create the overlay pipeline");
     resolveTile = builder.tile(@"resolveTile", "Could not create the tile resolve pipeline");
-    composite[0] = builder.composite(false);
-    composite[1] = builder.composite(true);
+    for (const bool outlines : {false, true}) {
+        for (const bool quiet : {false, true}) {
+            composite[outlines][quiet] = builder.composite(outlines, quiet);
+        }
+    }
     label[0] = builder.label(false);
     label[1] = builder.label(true);
     detail = builder.detail();
@@ -480,8 +484,9 @@ bool Pipelines::create(id<MTLDevice> device, id<MTLLibrary> library) {
         !triangleMarks[1]) {
         return false;
     }
-    if (!shadow[0] || !shadow[1] || !sheet || !cube || !quad || !resolveTile || !composite[0] ||
-        !composite[1] || !label[0] || !label[1] || !detail || !ambientOcclusion) {
+    if (!shadow[0] || !shadow[1] || !sheet || !cube || !quad || !resolveTile || !composite[0][0] ||
+        !composite[0][1] || !composite[1][0] || !composite[1][1] || !label[0] || !label[1] ||
+        !detail || !ambientOcclusion) {
         return false;
     }
 
