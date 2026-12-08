@@ -3,6 +3,72 @@
 What each release changed, newest first. Releases before 0.11.2 are described in their notes on
 [GitHub](https://github.com/atharvaaalok/geometryview/releases).
 
+## 0.14.0 (unreleased)
+
+What the geometry linter's readiness review found, checked one by one and fixed where it held:
+dimensions that read well at any span and from any side, programs that run again cleanly, viewers
+offered what they do, hooks asked together, and tighter checks around extensions.
+
+### Added
+
+- **Dimensions** (protocol 2.3) take `side`, the direction in the model they stand off to, so one
+  no longer flips as the view turns. A short one draws its arrows outside, pointing in, and its
+  value beside; with a negative offset, the value goes on the line's far side from the part.
+- **Lines** take `arrows`: at their `start`, `end` or `both`.
+- **Appearances** take `quiet`: the style's own quiet look, the one layer focus gives the rest of
+  the model, in every style.
+- **A hover answer** of `{"show", "default": true}` keeps the viewer's own hover and shows more.
+- **The `host` event** tells a program when the viewer it reaches changes, with the new
+  capability report.
+- **`gcli annotate-check --drawings`** finds dimension arrows that cross, values over the part or
+  between the line and the part, and text over lines.
+
+### Changed
+
+- **A program that runs again** replaces what its last run showed, rather than showing both: its
+  layers are tied to its package, or its extension's id. A viewer that joins another hub drops
+  what the last hub's programs showed.
+- **A program's section** shows while it runs; the person's own comes back when it stops, or as
+  soon as they change the section themselves.
+- **The capability report describes the viewer,** not the launcher: a Mac app older than the
+  launcher is offered only what it does, and is answered `-32005` for the rest.
+- **A newer viewer** is shown what programs show in the order they set it, sets still on their way
+  included.
+- **Hooks:** every program at a hook point is asked at once, within the viewer's time, rather than
+  one after another; a card asks a program that hooks only its own items about those alone.
+- **A package's command keys** are taken only once its program runs; its Run button and menu
+  entries show as before.
+- **AI apps** see a package's commands before its program runs: running one asks the person to
+  start it. `start_program` asks too for a program the person stopped, or that stopped itself.
+- **The install sheet** says what code inside the viewer sees: the models you open, their shapes,
+  names and pictures, and none of your other files; and, if it may reach the network, that it can
+  send what it sees there and load more code from there.
+- **Another publisher's extension** in GeometryView's catalogue is marked "Listed by
+  GeometryView, code not reviewed", wherever it shows: its files are checked, its code isn't
+  reviewed. Its manifest's publisher must be its entry's. A listing's packages are signed, by one
+  key its later versions keep.
+- **The Mac app without a launcher** says "here", not "in a browser", and how to run programs.
+- **Links** open models and fixtures from the site's own files only, and the scripted checks keep
+  to the data they make themselves.
+- **The page packs drawn meshes** in a worker it keeps for them, and keeps the last few packs, so a
+  focus stepped back to, or a drawing set again, shows without packing.
+- **The focus steps** by the same rules in the engine, the page and the Mac app.
+- **Tighter checks** around extensions: a program's file must be in its package and executable at
+  install; local network names are refused at install and at each fetch; the viewer runs only on
+  a page of its own; the Mac app and the launcher each prove they hold run.json's token before
+  joining, and the app reads nothing of `~/.geometryview` but run.json; extensions' web views in
+  the Mac app have no peer connections; a program's name is looked up on the `PATH` once, in
+  absolute folders alone; the Mac app's scripted checks press Install only in a test's copy.
+
+### Fixed
+
+- **A layer file** whose id is in a program's form (`c1:…`) shows as the file's own.
+- **The TypeScript types** give protocol 2.2's and 2.3's fields and the package and launcher
+  methods, and a test keeps them in step with protocol-2.md.
+- **`EXTENDING.md`** said a package added from a folder could read files without
+  `permissions.files`; every package's program needs it.
+- **The WebAssembly tests** run the mesh edges' tests too.
+
 ## 0.13.1 (2026-12-07)
 
 A home for extensions: GeometryView's catalogue in a repository of its own, and a gallery of it.

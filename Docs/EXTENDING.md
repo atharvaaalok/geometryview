@@ -208,7 +208,8 @@ program runs; pressing it starts the program and hands it the command (0.12).
 - **`start: "asked"`:** nothing runs until the person presses Run, or Start beside it.
 - **`when`:** the button shows only while a file of those kinds, `step` or `stl`, is open.
 - **`permissions.files: ["open"]`:** the program may read the files the person opens, as the
-  install sheet tells them. A program of the person's own, added from a folder, may without it.
+  install sheet tells them. Every package's program needs it, one added from a folder too; only a
+  program the person starts themselves, outside any package, may read without it.
 - **The command** is a file of the package, or `node`. A package of your own, added from a
   folder, may name a program on your `PATH` alone, such as `python3`: the launcher finds it as
   you add the package, and keeps and shows where. One from a catalogue may not: it carries what

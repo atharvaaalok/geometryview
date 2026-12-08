@@ -102,12 +102,16 @@ SHA-256.
 - **It has a repository of its own,** [geometryview/catalogue](https://github.com/geometryview/catalogue):
   one file for each extension, `entries/<id>.json`, made into `catalogue.json` there on every merge.
   To be listed, a publisher adds its entry in a pull request: a catalogue entry, its package hosted
-  by its publisher at an https URL, with its size and SHA-256 (and a signature, if signed). Each
-  pull request's entry is read as viewers read it, and each package new to the catalogue is
-  downloaded and checked as an install would check it: its size and SHA-256, its signature, and
-  its manifest, whose id and version must be the entry's, and whose program must be a file it
-  holds or `node`, never a name on the `PATH`. A new version is a new entry in `versions`, newest
-  first; one already listed never changes. Every week, every package listed is checked again.
+  by its publisher at an https URL, with its size, SHA-256 and signature. Every package of another
+  publisher is signed, all by one key, which its later versions keep: a viewer that installed it
+  signed takes its updates only from that key (a new key takes a new id). The publisher
+  `GeometryView`, and ids beginning `com.aalok.geometryview.`, are GeometryView's own. Each pull
+  request's entry is read as viewers read it, and each package new to the catalogue is downloaded
+  and checked as an install would check it: its size and SHA-256, its signature, and its
+  manifest, whose id, version and publisher must be the entry's, and whose program must be a file
+  it holds, executable, or `node`, never a name on the `PATH`. A new version is a new entry in
+  `versions`, newest first; one already listed never changes. Every week, every package listed is
+  checked again.
 - **Its address before 0.13.1** is kept a copy of it, by `.github/workflows/catalogue-mirror.yml`,
   for the viewers that read it there. What was installed from it is GeometryView's own catalogue's
   at either address: updated from it, and kept as it was, not started again.
