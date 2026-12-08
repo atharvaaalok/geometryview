@@ -408,6 +408,8 @@ enum Automation {
                 export async function activate(viewer) {
                   viewer.handle("hook.hover", ({ under }) => under.partPath
                     ? { show: [{ target: { occurrence: under.partPath }, colour: "#2060d0", lit: true }] } : {});
+                  await viewer.request("layers.set", { schema: "geometryview.annotations/1", id: "seen",
+                                                       title: "Seen", items: [] });
                   await viewer.request("hooks.set", { points: ["hover"] });
                 }
                 """,
@@ -433,6 +435,7 @@ enum Automation {
                 return
             }
             report("extensions moved to the launcher's hub")
+            await reportLayers(window, "extensions layers on the launcher's hub")
             window.programs.hookAnswerMs = []
             await sweep(window)
             reportHover("extensions hover through the launcher", window.programs.hookAnswerMs)
@@ -449,8 +452,15 @@ enum Automation {
             for _ in 0..<200 where !window.programs.hookPoints.contains("hover") {
                 try? await Task.sleep(for: .milliseconds(50))
             }
-            let packaged = await window.extensions.list().first {
-                $0["id"] as? String == "dev.packaged"
+            // It is told why as the others start again, one after another.
+            var packaged: [String: Any]?
+            for _ in 0..<100 where (packaged?["why"] as? String ?? "").isEmpty {
+                packaged = await window.extensions.list().first {
+                    $0["id"] as? String == "dev.packaged"
+                }
+                if (packaged?["why"] as? String ?? "").isEmpty {
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
             }
             report(
                 "extensions packaged after leaving: \(packaged?["state"] as? String ?? "none"): "
@@ -461,7 +471,18 @@ enum Automation {
                     ? "extensions moved back to the app's own hub"
                     : "extensions moved back: none answered"
             )
+            await reportLayers(window, "extensions layers back on the app's own hub")
         }
+    }
+
+    /// The programs' layers shown, once the one an extension sets as it starts has come: a hub's
+    /// sessions' alone, none another hub's left.
+    private static func reportLayers(_ window: MainWindow, _ what: String) async {
+        for _ in 0..<100 where window.programs.programLayers.isEmpty {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        try? await Task.sleep(for: .milliseconds(500))
+        report("\(what): \(window.programs.programLayers.joined(separator: " "))")
     }
 
     private static func reportHover(_ what: String, _ answers: [Double]) {

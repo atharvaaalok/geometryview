@@ -187,6 +187,7 @@ let hovered = null; // { document, node, face }
 let focused = false; // whether an annotation item is focused
 let focusedItem = null; // the focus as the engine last said it: { layer, item, place?, places? }
 let shownLayers = { layers: [] }; // the annotation layers, as the engine last listed them
+const programOwners = new Set(); // the owners of the drawings, appearances and views programs set
 // Programs that drive the viewer through the launcher hear of what the page changes itself here.
 let protocolHooks = null; // { closed(), styled() }
 let sendProtocolEvent = () => {}; // to the launcher, once the bridge is connected
@@ -1628,9 +1629,23 @@ let launcherBridge = null;
 if (params.has("token")) {
   const { connectBridge } = await import("./bridge.js");
   handlers = bridgeHandlers();
-  const bridge = connectBridge(params.get("token"), handlers);
+  const bridge = connectBridge(params.get("token"), handlers, { left: programsLeft });
   launcherBridge = bridge;
   sendProtocolEvent = (event, params) => bridge.emit(event, params);
+}
+
+// The launcher's programs went with it: what they showed goes too. Their layers, which nothing is
+// left to clear, and which the next launcher's sessions, numbered from 1 again, would take for
+// their own; their drawings, appearances, views and HTML panels, which go with a session.
+function programsLeft() {
+  for (const { id } of shownLayers.layers) if (/^c\d+:/.test(id)) engine.clearAnnotations(id);
+  for (const owner of programOwners) {
+    engine.clearDrawings(owner, "");
+    engine.clearAppearances(owner, "");
+    engine.present(owner, "clear", {});
+  }
+  programOwners.clear();
+  htmlPanels.clear();
 }
 
 // The Extensions page (extensions-page.js): the launcher's packages and catalogues where it opened
@@ -2298,6 +2313,7 @@ function bridgeHandlers() {
         // An extension's drawing (api/2's draw.set): its params as it gave them, as `owner`'s. The
         // engine reads and checks them; its report is the answer.
         async "drawing.set"({ owner, params }) {
+          programOwners.add(String(owner));
           return engine.setDrawing(String(owner), JSON.stringify(params ?? {}));
         },
 
@@ -2310,12 +2326,14 @@ function bridgeHandlers() {
         // A session's views, focus and hover (api/2's views.set, views.clear, draw.focus and
         // draw.hover, checked by the hub), or "clear" for all of `owner`'s.
         async present({ owner, method, params }) {
+          programOwners.add(String(owner));
           engine.present(String(owner), String(method), params ?? {});
           return {};
         },
 
         // An extension's appearance over the person's state, `owner`'s: its report, or {error}.
         async "appearance.set"({ owner, params }) {
+          programOwners.add(String(owner));
           return engine.setAppearance(String(owner), JSON.stringify(params ?? {}));
         },
 

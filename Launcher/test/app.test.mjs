@@ -225,8 +225,12 @@ test("extensions run inside the Mac app, sandboxed, on its own hub and then on t
     assert.match(text(), /^extensions stopped: busy: It was busy for 5 seconds on end\./m);
     assert.match(text(), /^extensions moved to the launcher's hub$/m);
     assert.match(text(), /^extensions hover through the launcher: [1-9]\d* asked/m);
-    assert.ok(await until(() => /^extensions moved back/m.test(text()), 20_000), text());
+    assert.ok(await until(() => /^extensions (layers back|moved back: none)/m.test(text()), 20_000), text());
     assert.match(text(), /^extensions moved back to the app's own hub$/m);
+    // Each hub's sessions' layers alone: none the hub before left, which nothing could clear, and
+    // whose numbers the next hub's sessions would take for their own.
+    assert.match(text(), /^extensions layers on the launcher's hub: c\d+:seen$/m);
+    assert.match(text(), /^extensions layers back on the app's own hub: c\d+:seen$/m);
     // A package doesn't go with them: the app's own hub keeps none, so it stops, saying why.
     assert.match(text(), /^extensions packaged after leaving: stopped: It runs while GeometryView is joined to the launcher/m);
     console.log(text().split("\n").filter((line) => /^extensions (started|hover)/.test(line)).join("\n"));

@@ -102,12 +102,19 @@ final class Programs {
     private(set) var hookPoints: [String] = []
     /// The programs' declarations, as the hub last sent them: for a check's run to read.
     var declaredPrograms: [[String: Any]] { declared }
+    /// The programs' annotation layers' ids, as the engine last listed them: for a check's run.
+    var programLayers: [String] {
+        (layersList["layers"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+            .filter(Self.isProgramLayer)
+    }
     private var wanted: Set<String> = []
     private var nextAsk: UInt32 = 1
     private var asks: [UInt32: (String) -> Void] = [:]
     /// The annotation layers, as the engine last listed them.
     private var layersList: [String: Any] = ["layers": []]
     private var reportWaiters: [(layer: String?, done: (String) -> Void)] = []
+    /// The owners of the drawings, appearances and views the hub set, to clear as it changes.
+    private var owners: Set<String> = []
     /// Drawings' reports awaited, by the request each was set with.
     private var drawingWaiters: [UInt32: (String) -> Void] = [:]
     private var nextDrawing: UInt32 = 1
@@ -232,9 +239,25 @@ final class Programs {
         onHubChanged?(false)
     }
 
+    /// Whether a layer is a hub's session's, as the hub names them: c<session>:<id>.
+    static func isProgramLayer(_ id: String) -> Bool {
+        id.range(of: #"^c[0-9]+:"#, options: .regularExpression) != nil
+    }
+
     /// The hub that hears the app changed: what the last one set goes with it, and the new one sets
-    /// its own as it attaches. Hooks no one is left to answer would hold hover back.
+    /// its own as it attaches. Hooks no one is left to answer would hold hover back. Its sessions'
+    /// layers go too, which it alone could clear: the next hub numbers its sessions from 1 again,
+    /// and would take a c1:… left here for its own c1's. So do their drawings, appearances and views.
     private func hubChanged() {
+        for id in programLayers {
+            engine.clearAnnotations(id)
+        }
+        for owner in owners {
+            engine.clearDrawings(owner: owner)
+            engine.clearAppearances(owner: owner)
+            engine.present(owner: owner, method: "clear", params: Data("{}".utf8))
+        }
+        owners = []
         wanted = []
         engine.setReports(0)
         host?.keysHeard(false)
@@ -417,6 +440,7 @@ final class Programs {
                 throw Self.invalid("It is sent with its owner and params.")
             }
             let drawing = request.method == "drawing.set"
+            owners.insert(owner)
             let number = nextDrawing
             nextDrawing = nextDrawing &+ 1 == 0 ? 1 : nextDrawing &+ 1
             let report: String = await withCheckedContinuation { continuation in
@@ -553,6 +577,7 @@ final class Programs {
                 throw Self.invalid("A presentation has its owner and method.")
             }
             let given = params["params"] as? [String: Any] ?? [:]
+            owners.insert(owner)
             engine.present(
                 owner: owner,
                 method: method,

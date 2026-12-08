@@ -144,6 +144,8 @@ A client uses only what the report lists. A viewer that speaks none of the versi
   its id, and as its next session says hello, the layers its last runs left go from every viewer.
   So a program that crashed, was stopped and started, or is run again shows its layers once. A
   program with no id, the person's own, leaves them as above.
+- **Or the launcher goes:** a viewer that joins another hub, a launcher started again or the Mac
+  app's own, drops every session's layers the last one left, as nothing is left to clear them.
 
 ### Commands and panels
 
