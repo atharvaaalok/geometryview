@@ -56,7 +56,10 @@ const kMethods2 = ["draw.set", "draw.clear", "draw.focus", "draw.hover", "appear
 // hook is the session's no longer. An answer not come in kHookWaitMs is not waited for.
 const kHookPoints = ["hover", "click", "card"];
 const kHookTargets = 1000; // a session's hook scope's targets, at most
+// The viewer's own wait for an answer, from when it asks (core_hooks.cpp, kHoverSeconds…; hub.test
+// holds them the same); and what the ask and answer take between it and the hub, before it.
 const kHookBudgetMs = { hover: 50, click: 200, card: 200 };
+const kHookMarginMs = 5;
 // An extension inside the viewer answers without a socket between: its answers have less time.
 const kInsideBudgetMs = { hover: 4, click: 16, card: 16 };
 const kLateInARow = 3;
@@ -1548,27 +1551,59 @@ export class Sessions {
     }
   }
 
-  // The viewer asks what to do at a hook point: each program that answers it, in order, until one
-  // answers other than `default`; its answer goes back, or `default` if all passed.
+  // The viewer asks what to do at a hook point: every program that answers it, at once, as the
+  // viewer waits for them all together. The answer, or `default` if all passed, goes back.
   async #hookAsk({ ask, point, for: owners, ...asked } = {}, viewer = null) {
     if (!kHookPoints.includes(point) || !Number.isInteger(ask)) return;
-    let answer = { default: true };
-    let owner = "";
-    // Those whose scope takes in what is under, where the viewer says (0.13); else every one.
-    const asking = this.#hookOwners(point).filter((s) => !Array.isArray(owners) || owners.includes(this.#owner(s)));
-    for (const session of asking) {
-      const reply = await this.#askHook(session, point, asked);
-      if (!reply || reply.default === true) continue;
-      answer = this.#hookAnswer(session, point, reply);
-      owner = this.#owner(session);
-      break;
-    }
+    const asking = this.#hookOwners(point).filter((s) => this.#asksOf(s, point, owners, asked));
+    const chosen = await this.#firstAnswer(asking, point, asked);
+    const answer = chosen ? this.#hookAnswer(chosen.session, point, chosen.reply) : { default: true };
+    const owner = chosen ? this.#owner(chosen.session) : "";
     if (!this.#bridge.connected) return;
     // To the viewer that asked, though another may be the newest by now.
     const params = { ask, owner, answer };
     await this.#quietly(viewer ? this.#bridge.requestTo(viewer, "hook.answer", params, { timeoutMs: 10_000 })
                                : this.#bridge.request("hook.answer", params, { waitMs: 0, timeoutMs: 10_000 }),
                         "hook.answer");
+  }
+
+  // Whether a session is asked at a hook point: those whose scope takes in what is under, where the
+  // viewer says (0.13); the card, of one scoped to its own, only about its own item focused; else
+  // every one.
+  #asksOf(session, point, owners, asked) {
+    if (Array.isArray(owners)) return owners.includes(this.#owner(session));
+    if (point === "card" && session.scope.own) return this.#ownId(session, asked.focus?.layer) !== null;
+    return true;
+  }
+
+  // Asks each of `asking` at once, and settles on the first in their order to answer other than
+  // `default`, once all before it have passed, or haven't answered as the viewer's time runs out:
+  // `{session, reply}`, or null if all pass.
+  #firstAnswer(asking, point, asked) {
+    return new Promise((resolve) => {
+      const replies = asking.map(() => undefined); // undefined while awaited; null for none
+      let late = false;
+      const settle = (chosen) => {
+        clearTimeout(timer);
+        resolve(chosen);
+      };
+      const choose = () => {
+        for (let i = 0; i < asking.length; ++i) {
+          if (replies[i] === undefined && !late) return;
+          if (replies[i] && replies[i].default !== true) return settle({ session: asking[i], reply: replies[i] });
+        }
+        if (replies.every((reply) => reply !== undefined)) settle(null);
+      };
+      const timer = setTimeout(() => {
+        late = true;
+        choose();
+      }, kHookBudgetMs[point] - kHookMarginMs);
+      asking.forEach((session, i) => this.#askHook(session, point, asked).then((reply) => {
+        replies[i] = reply;
+        choose();
+      }));
+      choose();
+    });
   }
 
   // What a hook point is asked with, as this session may hear it: what is under the pointer, or

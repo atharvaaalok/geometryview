@@ -601,7 +601,9 @@ answered `{"default": true}`: what the viewer does without the hook.
 
 - **Elsewhere, nothing waits:** over what no session's scope takes in, the viewer's own hover and
   click happen at once, as with no hook, and no one is asked. Those whose scope does take it in
-  are asked, in the person's order; the rest are passed over.
+  are asked; the rest are passed over.
+- **The card** is asked of a session scoped to its own only when the item focused is one of its
+  layers'.
 - **The Annotations list too:** hovering a row of a layer's item asks hover, as the pointer over the
   item would, with `under` `{layer, item}`. A session scoped to its own is asked of its own
   layers' rows.
@@ -621,6 +623,10 @@ the viewer asks:
   click is done, and the answer is not used.
 - **Card:** the card shown stays while the answer is awaited. Past its time, the viewer's card
   shows, and the answer, when it comes, replaces it if the selection and focus are still the same.
+- **All at once:** each program that answers a point is asked together, and the first in the
+  person's order to answer other than `default` in time is used. One still to answer as the time
+  runs out is passed over for the next that has; with none in time, the first answer to come goes,
+  late.
 - **Three late answers in a row** take the point from the session: it hears
   `hooks.off {point, why}`, whether subscribed or not, and the next program in order answers, or
   the viewer. `hooks.set` again takes it back. An answer not come in 2 seconds is not waited for.
@@ -631,9 +637,10 @@ Python client with `viewer.handle("hook.hover", handler)`; a handler returns the
 
 **One owner a point, in the person's order.** `~/.geometryview/extensions.json` keeps the order of
 programs, by name, as `{"order": ["linter", "sim"]}`; a program goes last the first time it
-registers a hook. The first in the order that registers a point is asked first (`"owner"` in
-`hooks.set`'s answer); the rest wait (`"waiting"`). One that answers `default` passes to the next,
-and the last to the viewer. The order, not which program started first, decides.
+registers a hook. The first in the order that registers a point comes first (`"owner"` in
+`hooks.set`'s answer); the rest wait (`"waiting"`), though each is asked at the same time. One that
+answers `default` passes to the next, and the last to the viewer. The order, not which program
+started first or answered first, decides.
 
 **The person sees it and changes it** in the Programs view: each program that answers hook points
 says which, and after whom (`Answers card first; hover after sim`), with **Ask first** to put it

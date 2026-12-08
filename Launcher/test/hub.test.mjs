@@ -23,7 +23,7 @@ const until = async (check, ms = 2000) => {
 // method's answer, and what it does, for so many milliseconds; `handlers` answer others.
 function fakeViewer({ delay = {}, handlers = {} } = {}) {
   const state = { layers: new Map(), appearances: [], focus: null, hover: null, views: [], drawings: new Map(),
-                  html: new Map(), asked: [] };
+                  html: new Map(), asked: [], answeredAt: new Map() };
   const present = (owner, method, params) => {
     if (method === "views.set") {
       state.views = state.views.filter((v) => !(v.owner === owner && v.id === params.id));
@@ -80,6 +80,7 @@ function fakeViewer({ delay = {}, handlers = {} } = {}) {
     send(text) {
       const { id, method, params } = JSON.parse(text);
       state.asked.push({ method, params });
+      if (method === "hook.answer") state.answeredAt.set(params.ask, performance.now());
       const answer = async () => {
         let reply;
         try {
@@ -331,4 +332,103 @@ test("the welcome is the viewer's: an older Mac app is offered what it does, and
   assert.ok(!one.heard.slice(again).some((m) => m.method === "host"));
   one.connection.close();
   two.connection.close();
+});
+
+// Programs that answer a hook point after `ms`, each with `answer`, in the person's order as made.
+async function hooked(hub, programs, point = "click") {
+  const sessions = [];
+  for (const { name, ms, answer, scope = "all" } of programs) {
+    const session = program(hub, "tok", name, { answerHook: async (message) => {
+      session.asked.push({ at: performance.now(), params: message.params });
+      await sleep(ms);
+      return answer;
+    } });
+    session.asked = [];
+    await session.hello();
+    await session.request("hooks.set", { points: [point], scope });
+    sessions.push(session);
+  }
+  return sessions;
+}
+
+const answered = async (viewer, ask, ms = 2000) => {
+  assert.ok(await until(() => viewer.state.asked.some((a) => a.method === "hook.answer" && a.params.ask === ask), ms));
+  return viewer.state.asked.find((a) => a.method === "hook.answer" && a.params.ask === ask).params;
+};
+
+test("a hook point's programs are asked at once, and the first in order to answer other than default, in time, is shown", async () => {
+  const viewer = fakeViewer();
+  const { hub } = hubWith(viewer);
+  // The first passes, slowly; the second's answer, come before, is shown as the first passes.
+  const select = { select: [{ part: "#2" }] };
+  let [first, second] = await hooked(hub, [{ name: "first", ms: 150, answer: { default: true } },
+                                           { name: "second", ms: 140, answer: select }]);
+  let start = performance.now();
+  viewer.emit("hook.ask", { ask: 1, point: "click", under: {} });
+  let answer = await answered(viewer, 1);
+  let took = viewer.state.answeredAt.get(1) - start;
+  assert.deepEqual(answer, { ask: 1, owner: "c2", answer: select });
+  assert.ok(took < 250, `answered in ${took} ms, not after each in turn (290)`);
+  assert.ok(Math.abs(first.asked[0].at - second.asked[0].at) < 20, "asked together");
+  first.connection.close();
+  second.connection.close();
+
+  // The first in order answers, after the second: its answer is shown, in time.
+  [first, second] = await hooked(hub, [{ name: "third", ms: 60, answer: { select: [{ part: "#3" }] } },
+                                       { name: "fourth", ms: 5, answer: select }]);
+  viewer.emit("hook.ask", { ask: 2, point: "click", under: {} });
+  answer = await answered(viewer, 2);
+  assert.deepEqual(answer, { ask: 2, owner: "c3", answer: { select: [{ part: "#3" }] } });
+  first.connection.close();
+  second.connection.close();
+
+  // Past the viewer's time, the first in order still to answer is passed over: the next's is shown
+  // while it still counts.
+  [first, second] = await hooked(hub, [{ name: "fifth", ms: 500, answer: { select: [{ part: "#5" }] } },
+                                       { name: "sixth", ms: 5, answer: select }]);
+  start = performance.now();
+  viewer.emit("hook.ask", { ask: 3, point: "click", under: {} });
+  answer = await answered(viewer, 3);
+  took = viewer.state.answeredAt.get(3) - start;
+  assert.deepEqual(answer, { ask: 3, owner: "c6", answer: select });
+  assert.ok(took < 300, `answered in ${took} ms, as the viewer's 200 run out, not after the first's 500`);
+  first.connection.close();
+  second.connection.close();
+
+  // With none in time, the first to answer still goes, for the viewer to show if it can.
+  [first] = await hooked(hub, [{ name: "seventh", ms: 260, answer: { select: [{ part: "#7" }] } }]);
+  viewer.emit("hook.ask", { ask: 4, point: "click", under: {} });
+  assert.deepEqual(await answered(viewer, 4), { ask: 4, owner: "c7", answer: { select: [{ part: "#7" }] } });
+  first.connection.close();
+});
+
+test("the card is asked of a session scoped to its own only about its own focused item", async () => {
+  const viewer = fakeViewer();
+  const { hub } = hubWith(viewer);
+  const card = { title: "Mine", rows: [] };
+  const [all, own] = await hooked(hub, [{ name: "all", ms: 1, answer: { default: true } },
+                                        { name: "own", ms: 1, answer: card, scope: "own" }], "card");
+  const selection = { count: 0, selected: [] };
+  viewer.emit("hook.ask", { ask: 1, point: "card", selection, focus: { layer: "c9:other", item: "x" } });
+  assert.deepEqual(await answered(viewer, 1), { ask: 1, owner: "", answer: { default: true } });
+  assert.equal(all.asked.length, 1);
+  assert.equal(own.asked.length, 0);
+  viewer.emit("hook.ask", { ask: 2, point: "card", selection });
+  await answered(viewer, 2);
+  assert.equal(own.asked.length, 0);
+  viewer.emit("hook.ask", { ask: 3, point: "card", selection, focus: { layer: "c2:findings", item: "x" } });
+  assert.deepEqual(await answered(viewer, 3), { ask: 3, owner: "c2", answer: { ...card, program: "own" } });
+  assert.deepEqual(own.asked[0].params.focus, { layer: "findings", item: "x" });
+  all.connection.close();
+  own.connection.close();
+});
+
+test("the time a hook's answer has is the engine's, as the welcome says it", async () => {
+  const { readFileSync } = await import("node:fs");
+  const engine = readFileSync(new URL("../../Engine/core/core_hooks.cpp", import.meta.url), "utf8");
+  const seconds = (name) => Number(new RegExp(`${name} = ([0-9.]+);`).exec(engine)[1]);
+  const { welcome } = await import(shared("api/sessions.js"));
+  assert.deepEqual(welcome("0.0.0", "browser", 2).hooks.budgetMs, {
+    hover: Math.round(seconds("kHoverSeconds") * 1000), click: Math.round(seconds("kClickSeconds") * 1000),
+    card: Math.round(seconds("kCardSeconds") * 1000) });
 });
