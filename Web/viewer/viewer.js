@@ -16,6 +16,7 @@ import { Importers } from "./importers.js";
 import { Gallery } from "./gallery.js";
 import { Navigation } from "./navigation.js";
 import { BesideLayers, uniqueId } from "./beside-layers.js";
+import { stepFocus } from "./focus-step.js";
 import { Flags as ItemFlags, Kinds, Targets } from "./gallery-core.js";
 import { fileKind } from "./api/kinds.js";
 import { GalleryToolbar } from "./gallery-toolbar.js";
@@ -2278,12 +2279,8 @@ function bridgeHandlers() {
             const event = await Promise.race([stepped, sleep(2000).then(() => null)]);
             return event?.message ? JSON.parse(event.message) : {};
           }
-          const layers = shownLayers.layers.filter((l) => l.shown && (!within || within.includes(l.id)));
-          const items = layers.flatMap((l) => (l.items ?? []).map((i) => ({ layer: l.id, item: i.id })));
-          if (items.length === 0) return {};
-          const at = focusedItem ? items.findIndex((i) => i.layer === focusedItem.layer && i.item === focusedItem.item) : -1;
-          const next = items[at < 0 ? (direction > 0 ? 0 : items.length - 1)
-                                     : (at + direction + items.length) % items.length];
+          const next = stepFocus(shownLayers.layers, focusedItem, direction, within ?? null);
+          if (!next) return {};
           const stepped = waitFor(Events.FocusChanged);
           engine.focus(next.layer, next.item);
           const event = await Promise.race([stepped, sleep(2000).then(() => null)]);

@@ -425,8 +425,7 @@ std::string LayerSet::listJson() const {
         out.key("id").text(layer.id);
         out.key("title").text(layer.title.empty() ? layer.id : layer.title);
         out.key("shown").flag(!shown.hidden);
-        // Resolved once its report is out: not while its file opens, or its faces are read.
-        out.key("resolved").flag(shown.report.has_value() && shown.readingFaces == 0);
+        out.key("resolved").flag(shown.resolved());
         problem.assign(layer.items.size(), 0);
         if (shown.report) {
             for (const Outcome& outcome : shown.report->outcomes) {

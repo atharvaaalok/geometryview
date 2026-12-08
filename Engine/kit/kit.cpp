@@ -643,35 +643,20 @@ void Kit::leaveFocus() {
 }
 
 void Kit::focusStep(i32 step) {
-    // Items in the list's order, layer by layer, as one list.
+    // Items in the list's order, through the layers shown and resolved, as one list.
     const std::vector<LayerSet::Shown>& shown = layers_.layers();
-    const std::optional<Focus> at = findFocus();
-    usize total = 0, current = 0;
+    std::vector<Stepped> layers(shown.size());
     for (usize l = 0; l < shown.size(); ++l) {
-        if (!shown[l].report || shown[l].hidden) {
-            continue;
-        }
-        if (at && at->layer == l) {
-            current = total + shown[l].layer.placeInList(at->item);
-        }
-        total += shown[l].layer.items.size();
+        layers[l] = {.steps = shown[l].resolved() && !shown[l].hidden,
+                     .items = shown[l].layer.items.size()};
     }
-    if (total == 0 || step == 0) {
-        return;
+    std::optional<std::pair<usize, usize>> at;
+    if (const std::optional<Focus> focused = findFocus()) {
+        at = std::pair{focused->layer, shown[focused->layer].layer.placeInList(focused->item)};
     }
-    const usize by = usize(std::abs(i64(step))) % total;
-    usize next = !at        ? (step > 0 ? 0 : total - 1)
-                 : step > 0 ? (current + by) % total
-                            : (current + total - by) % total;
-    for (usize l = 0; l < shown.size(); ++l) {
-        if (!shown[l].report || shown[l].hidden) {
-            continue;
-        }
-        if (next < shown[l].layer.items.size()) {
-            focus(shown[l].layer.id, shown[l].layer.items[shown[l].layer.listed(next)].id);
-            return;
-        }
-        next -= shown[l].layer.items.size();
+    if (const std::optional<std::pair<usize, usize>> next = stepFocus(layers, at, step)) {
+        const Layer& layer = shown[next->first].layer;
+        focus(layer.id, layer.items[layer.listed(next->second)].id);
     }
 }
 

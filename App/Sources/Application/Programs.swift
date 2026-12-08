@@ -1018,11 +1018,36 @@ final class Programs {
             engine.perform(direction > 0 ? GeoActionNextPlacement : GeoActionPreviousPlacement)
             return (await focusChange()).map(Self.json) ?? [:]
         }
-        let layers = (layersList["layers"] as? [[String: Any]] ?? []).filter {
-            ($0["shown"] as? Bool ?? false)
-                && (within?.contains($0["id"] as? String ?? "") ?? true)
+        let focused = currentFocus.map { (layer: $0.layer, item: $0.item) }
+        guard
+            let next = Self.stepFocus(
+                layersList["layers"] as? [[String: Any]] ?? [],
+                focused: focused,
+                step: direction,
+                within: within
+            )
+        else {
+            return [:]
         }
-        let items: [(layer: String, item: String)] = layers.flatMap { layer in
+        engine.focus(layer: next.layer, item: next.item)
+        return (await focusChange()).map(Self.json) ?? [:]
+    }
+
+    /// The item `step` on from `focused`, through `layers` as the Annotations list gives them
+    /// (items in the list's order): those shown and resolved, and named by `within` where given,
+    /// their items one list going round. With nothing focused among them, the first, or the last
+    /// stepping back; nil with nothing to step to. The engine's `]` and the web viewer step so too
+    /// (Tests/data/focus-step.json, `--focus-step-check`).
+    nonisolated static func stepFocus(
+        _ layers: [[String: Any]],
+        focused: (layer: String, item: String)?,
+        step: Int,
+        within: [String]?
+    ) -> (layer: String, item: String)? {
+        let items: [(layer: String, item: String)] = layers.filter { layer in
+            layer["shown"] as? Bool == true && layer["resolved"] as? Bool == true
+                && (within?.contains(layer["id"] as? String ?? "") ?? true)
+        }.flatMap { layer in
             (layer["items"] as? [[String: Any]] ?? []).compactMap { item in
                 guard let id = layer["id"] as? String, let name = item["id"] as? String else {
                     return nil
@@ -1030,17 +1055,18 @@ final class Programs {
                 return (id, name)
             }
         }
-        guard !items.isEmpty else {
-            return [:]
+        guard !items.isEmpty, step != 0 else {
+            return nil
         }
-        let at = items.firstIndex {
-            $0.layer == currentFocus?.layer && $0.item == currentFocus?.item
+        let by = abs(step) % items.count
+        guard
+            let at = items.firstIndex(where: {
+                $0.layer == focused?.layer && $0.item == focused?.item
+            })
+        else {
+            return items[step > 0 ? 0 : items.count - 1]
         }
-        let next =
-            at.map { items[($0 + direction + items.count) % items.count] }
-            ?? items[direction > 0 ? 0 : items.count - 1]
-        engine.focus(layer: next.layer, item: next.item)
-        return (await focusChange()).map(Self.json) ?? [:]
+        return items[step > 0 ? (at + by) % items.count : (at + items.count - by) % items.count]
     }
 
     /// The next focus the engine reports, or nil if it leaves or none comes within two seconds.
@@ -1623,5 +1649,43 @@ private final class ViewerEndpoint: NSObject, NetworkViewer, Sendable {
 
     func sessionClosed(_ session: Int) {
         onSession(session, nil)
+    }
+}
+
+/// `--focus-step-check < Tests/data/focus-step.json`: runs the cases the engine and the web viewer
+/// share for stepping the focus, and exits 0 if all pass. Needs no window.
+enum FocusStepCheck {
+    static var isRequested: Bool { CommandLine.arguments.contains("--focus-step-check") }
+
+    static func run() -> Int32 {
+        let data = FileHandle.standardInput.readDataToEndOfFile()
+        guard let shared = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let cases = shared["cases"] as? [[String: Any]]
+        else {
+            print("focus-step-check: no cases on standard input")
+            return 2
+        }
+        var failures = 0
+        for test in cases {
+            let layers = (test["layers"] as? [[String: Any]] ?? []).map { layer in
+                var listed = layer
+                listed["items"] = (layer["items"] as? [String] ?? []).map { ["id": $0] }
+                return listed
+            }
+            let focus = test["focus"] as? [String: String]
+            let next = Programs.stepFocus(
+                layers,
+                focused: focus.map { (layer: $0["layer"] ?? "", item: $0["item"] ?? "") },
+                step: test["step"] as? Int ?? 0,
+                within: test["within"] as? [String]
+            )
+            let expected = test["is"] as? [String: String]
+            if next?.layer != expected?["layer"] || next?.item != expected?["item"] {
+                print("focus-step-check: FAILED \(test["name"] as? String ?? "?")")
+                failures += 1
+            }
+        }
+        print("focus-step-check: \(cases.count - failures) of \(cases.count) passed")
+        return failures == 0 ? 0 : 1
     }
 }
