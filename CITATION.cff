@@ -18,7 +18,7 @@ url: "https://geometryview.github.io/"
 license: MIT
 # Zenodo's DOI for every version (the "concept" DOI); each release also gets one of its own.
 doi: 10.5281/zenodo.24295273
-version: 0.13.1
+version: 0.14.0
 date-released: "2026-12-07"
 keywords:
   - STEP
