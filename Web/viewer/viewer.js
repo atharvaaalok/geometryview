@@ -2528,8 +2528,12 @@ function bridgeHandlers() {
               !planes.every((p) => finite(p?.point) && finite(p?.normal))) {
             throw invalid("A section is up to six planes, each { point, normal }.");
           }
-          if (owner === undefined) engine.setSectionPlanes(planes);
-          else engine.present(String(owner), "section", { planes });
+          if (owner === undefined) {
+            engine.setSectionPlanes(planes);
+          } else {
+            programOwners.add(String(owner));
+            engine.present(String(owner), "section", { planes });
+          }
           return {};
         },
 

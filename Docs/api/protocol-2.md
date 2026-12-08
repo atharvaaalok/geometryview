@@ -533,7 +533,9 @@ main one, as the viewer does for an annotation's item it focuses.
   place of the person's while the session lives. The person's own section is kept, and shows again
   when the session sends `{"planes": []}`, or goes. If the person changes their section meanwhile,
   theirs shows, and the session's is gone. A focused annotation's section shows over either. The
-  last session to send one shows. A session speaking version 1 sets the person's section, as before.
+  last session to send one shows, on a viewer that comes later too (a page reloaded, the Mac app
+  joining), and none once the launcher goes. A session speaking version 1 sets the person's
+  section, as before.
 - **Pictures** of a view of their own leave views, focus and hover out.
 
 ```json

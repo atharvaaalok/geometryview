@@ -660,6 +660,7 @@ final class Programs {
             // A session's, its owner given (2.3), shows in place of the person's while the session
             // lives, until they change theirs.
             if let owner = params["owner"] as? String {
+                owners.insert(owner)
                 engine.present(
                     owner: owner,
                     method: "section",

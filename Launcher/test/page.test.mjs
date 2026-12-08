@@ -2661,8 +2661,18 @@ test("without a launcher, the page keeps packages itself: installed from a catal
 test("a launcher that starts again shows nothing the last one's programs showed, as its own sessions or another's",
      { skip: !enabled }, async () => {
   const program = await connect({ port: viewer.port, token: viewer.clientToken, protocols: [2, 1], client: { name: "before" } });
-  await program.request("open", { path: model });
+  const { min, max } = await program.request("open", { path: model });
+  const plain = (await program.request("picture")).png;
   await program.request("layers.set", { schema: "geometryview.annotations/1", id: "findings", title: "Findings", items: [] });
+  // And a section of its own, cutting the model through its middle.
+  const middle = min.map((v, k) => (v + max[k]) / 2);
+  await program.request("section", { planes: [{ point: middle, normal: [0, 0, 1] }] });
+  let cut = plain;
+  for (const end = Date.now() + 5000; Date.now() < end && cut === plain;) {
+    await new Promise((done) => setTimeout(done, 50));
+    cut = (await program.request("picture")).png;
+  }
+  assert.notEqual(cut, plain, "the program's section cuts the model");
   const programLayers = async () => (await viewer.bridge.request("annotations.list")).layers.map((l) => l.id)
     .filter((id) => /^c\d+:/.test(id));
   assert.equal((await programLayers()).length, 1);
@@ -2675,4 +2685,16 @@ test("a launcher that starts again shows nothing the last one's programs showed,
   viewer = await startViewer({ port, home: launcherHome, runFile: true, defaultCatalogue: catalogues.default });
   await viewer.bridge.page(30_000);
   assert.deepEqual(await programLayers(), []);
+  // Nor its section: the model is whole again.
+  const after = await connect({ port: viewer.port, token: viewer.clientToken, protocols: [2, 1], client: { name: "after" } });
+  try {
+    let now = cut;
+    for (const end = Date.now() + 5000; Date.now() < end && now !== plain;) {
+      await new Promise((done) => setTimeout(done, 50));
+      now = (await after.request("picture")).png;
+    }
+    assert.equal(now, plain, "the last launcher's program's section is gone");
+  } finally {
+    after.close();
+  }
 });

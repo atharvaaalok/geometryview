@@ -22,8 +22,8 @@ const until = async (check, ms = 2000) => {
 // wins), one focus and one hover, views in the order set (the last shows). `delay` holds a
 // method's answer, and what it does, for so many milliseconds; `handlers` answer others.
 function fakeViewer({ delay = {}, handlers = {} } = {}) {
-  const state = { layers: new Map(), appearances: [], focus: null, hover: null, views: [], drawings: new Map(),
-                  html: new Map(), asked: [], answeredAt: new Map() };
+  const state = { layers: new Map(), appearances: [], focus: null, hover: null, section: null, views: [],
+                  drawings: new Map(), html: new Map(), asked: [], answeredAt: new Map() };
   const present = (owner, method, params) => {
     if (method === "views.set") {
       state.views = state.views.filter((v) => !(v.owner === owner && v.id === params.id));
@@ -36,7 +36,7 @@ function fakeViewer({ delay = {}, handlers = {} } = {}) {
       else if (state[slot]?.owner === owner) state[slot] = null;
     } else if (method === "clear") {
       state.views = state.views.filter((v) => v.owner !== owner);
-      for (const slot of ["focus", "hover"]) if (state[slot]?.owner === owner) state[slot] = null;
+      for (const slot of ["focus", "hover", "section"]) if (state[slot]?.owner === owner) state[slot] = null;
     }
   };
   const apply = (method, params) => {
@@ -59,6 +59,10 @@ function fakeViewer({ delay = {}, handlers = {} } = {}) {
       }
     } else if (method === "present") {
       present(params.owner, params.method, params.params ?? {});
+    } else if (method === "section" && params.owner !== undefined) {
+      // As the engine keeps a session's: one, the last set, until its owner clears it.
+      if (params.planes?.length > 0) state.section = { owner: params.owner, planes: params.planes.length };
+      else if (state.section?.owner === params.owner) state.section = null;
     } else if (method === "html.show") {
       state.html.set(`${params.owner}/${params.id}`, params.title);
     } else if (method === "html.hide") {
@@ -240,6 +244,33 @@ test("a newer viewer is shown what programs show in the order they showed it, an
   assert.deepEqual(shown(newest), { ...before, focus: null });
   one.connection.close();
   two.connection.close();
+});
+
+test("a program's section shows on a newer viewer too, the last set's alone, and goes with its session", async () => {
+  const older = fakeViewer();
+  const { bridge, hub } = hubWith(older);
+  const one = program(hub, "tok", "one");
+  const two = program(hub, "tok", "two");
+  await one.hello();
+  await two.hello();
+  const plane = { point: [0, 0, 0], normal: [0, 0, 1] };
+  await one.request("section", { planes: [plane] });
+  await two.request("section", { planes: [plane, plane] });
+  // The first clearing its own leaves the second's, which it had replaced.
+  await one.request("section", { planes: [] });
+  assert.deepEqual(older.state.section, { owner: "c2", planes: 2 });
+  const newer = fakeViewer();
+  bridge.attach(newer.connection);
+  assert.ok(await until(() => newer.state.section !== null));
+  assert.deepEqual(newer.state.section, { owner: "c2", planes: 2 });
+  // Its session gone, the section goes, and a viewer after shows none.
+  two.connection.close();
+  assert.ok(await until(() => newer.state.section === null));
+  const newest = fakeViewer();
+  bridge.attach(newest.connection);
+  await sleep(50);
+  assert.equal(newest.state.section, null);
+  one.connection.close();
 });
 
 test("what a program sets as the viewer changes reaches the new one, and every one after", async () => {

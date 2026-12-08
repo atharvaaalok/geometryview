@@ -88,7 +88,7 @@ const kStorageKeyLength = 128;
 // Whether a session shows views, or a focus, hover or section of its own (0.13, 2.3), to clear
 // when it goes.
 function presents(session) {
-  return session.views.size > 0 || session.focus !== null || session.hover !== null || session.sectioned === true;
+  return session.views.size > 0 || session.focus !== null || session.hover !== null || session.section !== null;
 }
 
 // Version 2's methods, said so to a session that spoke version 1.
@@ -307,7 +307,7 @@ export class Sessions {
   // newest is shown it all in the order the last one was; and the sessions whose focus and hover
   // show now, of the one of each a viewer has.
   #stamp = 1;
-  #holders = { focus: null, hover: null };
+  #holders = { focus: null, hover: null, section: null };
 
   /// `bridge` reaches the viewer: `request(method, params, {waitMs, timeoutMs})`, `connected`,
   /// `kind` ("browser", "mac" or "iphone"), and `onevent` and `onattach`, which the hub sets; where there may
@@ -388,7 +388,9 @@ export class Sessions {
         for (const shown of session.html.values()) add(`html ${shown.id}`, "html.show", shown);
       }
       for (const { method, params } of shows.sort((a, b) => a.at - b.at)) show(method, params);
-      // The one focus and hover a viewer has: their holders', once their drawings are there.
+      // The one section, focus and hover a viewer has: their holders', once their drawings are there.
+      const sectioned = this.#holders.section;
+      if (sectioned?.section) show("section", { ...sectioned.section, owner: this.#owner(sectioned) });
       for (const [key, method] of [["focus", "draw.focus"], ["hover", "draw.hover"]]) {
         const holder = this.#holders[key];
         if (holder?.[key]) show("present", { owner: this.#owner(holder), method, params: holder[key] });
@@ -451,6 +453,7 @@ export class Sessions {
                       appearances: new Map(), // the same
                       views: new Map(), // id to its view, in the order set
                       focus: null, hover: null, // its drawn item focused and hovered, as sent
+                      section: null, // its section's params, as sent (2.3)
                       stamps: new Map(), // "<kind> <id>" to when what it shows was set (#stamp)
                       commands: [], panels: new Map(), declared: 0,
                       hooks: new Set(), late: new Map(), asks: new Map(), // hook points, late answers, asks out
@@ -473,7 +476,7 @@ export class Sessions {
       if (session.declared > 0) this.#quietly(this.#declare(), "programs");
       // Its hook points pass to the next in order, or back to the viewer; what it was asked, too.
       for (const finish of [...session.asks.values()]) finish(null, false);
-      for (const key of ["focus", "hover"]) if (this.#holders[key] === session) this.#holders[key] = null;
+      for (const key of ["focus", "hover", "section"]) if (this.#holders[key] === session) this.#holders[key] = null;
       if (session.hooks.size > 0) {
         session.hooks.clear();
         this.#quietly(this.#hooksChanged(), "hooks.set");
@@ -975,10 +978,25 @@ export class Sessions {
 
       // A session's section (2.3): the viewer shows it in place of the person's while it lives,
       // until they change theirs.
-      case "section":
+      case "section": {
         if (session.protocol < 2) return this.#page(method, params);
-        session.sectioned = true;
-        return this.#page(method, { ...params, owner: this.#owner(session) });
+        // The viewer has one, the last set by any session, until its session clears it; kept as it
+        // is asked, so a viewer that comes later is shown it too.
+        const planes = Array.isArray(params.planes) ? params.planes : [];
+        const before = { section: session.section, holder: this.#holders.section };
+        session.section = planes.length > 0 ? { planes } : null;
+        if (session.section) this.#holders.section = session;
+        else if (before.holder === session) this.#holders.section = null;
+        try {
+          return await this.#page(method, { ...params, owner: this.#owner(session) });
+        } catch (error) {
+          if (!error?.gone) {
+            session.section = before.section;
+            this.#holders.section = before.holder;
+          }
+          throw error;
+        }
+      }
 
       // Back to the view the first framing with turn left, turning about everything again.
       case "camera.back":
@@ -1986,9 +2004,9 @@ export class Sessions {
         session.drawings.clear();
         session.appearances.clear();
         session.views.clear();
-        session.focus = session.hover = null;
+        session.focus = session.hover = session.section = null;
       }
-      this.#holders = { focus: null, hover: null };
+      this.#holders = { focus: null, hover: null, section: null };
       return;
     }
     // The viewer asks programs what a hook point does.
