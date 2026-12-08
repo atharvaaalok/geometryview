@@ -1,11 +1,17 @@
 // Extensions' drawings (ADR 0023, decision 2, "Drawing"; annotate/drawings.h): draw.set's params
 // read with a common look and items' own over it, what can't be drawn skipped and said, limits
 // refusing the whole, and the items built into marks with their explicit looks, after the kit's.
+#include "annotate/check.h"
 #include "annotate/drawings.h"
+#include "base/fmt.h"
 #include "render/colour_maps.h"
+#include "render/labels.h"
 
 #include <doctest/doctest.h>
 
+#include <cmath>
+#include <numbers>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -101,7 +107,7 @@ TEST_CASE("an item that can't be drawn is skipped in its place, and said; the re
           std::vector<std::string>{
               "Item 0: a line has two points or more.",
               "Item 1: its colour is not \"#rrggbb\" or \"#rrggbbaa\".",
-              "Item 2: its kind, wave, is not line, point, text, mesh or legend.",
+              "Item 2: its kind, wave, is not line, point, text, mesh, legend or dimension.",
               "Item 3: a point in the model is three numbers; two are for the view.",
               "Item 4: the label service lays out text in the model, not on the view.",
               "Item 5: one on the view has no frame.",
@@ -112,8 +118,7 @@ TEST_CASE("an item that can't be drawn is skipped in its place, and said; the re
               "Item 11: its triangles are not indices into its positions.",
               "Item 12: a triangle's index is past its positions.",
               "Item 13: a line has no triangles.",
-              "Item 15: a line has no offset: only a text moves off its point, and lift stands "
-              "a line off a face.",
+              "Item 15: a line's offset is one number, in points, how far it stands off.",
               "Item 16: its pattern is not a pattern's name, or a dash list in points of 2, 4, 6 "
               "or 8 lengths, or 1 or 3, which repeat.",
           });
@@ -126,6 +131,121 @@ TEST_CASE("an item that can't be drawn is skipped in its place, and said; the re
     CHECK(mesh.points.size() == 3);
     CHECK(mesh.points[1] == Point{1, 0, 0});
     CHECK(mesh.triangles == std::vector<u32>{2, 1, 0});
+}
+
+TEST_CASE("a dimension has from and to in the model; an offset is a line's or a dimension's") {
+    const Drawing drawing = read(R"({"id": "d", "items": [
+        {"kind": "dimension", "from": [0, 0, 0]},
+        {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0], "points": [[0, 0, 0]]},
+        {"kind": "dimension", "from": [0, 0], "to": [1, 0], "anchor": "view"},
+        {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0], "offset": [0, 8]},
+        {"kind": "dimension", "from": [0, 0, 0], "to": "far"},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "from": [0, 0, 0]},
+        {"kind": "point", "at": [0, 0, 0], "offset": 3},
+        {"kind": "text", "at": [0, 0, 0], "text": "A", "offset": 3},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "offset": 2000},
+        {"kind": "dimension", "from": [0, 0, 0], "to": [3, 4, 0], "offset": -12.5,
+         "text": "5 m", "size": 14},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "offset": 6}]})");
+    REQUIRE(drawing.items.size() == 11);
+    CHECK(drawing.skipped ==
+          std::vector<std::string>{
+              "Item 0: a dimension has from and to, and no other points.",
+              "Item 1: a dimension has from and to, and no other points.",
+              "Item 2: a dimension is drawn in the model, not on the view.",
+              "Item 3: a dimension's offset is one number, in points, how far it stands off.",
+              "Item 4: its to is not two or three numbers within a thousand kilometres.",
+              "Item 5: a line has no from; a dimension has.",
+              "Item 6: a point has no offset.",
+              "Item 7: a text's offset is two numbers, in points, right and down.",
+              "Item 8: its offset is not a number of points within 1,000.",
+          });
+    const DrawItem& dimension = drawing.items[9];
+    CHECK(dimension.kind == DrawItem::Kind::Dimension);
+    CHECK(dimension.points == std::vector<Point>{{0, 0, 0}, {3, 4, 0}});
+    CHECK(dimension.standOff == -12.5f);
+    CHECK(dimension.text == "5 m");
+    CHECK(drawing.items[10].standOff == 6.0f);
+}
+
+TEST_CASE("a dimension builds its line, arrows and extension lines standing off, and its value") {
+    const scene::Scene scene;
+    Drawings drawings;
+    drawings.set("c1", read(R"({"id": "d", "items": [
+        {"kind": "dimension", "from": [0, 0, 0], "to": [3, 4, 0], "offset": 12, "color": "#0000ff"},
+        {"kind": "dimension", "from": [0, 0, 0], "to": [1, 0, 0], "text": "Gap", "size": 14,
+         "tone": "caution"},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0], [1, 1, 0]], "offset": -2.25}]})"),
+                 scene);
+    Marks marks;
+    std::vector<DrawnItem> items;
+    drawings.build(scene, marks, items);
+    REQUIRE(items.size() == 3);
+    const auto stand = [](const MarkSegment& s) {
+        return (s.flags & kMarkStandMask) >> kMarkStandShift;
+    };
+    const auto offset = [](const MarkSegment& s) {
+        return float(i32(s.flags) >> kMarkOffsetShift) / 4.0f;
+    };
+
+    // Standing 12 points off: its line, two arrows of two strokes, and an extension line from
+    // each point, each in its own colour.
+    std::vector<const MarkSegment*> first;
+    for (const MarkSegment& s : marks.segments) {
+        if (s.mark == 0) {
+            first.push_back(&s);
+        }
+    }
+    REQUIRE(first.size() == 7);
+    CHECK(strokeOf(*first[0]) == kStrokeLine);
+    CHECK(stand(*first[0]) == kStandLine);
+    CHECK(offset(*first[0]) == 12.0f);
+    for (usize k = 1; k < 5; ++k) {
+        CHECK(strokeOf(*first[k]) == kStrokeArrow);
+        CHECK(stand(*first[k]) == kStandLine);
+    }
+    CHECK(first[1]->a.x == 0.0f);
+    CHECK(first[3]->a.x == 3.0f);
+    CHECK((first[2]->flags & kMarkSecond) != 0);
+    CHECK(stand(*first[5]) == kStandFromA);
+    CHECK(stand(*first[6]) == kStandFromB);
+    CHECK(offset(*first[6]) == 12.0f);
+    for (const MarkSegment* s : first) {
+        CHECK((s->flags & kMarkOwn) != 0);
+        CHECK(s->color == 0xFFFF0000u);
+    }
+
+    // Its value: its length, set by the label service from its line, standing off with it.
+    REQUIRE(marks.texts.size() == 2);
+    CHECK(marks.texts[0].text == render::codePoints("5"));
+    CHECK(marks.texts[0].mark == 0);
+    CHECK(marks.texts[0].offset == 12.0f);
+    CHECK(marks.texts[0].color == 0xFFFF0000u);
+    CHECK(marks.pins.empty());
+    // Its own text, its own size and tone; on its points, no extension lines.
+    CHECK(marks.texts[1].text == render::codePoints("Gap"));
+    CHECK(marks.texts[1].size == 14.0f);
+    CHECK(marks.texts[1].tone == Tone::Caution);
+    CHECK_FALSE(marks.texts[1].color.has_value());
+    usize second = 0;
+    for (const MarkSegment& s : marks.segments) {
+        if (s.mark == 1) {
+            ++second;
+            CHECK(offset(s) == 0.0f);
+        }
+    }
+    CHECK(second == 5);
+
+    // A line standing off: each of its strokes, by its offset, the other way.
+    usize line = 0;
+    for (const MarkSegment& s : marks.segments) {
+        if (s.mark == 2) {
+            ++line;
+            CHECK(stand(s) == kStandLine);
+            CHECK(offset(s) == -2.25f);
+        }
+    }
+    CHECK(line == 2);
 }
 
 TEST_CASE("a drawing without an id or items, or past a limit, is refused whole") {
@@ -369,7 +489,32 @@ TEST_CASE("a legend: a bar of its map on the view, its ticks' values and its tit
     const MarkSegment& lowest = marks.segments[0];
     CHECK(lowest.color == render::colourAt(*render::namedColourMap("inferno"), 0.5f / 128.0f));
     CHECK(lowest.a.y > lowest.b.y);
-    CHECK(lowest.a.y == doctest::Approx(20.0 + 1.6 * 11.0 + 160.0));
+    CHECK(lowest.a.y == doctest::Approx(20.0 + 1.8 * 11.0 + 160.0));
+}
+
+TEST_CASE(
+    "a legend's title stands clear of its top value; text the labels can't draw is reported") {
+    const scene::Scene scene;
+    Drawings drawings;
+    const std::string report = drawings.set("c1", read(R"j({"id": "d", "items": [
+        {"kind": "legend", "at": [10, 20], "map": "viridis", "range": [0, 350],
+         "title": "Wall (mm)", "ticks": 5, "bar": [10, 120]},
+        {"kind": "text", "at": [200, 20], "text": "A \u6f22 \u5b57", "anchor": "view"},
+        {"kind": "text", "at": [200, 60], "text": "Plain", "anchor": "view"}]})j"),
+                                            scene);
+    CHECK(report == R"({"drawing": "d", "items": 3, "drawn": 3, )"
+                    R"("missingGlyphs": [{"item": 1, "count": 2}]})");
+    Marks marks;
+    std::vector<DrawnItem> items;
+    drawings.build(scene, marks, items);
+    LabelView view;
+    view.viewport = {800, 400};
+    view.pixelsPerPoint = 2.0f;
+    const LabelLayout laid = layoutLabels(marks, view);
+    CHECK(laid.missing == 2);
+    const LayoutProblems problems = checkLayout(marks, view, laid);
+    CHECK(problems.labels == 8); // five values, the title and two texts
+    CHECK(problems.clean());
 }
 
 TEST_CASE("a legend's values are short, and a drawing has 16 legends at most") {
@@ -450,4 +595,185 @@ TEST_CASE("a mesh given by its id alone keeps the points and triangles of the la
     const std::string other = drawings.set(
         "c2", read(R"({"id": "sim", "items": [{"kind": "mesh", "id": "sheet"}]})"), scene);
     CHECK(other.find("has no mesh sheet") != std::string::npos);
+}
+
+TEST_CASE(
+    "a mesh's cap, outline and edges: read, refused where not a mesh's, and its edges' look") {
+    const Drawing drawing = read(R"({"id": "d", "look": {"width": 2}, "items": [
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "colour": "#2060d0", "opacity": 0.35, "cap": false, "outline": false,
+         "edges": {"pattern": "phantom", "hidden": "faint"}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "edges": false},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "tone": "caution", "edges": {"colour": "#ff0000", "opacity": 0.5, "width": 3}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "cap": "no"},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "edges": "dashed"},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "edges": {"frame": {"part": "#5"}}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "edges": {"width": 0}},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "edges": false},
+        {"kind": "point", "at": [0, 0, 0], "cap": false},
+        {"kind": "mesh", "id": "kept", "edges": {}, "outline": true}]})");
+    CHECK(drawing.skipped == std::vector<std::string>{
+                                 "Item 3: its cap is not true or false.",
+                                 "Item 4: its edges are not a look, nor false.",
+                                 "Item 5: its edges' frame is the mesh's.",
+                                 "Item 6: its edges' width is not above 0 and at most 100 points.",
+                                 "Item 7: a line has no edges; a mesh has.",
+                                 "Item 8: a point has no cap; a mesh has.",
+                             });
+    // A phantom: no cap, no outline, its own edges in the pattern named, faint where hidden; in
+    // the mesh's colour and the drawing's width, at an opacity of 1 where the mesh is faint.
+    const DrawItem& phantom = drawing.items[0];
+    CHECK_FALSE(phantom.cap);
+    CHECK_FALSE(phantom.outline);
+    CHECK(phantom.edges == DrawItem::Edges::Own);
+    CHECK(phantom.edgeLook.dashes == std::vector<float>{14, 2, 2, 2, 2, 2});
+    CHECK(phantom.edgeLook.hidden == kHiddenFaint);
+    CHECK(phantom.edgeLook.color == phantom.look.color);
+    CHECK(phantom.edgeLook.width == 2.0f);
+    CHECK(phantom.edgeLook.opacity == 1.0f);
+    CHECK(phantom.look.opacity == 0.35f);
+    CHECK(drawing.items[1].edges == DrawItem::Edges::None);
+    CHECK(drawing.items[1].cap);
+    CHECK(drawing.items[1].outline);
+    // Its edges' own colour over the mesh's tone, their opacity and width their own.
+    const DrawLook& own = drawing.items[2].edgeLook;
+    CHECK(own.color == 0xFF0000FFu);
+    CHECK(own.opacity == 0.5f);
+    CHECK(own.width == 3.0f);
+    CHECK(drawing.items[9].kept);
+    CHECK(drawing.items[9].edges == DrawItem::Edges::Own);
+}
+
+TEST_CASE("a mesh drawn with its own edges: its creases as strokes, its outline kept for a view") {
+    const scene::Scene scene;
+    Drawings drawings;
+    // A box, each face its own four points.
+    std::string positions, triangles;
+    const int c[8][3] = {{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0},
+                         {0, 0, 2}, {2, 0, 2}, {2, 2, 2}, {0, 2, 2}};
+    const int faces[6][4] = {{0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4},
+                             {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}};
+    for (int f = 0; f < 6; ++f) {
+        for (const int k : faces[f]) {
+            positions +=
+                fmt("{}{}, {}, {}", positions.empty() ? "" : ", ", c[k][0], c[k][1], c[k][2]);
+        }
+        const int b = 4 * f;
+        triangles += fmt("{}{}, {}, {}, {}, {}, {}", triangles.empty() ? "" : ", ", b, b + 1, b + 2,
+                         b, b + 2, b + 3);
+    }
+    const auto box = [&](const std::string& more) {
+        return fmt(R"({{"kind": "mesh", "id": "box", "positions": [{}], "triangles": [{}]{}}})",
+                   positions, triangles, more);
+    };
+    drawings.set("c1",
+                 read(fmt(R"({{"id": "d", "items": [{}, {}]}})",
+                          box(R"(, "colour": "#2060d0", "opacity": 0.35, "cap": false,
+                                 "edges": {"pattern": "dashed", "width": 1.5})"),
+                          R"({"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0],
+                              "triangles": [0, 1, 2], "edges": false, "outline": false})")),
+                 scene);
+    Marks marks;
+    std::vector<DrawnItem> items;
+    drawings.build(scene, marks, items);
+    REQUIRE(marks.meshes.size() == 2);
+    CHECK(marks.meshes[0].drawn == (kStateOpen | kStateNoEdges | kStateNoOutline));
+    CHECK(marks.meshes[1].drawn == (kStateNoEdges | kStateNoOutline));
+    // Its twelve edges, one stroke each, in its colour at full opacity, dashed, as the mesh's item.
+    REQUIRE(marks.segments.size() == 12);
+    REQUIRE(marks.patterns.size() == 1);
+    for (const MarkSegment& s : marks.segments) {
+        CHECK(s.mark == 0);
+        CHECK((s.flags & kMarkOwn) != 0);
+        CHECK((s.flags & kMarkToneColor) == 0);
+        CHECK(s.color == 0xFFD06020u);
+        CHECK(s.b.w == 1.5f);
+        CHECK((s.look & kMarkPatternMask) == 1);
+        const simd_float4 d = s.b - s.a;
+        CHECK(std::abs(d.x) + std::abs(d.y) + std::abs(d.z) == 2.0f); // along one axis
+    }
+    // Its outline is the view's to find: none across a box's faces, from anywhere.
+    REQUIRE(marks.outlines.size() == 1);
+    CHECK(marks.outlines[0].mark == 0);
+    CHECK(marks.outlines[0].placements.size() == 1);
+    std::vector<MarkSegment> outlined;
+    CHECK(marks.outlined({simd_make_double3(9, -5, 4), true}, outlined).empty());
+
+    // Its edges stay found as the mesh is drawn again by its id; drawn without its own, they go.
+    const MeshEdges* found = marks.outlines[0].edges.get();
+    drawings.set("c1", read(R"({"id": "d", "items": [{"kind": "mesh", "id": "box",
+                                  "edges": {"pattern": "dashed"}}]})"),
+                 scene);
+    Marks again;
+    drawings.build(scene, again, items);
+    REQUIRE(again.outlines.size() == 1);
+    CHECK(again.outlines[0].edges.get() == found);
+    CHECK(again.meshRequest.size() > 0);
+    drawings.set("c1", read(R"({"id": "d", "items": [{"kind": "mesh", "id": "box"}]})"), scene);
+    Marks plain;
+    drawings.build(scene, plain, items);
+    CHECK(plain.outlines.empty());
+    CHECK(plain.segments.empty());
+    CHECK(plain.meshes[0].drawn == 0);
+}
+
+TEST_CASE("a mesh's outline from an eye: strokes in its edges' look, after the patterns") {
+    const scene::Scene scene;
+    Drawings drawings;
+    // The side of a tube, 32 facets round, radius 10.
+    std::string positions, triangles;
+    for (int k = 0; k < 32; ++k) {
+        const double a = 2.0 * std::numbers::pi * k / 32;
+        positions += fmt("{}{}, {}, 0, {}, {}, 10", positions.empty() ? "" : ", ", 10 * std::cos(a),
+                         10 * std::sin(a), 10 * std::cos(a), 10 * std::sin(a));
+        const int i = 2 * k, j = 2 * ((k + 1) % 32);
+        triangles += fmt("{}{}, {}, {}, {}, {}, {}", triangles.empty() ? "" : ", ", i, j, j + 1, i,
+                         j + 1, i + 1);
+    }
+    drawings.set("c1",
+                 read(fmt(R"({{"id": "d", "items": [{{"kind": "mesh", "positions": [{}],
+                     "triangles": [{}], "tone": "note", "edges": {{"pattern": "phantom"}},
+                     "frame": {{"part": "#1"}}}}, {{"kind": "line", "points": [[0, 0, 0], [1, 0, 0]],
+                     "pattern": "dashed"}}]}})",
+                          positions, triangles)),
+                 scene);
+    // Its frame resolves to nothing in an empty scene: not drawn, no outline.
+    Marks none;
+    std::vector<DrawnItem> items;
+    drawings.build(scene, none, items);
+    CHECK(none.outlines.empty());
+
+    drawings.set("c1",
+                 read(fmt(R"({{"id": "d", "items": [{{"kind": "line", "points": [[0, 0, 0],
+                     [1, 0, 0]], "pattern": "dashed"}}, {{"kind": "mesh", "positions": [{}],
+                     "triangles": [{}], "tone": "caution", "edges": {{"pattern": "phantom"}}}}]}})",
+                          positions, triangles)),
+                 scene);
+    Marks marks;
+    drawings.build(scene, marks, items);
+    REQUIRE(marks.patterns.size() == 2); // the line's, then the edges'
+    REQUIRE(marks.outlines.size() == 1);
+    const usize rims = marks.segments.size() - 1; // after the line's stroke
+    CHECK(rims == 64);
+    std::vector<MarkSegment> outlined;
+    const std::span<const MarkSegment> seen =
+        marks.outlined({simd_make_double3(1, 0, 0), false}, outlined);
+    // The patterns, where strokes find them, then two lines along its sides.
+    REQUIRE(seen.size() == 2 + 2);
+    CHECK(strokeOf(seen[0]) == kStrokeNone);
+    CHECK(strokeOf(seen[1]) == kStrokeNone);
+    for (usize k = 2; k < 4; ++k) {
+        CHECK(seen[k].mark == 1);
+        CHECK((seen[k].flags & kMarkToneColor) != 0);
+        CHECK((seen[k].flags & kMarkToneMask) == u32(Tone::Caution));
+        CHECK((seen[k].look & kMarkPatternMask) == 2);
+        CHECK(std::abs(std::abs(seen[k].a.y) - 10.0f) < 1e-4f);
+        CHECK(std::abs(seen[k].a.z - seen[k].b.z) == 10.0f);
+    }
 }

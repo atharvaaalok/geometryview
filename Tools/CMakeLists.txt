@@ -47,6 +47,21 @@ if(TARGET geometryview-occt-worker)
                      --layouts-only --focus all
                      --out "${CMAKE_BINARY_DIR}/annotate-check/${layer}")
     endforeach()
+    # An extension's drawings, alone and over the review layer: fixed text, service text, a
+    # dimension that stands off and a legend, held to the same.
+    add_test(NAME annotate_check_drawings
+             COMMAND gcli annotate-check "${CMAKE_SOURCE_DIR}/Tests/data/groove_block.step"
+                 --drawings "${CMAKE_SOURCE_DIR}/Tests/data/annotate/probe.drawings.json"
+                 --golden "${CMAKE_SOURCE_DIR}/Tests/golden/annotate-check/drawings"
+                 --layouts-only --out "${CMAKE_BINARY_DIR}/annotate-check/drawings")
+    add_test(NAME annotate_check_review_drawings
+             COMMAND gcli annotate-check
+                 "${CMAKE_SOURCE_DIR}/Tests/data/annotate/review.annotations.json"
+                 "${CMAKE_SOURCE_DIR}/Tests/data/groove_block.step"
+                 --drawings "${CMAKE_SOURCE_DIR}/Tests/data/annotate/probe.drawings.json"
+                 --golden "${CMAKE_SOURCE_DIR}/Tests/golden/annotate-check/review-drawings"
+                 --layouts-only --focus all
+                 --out "${CMAKE_BINARY_DIR}/annotate-check/review-drawings")
 endif()
 
 # The WebGPU renderer on Dawn, compared with Metal and timed.

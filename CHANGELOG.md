@@ -3,6 +3,57 @@
 What each release changed, newest first. Releases before 0.11.2 are described in their notes on
 [GitHub](https://github.com/atharvaaalok/geometryview/releases).
 
+## 0.13.0 (2026-12-07)
+
+What extensions still couldn't build: the geometry linter's four asks (phantoms, dimensions that
+stand off, a hover of its own, shapes for each place), a program's own close views, focus and
+hover, and the pointer and keys.
+
+### Added
+
+- **Phantoms** (protocol 2.2): a drawing's mesh may be drawn with `cap: false`, open where a
+  section cuts it; `outline: false`, with no outline round it; and `edges` with a look of their
+  own (colour or tone, width, pattern, how they show where hidden), its creases, border and
+  outline drawn as its own lines, the outline found again as the view turns. Or `edges: false`, none.
+- **Dimensions** (protocol 2.2): a drawing's `dimension` item measures from `from` to `to`, its line
+  standing off by `offset` points with extension lines and arrows, its value its `text` or its
+  length, set beside it by the label service without a pin. A line takes an `offset` too.
+- **Hooks of one's own** (protocol 2.2): `hooks.set` takes `scope: "own"`, with `targets`, so a
+  session is asked of hover and clicks only over its own drawings' and layers' items and the parts
+  it names, as the pointer moves between bodies (`faces: true` for faces); elsewhere the viewer
+  hovers and clicks at once. The Annotations list's hover is asked as hover. An appearance's `lit`
+  takes a colour.
+- **Views, focus and hover for extensions** (protocol 2.2): `views.set` shows a close view beside
+  the main one, as an annotation's detail view; `draw.focus` makes one drawn item stand out while
+  every other steps back, the others' meshes quiet, in glass or hidden; `draw.hover` shows an
+  item's label as hovered; `camera.frame` takes `turn`, and `camera.back` goes back to the view
+  the first such framing left. The built-in annotations use these and nothing else an extension
+  can't: the layer check holds them to it.
+- **`annotate-check --drawings`:** a program's drawings, alone or over a layer, held in every view,
+  style and size to the label layout's checks: fixed text over another, over the cube or off the
+  view, service text and values as a layer's. A drawing's report now lists text with characters
+  drawn as `?` (`missingGlyphs`).
+- **Pictures in an extension's style:** the engine's pictures (`GeoRenderOptions.style_data`) take
+  a style given as data, as the live view does.
+- **Pointer and key events** (protocol 2.2): a session subscribed to `pointer` hears each press,
+  release and move (a move at most once a frame) in the view, with the buttons, modifiers and what
+  is under it; one subscribed to `key` hears the letters and digits nothing else takes.
+
+### Fixed
+
+- **Hover no longer blinks** at a face's edge while a program answers it: the answer shown stays
+  until the next.
+- **Pins keep clear of a drawing's fixed text,** as the protocol said: a pin, or a count, under it
+  is left out, as under the view cube. A legend's title no longer touches its top value.
+- **protocol-2.md's examples** now run against the viewer as written; two that didn't match what
+  it answers were corrected (`hooks.set`'s answer, `scene.faces`'s `kind`).
+
+### Changed
+
+- **Outlines between parts:** neighbouring bodies' tags now run to 126, not 127, so two parts
+  whose places in the file differ by a multiple of 126 share one and have no line between them,
+  where before it was 127.
+
 ## 0.12.0 (2026-12-07)
 
 Programs from the viewer: a package's Run button, and the Mac app with or without a launcher.

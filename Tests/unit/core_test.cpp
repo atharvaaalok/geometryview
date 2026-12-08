@@ -22,9 +22,11 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <format>
 #include <functional>
+#include <numbers>
 #include <random>
 #include <string>
 #include <vector>
@@ -69,6 +71,10 @@ public:
     void syncMarks(std::span<const MarkSegment> segments) override {
         marks.assign(segments.begin(), segments.end());
         ++markSyncs;
+    }
+    void syncOutlines(std::span<const MarkSegment> segments) override {
+        outlines.assign(segments.begin(), segments.end());
+        ++outlineSyncs;
     }
     void syncLabels(std::span<const LabelGlyph> glyphs) override {
         labels.assign(glyphs.begin(), glyphs.end());
@@ -136,6 +142,8 @@ public:
     u32 toneLooks = 0;
     std::vector<MarkSegment> marks;
     u32 markSyncs = 0;
+    std::vector<MarkSegment> outlines;
+    u32 outlineSyncs = 0;
     std::vector<LabelGlyph> labels;
     u32 labelSyncs = 0;
     std::optional<render::PixelHit> pixel; // what every pixel shows
@@ -648,7 +656,7 @@ TEST_CASE("a layer is refused when no model is open, and says why") {
     REQUIRE(reports.size() == 1);
     CHECK(reports[0]["layer"].asString() == "l");
     CHECK(reports[0]["refused"].asString().find("No model") != std::string::npos);
-    CHECK(rig.core.annotations().empty());
+    CHECK(rig.core.layerCount() == 0);
     rig.core.setAnnotations("{not json");
     CHECK(annotationReports(rig.host).back()["refused"].isString());
 }
@@ -679,7 +687,7 @@ TEST_CASE("a layer resolves once its file has finished opening, and reports how"
                                         {"target": {"part": "#5"}, "tone": "caution"},
                                         {"target": {"names": ["nothing"]}, "tone": "note"})"));
     CHECK(annotationReports(rig.host).empty()); // not yet: the file is still opening
-    CHECK(rig.core.annotations().size() == 1);
+    CHECK(rig.core.layerCount() == 1);
     engine::ImportResult result{true, false, "", "/cache/rig.geoblob"};
     result.sourceBytes = 1234;
     rig.core.importFinished(token, result);
@@ -707,14 +715,14 @@ TEST_CASE("a layer resolves once its file has finished opening, and reports how"
     REQUIRE(reports.size() == 2);
     CHECK(reports[1]["stale"].asBool());
     CHECK(reports[1]["targets"]["stale"].asNumber() == 1);
-    CHECK(rig.core.annotations().size() == 1);
+    CHECK(rig.core.layerCount() == 1);
 
     rig.core.setAnnotations(rigLayer("m", "rig.step", ""));
-    CHECK(rig.core.annotations().size() == 2);
+    CHECK(rig.core.layerCount() == 2);
     rig.core.clearAnnotations("l");
-    CHECK(rig.core.annotations().size() == 1);
+    CHECK(rig.core.layerCount() == 1);
     rig.core.close();
-    CHECK(rig.core.annotations().empty()); // layers go with the files they are on
+    CHECK(rig.core.layerCount() == 0); // layers go with the files they are on
 }
 
 namespace {
@@ -1273,6 +1281,146 @@ TEST_CASE("an item that doesn't reveal leaves what you hid hidden, in every cont
     CHECK(rig.core.focused().has_value());
     CHECK((rig.renderer.words[2].flags & kStateHidden) == 0);
     unlink(blob.c_str());
+}
+
+TEST_CASE("a session's views, focus and hover: the kit's first, theirs to clear") {
+    Rig rig;
+    openDrive(rig);
+    rig.core.resize(1600, 1200, 2.0f);
+    REQUIRE(rig.core.frame().has_value());
+    const auto shown = [&]() -> std::optional<float> {
+        std::optional<engine::Frame> frame = rig.core.frame();
+        REQUIRE(frame.has_value());
+        return frame->detail ? std::optional(frame->detail->view.uniforms.halfHeight)
+                             : std::nullopt;
+    };
+
+    // A close view of its own; another's, set later, shows in its place until cleared.
+    rig.core.present("c1", "views.set",
+                     R"({"id": "a", "at": [0, 0, 0], "size": 0.002, "letter": "A"})");
+    CHECK(shown() == doctest::Approx(0.001f));
+    rig.core.present("c2", "views.set", R"({"id": "b", "at": [0, 0, 0], "size": 0.004})");
+    CHECK(shown() == doctest::Approx(0.002f));
+    rig.core.present("c2", "views.clear", "{}");
+    CHECK(shown() == doctest::Approx(0.001f));
+    // What isn't a view is let be: nothing is drawn again.
+    rig.core.present("c1", "views.set", R"({"id": "c", "at": [0, 0], "size": 1})");
+    rig.core.present("c1", "views.set", R"({"id": "c", "at": [0, 0, 0], "size": -1})");
+    rig.core.present("c1", "views.set",
+                     R"({"id": "c", "at": [0, 0, 0], "size": 1, "letter": "ABCD"})");
+    rig.core.present("c1", "views.sett", "{}");
+    CHECK(!rig.core.frame().has_value());
+    // The kit's focused item's view comes first, and the session's again once it is left.
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "focus",
+        "title": "F", "items": [{"id": "winding", "title": "W",
+          "emphasis": [{"target": {"names": ["drive", "winding"]}, "tone": "caution"}],
+          "view": {"detail": {"at": [0, 0, 0], "size": 0.0006, "letter": "C"}}}]})");
+    rig.core.focus("focus", "winding");
+    rig.core.settleCamera();
+    CHECK(shown() == doctest::Approx(0.0003f));
+    rig.core.focus("focus", "");
+    rig.core.settleCamera();
+    CHECK(shown() == doctest::Approx(0.001f));
+    rig.core.present("c1", "clear", "");
+    CHECK(!shown());
+
+    // One of its drawn items focused: it, and only it, stands out, the drawings' others stepping
+    // back too.
+    rig.core.setDrawing("c1", 1, R"({"id": "d", "items": [
+        {"kind": "line", "points": [[0, 0, 0], [10, 0, 0]]},
+        {"kind": "line", "points": [[0, 0, 0], [0, 10, 0]]}]})");
+    REQUIRE(rig.core.frame().has_value());
+    u32 second = 0;
+    for (const MarkSegment& s : rig.renderer.marks) {
+        if ((s.flags & kMarkOwn) != 0) {
+            second = std::max(second, s.mark);
+        }
+    }
+    REQUIRE(second > 0);
+    const auto focus = [&] {
+        std::optional<engine::Frame> frame = rig.core.frame();
+        REQUIRE(frame.has_value());
+        return std::pair(frame->view.uniforms.markFocus, frame->view.uniforms.markFocusDrawn);
+    };
+    rig.core.present("c1", "draw.focus", R"({"drawing": "d", "item": 1, "meshes": "glass"})");
+    CHECK(focus() == std::pair(second + 1, 1u));
+    // A close view shows it so too, and a part lit in a colour lit in it.
+    rig.core.setAppearance("c1", 3, R"({"id": "lit", "items": [
+        {"target": {"names": ["drive", "winding"]}, "lit": "#20c040"}]})");
+    rig.core.present("c1", "views.set", R"({"id": "a", "at": [0, 0, 0], "size": 0.002})");
+    {
+        std::optional<engine::Frame> frame = rig.core.frame();
+        REQUIRE(frame.has_value());
+        REQUIRE(frame->detail);
+        const FrameUniforms& u = frame->detail->view.uniforms;
+        CHECK(u.markFocus == second + 1);
+        CHECK(u.markFocusDrawn == 1);
+        const u32 detailLit = u.litColors[0].y, mainLit = frame->view.uniforms.litColors[0].y;
+        CHECK(detailLit == mainLit);
+        CHECK(detailLit == (0x20u | 0xc0u << 8 | 0x40u << 16 | 0xffu << 24));
+    }
+    rig.core.present("c1", "views.clear", "{}");
+    rig.core.clearAppearances("c1", "");
+    rig.core.present("c2", "draw.focus", "{}"); // another's leaving is not this one's
+    CHECK(focus() == std::pair(second + 1, 1u));
+    // The kit's focus comes first; left, the session's shows again.
+    rig.core.focus("focus", "winding");
+    rig.core.settleCamera();
+    const auto [kit, drawn] = focus();
+    CHECK(kit != 0);
+    CHECK(kit != second + 1);
+    CHECK(drawn == 0);
+    rig.core.focus("focus", "");
+    rig.core.settleCamera();
+    rig.core.clearAnnotations("");
+    REQUIRE(rig.core.frame().has_value());
+    u32 now = 0;
+    for (const MarkSegment& s : rig.renderer.marks) {
+        if ((s.flags & kMarkOwn) != 0) {
+            now = std::max(now, s.mark);
+        }
+    }
+    CHECK(focus() == std::pair(now + 1, 1u)); // on its item's mark as the marks change
+    // Its hover is taken, and goes, without a frame's trouble.
+    rig.core.present("c1", "draw.hover", R"({"drawing": "d", "item": 0})");
+    rig.core.present("c1", "draw.hover", "{}");
+    // Its drawing cleared, the focus goes with it, and doesn't come back with a drawing set again.
+    rig.core.clearDrawings("c1", "d");
+    CHECK(focus() == std::pair(0u, 0u));
+    rig.core.setDrawing("c1", 2, R"({"id": "d", "items": [
+        {"kind": "line", "points": [[0, 0, 0], [10, 0, 0]]},
+        {"kind": "line", "points": [[0, 0, 0], [0, 10, 0]]}]})");
+    CHECK(focus() == std::pair(0u, 0u));
+}
+
+TEST_CASE("framing that turns about its box keeps the view it left, and goes back to it") {
+    Rig rig;
+    openDrive(rig);
+    rig.core.resize(800, 600, 2.0f);
+    std::optional<engine::Frame> frame = rig.core.frame();
+    REQUIRE(frame.has_value());
+    const simd_float3 eye = frame->view.uniforms.eye;
+    const float half = frame->view.uniforms.halfHeight;
+    const auto at = [&] {
+        rig.core.settleCamera();
+        std::optional<engine::Frame> next = rig.core.frame();
+        REQUIRE(next.has_value());
+        return std::pair(next->view.uniforms.eye, next->view.uniforms.halfHeight);
+    };
+    rig.core.frameBox(Aabb{simd_make_double3(0, 0, 0), simd_make_double3(1, 1, 1)}, std::nullopt,
+                      false, true);
+    CHECK(at().second < half);
+    // A second framing keeps the first's view, not its own.
+    rig.core.frameBox(Aabb{simd_make_double3(2, 2, 2), simd_make_double3(3, 3, 3)},
+                      simd_make_double3(1, 0, 0), true, true);
+    CHECK(simd_distance(at().first, eye) > 1e-3f);
+    rig.core.cameraBack(false);
+    const auto [back, backHalf] = at();
+    CHECK(simd_distance(back, eye) < 1e-4f * std::max(1.0f, simd_length(eye)));
+    CHECK(backHalf == doctest::Approx(half));
+    // Kept once: going back again stays.
+    rig.core.cameraBack(true);
+    CHECK(simd_distance(at().first, back) < 1e-6f * std::max(1.0f, simd_length(eye)));
 }
 
 TEST_CASE("a focused item's detail view comes with its frames, and picks pass over its square") {
@@ -2474,6 +2622,169 @@ TEST_CASE("hooks: hover and a click asked of a program, answered in time, or don
     unlink(blob.c_str());
 }
 
+TEST_CASE("hooks scoped to a session's own: asked over its items and targets alone, by body") {
+    Rig rig;
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    rig.core.resize(800, 600, 2.0f);
+    REQUIRE(rig.core.frame().has_value());
+    scene::Scene opened;
+    {
+        const int in = open(blob.c_str(), O_RDONLY);
+        REQUIRE(in >= 0);
+        std::vector<std::shared_ptr<scene::Segment>> segments;
+        std::string error;
+        REQUIRE_MESSAGE(scene::openCacheFile(in, segments, error), error);
+        close(in);
+        scene::Document& added = opened.document(opened.addDocument());
+        for (std::shared_ptr<scene::Segment>& segment : segments) {
+            REQUIRE_MESSAGE(added.add(std::move(segment), error), error);
+        }
+    }
+    const u32 boltId = opened.document(0).idBase(0) + 1; // its first face, then its second
+    const u32 plateId = opened.document(0).idBase(3) + 1;
+    struct Asked {
+        u32 ask;
+        u32 hook;
+        std::string under;
+    };
+    const auto asked = [&] {
+        std::vector<Asked> out;
+        for (usize e = 0; e < rig.host.events.size(); ++e) {
+            if (rig.host.events[e] == GeoEventHookAsk) {
+                out.push_back({rig.host.dones[e], rig.host.totals[e], rig.host.messages[e]});
+            }
+        }
+        return out;
+    };
+    std::optional<engine::Frame> last;
+    bool shownLit = false;
+    const auto lit = [&] {
+        if (std::optional<engine::Frame> frame = rig.core.frame()) {
+            shownLit = frame->view.uniforms.hoverEnd != frame->view.uniforms.hoverFirst;
+            last = std::move(frame);
+        }
+        return shownLit;
+    };
+    // Hover is found as a frame is drawn.
+    const auto move = [&](u32 id, double at) {
+        rig.renderer.pixel = render::PixelHit{id, 10.0};
+        rig.core.pointer({GeoPointerMove, GeoButtonNone, 100, 100, 0, 0, at});
+        lit();
+    };
+    const auto click = [&](u32 id, double at) {
+        rig.renderer.pixel = render::PixelHit{id, 10.0};
+        rig.core.pointer({GeoPointerDown, GeoButtonLeft, 100, 100, 0, 0, at});
+        rig.core.pointer({GeoPointerUp, GeoButtonLeft, 100, 100, 0, 0, at + 0.05});
+    };
+
+    // c1 answers hover and clicks over the bolts it names; c3 hover over its own layers' and
+    // drawings' items.
+    rig.core.setHooks(GeoHookHover | GeoHookClick);
+    rig.core.setHookScopes(std::format(
+        R"([{{"owner": "c1", "points": ["hover", "click"], "scope": "own",
+             "targets": [{{"part": "#{}"}}]}},
+           {{"owner": "c3", "points": ["hover"], "scope": "own"}}])",
+        bolt));
+
+    // Over the plate, which no scope takes in: nothing asked, lit at once.
+    move(plateId, 1.0);
+    CHECK(lit());
+    CHECK(asked().empty());
+
+    // Over a bolt: asked of c1 alone, by body, so without its face.
+    move(boltId, 2.0);
+    CHECK_FALSE(lit());
+    REQUIRE(asked().size() == 1);
+    CHECK(asked()[0].under.starts_with(R"({"document": 0, "node": )"));
+    CHECK(asked()[0].under.ends_with(R"(, "for": ["c1"]})"));
+    CHECK(asked()[0].under.find("face") == std::string::npos);
+    // Its answer lights the bolt in a colour of its own.
+    rig.core.answerHook(
+        "c1", asked()[0].ask,
+        std::format(R"({{"show": [{{"target": {{"part": "#{}"}}, "lit": "#2060d0"}}]}})", bolt));
+    lit();
+    REQUIRE(last.has_value());
+    const u32 index = (rig.renderer.words[0].flags & kStateLitColorMask) >> kStateLitColorShift;
+    CHECK((rig.renderer.words[0].flags & kStateLit) != 0);
+    CHECK(index == 1);
+    CHECK(last->view.uniforms.litColors[0][1] == 0xFFD06020u);
+    CHECK(last->view.uniforms.litColors[0][2] == 0u);
+
+    // Another face of the same bolt: not asked again, and the answer stays.
+    move(boltId + 1, 3.0);
+    CHECK(asked().size() == 1);
+    CHECK((rig.renderer.words[0].flags & kStateLit) != 0);
+
+    // A click on the plate is the viewer's at once; on a bolt, c1's to answer.
+    click(plateId, 4.0);
+    rig.core.frame();
+    CHECK(asked().size() == 1);
+    CHECK(rig.host.summary.selection.occurrences == 1);
+    click(boltId, 5.0);
+    REQUIRE(asked().size() == 2);
+    CHECK(asked()[1].hook == GeoHookClick);
+    CHECK(asked()[1].under.ends_with(R"(, "face": 0, "for": ["c1"]})"));
+    rig.core.answerHook("c1", asked()[1].ask, R"({"default": true})");
+
+    // The Annotations list's row of c3's layer: asked of c3, as the pointer over it would be.
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "c3:checks",
+        "title": "Checks", "items": [{"id": "b", "title": "Bolts"}]})");
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "notes",
+        "title": "Notes", "items": [{"id": "n", "title": "Note"}]})");
+    lit();
+    usize count = asked().size();
+    rig.core.hoverItem("c3:checks", "b");
+    REQUIRE(asked().size() == count + 1);
+    CHECK(asked().back().hook == GeoHookHover);
+    CHECK(asked().back().under == R"({"layer": "c3:checks", "item": "b", "for": ["c3"]})");
+    // Another's layer's row: nothing asked.
+    rig.core.hoverItem("notes", "n");
+    CHECK(asked().size() == count + 1);
+    rig.core.hoverItem("", "");
+
+    // Its own drawing's item under the pointer: asked of c3; another's, of nobody. The layers go
+    // first, so the drawings' items are the only marks.
+    rig.core.clearAnnotations("c3:checks");
+    rig.core.clearAnnotations("notes");
+    rig.core.setDrawing("c3", 1, R"({"id": "d", "items": [{"kind": "point", "at": [0, 0, 0]}]})");
+    rig.core.setDrawing("c4", 2, R"({"id": "d", "items": [{"kind": "point", "at": [0, 0, 0]}]})");
+    lit();
+    count = asked().size();
+    move(kMarkIdBase + 0, 6.0);
+    REQUIRE(asked().size() == count + 1);
+    CHECK(asked().back().under == R"({"owner": "c3", "drawing": "d", "item": 0, "for": ["c3"]})");
+    move(kMarkIdBase + 1, 7.0);
+    CHECK(asked().size() == count + 1);
+
+    // Asked from face to face where a scope says so, the answer shown staying meanwhile.
+    rig.core.setHookScopes(std::format(
+        R"([{{"owner": "c1", "points": ["hover"], "scope": "own", "faces": true,
+             "targets": [{{"part": "#{}"}}]}}])",
+        bolt));
+    count = asked().size();
+    move(boltId, 8.0);
+    REQUIRE(asked().size() == count + 1);
+    CHECK(asked().back().under.ends_with(R"(, "face": 0, "for": ["c1"]})"));
+    rig.core.answerHook(
+        "c1", asked().back().ask,
+        std::format(R"({{"show": [{{"target": {{"part": "#{}"}}, "lit": true}}]}})", bolt));
+    lit();
+    move(boltId + 1, 9.0);
+    REQUIRE(asked().size() == count + 2);
+    CHECK(asked().back().under.ends_with(R"(, "face": 1, "for": ["c1"]})"));
+    lit();
+    CHECK((rig.renderer.words[0].flags & kStateLit) != 0);
+
+    // Unscoped, as before 0.13: everything asked, and no one said.
+    rig.core.setHookScopes("");
+    move(plateId, 10.0);
+    REQUIRE(asked().size() == count + 3);
+    CHECK(asked().back().under.find("for") == std::string::npos);
+    unlink(blob.c_str());
+}
+
 TEST_CASE("hooks: the card, a program's rows, asked as the selection changes") {
     Rig rig;
     int bolt = 0;
@@ -3116,6 +3427,73 @@ TEST_CASE("reports cost nothing until asked for: the camera once a frame it move
     CHECK(messagesOf(rig.host, GeoEventPicked).size() == 1);
 }
 
+TEST_CASE("the pointer and keys nothing took, said while programs hear them, a move once a frame") {
+    Rig rig;
+    rig.core.resize(800, 600, 2.0f);
+    rig.open();
+    while (rig.core.frame()) {
+    }
+    const auto said = [&](GeoEventKind kind) {
+        std::vector<std::string> out;
+        for (usize e = 0; e < rig.host.events.size(); ++e) {
+            if (rig.host.events[e] == kind) {
+                out.push_back(rig.host.messages[e]);
+            }
+        }
+        return out;
+    };
+    const auto at = [&](GeoPointerKind kind, GeoPointerButton button, float x, float y,
+                        u32 modifiers) {
+        rig.core.pointer({kind, button, x, y, 0, modifiers, 1.0});
+    };
+    // Not heard, nothing is said.
+    at(GeoPointerMove, GeoButtonNone, 100, 100, 0);
+    rig.core.frame();
+    CHECK(said(GeoEventPointer).empty());
+    CHECK_FALSE(rig.core.programKey("k"));
+    CHECK(said(GeoEventKey).empty());
+
+    rig.core.setReports(GeoReportPointer | GeoReportKeys);
+    // A press, at once, in points, with what hover found there.
+    rig.renderer.pixel = render::PixelHit{1, 10.0};
+    at(GeoPointerMove, GeoButtonNone, 400, 300, 0);
+    rig.core.frame();
+    REQUIRE(said(GeoEventPointer).size() == 1);
+    CHECK(said(GeoEventPointer)[0].starts_with(
+        R"({"kind": "move", "x": 200, "y": 150, "buttons": [], "modifiers": [], "under": {"document": 0)"));
+    at(GeoPointerDown, GeoButtonLeft, 400, 300, nav::kModifierShift);
+    REQUIRE(said(GeoEventPointer).size() == 2);
+    CHECK(said(GeoEventPointer)[1].starts_with(
+        R"({"kind": "down", "x": 200, "y": 150, "button": "left", "buttons": ["left"], "modifiers": ["shift"], "under": {"document": 0)"));
+    // Moves, however many, are said once a frame, the last.
+    at(GeoPointerMove, GeoButtonNone, 402, 300, nav::kModifierShift);
+    at(GeoPointerMove, GeoButtonNone, 404, 301, nav::kModifierShift);
+    CHECK(said(GeoEventPointer).size() == 2);
+    rig.core.frame();
+    REQUIRE(said(GeoEventPointer).size() == 3);
+    CHECK(said(GeoEventPointer)[2].starts_with(
+        R"({"kind": "move", "x": 202, "y": 150.5, "buttons": ["left"], "modifiers": ["shift"])"));
+    rig.core.frame();
+    CHECK(said(GeoEventPointer).size() == 3);
+    at(GeoPointerUp, GeoButtonLeft, 404, 301, 0);
+    REQUIRE(said(GeoEventPointer).size() == 4);
+    CHECK(said(GeoEventPointer)[3].starts_with(
+        R"({"kind": "up", "x": 202, "y": 150.5, "button": "left", "buttons": [], "modifiers": [])"));
+    rig.renderer.pixel.reset();
+
+    // A key no command has is said; one a command has is its command's alone.
+    rig.core.setPrograms(R"([{"client": 2, "name": "glint",
+        "commands": [{"id": "next", "title": "Next", "key": "n"}]}])");
+    CHECK_FALSE(rig.core.programKey("shift+k"));
+    REQUIRE(said(GeoEventKey).size() == 1);
+    CHECK(said(GeoEventKey)[0] == R"({"key": "k", "modifiers": ["shift"]})");
+    CHECK(rig.core.programKey("n"));
+    CHECK(said(GeoEventKey).size() == 1);
+    rig.core.setReports(0);
+    CHECK_FALSE(rig.core.programKey("k"));
+    CHECK(said(GeoEventKey).size() == 1);
+}
+
 TEST_CASE("programs' commands and panels are chrome: published, used and keyed, with no frame") {
     Rig rig;
     rig.core.resize(800, 600, 2.0f);
@@ -3452,6 +3830,73 @@ TEST_CASE("a triangle selected while another's corners are read has its own read
     rig.core.bytesRead(rig.host.byteReads[0].read, std::nullopt);
     REQUIRE(rig.host.byteReads.size() == 2);
     CHECK(rig.host.byteReads[1].offset != rig.host.byteReads[0].offset);
+}
+
+TEST_CASE("a drawing's mesh outlined in its own look: found again as the eye moves, only then") {
+    Rig rig;
+    rig.core.resize(64, 48, 1.0f);
+    rig.openMesh();
+    REQUIRE(rig.core.frame().has_value());
+    // Looking along -x at the side of a tube about z, 32 facets round, radius 10.
+    const auto look = [&](double x, double y) {
+        GeoCamera camera{};
+        camera.eye[0] = x, camera.eye[1] = y, camera.eye[2] = 5;
+        camera.target[2] = 5;
+        camera.up[2] = 1;
+        camera.fields = GeoCameraEye | GeoCameraTarget | GeoCameraUp;
+        rig.core.setCamera(camera, false);
+    };
+    look(60, 0);
+    std::string positions, triangles;
+    for (int k = 0; k < 32; ++k) {
+        const double a = 2.0 * std::numbers::pi * k / 32;
+        positions +=
+            std::format("{}{}, {}, 0, {}, {}, 10", positions.empty() ? "" : ", ", 10 * std::cos(a),
+                        10 * std::sin(a), 10 * std::cos(a), 10 * std::sin(a));
+        const int i = 2 * k, j = 2 * ((k + 1) % 32);
+        triangles += std::format("{}{}, {}, {}, {}, {}, {}", triangles.empty() ? "" : ", ", i, j,
+                                 j + 1, i, j + 1, i + 1);
+    }
+    rig.core.setDrawing("c1", 1,
+                        std::format(R"({{"id": "d", "items": [{{"kind": "mesh",
+        "positions": [{}], "triangles": [{}], "opacity": 0.35, "cap": false,
+        "edges": {{"pattern": "phantom"}}}}]}})",
+                                    positions, triangles));
+    REQUIRE(rig.core.frame().has_value());
+    // The pattern, then a line down each side, at y = ±10.
+    const auto sides = [&](int across) {
+        REQUIRE(rig.renderer.outlines.size() == 3);
+        for (usize k = 1; k < 3; ++k) {
+            const MarkSegment& s = rig.renderer.outlines[k];
+            CHECK(std::abs(std::abs(across == 1 ? s.a.y : s.a.x) - 10.0f) < 1e-3f);
+            CHECK(std::abs(s.a.z - s.b.z) == doctest::Approx(10.0f));
+        }
+    };
+    CHECK(rig.renderer.outlineSyncs == 1);
+    sides(1);
+    // Its mesh drawn as its look says: no cap, no edges of the style's, no outline of its own.
+    const u32 flags = kStateOpen | kStateNoEdges | kStateNoOutline;
+    REQUIRE_FALSE(rig.host.meshes.empty());
+    packFor(rig, rig.host.meshes.back().first, rig.host.meshes.back().second);
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(rig.renderer.words.size() == 2);
+    CHECK((rig.renderer.words[1].flags & flags) == flags);
+    // The same eye: not found again, unless the marks are made again, as the packed mesh makes
+    // them.
+    const u32 syncs = rig.renderer.outlineSyncs;
+    rig.core.requestFrame();
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.outlineSyncs == syncs);
+    // Another: found again, along its other sides.
+    look(0, -60);
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.outlineSyncs == syncs + 1);
+    sides(0);
+    // Gone with its drawing.
+    rig.core.clearDrawings("c1", "");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.outlineSyncs == syncs + 2);
+    CHECK(rig.renderer.outlines.empty());
 }
 
 TEST_CASE("a drawing's meshes are packed with a layer's, in their own looks, none of its focus") {

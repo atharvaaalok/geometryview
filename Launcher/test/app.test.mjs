@@ -202,7 +202,7 @@ test("extensions run inside the Mac app, sandboxed, on its own hub and then on t
               `the checks ran:\n${text()}`);
     const checks = JSON.parse(text().match(/^extensions checks: (.*)$/m)[1]);
     assert.deepEqual({ ...checks, parts: checks.parts > 0, trip: undefined }, {
-      protocol: "2.1", surface: "mac", origin: "null", idb: "SecurityError", opfs: "SecurityError",
+      protocol: "2.2", surface: "mac", origin: "null", idb: "SecurityError", opfs: "SecurityError",
       other: "refused", listed: "listed answered", open: -32005, wasm: "ran", eval: "EvalError",
       nested: "undefined/undefined", parts: true, paths: 0, trip: undefined,
     });
@@ -378,7 +378,7 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     // this one; in its pictures of other views, which gcli draws, too; gone once cleared.
     const drawer = await connect({ home, client: { name: "drawer", version: "1.0.0" }, protocols: [2, 1] });
     try {
-      assert.equal(drawer.welcome.protocol, "2.1");
+      assert.equal(drawer.welcome.protocol, "2.2");
       // The open file's bytes, as the app reads them from it.
       const onDisk = readFileSync(inTemp);
       for (const [offset, length] of [[0, 64], [onDisk.length - 10, 100]]) {
@@ -451,6 +451,30 @@ test("a program drives the Mac app through the launcher, and hears what happens 
       }
       await drawer.request("draw.clear", {});
       assert.ok(await until(async () => (await program.request("pick", { x, y })).part === there.part, 2000));
+
+      // One of its items focused, a close view of its own, and a framing that turns, then back:
+      // the app's engine takes each as the page's does.
+      const middle = described.min.map((v, k) => (v + described.max[k]) / 2);
+      const across = Math.max(...described.max.map((v, k) => v - described.min[k]));
+      await drawer.request("draw.set", { id: "marks", items: [
+        { kind: "line", points: [described.min, described.max], colour: "#d02020", width: 6 },
+        { kind: "line", points: [[described.min[0], described.max[1], middle[2]], [described.max[0], described.min[1], middle[2]]],
+          colour: "#2040d0", width: 6 }] });
+      assert.deepEqual(await drawer.request("draw.focus", { drawing: "marks", item: 1, meshes: "quiet" }), {});
+      assert.deepEqual(await drawer.request("draw.hover", { drawing: "marks", item: 0 }), {});
+      assert.deepEqual(await drawer.request("views.set", { id: "near", at: middle, size: across / 8, letter: "B" }), {});
+      const start = await drawer.request("camera.get");
+      const small = { min: middle.map((v) => v - across / 20), max: middle.map((v) => v + across / 20) };
+      await drawer.request("camera.frame", { box: small, turn: true });
+      assert.ok(await until(async () => (await drawer.request("camera.get")).height < start.height * 0.5, 2000));
+      await drawer.request("camera.back", { fly: false });
+      assert.ok(await until(async () => {
+        const back = await drawer.request("camera.get");
+        return back.eye.every((v, k) => Math.abs(v - start.eye[k]) < 1e-6 * across);
+      }, 2000));
+      await drawer.request("views.clear", {});
+      await drawer.request("draw.focus", {});
+      await drawer.request("draw.clear", {});
     } finally {
       drawer.close();
     }
@@ -498,12 +522,16 @@ test("a program drives the Mac app through the launcher, and hears what happens 
   }
 
   // A program that answers hover and clicks (api/2's hooks): the check moves the pointer to the
-  // middle of the view and clicks there. The program is asked both, with the part there, and what
-  // its answer to the click names is selected.
+  // middle of the view and clicks there, then presses a key GeometryView doesn't use. The program is
+  // asked both, with the part there, and what its answer to the click names is selected; it hears
+  // the pointer and the key.
   const hooker = await connect({ home, client: { name: "hooker" }, protocols: [2] });
   const asked = { hover: [], click: [], card: [] };
   const selections = [];
   hooker.on("selection", (params) => selections.push(params.count));
+  const pointer = [], keys = [];
+  hooker.on("pointer", (params) => pointer.push(params));
+  hooker.on("key", (params) => keys.push(params));
   hooker.handle("hook.hover", ({ under }) => {
     asked.hover.push(under);
     return {};
@@ -519,7 +547,7 @@ test("a program drives the Mac app through the launcher, and hears what happens 
   try {
     const { min, max } = await hooker.request("describe");
     await hooker.request("camera.frame", { box: { min, max } });
-    await hooker.subscribe(["selection"]);
+    await hooker.subscribe(["selection", "pointer", "key"]);
     assert.deepEqual(await hooker.request("hooks.set", { points: ["hover", "click", "card"] }),
                      { points: { hover: "owner", click: "owner", card: "owner" } });
     assert.ok(await until(() => said().includes("programs hooked: clicked the view"), 5000), said().slice(-400));
@@ -528,6 +556,13 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     assert.ok(Number.isInteger(under.part) && under.path.length > 0, JSON.stringify(under));
     assert.equal(shift, false);
     assert.ok(asked.hover.some((u) => u.part === under.part), JSON.stringify(asked.hover));
+    // The pointer, as it moved, pressed and let go, with the part under it; and the key.
+    assert.ok(await until(() => pointer.some((p) => p.kind === "up"), 5000), JSON.stringify(pointer));
+    const down = pointer.find((p) => p.kind === "down");
+    assert.deepEqual([down.button, down.buttons, down.under.part], ["left", ["left"], under.part], JSON.stringify(down));
+    assert.ok(pointer.some((p) => p.kind === "move"), JSON.stringify(pointer));
+    assert.ok(await until(() => keys.length > 0, 5000), JSON.stringify(keys));
+    assert.deepEqual(keys[0], { key: "j", modifiers: [] });
     assert.ok(await until(() => selections.at(-1) >= 1, 5000), JSON.stringify(selections));
     // The card is asked about what that selected, each placed.
     assert.ok(await until(() => asked.card.some((c) => c.selection.selected[0]?.path?.length > 0), 5000),

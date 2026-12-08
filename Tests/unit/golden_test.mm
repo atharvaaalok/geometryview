@@ -8,6 +8,7 @@
 #include "drive_fixture.h"
 #include "engine.h"
 #include "engine/png.h"
+#include "extension_fixture.h"
 #include "gpu/renderer.h"
 #include "model/face_state.h"
 #include "model/triangles.h"
@@ -628,6 +629,137 @@ TEST_CASE("annotation meshes match their golden images") {
         options.section_planes = &cut;
         options.section_plane_count = 1;
         checkGolden(blob, "meshes-section.png", options);
+        unlink(blob.c_str());
+    }
+}
+
+// Extensions' drawings over the drive, as a program draws them (ADR 0023): in a light style, a
+// technical one and a dark one, cut, and in perspective. The WebGPU renderer draws the same scene
+// as Metal (webgpu_test.mm); these hold both to how it looked when approved.
+TEST_CASE("extensions' drawings match their golden images") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::string drawings = test::driveDrawings();
+        const std::vector<GeoPlane> oblique = test::driveObliqueCut();
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = kWidth;
+        options.height = kHeight;
+        options.overlay = false;
+        options.look.color_mode = GeoColorParts;
+        options.drawings = drawings.data();
+        options.drawings_length = drawings.size();
+        options.pack_meshes = test::packMeshesHere;
+        for (const auto& [style, name] :
+             {std::pair{GeoStyleIllustration, "illustration"},
+              std::pair{GeoStyleTechnical, "technical"}, std::pair{GeoStyleStudio, "studio"}}) {
+            options.look.style = style;
+            options.look.cast_shadow = geo_style_casts_shadow(style);
+            checkGolden(blob, std::format("drawings-{}.png", name), options);
+        }
+        options.look.style = GeoStyleIllustration;
+        options.look.cast_shadow = true;
+        options.section_planes = oblique.data();
+        options.section_plane_count = u32(oblique.size());
+        checkGolden(blob, "drawings-section.png", options);
+        options.section_planes = nullptr;
+        options.section_plane_count = 0;
+        options.perspective = true;
+        options.azimuth_degrees = 62.0;
+        options.elevation_degrees = 30.0;
+        checkGolden(blob, "drawings-perspective.png", options);
+        unlink(blob.c_str());
+    }
+}
+
+// Extensions' appearances over the drive: colours of their own, fainter, lit, hidden, toned, and a
+// face toned and lit, in a light style, a technical one and a dark one, and cut.
+TEST_CASE("extensions' appearances match their golden images") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::string appearances = test::driveAppearances();
+        const std::vector<GeoPlane> oblique = test::driveObliqueCut();
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = kWidth;
+        options.height = kHeight;
+        options.overlay = false;
+        options.look.color_mode = GeoColorParts;
+        options.appearances = appearances.data();
+        options.appearances_length = appearances.size();
+        for (const auto& [style, name] :
+             {std::pair{GeoStyleIllustration, "illustration"},
+              std::pair{GeoStyleTechnical, "technical"}, std::pair{GeoStyleMetal, "metal"}}) {
+            options.look.style = style;
+            options.look.cast_shadow = geo_style_casts_shadow(style);
+            checkGolden(blob, std::format("appearances-{}.png", name), options);
+        }
+        options.look.style = GeoStyleIllustration;
+        options.look.cast_shadow = true;
+        options.section_planes = oblique.data();
+        options.section_plane_count = u32(oblique.size());
+        checkGolden(blob, "appearances-section.png", options);
+        unlink(blob.c_str());
+    }
+}
+
+// Fields on drawn meshes, keyed by legends on the view, in a light style, Blueprint (whose parts
+// have no colour, but a field keeps its own) and a dark one; their labels laid out clean.
+TEST_CASE("fields and their legends match their golden images") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::string fields = test::driveFields();
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = kWidth;
+        options.height = kHeight;
+        options.overlay = false;
+        options.look.color_mode = GeoColorParts;
+        options.drawings = fields.data();
+        options.drawings_length = fields.size();
+        options.pack_meshes = test::packMeshesHere;
+        for (const auto& [style, name] :
+             {std::pair{GeoStyleIllustration, "illustration"},
+              std::pair{GeoStyleBlueprint, "blueprint"}, std::pair{GeoStyleStudio, "studio"}}) {
+            options.look.style = style;
+            options.look.cast_shadow = geo_style_casts_shadow(style);
+            checkLayout(blob, options);
+            checkGolden(blob, std::format("fields-{}.png", name), options);
+        }
+        unlink(blob.c_str());
+    }
+}
+
+// The example styles package's two styles, as data over their bases, with the overlay: the sheet,
+// the parts' colours, the light and the selection's colour theirs.
+TEST_CASE("extensions' styles match their golden images") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        for (const auto& [file, base] : {std::pair{"night-studio", GeoStyleStudio},
+                                         std::pair{"sepia-print", GeoStyleIllustration}}) {
+            const std::string style = test::exampleStyle(file);
+            REQUIRE(!style.empty());
+            GeoRenderOptions options = geo_default_render_options();
+            options.width = kWidth;
+            options.height = kHeight;
+            options.pixels_per_point = 1.0f; // the overlay as on a window this size
+            options.look.color_mode = GeoColorParts;
+            options.look.style = base;
+            options.look.cast_shadow = geo_style_casts_shadow(base);
+            options.style_data = style.data();
+            options.style_data_length = style.size();
+            checkGolden(blob, std::format("style-{}.png", file), options);
+        }
+        // One that can't be read fails the picture, saying why.
+        GeoRenderOptions options = geo_default_render_options();
+        const std::string bad = R"({"schema": "geometryview.style/1", "base": "nowhere"})";
+        options.style_data = bad.data();
+        options.style_data_length = bad.size();
+        GeoThumbnailer* thumbnailer = geo_thumbnailer_create(GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(thumbnailer != nullptr);
+        GeoThumbnail picture{};
+        char error[256] = {};
+        CHECK_FALSE(geo_thumbnailer_render(thumbnailer, blob.c_str(), &options, &picture, error,
+                                           sizeof(error)));
+        CHECK(std::string(error).starts_with("The style can't be read: "));
+        geo_thumbnailer_destroy(thumbnailer);
         unlink(blob.c_str());
     }
 }

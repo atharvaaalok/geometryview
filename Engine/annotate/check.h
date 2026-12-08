@@ -16,7 +16,9 @@ namespace geo::annotate {
 /// What is wrong with one layout. Clean when every count of what is wrong is 0.
 struct LayoutProblems {
     u32 overlaps = 0;  // pairs of pins, labels or counts laid over each other
-    u32 outside = 0;   // labels, pins or counts outside the clear area, or over the cube or bar
+    /// Labels, pins or counts outside the clear area, or over the cube or bar; and drawings' text
+    /// put on the view wholly off it.
+    u32 outside = 0;
     u32 crossings = 0; // leaders crossing another leader, or something not their own
     u32 missing = 0;   // pins well inside the clear area neither drawn nor counted
     u32 stray = 0;     // pins drawn or counted that lie outside it

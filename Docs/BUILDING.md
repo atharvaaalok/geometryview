@@ -113,9 +113,12 @@ layering check, and clang-format on the lines a change touches (`.github/workflo
 Everything that needs a Mac's GPU (Metal, the golden images, the app and page end to end) is run
 here before each merge.
 
-`Tests/golden` holds an image of every style and colour mode. After a deliberate change to how
-things look, `GEOMETRYVIEW_UPDATE_GOLDENS=1 build/debug/Tests/geo_tests -tc="*golden*"` rewrites
-them, to be checked by eye before committing.
+`Tests/golden` holds an image of every style and colour mode, and of what extensions draw: their
+drawings, appearances, fields with legends, and styles given as data
+(`Tests/unit/extension_fixture.h`). After a deliberate change to how things look,
+`GEOMETRYVIEW_UPDATE_GOLDENS=1 build/debug/Tests/geo_tests -tc="*golden*"` rewrites them, to be
+checked by eye before committing. The Dawn build draws the same scenes and compares them with
+Metal's (`webgpu_test.mm`), so the stored images hold both renderers.
 
 `Tools/perf_gate.py build/release` imports the fixtures and fails if any got more than 5% slower
 than `Tools/perf_baseline.json`; `--update` records a new baseline. `Tools/fuzz.sh 600` fuzzes the

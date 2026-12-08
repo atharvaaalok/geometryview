@@ -3,6 +3,7 @@
 // and every extension's composed over the scene, a later setting winning field by field wherever
 // the nodes they name nest, then written into a copy of the person's state.
 #include "annotate/appearances.h"
+#include "base/fmt.h"
 #include "row_fixture.h"
 
 #include <doctest/doctest.h>
@@ -78,7 +79,7 @@ TEST_CASE("an appearance's items name targets and give each field, or are skippe
           "Item 5: a face takes a tone, hidden or lit; a colour and an opacity are a part's.");
     CHECK(appearance.skipped[3] == "Item 6: its colour is not \"#rrggbb\" or \"#rrggbbaa\".");
     CHECK(appearance.skipped[4] == "Item 7: its opacity is not from 0 to 1.");
-    CHECK(appearance.skipped[5] == "Item 8: its lit is not true or false.");
+    CHECK(appearance.skipped[5] == "Item 8: its lit is not true, false or \"#rrggbb\".");
     CHECK(appearance.skipped[6] == "Item 9: it names nothing.");
     CHECK(appearance.skipped[7] == "Item 10: its occurrence is not 1 to 256 ids like \"#12\".");
     CHECK(appearance.items[3].targets.empty());
@@ -194,6 +195,50 @@ TEST_CASE("appearances compose: a later setting wins, field by field, wherever t
     CHECK(report == R"({"appearance": "f", "items": 1, "applied": 0, "problems": [)"
                     R"({"item": 0, "target": 0, "status": "unsupported"}]})");
     CHECK(appearances.compose(scene).empty());
+}
+
+TEST_CASE("a part lit in a colour of its own: up to seven colours at once, then the style's") {
+    test::Row row;
+    const scene::Scene& scene = row.scene;
+    Appearances appearances;
+    // A lit colour's alpha is no opacity; false unlights.
+    const Appearance read1 = read(R"({"id": "l", "items": [
+        {"target": {"part": "#5"}, "lit": "#2060d0"},
+        {"target": {"part": "#5"}, "lit": "#2060d080"},
+        {"target": {"part": "#5"}, "lit": "blue"}]})");
+    CHECK(read1.items[0].lit == true);
+    CHECK(read1.items[0].litColor == 0xD06020u);
+    CHECK(read1.items[1].litColor == 0xD06020u);
+    CHECK_FALSE(read1.items[1].opacity.has_value());
+    REQUIRE(read1.skipped.size() == 1);
+    CHECK(read1.skipped[0] == "Item 2: its lit is not true, false or \"#rrggbb\".");
+
+    // The bolts lit blue, the plate in the style's colour; the third bolt's later colour wins.
+    set(appearances, "a", R"({"id": "lit", "items": [
+        {"target": {"part": "#5"}, "lit": "#2060d0"},
+        {"target": {"occurrence": ["#1", "#13"]}, "lit": "#d03030"},
+        {"target": {"occurrence": ["#1", "#14"]}, "lit": true}]})",
+        scene);
+    Applied applied = appearances.compose(scene);
+    CHECK(applied.flags ==
+          std::vector<u8>{Applied::kLit, Applied::kLit, Applied::kLit, Applied::kLit});
+    REQUIRE(applied.litColors.size() == 2);
+    const u8 first = applied.litColor[0];
+    CHECK(applied.litColors[first - 1] == 0xD06020u);
+    CHECK(applied.litColor[1] == first);
+    CHECK(applied.litColors[applied.litColor[2] - 1] == 0x3030D0u); // #13, the third bolt
+    CHECK(applied.litColor[3] == 0);                                // the style's
+
+    // Written into the state: lit, with the colour's place.
+    model::FaceState state;
+    state.resize(std::vector<u32>{4, 4, 4, 2});
+    apply(state, applied);
+    const auto colorOf = [&](u32 o) {
+        return (state.occurrenceWords()[o].flags & kStateLitColorMask) >> kStateLitColorShift;
+    };
+    CHECK(colorOf(0) == first);
+    CHECK(colorOf(3) == 0);
+    CHECK((state.occurrenceWords()[3].flags & kStateLit) != 0);
 }
 
 TEST_CASE("what appearances give is written into a copy of the person's state") {

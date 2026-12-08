@@ -19,7 +19,7 @@ import { fileKind } from "./kinds.js";
 import { viewOf } from "./view.js";
 
 export const kProtocol = "1.2";
-export const kProtocol2 = "2.1";
+export const kProtocol2 = "2.2";
 const kMessageBytes = 16 << 20;
 const kRequestsPerSecond = 1000;
 const kOutstanding = 64; // requests a session may have waiting at once
@@ -27,9 +27,12 @@ const kBufferedBytes = 4 << 20; // past this, events wait for the client to read
 const kQueuedEvents = 1000; // past this many waiting, a client that doesn't read is closed
 const kLayerIdLength = 64;
 // The newest of these wins while a client is behind: each says where something is now.
-const kCoalesced = new Set(["camera", "hover"]);
+const kCoalesced = new Set(["camera", "hover", "pointer.move"]);
 
 export const kEvents = ["model", "selection", "hover", "pick", "camera", "style", "focus"];
+// Version 2's (0.13): the pointer pressed, moved (at most once a frame) and released in the view,
+// with what is under it; and keys neither the viewer nor a program's command took.
+const kEvents2 = ["pointer", "key"];
 // Sent to the program whose command or control the person used, asked for or not.
 const kOwnEvents = ["command"];
 const kContexts = ["quiet", "glass", "hidden"]; // what a focus shows the rest as
@@ -45,12 +48,14 @@ const kSceneTriangles = 4_000_000;
 const kReadBytes = 4 << 20;
 // Version 2's own (ADR 0023): drawing on the model and the view, and showing its parts, each
 // drawing and appearance its session's.
-const kMethods2 = ["draw.set", "draw.clear", "appearance.set", "appearance.clear", "hooks.set",
-                   "html.show", "html.hide", "html.post", ...kSceneQueries];
+const kMethods2 = ["draw.set", "draw.clear", "draw.focus", "draw.hover", "appearance.set", "appearance.clear",
+                   "hooks.set", "views.set", "views.clear", "camera.back", "html.show", "html.hide", "html.post",
+                   ...kSceneQueries];
 // Hook points (ADR 0023, decision 3): what a program may answer in place of the viewer's default,
 // and how long its answer may take from outside. Late, the default shows; three late in a row, the
 // hook is the session's no longer. An answer not come in kHookWaitMs is not waited for.
 const kHookPoints = ["hover", "click", "card"];
+const kHookTargets = 1000; // a session's hook scope's targets, at most
 const kHookBudgetMs = { hover: 50, click: 200, card: 200 };
 // An extension inside the viewer answers without a socket between: its answers have less time.
 const kInsideBudgetMs = { hover: 4, click: 16, card: 16 };
@@ -76,6 +81,16 @@ const kStorageKeyLength = 128;
 
 // A drawing as the viewer keeps it, for pictures drawn elsewhere: a mesh given by its id alone has
 // the positions and triangles it had in the drawing's `last` version, as the engine gives it them.
+// Whether a session shows views, or a focus or hover of its own (0.13), to clear when it goes.
+function presents(session) {
+  return session.views.size > 0 || session.focus !== null || session.hover !== null;
+}
+
+// Version 2's methods, said so to a session that spoke version 1.
+function requireTwo(session, method) {
+  if (session.protocol < 2) throw new ProtocolError(Codes.NoMethod, `${method} is protocol 2's: say hello with protocols [2, 1].`);
+}
+
 function withKeptMeshes(params, last) {
   const kept = (item) => item?.kind === "mesh" && typeof item.id === "string" &&
     item.positions === undefined && item.triangles === undefined;
@@ -96,6 +111,10 @@ const kGroups = ["scene", "appearance", "drawing", "views", "events", "hooks", "
 const kDrawingIdLength = 64;
 const kDrawingsPerSession = 64;
 const kAppearancesPerSession = 64;
+// A session's close views beside the main one (0.13): the kit's shows first, else the last set.
+const kViewsPerSession = 8;
+// How the other items' meshes show while one is focused (draw.focus); as they are, if none.
+const kFocusMeshes = ["quiet", "glass", "hidden"];
 // A program's commands and panels, all together: sixteen programs' fit the core's limit
 // (annotate/programs.h), which it shows the first of.
 const kDeclaredBytes = 32 << 10;
@@ -112,7 +131,7 @@ const kCallGroups = new Map([
   ...["hello", "open", "describe", "structure"].map((word) => [word, "model"]),
   ...["layers"].map((word) => [word, "layers"]),
   ...["focus"].map((word) => [word, "focus"]),
-  ...["camera", "section", "picture", "pick", "scene"].map((word) => [word, "view"]),
+  ...["camera", "section", "picture", "pick", "scene", "views"].map((word) => [word, "view"]),
   ...["commands", "panels"].map((word) => [word, "commands"]),
   ...["subscribe", "hooks"].map((word) => [word, "events"]),
   ...["draw", "appearance"].map((word) => [word, "drawings"]),
@@ -173,7 +192,7 @@ export function welcome(version, surface = "browser", protocol = 1) {
       features: ["places", "show", "hover", "facts", "group", "detail"],
     },
     methods: two ? [...kMethods, ...kMethods2] : kMethods,
-    events: [...kEvents, ...kOwnEvents, ...(two ? kOwnEvents2 : [])],
+    events: [...kEvents, ...kOwnEvents, ...(two ? [...kEvents2, ...kOwnEvents2] : [])],
     ...(two ? {
       scene: { queries: kSceneQueries, triangles: kSceneTriangles },
       appearance: {
@@ -183,15 +202,18 @@ export function welcome(version, surface = "browser", protocol = 1) {
       },
       drawing: {
         most: kDrawingsPerSession,
-        items: ["line", "point", "text", "mesh", "legend"],
+        items: ["line", "point", "text", "mesh", "legend", "dimension"],
         maps: ["viridis", "inferno", "coolwarm", "grey"],
         shapes: ["disc", "square", "diamond", "cross"],
         hidden: ["dashed", "hide", "faint", "over"],
         patterns: ["solid", "dashed", "phantom", "centre"],
         anchors: ["model", "view"],
         layouts: ["fixed", "service"],
+        mesh: ["cap", "edges", "outline"],
+        focusMeshes: kFocusMeshes,
       },
-      hooks: { points: kHookPoints, budgetMs: kHookBudgetMs },
+      views: { most: kViewsPerSession },
+      hooks: { points: kHookPoints, scopes: ["all", "own"], budgetMs: kHookBudgetMs },
       toolbar: { most: kMostToolbar, icons: kToolbarIcons },
       html: { most: kHtmlPerSession, bytes: kHtmlBytes, messageBytes: kHtmlMessageBytes,
               where: Object.keys(kHtmlSizes) },
@@ -317,6 +339,9 @@ export class Sessions {
         }
         for (const params of session.drawings.values()) show("drawing.set", { owner: this.#owner(session), params });
         for (const params of session.appearances.values()) show("appearance.set", { owner: this.#owner(session), params });
+        for (const params of session.views.values()) show("present", { owner: this.#owner(session), method: "views.set", params });
+        if (session.focus) show("present", { owner: this.#owner(session), method: "draw.focus", params: session.focus });
+        if (session.hover) show("present", { owner: this.#owner(session), method: "draw.hover", params: session.hover });
         for (const shown of session.html.values()) show("html.show", shown);
       }
     };
@@ -335,6 +360,7 @@ export class Sessions {
       for (const id of session.layers.keys()) tell("annotations.clear", { id: this.#layerId(session, id) });
       if (session.drawings.size > 0) tell("drawing.clear", { owner: this.#owner(session) });
       if (session.appearances.size > 0) tell("appearance.clear", { owner: this.#owner(session) });
+      if (presents(session)) tell("present", { owner: this.#owner(session), method: "clear" });
       if (session.html.size > 0) tell("html.hide", { owner: this.#owner(session) });
     }
   }
@@ -365,9 +391,12 @@ export class Sessions {
                       inside: inside ? {} : null, // what an extension inside is: its id and permissions
                       drawings: new Map(), // id to its params, for pictures gcli draws
                       appearances: new Map(), // the same
+                      views: new Map(), // id to its view, in the order set
+                      focus: null, hover: null, // its drawn item focused and hovered, as sent
                       commands: [], panels: new Map(), declared: 0,
                       hooks: new Set(), late: new Map(), asks: new Map(), // hook points, late answers, asks out
                       hooksOff: new Set(), // taken from it for answering late
+                      scope: { own: false, faces: true, targets: [] }, // what hover and clicks ask it of
                       html: new Map(), // its HTML panels: id to what the viewer was asked to show
                       window: [], outstanding: 0, waiting: [], pending: new Map() };
     this.#sessions.add(session);
@@ -392,6 +421,10 @@ export class Sessions {
           this.#quietly(this.#bridge.request(method, { owner: this.#owner(session) }, { waitMs: 0, timeoutMs: 10_000 }),
                         method);
         }
+      }
+      if (presents(session) && this.#bridge.connected) {
+        this.#quietly(this.#bridge.request("present", { owner: this.#owner(session), method: "clear" },
+                                           { waitMs: 0, timeoutMs: 10_000 }), "present");
       }
     };
   }
@@ -778,12 +811,64 @@ export class Sessions {
 
   // The camera, the section, pictures, picks and the geometry queries.
   async #viewCall(session, method, params) {
+    const invalid = (message) => new ProtocolError(Codes.InvalidParams, message);
     switch (method) {
+      case "camera.frame":
+        if (params.turn !== undefined && typeof params.turn !== "boolean") throw invalid("turn is true or false.");
+        if (params.turn !== undefined) requireTwo(session, "camera.frame's turn");
+        return this.#page(method, params);
+
       case "camera.get":
       case "camera.set":
-      case "camera.frame":
       case "section":
         return this.#page(method, params);
+
+      // Back to the view the first framing with turn left, turning about everything again.
+      case "camera.back":
+        requireTwo(session, method);
+        if (params.fly !== undefined && typeof params.fly !== "boolean") throw invalid("fly is true or false.");
+        return this.#page("camera.back", { fly: params.fly ?? true });
+
+      // A close view beside the main one, as the kit's detail views: of `size` millimetres about
+      // `at`, its spot marked with `letter`.
+      case "views.set": {
+        requireTwo(session, method);
+        if (typeof params.id !== "string" || params.id.length > kDrawingIdLength ||
+            !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(params.id)) {
+          throw invalid("A view needs an id: 1 to 64 letters, digits and . _ : -");
+        }
+        if (!(Array.isArray(params.at) && params.at.length === 3 && params.at.every(Number.isFinite))) {
+          throw invalid("A view's at is a point in the model: three numbers, in millimetres.");
+        }
+        if (!(Number.isFinite(params.size) && params.size > 0)) {
+          throw invalid("A view's size is how much of the model it shows across, in millimetres, above 0.");
+        }
+        if (params.letter !== undefined && !(typeof params.letter === "string" && /^[A-Za-z0-9]{1,3}$/.test(params.letter))) {
+          throw invalid("A view's letter is 1 to 3 letters or digits.");
+        }
+        if (!session.views.has(params.id) && session.views.size >= kViewsPerSession) {
+          throw new ProtocolError(Codes.OverLimit, `A session shows ${kViewsPerSession} views at most: clear one first.`);
+        }
+        const view = { id: params.id, at: params.at, size: params.size, ...(params.letter ? { letter: params.letter } : {}) };
+        await this.#page("present", { owner: this.#owner(session), method, params: view });
+        // Set again, it goes last: the last set shows.
+        session.views.delete(view.id);
+        session.views.set(view.id, view);
+        return {};
+      }
+
+      case "views.clear": {
+        requireTwo(session, method);
+        if (params.id !== undefined && !session.views.has(params.id)) {
+          throw new ProtocolError(Codes.NotYours, `This session has no view ${params.id}.`);
+        }
+        if (session.views.size > 0 && this.#bridge.connected) {
+          await this.#page("present", { owner: this.#owner(session), method, params: params.id !== undefined ? { id: params.id } : {} });
+        }
+        if (params.id === undefined) session.views.clear();
+        else session.views.delete(params.id);
+        return {};
+      }
 
       case "picture": {
         const picture = await this.#picture(session, params);
@@ -876,9 +961,10 @@ export class Sessions {
       case "subscribe": {
         const events = (Array.isArray(params.events) ? params.events : [])
           .filter((e) => !kOwnEvents.includes(e) && !kOwnEvents2.includes(e));
-        const unknown = events.filter((event) => !kEvents.includes(event));
+        const offered = session.protocol >= 2 ? [...kEvents, ...kEvents2] : kEvents;
+        const unknown = events.filter((event) => !offered.includes(event));
         if (unknown.length > 0) {
-          throw new ProtocolError(Codes.NotOffered, `Not offered: ${unknown.join(", ")}.`, { events: kEvents });
+          throw new ProtocolError(Codes.NotOffered, `Not offered: ${unknown.join(", ")}.`, { events: offered });
         }
         session.events = new Set(events);
         await this.#subscribe();
@@ -902,6 +988,26 @@ export class Sessions {
           throw new ProtocolError(Codes.NotOffered, `Its manifest doesn't contribute ${unlisted.join(", ")}: add it to ` +
                                   "contributes.hooks.", { points: allowed });
         }
+        // What it is asked about: everything, or its own drawings' and layers' items and its
+        // targets' parts (0.13); from face to face of a part, or as the pointer moves between
+        // bodies, which its own are unless it says.
+        if (params.scope !== undefined && params.scope !== "all" && params.scope !== "own") {
+          throw new ProtocolError(Codes.InvalidParams, 'A hook\'s scope is "all" or "own".');
+        }
+        if (params.faces !== undefined && typeof params.faces !== "boolean") {
+          throw new ProtocolError(Codes.InvalidParams, "A hook's faces is true or false.");
+        }
+        const targets = params.targets ?? [];
+        if (!Array.isArray(targets) || targets.length > kHookTargets ||
+            targets.some((target) => !target || typeof target !== "object" || Array.isArray(target))) {
+          throw new ProtocolError(Codes.InvalidParams, `A hook's targets are a list of at most ${kHookTargets}, ` +
+                                  "each named as a layer names one.");
+        }
+        if (targets.length > 0 && params.scope !== "own") {
+          throw new ProtocolError(Codes.InvalidParams, 'A hook\'s targets are for the scope "own".');
+        }
+        const own = params.scope === "own";
+        session.scope = { own, faces: params.faces ?? !own, targets };
         session.hooks = new Set(params.points);
         session.late.clear();
         for (const point of params.points) session.hooksOff.delete(point);
@@ -947,6 +1053,35 @@ export class Sessions {
         }
         if (params.id === undefined) session.drawings.clear();
         else session.drawings.delete(params.id);
+        // Its focus and hover go with the drawing, as the viewer lets them go.
+        for (const key of ["focus", "hover"]) {
+          if (session[key] && (params.id === undefined || session[key].drawing === params.id)) session[key] = null;
+        }
+        return {};
+      }
+
+      // One of this session's drawn items focused, the others stepping back, or shown as hovered;
+      // {} for none.
+      case "draw.focus":
+      case "draw.hover": {
+        requireTwo(session, method);
+        const focus = method === "draw.focus";
+        let item = null;
+        if (params.drawing !== undefined || params.item !== undefined) {
+          const drawing = session.drawings.get(params.drawing);
+          if (!drawing) throw new ProtocolError(Codes.NotYours, `This session has no drawing ${params.drawing}.`);
+          const count = Array.isArray(drawing.items) ? drawing.items.length : 0;
+          if (!(Number.isInteger(params.item) && params.item >= 0 && params.item < count)) {
+            throw new ProtocolError(Codes.InvalidParams, `item is the place of one of drawing ${params.drawing}'s ${count} items, from 0.`);
+          }
+          if (focus && params.meshes !== undefined && !kFocusMeshes.includes(params.meshes)) {
+            throw new ProtocolError(Codes.InvalidParams, "meshes is quiet, glass or hidden.");
+          }
+          item = { drawing: params.drawing, item: params.item, ...(focus && params.meshes ? { meshes: params.meshes } : {}) };
+        }
+        const key = focus ? "focus" : "hover";
+        if (item || session[key]) await this.#page("present", { owner: this.#owner(session), method, params: item ?? {} });
+        session[key] = item;
         return {};
       }
 
@@ -1223,11 +1358,18 @@ export class Sessions {
     const points = kHookPoints.filter((point) => hooked.some((s) => s.hooks.has(point)));
     // The Programs view says who answers what, and in which order.
     if (declare && this.#bridge.connected) this.#quietly(this.#declare(), "programs");
-    const key = points.join(" ");
+    // Each session's scope, so the viewer asks hover and clicks only over what one takes in, and
+    // says whose to ask.
+    const scopes = hooked.map((s) => ({
+      owner: this.#owner(s), points: [...s.hooks], scope: s.scope.own ? "own" : "all", faces: s.scope.faces,
+      ...(s.scope.targets.length > 0 ? { targets: s.scope.targets } : {}),
+    }));
+    // None is "", as a page that attaches starts: it is told nothing until a program hooks.
+    const key = points.length > 0 ? JSON.stringify({ points, scopes }) : "";
     if (key === this.#hooked || !this.#bridge.connected) return;
     this.#hooked = key;
     try {
-      await this.#bridge.request("hooks.set", { points }, { waitMs: 0, timeoutMs: 10_000 });
+      await this.#bridge.request("hooks.set", { points, scopes }, { waitMs: 0, timeoutMs: 10_000 });
     } catch {
       this.#hooked = null; // told again at the next change
     }
@@ -1235,11 +1377,13 @@ export class Sessions {
 
   // The viewer asks what to do at a hook point: each program that answers it, in order, until one
   // answers other than `default`; its answer goes back, or `default` if all passed.
-  async #hookAsk({ ask, point, ...asked } = {}, viewer = null) {
+  async #hookAsk({ ask, point, for: owners, ...asked } = {}, viewer = null) {
     if (!kHookPoints.includes(point) || !Number.isInteger(ask)) return;
     let answer = { default: true };
     let owner = "";
-    for (const session of this.#hookOwners(point)) {
+    // Those whose scope takes in what is under, where the viewer says (0.13); else every one.
+    const asking = this.#hookOwners(point).filter((s) => !Array.isArray(owners) || owners.includes(this.#owner(s)));
+    for (const session of asking) {
       const reply = await this.#askHook(session, point, asked);
       if (!reply || reply.default === true) continue;
       answer = this.#hookAnswer(session, point, reply);
@@ -1576,6 +1720,8 @@ export class Sessions {
       for (const session of this.#sessions) {
         session.drawings.clear();
         session.appearances.clear();
+        session.views.clear();
+        session.focus = session.hover = null;
       }
       return;
     }
@@ -1608,6 +1754,16 @@ export class Sessions {
       const owner = [...this.#sessions].find((s) => s.id === params?.client && s.client);
       const { client, ...rest } = params ?? {};
       if (owner) this.#deliver(owner, event, { method: "command", params: rest });
+      return;
+    }
+    // The pointer: what is under it, as each session may hear of it; the newest move wins while a
+    // session is behind, a press or release never.
+    if (event === "pointer") {
+      for (const session of this.#sessions) {
+        if (!session.client || !session.events.has(event)) continue;
+        const said = { ...params, under: this.#forSession(session, this.#ownIds(session, params?.under ?? {})) };
+        this.#deliver(session, params?.kind === "move" ? "pointer.move" : event, { method: event, params: said });
+      }
       return;
     }
     for (const session of this.#sessions) {

@@ -163,6 +163,9 @@ bool geo_thumbnailer_render(GeoThumbnailer* thumbnailer, const char* blob_path,
         if (!frame.layoutReport.empty()) {
             out->layout_report = strdup(frame.layoutReport.c_str());
         }
+        if (!frame.drawingReport.empty()) {
+            out->drawing_report = strdup(frame.drawingReport.c_str());
+        }
     }
     return true;
 }
@@ -197,6 +200,7 @@ void geo_thumbnail_free(GeoThumbnail* thumbnail) {
     std::free(thumbnail->bgra);
     std::free(thumbnail->annotation_report);
     std::free(thumbnail->layout_report);
+    std::free(thumbnail->drawing_report);
     *thumbnail = {};
 }
 

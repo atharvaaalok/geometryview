@@ -1,5 +1,6 @@
 #include "annotate/marks.h"
 
+#include "annotate/strokes.h"
 #include "render/labels.h"
 
 #include <algorithm>
@@ -17,6 +18,39 @@ std::span<const MarkSegment> Marks::uploaded(std::vector<MarkSegment>& scratch) 
                 patterns.size() * sizeof(MarkPattern));
     std::copy(segments.begin(), segments.end(), scratch.begin() + std::ptrdiff_t(patterns.size()));
     return scratch;
+}
+
+std::span<const MarkSegment> Marks::outlined(const Eye& eye, std::vector<MarkSegment>& out) const {
+    out.clear();
+    if (outlines.empty()) {
+        return {};
+    }
+    // Written as strokes are, into marks of their own, then moved after the patterns.
+    Marks strokes;
+    std::vector<Vec3> points;
+    for (const MarkOutline& outline : outlines) {
+        StrokeWriter writer(strokes, outline.mark, outline.flags,
+                            {outline.width, outline.color, outline.look});
+        for (const std::array<float, 12>& frame : outline.placements) {
+            for (const EdgeLine& line : outlineFrom(*outline.edges, frame, eye)) {
+                points.clear();
+                for (const u32 p : line.points) {
+                    const simd_float3 q = outline.edges->points[p];
+                    points.push_back(placed(frame, simd_make_double3(q.x, q.y, q.z)));
+                }
+                writer.line(points, line.closed);
+            }
+        }
+    }
+    if (strokes.segments.empty()) {
+        return {};
+    }
+    out.resize(patterns.size() + strokes.segments.size());
+    std::memcpy(static_cast<void*>(out.data()), patterns.data(),
+                patterns.size() * sizeof(MarkPattern));
+    std::copy(strokes.segments.begin(), strokes.segments.end(),
+              out.begin() + std::ptrdiff_t(patterns.size()));
+    return out;
 }
 
 std::optional<u32> Marks::find(u32 layer, u32 item) const {

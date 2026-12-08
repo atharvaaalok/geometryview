@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace geo;
@@ -169,6 +170,35 @@ TEST_CASE("values are left out where cut away, off the view or behind the eye") 
     view.camera.perspective = true;
     CHECK(layoutLabels(dimension(at(-0.1, 0, 0), at(0.1, 0, 0), "40"), view).glyphs.size() == 2);
     CHECK(layoutLabels(dimension(at(-0.1, 0, 2), at(0.1, 0, 2), "40"), view).glyphs.empty());
+}
+
+TEST_CASE("a drawing's dimension's value stands off with its line, in its own size and colour") {
+    const LabelView view = flatView();
+    const float gap = 6.0f;
+    // A level line from 75 to 125 pixels across, at 50 down, standing 10 points (20 pixels) up the
+    // screen; its value beside it there, 10 points high, red at half opacity.
+    Marks marks = dimension(at(-0.5, 0, 0), at(0.5, 0, 0), "40");
+    marks.texts[0].offset = 10.0f;
+    marks.texts[0].size = 10.0f;
+    marks.texts[0].color = 0xFF0000FFu;
+    marks.texts[0].opacity = 0.5f;
+    const LabelLayout stood = layoutLabels(marks, view);
+    REQUIRE(stood.glyphs.size() == 2);
+    const float em = 20.0f, half = 0.349f * em;
+    CHECK(stood.glyphs[0].scale == doctest::Approx(em / render::kLabelAtlasEm));
+    CHECK(middleOf(stood.glyphs).x == doctest::Approx(100.0f).epsilon(1e-4));
+    CHECK(middleOf(stood.glyphs).y == doctest::Approx(50.0f - 20.0f - half - gap).epsilon(1e-4));
+    CHECK(stood.glyphs[0].ink == 0x800000FFu);
+
+    // Standing the other way, below its points, its value still above its line.
+    marks.texts[0].offset = -10.0f;
+    const LabelLayout below = layoutLabels(marks, view);
+    REQUIRE(below.glyphs.size() == 2);
+    CHECK(middleOf(below.glyphs).y == doctest::Approx(50.0f + 20.0f - half - gap).epsilon(1e-4));
+
+    // Stood off the view: left out.
+    marks.texts[0].offset = 60.0f;
+    CHECK(layoutLabels(marks, view).glyphs.empty());
 }
 
 TEST_CASE("values take their tone's colour, a halo of the sheet's, and step back for a focus") {
@@ -936,10 +966,13 @@ TEST_CASE(
     CHECK(middleOf(laid.glyphs).x == doctest::Approx(120.0f + halfWidth).epsilon(1e-4));
     CHECK((laid.glyphs[0].ink >> 24) == 0x80u);
 
-    // In the model: where its point is drawn. A pin on the same spot sets its label clear of it.
+    // In the model: where its point is drawn, here its start 12 points right of it. A pin at the
+    // point sets its label clear of it.
     marks.labels[0] = fixed;
     marks.labels[0].at = at(0, 0, 0);
     marks.labels[0].onView = false;
+    marks.labels[0].align = 0;
+    marks.labels[0].offset = {12, 0};
     view.markFocus = 0;
     MarkPin pin;
     pin.anchor = at(0, 0, 0);
@@ -957,11 +990,60 @@ TEST_CASE(
         }
     }
     REQUIRE(text != nullptr);
-    CHECK(text->rect.x < 100.0f);
-    CHECK(text->rect.z > 100.0f);
+    CHECK(text->fixed);
+    CHECK(text->rect.x > 100.0f);
     REQUIRE(pinLabel != nullptr);
     const simd_float4 a = text->rect, b = pinLabel->rect;
     CHECK((a.z <= b.x || b.z <= a.x || a.w <= b.y || b.w <= a.y));
+    CHECK(checkLayout(marks, view, laid).clean());
+
+    // Over the point, the pin is left out, with its label, as one under the cube is.
+    marks.labels[0].align = 1;
+    marks.labels[0].offset = {0, 0};
+    laid = layoutLabels(marks, view);
+    CHECK(std::none_of(laid.hits.begin(), laid.hits.end(),
+                       [](const LabelHit& hit) { return hit.mark == 2; }));
+    CHECK(checkLayout(marks, view, laid).clean());
+}
+
+TEST_CASE("a count whose disc would touch a drawing's fixed text is left out; text off the view is "
+          "outside") {
+    LabelView view = flatView();
+    view.viewport = {400, 200}; // a hundred pixels a unit, the origin at (200, 100)
+    Marks marks;
+    marks.items.push_back({kDrawnLayer, 0, std::nullopt, Show{}}); // the text's
+    for (u32 i = 1; i <= 3; ++i) {
+        marks.items.push_back({kDrawnLayer, i, std::nullopt, Show{}});
+    }
+    MarkLabel key;
+    key.at = at(100, 50, 0); // points: the middle, over the origin
+    key.text = render::codePoints("KEY");
+    key.onView = true;
+    marks.labels.push_back(key);
+    // One pin under it; two 25 pixels above, each clear of it, crowding into a count whose disc,
+    // wider, would touch it.
+    for (const auto& [x, y, mark] : {std::tuple{0.0, 0.0, 1u}, {0.0, 0.25, 2u}, {0.02, 0.25, 3u}}) {
+        MarkPin pin;
+        pin.anchor = at(x, y, 0);
+        pin.mark = mark;
+        marks.pins.push_back(pin);
+    }
+    const LabelLayout laid = layoutLabels(marks, view);
+    REQUIRE(laid.hits.size() == 1); // the text alone
+    CHECK(laid.hits[0].fixed);
+    CHECK(laid.underText == 2);
+    const LayoutProblems problems = checkLayout(marks, view, laid);
+    CHECK(problems.clean());
+    CHECK(problems.missing == 0);
+
+    // Put wholly off the view, it is not drawn, and is outside; the pins come back.
+    marks.labels[0].at = at(300, 50, 0);
+    const LabelLayout off = layoutLabels(marks, view);
+    CHECK(off.offView == 1);
+    CHECK(off.underText == 0);
+    CHECK(std::none_of(off.hits.begin(), off.hits.end(),
+                       [](const LabelHit& hit) { return hit.fixed; }));
+    CHECK(checkLayout(marks, view, off).outside == 1);
 }
 
 // The time ADR 0023, decision 6, gives for labels that follow the camera: 50,000 pins laid out each

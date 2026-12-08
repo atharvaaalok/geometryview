@@ -474,7 +474,8 @@ fn cullEdges(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) g
         let flags = states[instance.x].flags;
         let o = occurrences[instance.x];
         let d = definitions[o.definition];
-        if ((flags & kStateHidden) == 0u && chunkInView(o, d, instance.y)) {
+        // A drawing's mesh drawn with its own edges, or none, has none here.
+        if ((flags & (kStateHidden | kStateNoEdges)) == 0u && chunkInView(o, d, instance.y)) {
             if (style.crease > 0.0 || highlighted(flags, o, d)) {
                 local[0] = atomicAdd(&edgeCount[0], 1u);
             }

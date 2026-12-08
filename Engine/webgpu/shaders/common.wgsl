@@ -43,6 +43,8 @@ struct Frame {
     classifyGroup: u32,
     sampleOffset: vec2f,
     markFocus: u32,
+    markFocusDrawn: u32,
+    litColors: array<vec4u, 2>,
 }
 
 // StyleUniforms.
@@ -178,14 +180,25 @@ const kStateField = 0x80u;
 const kStateFaceHidden = 16u;
 const kStateFaceGhost = 32u;
 const kStateFaceSelected = 64u;
+// A composed copy's: a drawing's mesh drawn with `cap: false`, opened though no face is hidden.
+const kStateOpen = 0x200u;
+// A composed copy's: the edge pass draws none of its edges.
+const kStateNoEdges = 0x400u;
+// A composed copy's: no outline of its own (kTagQuiet).
+const kStateNoOutline = 0x800u;
+const kStateLitColorShift = 12u;
 // A closed part with a face hidden or ghosted is opened: it draws both sides, as an open surface.
-const kStateOpened = 48u;
+const kStateOpened = 0x230u; // kStateFaceHidden | kStateFaceGhost | kStateOpen
 
 const kTagCap = 0x80u;
 const kTagShell = 0x80u;
-const kTagValues = 127u;
+const kTagValues = 126u;
+// A body with no outline of its own: a line at its border is the other body's, drawn only where
+// that one is in front.
+const kTagQuiet = 127u;
 const kTagSkin = 0x40u;
-const kGhostTagValues = 63u;
+const kGhostTagValues = 62u;
+const kGhostTagQuiet = 63u;
 
 const kLookShell = 0x8000u;
 const kLookIndex = 0x7FFFu;

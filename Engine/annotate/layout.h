@@ -23,6 +23,8 @@ namespace geo::annotate {
 inline constexpr float kLabelPoints = 11.0f;
 /// A pin's radius, in points.
 inline constexpr float kPinPoints = 4.5f;
+/// The halo round a shape, in points.
+inline constexpr float kHaloPoints = 1.0f;
 /// Pins closer than this, edge to edge, in points, crowd into a count; while one is focused, those
 /// this close to it are left out.
 inline constexpr float kCrowdPoints = 2.0f;
@@ -68,6 +70,8 @@ struct LabelView {
     std::span<const simd_float4> sectionPlanes;
     u32 markFocus = 0; // FrameUniforms.markFocus: while an item is focused, others step back
     u32 markHover = 0; // the mark plus one of the pin or label under the pointer, laid out next
+    // The item focused is a drawing's (draw.focus): the drawings' other items step back too.
+    bool focusDrawn = false;
     render::StyleName style = render::StyleName::Illustration;
     const render::Style* styleData = nullptr; // an extension's style, in place of `style`'s own
     nav::Insets insets; // pixels the cards cover at each edge
@@ -97,6 +101,8 @@ struct LabelHit {
     /// The pins it stands for: more than `count` where an item with a pin at each placement has
     /// some close together, which stand as one.
     u32 pins = 1;
+    /// A drawing's fixed text, put where it was given: pins under it are left out, as by the cube.
+    bool fixed = false;
 };
 
 /// The most a click on a count brings the view nearer.
@@ -109,6 +115,10 @@ struct LabelLayout {
     /// Dimensions' values whose line's middle is on the view, left out for want of room; and of
     /// those, the focused item's.
     u32 crowded = 0, crowdedFocus = 0;
+    /// Drawings' text fixed on the view, put wholly off it, so not drawn.
+    u32 offView = 0;
+    /// The pins of counts left out because their disc would touch a drawing's fixed text.
+    u32 underText = 0;
     std::vector<LabelHit> hits; // from the bottom: a later one is drawn over an earlier one
     /// The glyphs at the start that draw a detail view's frame, caption, ring and letter.
     u32 detailGlyphs = 0;

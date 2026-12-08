@@ -31,6 +31,7 @@ struct OffscreenView {
     double worldPerPixel = 0.0; // the scale drawn at, model units per pixel at the focus
     std::string annotationReport; // the report on the layer shown, as JSON, if one was asked for
     std::string layoutReport;     // what check_layout measured, as JSON, if it was asked for
+    std::string drawingReport;    // the drawings' reports, as a JSON list, if any were given
 };
 
 /// Adds a finished cache file's segments to `out.scene`, brings `backend` up to date with it,

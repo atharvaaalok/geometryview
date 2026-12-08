@@ -40,7 +40,7 @@ A client that speaks both says so, newest first:
   "params": { "token": "…", "protocols": [2, 1], "client": { "name": "sim", "version": "0.1.0" } } }
 ```
 
-**The viewer picks the newest it speaks.** Its capability report then says `"protocol": "2.1"`, and
+**The viewer picks the newest it speaks.** Its capability report then says `"protocol": "2.2"`, and
 adds:
 - `groups`: the groups it offers this session, of `scene`, `appearance`, `drawing`, `text`, `views`,
   `events`, `hooks`, `ui`, `pictures` and `storage` (`storage` to an extension or program known by
@@ -50,13 +50,16 @@ adds:
 - `appearance`: what appearances may give: `most` appearances a session, and what a part and a face
   may each be given;
 - `drawing`: what drawings may be: `most` drawings a session, the item kinds, point shapes, hidden
-  looks, named patterns, anchors and text layouts;
+  looks, named patterns, anchors and text layouts, and how others' meshes may show behind a focus
+  (`focusMeshes`);
+- `views`: the close views a session may set, `most` (0.13);
 - `hooks`: the hook points a program may answer, and the time each answer has from outside, in
   milliseconds: `{"points": ["hover", "click", "card"], "budgetMs": {"hover": 50, "click": 200,
   "card": 200}}`;
 - `methods`: version 1's, the `scene` queries, `appearance.set`, `appearance.clear`, `draw.set`,
-  `draw.clear`, `hooks.set`, and the HTML panels';
-- `events`: version 1's, and `hooks.off`.
+  `draw.clear`, `draw.focus`, `draw.hover`, `hooks.set`, `views.set`, `views.clear`, `camera.back`,
+  and the HTML panels';
+- `events`: version 1's, `pointer` and `key` (0.13), and `hooks.off`.
 
 A client that offers only `[1]` speaks version 1, and can't call version 2's methods (`-32601`).
 
@@ -89,8 +92,8 @@ nothing to measure has `min` and `max` null.
 
 ```json
 { "document": 0, "node": 12, "faces": [
-    { "face": "#203", "area": 412.5, "center": [10, 4.2, 30], "normal": [0, 0, 1] },
-    { "face": "#204", "area": 96.1, "center": [12, 0, 18.5] } ] }
+    { "face": "#203", "kind": "plane", "area": 412.5, "center": [10, 4.2, 30], "normal": [0, 0, 1] },
+    { "face": "#204", "kind": "cylinder", "area": 96.1, "center": [12, 0, 18.5] } ] }
 ```
 
 - `face` names it as layers do: `"#id"`, the file's id, where the file keeps them (a STEP file);
@@ -163,9 +166,11 @@ any of:
 | `tone` | The style's colour for a tone; a colour in the same item wins | ✓ | ✓ |
 | `opacity` | 0 to 1: fainter, in its own colour, as a ghost is drawn, but still found by the pointer, as a ghost isn't; on a part the person ghosts, the ghost's opacity times this; 0 hides it | ✓ | |
 | `hidden` | `true` hides it; `false` undoes an earlier item's hiding, never the person's | ✓ | ✓ |
-| `lit` | `true` lights it as hover lights a part | ✓ | ✓ |
+| `lit` | `true` lights it as hover lights a part; `"#rrggbb"`, in that colour rather than the style's (0.13) | ✓ | ✓ |
 
-An item that gives a face a colour or an opacity is skipped, and said.
+An item that gives a face a colour or an opacity is skipped, and said. **Lit colours:** seven
+can show at once; past them, parts are lit in the style's colour. A face lit in a colour takes it
+for its whole part: two faces of one part lit in two colours show the later's.
 
 **What wins:**
 - **Fields apart:** a later item, or a later appearance, wins over an earlier one for each field
@@ -218,11 +223,12 @@ session that set it: only that session can replace or clear it, or hear of its i
 
 | Kind | Fields | Draws |
 |---|---|---|
-| `line` | `points`: two or more; `closed`: back to the first | Strokes between the points |
+| `line` | `points`: two or more; `closed`: back to the first; `offset` (below, "A dimension") | Strokes between the points |
 | `point` | `at`; `shape`: `disc` (the default), `square`, `diamond` or `cross`; `size` in points: 6, or 10 for a cross | A dot, or a cross. It stands off a face by half its size, so one on a face shows whole. |
 | `text` | `at`; `text`: 1 to 1,000 characters; `layout`, `size`, `offset`, `align` (below) | Text, on the engine's atlas |
-| `mesh` | `positions`: `x, y, z` a point, flat, three points or more; `triangles`: three indices into them a triangle, counter-clockwise seen from outside | A surface in the model, drawn as parts are (below) |
+| `mesh` | `positions`: `x, y, z` a point, flat, three points or more; `triangles`: three indices into them a triangle, counter-clockwise seen from outside; `cap`, `outline`, `edges` (below) | A surface in the model, drawn as parts are (below) |
 | `legend` | `at`: `[x, y]` on the view; `range`; `map`, `title`, `ticks`, `bar`, `direction` (below) | A key to a colour map: a bar of its colours, ticked, with values and a title |
+| `dimension` | `from`, `to`: points in the model; `offset`, `text`, `size` (below) | A dimension line between them, an arrow at each end, its value beside it |
 
 **An item's `id`**, if it has one, is 1 to 64 letters, digits and `. _ : -`, another than its
 drawing's other items'. A mesh with an id keeps its points: drawn again by its id alone, with no
@@ -237,11 +243,39 @@ its colour or tone. Below an opacity of 1 it is see-through, and the pointer pas
 what lies behind, as through a part the person ghosts (a part an appearance fades, the pointer
 still finds). It is none of the files' parts: it has no place in the
 tree, isn't framed or counted, and a click on it selects nothing. `width`, `pattern`,
-`hidden` and `lift` don't apply to it, and it can't be on the view. Its triangles are packed into
+`hidden` and `lift` are its own edges' (below), and it can't be on the view. Its triangles are packed into
 pieces the renderer draws, beside the layers' meshes. Together they have room for 2,000,000 points,
 4,000,000 triangles, 200,000 meshes and 2,000,000 placements; a mesh past that room is left out.
 Drawn again with other points or triangles, a mesh is packed again; with only another look or
 field, it isn't.
+
+**A mesh's cap, outline and edges** say how it is cut and lined, beside its colour:
+
+| Field | What | Default |
+|---|---|---|
+| `cap` | `false`: open where a section cuts it, its inside showing, as a surface's is, rather than capped | `true` |
+| `outline` | `false`: no outline round it, against the background or what lies behind it; a part in front of it keeps its own | `true` |
+| `edges` | `false`: none of its edges; or a look of their own, `{colour or tone, opacity, width, pattern, hidden, lift}`: its creases, its border and its outline drawn as lines of its own, each field the mesh's where not given, at an opacity of 1 | The style's |
+
+A phantom, a part where it could be, is see-through, open where cut, and lined in a pattern:
+
+```json
+{ "kind": "mesh", "positions": [...], "triangles": [...], "colour": "#2060d0", "opacity": 0.35,
+  "cap": false, "edges": { "pattern": "phantom", "hidden": "faint" } }
+```
+
+- **Its creases** are where its faces meet at 30 degrees or more, as the importer groups a mesh's
+  triangles into faces, and where more than two meet; its border, where a triangle has no
+  neighbour. They are found once, as it is drawn, and kept with a mesh kept by its id. For a mesh
+  of 102,400 triangles that takes 17 ms, on an Apple M4 Max.
+- **Its outline in its own look** is found again whenever the view turns, where the mesh turns
+  from facing the eye to facing away, so a curved mesh's sides keep it. For the same mesh, 0.18 ms
+  a view. Without `edges`, the outline is the style's, as a part's.
+- **Its lines are its item's:** hovered or picked, they are the mesh, as its surface is. A section
+  cuts them where it cuts the mesh. Drawn with `edges`, the mesh has no edges or outline of the
+  style's.
+- **The welcome says so:** `drawing.mesh` lists `cap`, `edges` and `outline`. A viewer before 0.13
+  lists none, and draws the mesh as the style does.
 
 **A mesh's field** colours it by values at its points, in place of its colour or tone:
 
@@ -264,6 +298,26 @@ field, it isn't.
   values, the mesh isn't packed again, and only its values reach the GPU. Give the mesh an id and
   send its values alone (below).
 
+**A dimension** measures from one point to another in the model, as a drawing does:
+
+```json
+{ "kind": "dimension", "from": [0, 0, 0], "to": [120, 0, 0], "offset": 24 }
+```
+
+- **Its line stands off its points** by `offset`, in points, square to itself on the screen,
+  toward the side facing up the screen; a negative offset, the other way. An extension line runs
+  out from each point, from a small gap off it to just past the line. Without an offset, the line
+  is drawn between the points, with no extension lines.
+- **Its value** is `text`, or the distance between its points in the model's units, in four
+  figures. The label service sets it beside its line on the side facing up the screen, as the
+  kit's dimensions are set, with no pin. Where it can't fit, it goes on the other side, or slides
+  in from the view's edge, or is left out, the line still drawn. `size` is its height in points.
+- **Its look is its own:** colour or tone, opacity and width are its line's, its arrows' and its
+  value's. `pattern`, `hidden` and `lift` are its line's.
+- **A line stands off its points too,** given an `offset`: each of its strokes square to itself on
+  the screen, so a line along a part's edge can be drawn beside it, not on it.
+- **It can't be on the view:** text there is placed where it is put.
+
 **A legend** is always on the view, `at` its top left, in points from the view's top left:
 
 ```json
@@ -285,7 +339,8 @@ written in four figures, or three with a power of ten past 10⁵ or below 10⁻�
 the legend the field's `map` and `range`: a field without a range has none to share.
 - **`fixed`** (the default): just where it is put. `offset` moves it, `[right, down]` in points, and
   `align` sets which of its ends is at the point: `start`, `middle` (the default) or `end`. `size` is
-  its height in points. Pins, labels and values that the layout service places keep clear of it.
+  its height in points. Labels and values that the layout service places keep clear of it, and a
+  pin under it is left out, as under the view cube.
 - **`service`:** the label layout service places it, as layers' pins are placed. It gets a pin at
   the point, a label kept clear of the others, a leader, and counts where many crowd. It stays
   steady as the view turns. Text on the view can't use it.
@@ -353,6 +408,7 @@ quality.
 ```json
 { "drawing": "probe", "items": 5, "drawn": 4,
   "problems": [{ "item": 3, "status": "missing", … }],
+  "missingGlyphs": [{ "item": 4, "count": 2 }],
   "skipped": ["Item 2: its colour is not \"#rrggbb\" or \"#rrggbbaa\"."] }
 ```
 
@@ -360,6 +416,11 @@ quality.
 - **`skipped`:** items that can't be drawn, each with why. The rest are drawn, and the skipped keep
   their place, so the items' numbers stay the drawing's.
 - **`problems`:** items whose `frame` didn't resolve, as layers' reports give a target's.
+- **`missingGlyphs`** (0.13): items whose text has characters the labels' atlas lacks, drawn as
+  `?`, and how many; the first 1,000 such items.
+- **Checking a drawing:** `geometryview annotate-check model.step --drawings drawings.json` draws
+  a list of these params in every view, style and size, and holds their text to the label
+  layout's checks ([EXTENDING.md](../EXTENDING.md), "Checking a layer or drawings").
 - **A drawing that can't be read at all is refused:** `-32602`, saying why. A drawing without an id
   or items, past a limit, or not JSON is refused this way.
 
@@ -370,6 +431,31 @@ quality.
 - **A click on a drawing's item** selects nothing and focuses nothing.
 - **Pictures:** what the person sees includes every drawing. On a Mac, another view drawn by
   `gcli` includes this session's drawings.
+
+### Focus and hover (0.13)
+
+What the viewer does for its own annotations' items, a session may do for its drawings' items:
+
+| Method | Params | Result |
+|---|---|---|
+| `draw.focus` | `{drawing, item, meshes?}`, or `{}` to leave it | `{}`. `-32003` for a drawing this session hasn't set; `-32602` for an item it hasn't. |
+| `draw.hover` | `{drawing, item}`, or `{}` for none | `{}`, as `draw.focus`'s. |
+
+- **`draw.focus`:** the item stands out; every other item's lines, points and texts step back to
+  30%, the viewer's annotations' and other drawings' alike, but those on the view. `meshes` says
+  how the other items' meshes show: `quiet` (the style's quiet look, no colour or field),
+  `glass` (ghosted), `hidden`; as they are, if none. The model's own parts are left as they are:
+  an appearance fades them.
+- **`draw.hover`:** the item's label is laid out first, and shown though crowded, as the pointer
+  over it would show it.
+- **One of each at a time:** the last set, by any session, until it is left. The person's focus on
+  an annotation comes first, and the session's shows again once it is left.
+- **They go with their drawing,** as it is cleared, and with the session.
+
+```json
+{ "jsonrpc": "2.0", "id": 9, "method": "draw.focus",
+  "params": { "drawing": "findings", "item": 3, "meshes": "quiet" } }
+```
 
 ### When drawings go
 
@@ -388,6 +474,63 @@ quality.
 | A drawing | 16 MB, 100,000 items, 1,000,000 points, 10,000 texts, 2,000,000 triangles, 16 legends | `-32602` |
 | A text | 1,000 characters | The item is skipped |
 | A coordinate | 1,000 km, as 10⁹ model units | The item is skipped |
+| Views a session | 8 | `-32002` |
+
+## Views (0.13)
+
+A session may frame a part of the model and come back from it, and show a close view beside the
+main one, as the viewer does for an annotation's item it focuses.
+
+| Method | Params | Result |
+|---|---|---|
+| `camera.frame` | Version 1's `{box, from?, fly?}`, and `turn` | `{}`. With `turn: true`, the view turns about `box` from then on, and the first such framing keeps the view it left. |
+| `camera.back` | `{fly?}` | `{}`. Back to the view the first framing with `turn` left, if one is kept, flying unless `fly` is false; the view turns about everything shown again. |
+| `views.set` | `{id, at, size, letter?}` | `{}`. A close view of `size` millimetres across about the point `at`, its spot and its frame marked with `letter` (1 to 3 letters or digits, `A` if none), in place of this session's view with the same id. |
+| `views.clear` | `{id}`, or `{}` for all of this session's | `{}`. `-32003` for an id this session hasn't set. |
+
+- **One close view shows,** in a corner of the clear view: the person's focused annotation's, if
+  it has one, else the last set by any session. It looks as the main view looks; the labels keep
+  clear of it, and the pointer passes over its square. None shows while its spot is behind the
+  eye, or the main view already shows the spot as large.
+- **Views go with the session,** and when everything closes; the kept view of `camera.back`, too.
+- **Pictures** of a view of their own leave views, focus and hover out.
+
+```json
+{ "jsonrpc": "2.0", "id": 10, "method": "camera.frame",
+  "params": { "box": { "min": [10, 0, 4], "max": [14, 3, 8] }, "fly": true, "turn": true } }
+{ "jsonrpc": "2.0", "id": 11, "method": "views.set",
+  "params": { "id": "fillet", "at": [12, 1.5, 6], "size": 2.5, "letter": "B" } }
+{ "jsonrpc": "2.0", "id": 12, "method": "camera.back", "params": {} }
+```
+
+## Events (0.13)
+
+`subscribe` takes two events more in version 2, beside version 1's:
+
+| Event | Params | When |
+|---|---|---|
+| `pointer` | `{kind, x, y, button?, buttons, modifiers, under}` | The person pressed (`down`), moved (`move`) or released (`up`) the pointer in the view. |
+| `key` | `{key, modifiers}` | A key neither the viewer nor any program's command took: a letter or a digit, with or without shift. |
+
+```json
+{ "jsonrpc": "2.0", "method": "pointer",
+  "params": { "kind": "down", "x": 412.5, "y": 230, "button": "left", "buttons": ["left"],
+              "modifiers": ["shift"], "under": { "drawing": "findings", "item": 3 } } }
+{ "jsonrpc": "2.0", "method": "key", "params": { "key": "k", "modifiers": [] } }
+```
+
+- **Where:** `x` and `y` in points from the view's top left, as `pick` takes them. `button` is the
+  one pressed or released, `left`, `right` or `middle`; `buttons`, those held after it; `modifiers`,
+  of `shift`, `control`, `alt` and `command`.
+- **`under`:** what hover found there, as a hook is asked it: a part, with its `face`; an
+  annotation item; this session's own drawn item as `{drawing, item}`, another's as `{}`; or
+  `{}` for nothing.
+- **A move at most once a frame,** the last, once hover has found what is under it. A press is
+  said before the viewer acts on it; a release, after. A session behind hears the newest move, and
+  every press and release.
+- **Nothing is taken:** the viewer still turns, selects and hovers as it would. A program that
+  wants a click for itself answers the `click` hook (below); taking the pointer whole, to drag a
+  handle of its own, is not yet offered.
 
 ## Hooks
 
@@ -397,8 +540,11 @@ answered before; `hooks.set {"points": []}` none.
 
 ```json
 { "jsonrpc": "2.0", "id": 4, "method": "hooks.set", "params": { "points": ["hover", "click"] } }
-→ { "points": { "hover": "owner", "click": "waiting" } }
+→ { "points": { "hover": "owner", "click": "owner" } }
 ```
+
+Each point is `"owner"`, asked first, or `"waiting"` behind another program (below, "One owner a
+point").
 
 **The viewer asks, and the program answers.** At each point, the launcher sends the program a
 request of its own, with an id, and the program answers it as the viewer answers the program's:
@@ -420,6 +566,30 @@ request of its own, with an id, and the program answers it as the viewer answers
 `under` names a part as `pick` does, an item of a layer as `{layer, item}`, an item of this
 session's drawing as `{drawing, item}`, and anything else, or nothing, as `{}`. Any point may be
 answered `{"default": true}`: what the viewer does without the hook.
+
+**A session's own (0.13).** `hooks.set` may say what hover and clicks are asked about:
+
+```json
+{ "method": "hooks.set", "params": { "points": ["hover"], "scope": "own",
+                                     "targets": [{ "part": "#57" }, { "names": ["drive", "cover"] }] } }
+```
+
+| Param | What | Default |
+|---|---|---|
+| `scope` | `all`: asked over everything, as before; `own`: only over this session's own items, its drawings' and its layers', and the parts its `targets` name | `all` |
+| `targets` | With `own`: up to 1,000 targets, as layers name them, with `document` for a file other than the first; the parts within each are its own | None |
+| `faces` | Asked again as the pointer moves from face to face of a part; `false`, only as it moves to another body | `true` for `all`, `false` for `own` |
+
+- **Elsewhere, nothing waits:** over what no session's scope takes in, the viewer's own hover and
+  click happen at once, as with no hook, and no one is asked. Those whose scope does take it in
+  are asked, in the person's order; the rest are passed over.
+- **The Annotations list too:** hovering a row of a layer's item asks hover, as the pointer over the
+  item would, with `under` `{layer, item}`. A session scoped to its own is asked of its own
+  layers' rows.
+- **Asked by body,** the answer shown stays while the pointer crosses a face's edge. Asked by face,
+  it stays until the next answer comes, so hover doesn't blink there either.
+- **The welcome says so:** `hooks.scopes` lists `all` and `own`. A viewer before 0.13 asks of
+  everything, and refuses neither `scope` nor `targets`: it doesn't read them.
 
 **A card's controls** (toggles, choices and buttons) tell the program as a panel's do: a `command`
 event, `{"command": "thin", "panel": "card", "value": true}`.
@@ -618,6 +788,12 @@ console runs an extension: `geometryViewExtensions.start({id, name, version, mod
 
 As version 1's: additions raise the minor version (`2.0`, `2.1`, …). A viewer speaks version 1
 beside version 2, and the handshake picks.
+- **2.2** (GeometryView 0.13) added to 2.1: a mesh's `cap`, `outline` and `edges`, listed in
+  the welcome's `drawing.mesh`; the `dimension` item, in `drawing.items`; a line's `offset`;
+  `hooks.set`'s `scope`, `targets` and `faces`, listed in `hooks.scopes`, and the Annotations
+  list's hover asked as hover; `lit` in a colour; `draw.focus` and `draw.hover`; `views.set`,
+  `views.clear`, `camera.back` and `camera.frame`'s `turn`, the welcome's `views` and
+  `drawing.focusMeshes`; and the `pointer` and `key` events.
 - **2.1** (GeometryView 0.12) added to 2.0 (0.11): `files.read`, an open file's bytes, offered to
   the person's own programs and to packages whose manifest asks for `permissions.files: ["open"]`;
   and what version 1.2 added.

@@ -100,6 +100,7 @@ struct SurfaceVertex {
     float field;
     uint id [[flat]];
     uint flags [[flat]]; // state flags in the low byte, the body's tag in the next, its look above
+    uint litColor [[flat]]; // RGBA8, lit in by an extension; 0 for the style's hover colour
 };
 
 // What the fragment stage sees: the vertex without its clip distances.
@@ -110,6 +111,7 @@ struct SurfaceFragmentIn {
     float field;
     uint id [[flat]];
     uint flags [[flat]];
+    uint litColor [[flat]]; // RGBA8, lit in by an extension; 0 for the style's hover colour
 };
 
 struct SurfaceOutput {
@@ -299,8 +301,10 @@ decodeVertex(const device Meshlet& m, const device GpuDefinition& definition,
     }
     out.normal = frame.viewRotation * normal;
     out.id = occurrence.idBase + face + 1;
-    // Neighbouring bodies have different tags, unless their indices differ by a multiple of 127.
-    const uint tag = 1 + occurrenceIndex % kTagValues;
+    // Neighbouring bodies have different tags, unless their indices differ by a multiple of 126.
+    // One with no outline of its own has the quiet tag.
+    const uint tag =
+        (state.flags & kStateNoOutline) != 0 ? uint(kTagQuiet) : 1 + occurrenceIndex % kTagValues;
     const uint open = (definition.flags & kDefinitionOpen) != 0 || opened ? kFlagOpen : 0;
     const bool shell = (look & kLookShell) != 0;
     // A face an annotation tones takes its tone's look. A cap keeps the part's: it is the solid
@@ -315,6 +319,8 @@ decodeVertex(const device Meshlet& m, const device GpuDefinition& definition,
     out.flags = flags | open | (shell ? kFlagShell : 0) | (faceGhost ? kFlagFaceGhost : 0) |
                 (annotation ? kFlagAnnotation : 0) | (litUp ? kFlagLit : 0) | tag << 8 |
                 (look & kLookIndex) << 16;
+    const uint litIndex = (state.flags & kStateLitColorMask) >> kStateLitColorShift;
+    out.litColor = litUp ? frame.litColors[litIndex / 4][litIndex % 4] : 0;
     // A drawing's field: its look's second texel is where its values start in the palette.
     out.field = -1.0;
     if ((state.flags & kStateField) != 0) {
@@ -763,6 +769,8 @@ static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant Fram
 
     const bool hovered = in.id >= frame.hoverFirst && in.id < frame.hoverEnd;
     const bool litUp = (in.flags & kFlagLit) != 0; // an extension's, as hover lights a part
+    // In the extension's colour, if it gave one; hovered, in the style's.
+    const float3 lift = !hovered && in.litColor != 0 ? texelColor(in.litColor) : style.hover;
     if (kShellLayer == kShellBack) {
         // The shell's far walls lie under everything, over the sheet they are mixed into.
         const float3 wall = mix(color, style.sheetTop, 0.55);
@@ -772,7 +780,7 @@ static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant Fram
     }
     if (kShellLayer == kShellFront) {
         if (hovered || litUp) {
-            color = mix(color, style.hover, style.hoverAmount * (selected ? 0.5 : 1.0));
+            color = mix(color, lift, style.hoverAmount * (selected ? 0.5 : 1.0));
         }
         return {float4(color, 1.0 - 0.8 * frame.seeThrough), in.id, in.position.z,
                 uint2(0, kTagShell | tag)};
@@ -794,13 +802,15 @@ static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant Fram
             ownLook || (style.ghostStyle & kGhostShell) != 0 || (in.flags & kFlagFaceGhost) != 0;
         float alpha = (ownLook ? 1.0 : skin ? style.ghostAlpha : 0.0) * own;
         if (hovered || litUp) {
-            color = mix(color, style.hover, style.hoverAmount);
+            color = mix(color, lift, style.hoverAmount);
         }
         if (hovered && !kFadedPass) {
             alpha = max(alpha, style.ghostAlpha) * 1.6;
         }
         // The tag says whether the skin dims what is behind; the cap bit is kept.
-        const uint body = 1 + ((tag & ~uint(kTagCap)) - 1) % kGhostTagValues;
+        const uint value = tag & ~uint(kTagCap);
+        const uint body =
+            value == kTagQuiet ? uint(kGhostTagQuiet) : 1 + (value - 1) % kGhostTagValues;
         const uint ghostTag = (tag & kTagCap) | (skin ? kTagSkin : 0) | body;
         return {float4(color, alpha), in.id, in.position.z, uint2(ghostTag)};
     }
@@ -808,7 +818,7 @@ static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant Fram
         color = mix(color, style.hideTint, 0.6);
     } else if (hovered || litUp) {
         // On a selection hover lifts only half as much, so the selection stays readable.
-        color = mix(color, style.hover, style.hoverAmount * (selected ? 0.5 : 1.0));
+        color = mix(color, lift, style.hoverAmount * (selected ? 0.5 : 1.0));
     }
     return {float4(color, 1.0), in.id, in.depth, uint2(tag)};
 }

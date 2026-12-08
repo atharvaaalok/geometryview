@@ -9,6 +9,7 @@
 #include "drive_fixture.h"
 #include "engine.h"
 #include "engine/png.h"
+#include "extension_fixture.h"
 #include "gpu/label_atlas.h"
 #include "gpu/overlay_atlas.h"
 #include "gpu/renderer.h"
@@ -1223,71 +1224,13 @@ TEST_CASE("the WebGPU renderer draws marks as Metal does") {
 // patterns, opacity and hidden looks, lifted; dots of each shape and a cross; fixed text and the
 // label service's; and a frame, a dot and text on the view, over the outlines. Light, technical and
 // dark, with the kit's layer under them, cut, and in perspective.
-namespace {
-
-// A wavy sheet over [x0, x1] by [y0, y1] at height z, as a drawing's mesh coloured by its height
-// through `map`.
-std::string fieldSheet(double x0, double x1, double y0, double y1, double z, const char* map) {
-    constexpr int kSide = 16;
-    std::string positions, triangles, values;
-    for (int j = 0; j < kSide; ++j) {
-        for (int i = 0; i < kSide; ++i) {
-            const double u = double(i) / (kSide - 1), v = double(j) / (kSide - 1);
-            const double h = 2.5 * std::sin(u * 6.0) * std::cos(v * 4.0);
-            positions += std::format("{}{}, {}, {}", positions.empty() ? "" : ", ",
-                                     x0 + (x1 - x0) * u, y0 + (y1 - y0) * v, z + h);
-            values += std::format("{}{}", values.empty() ? "" : ", ", h);
-            if (i + 1 < kSide && j + 1 < kSide) {
-                const int a = j * kSide + i, b = a + 1, c = a + kSide, d = c + 1;
-                triangles += std::format("{}{}, {}, {}, {}, {}, {}", triangles.empty() ? "" : ", ",
-                                         a, b, d, a, d, c);
-            }
-        }
-    }
-    return std::format(R"({{"kind": "mesh", "positions": [{}], "triangles": [{}],
-        "field": {{"values": [{}], "map": {}, "range": [-2.5, 2.5]}}}})",
-                       positions, triangles, values, map);
-}
-
-} // namespace
 
 TEST_CASE("the WebGPU renderer draws extensions' drawings as Metal does") {
     @autoreleasepool {
         const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
         const std::string layer = test::driveShapes();
         const std::vector<GeoPlane> oblique = test::driveObliqueCut();
-        const std::string drawings = R"([{"id": "looks", "items": [
-            {"kind": "line", "points": [[-6, 8, 13], [46, 8, 13]], "colour": "#d03030", "width": 3},
-            {"kind": "line", "points": [[19, 7, 0], [19, 7, 26]], "pattern": "centre",
-             "tone": "accent", "hidden": "faint"},
-            {"kind": "line", "points": [[2, 18, 6], [18, 18, 6], [18, 28, 6], [2, 28, 6]],
-             "closed": true, "colour": "#2060c0", "pattern": [6, 2, 1, 2], "hidden": "over",
-             "lift": 2},
-            {"kind": "line", "points": [[0, -5, 0], [40, -5, 0]], "colour": "#10a050",
-             "opacity": 0.5, "width": 4, "hidden": "hide"},
-            {"kind": "point", "at": [33, 8, 10], "colour": "#ff8000", "size": 10},
-            {"kind": "point", "at": [30, 22, 10], "shape": "square", "tone": "caution"},
-            {"kind": "point", "at": [10, 22, 18], "shape": "diamond", "colour": "#8000ff"},
-            {"kind": "point", "at": [36, 0, 20], "shape": "cross", "tone": "critical", "size": 14},
-            {"kind": "text", "at": [20, -5, 0], "text": "Fixed 40", "colour": "#d03030",
-             "offset": [0, 12]},
-            {"kind": "text", "at": [30, 22, 10], "text": "Service", "layout": "service",
-             "tone": "caution"},
-            {"kind": "mesh", "positions": [42, 2, 0, 52, 2, 0, 47, 12, 0, 47, 6, 14],
-             "triangles": [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3], "colour": "#20a040",
-             "opacity": 0.6},
-            {"kind": "mesh", "positions": [-6, -14, 0, 2, -14, 0, -2, -6, 0, -2, -10, 12],
-             "triangles": [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3], "tone": "critical"},
-            )" + fieldSheet(30, 50, 34, 50, 22, "\"viridis\"") +
-                                     R"(]},
-          {"id": "hud", "look": {"anchor": "view"}, "items": [
-            {"kind": "line", "points": [[20, 20], [140, 20], [140, 60], [20, 60]], "closed": true,
-             "colour": "#202020", "width": 1.5},
-            {"kind": "point", "at": [30, 40], "colour": "#d03030", "size": 12},
-            {"kind": "text", "at": [40, 40], "text": "On the view", "align": "start",
-             "colour": "#202020"},
-            {"kind": "legend", "at": [180, 110], "map": "viridis", "range": [-2.5, 2.5],
-             "title": "Height", "ticks": 3, "bar": [5, 52], "direction": "right", "size": 7}]}])";
+        const std::string drawings = test::driveDrawings();
         Dawn dawn = makeDawn();
         std::string error;
         std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
@@ -1344,23 +1287,13 @@ TEST_CASE("the WebGPU renderer draws extensions' drawings as Metal does") {
 }
 
 // Extensions' appearances over the drive (ADR 0023): parts in colours of their own, in every style,
-// fainter, lit, hidden and toned, and a face toned and lit, in five styles, cut and in perspective.
+// fainter, lit in the style's colour or their own, hidden and toned, and a face toned and lit, in
+// five styles, cut and in perspective.
 TEST_CASE("the WebGPU renderer shows extensions' appearances as Metal does") {
     @autoreleasepool {
         const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
         const std::vector<GeoPlane> oblique = test::driveObliqueCut();
-        const std::string top = test::housingFaces()[1];
-        const std::string appearances = std::format(R"([{{"id": "looks", "items": [
-            {{"target": {{"names": ["drive", "housing"]}}, "colour": "#d03030"}},
-            {{"target": {{"names": ["drive", "Stator_Core"]}}, "colour": "#2060c0", "opacity": 0.4}},
-            {{"target": {{"names": ["drive", "winding"]}}, "lit": true}},
-            {{"target": {{"names": ["drive", "Magnet 1"]}}, "hidden": true}},
-            {{"target": {{"names": ["drive", "widget"]}}, "tone": "critical"}},
-            {{"target": {{"names": ["drive", "gizmo"]}}, "opacity": 0.6}}]}},
-          {{"id": "face", "items": [
-            {{"target": {{"names": ["drive", "housing"], "faces": ["{}"]}}, "tone": "accent",
-              "lit": true}}]}}])",
-                                                    top);
+        const std::string appearances = test::driveAppearances();
         Dawn dawn = makeDawn();
         std::string error;
         std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
@@ -1393,6 +1326,65 @@ TEST_CASE("the WebGPU renderer shows extensions' appearances as Metal does") {
                 options.elevation_degrees = 30.0;
             }
             const std::string name = std::format("appearances-{}", shot);
+            CAPTURE(name);
+            const std::vector<u8> expected = renderWith(*metal, blob, options);
+            const std::vector<u8> image = renderWith(*web, blob, options);
+            REQUIRE(image.size() == expected.size());
+            if (keep != nullptr) {
+                engine::writePng(std::format("{}/{}-metal.png", keep, name).c_str(), expected,
+                                 kWidth, kHeight);
+                engine::writePng(std::format("{}/{}-webgpu.png", keep, name).c_str(), image, kWidth,
+                                 kHeight);
+            }
+            const Difference d = compare(image, expected);
+            CAPTURE(d.mean);
+            CAPTURE(d.changed);
+            CHECK(d.mean < 1.0);
+            CHECK(d.changed < 0.005);
+        }
+        unlink(blob.c_str());
+    }
+}
+
+// Fields on drawn meshes keyed by legends, and the example styles as data over their bases: what
+// golden_test.mm approves on Metal, drawn the same by Dawn.
+TEST_CASE("the WebGPU renderer draws fields, legends and extensions' styles as Metal does") {
+    @autoreleasepool {
+        const std::string blob = test::importDrive(GEO_TEST_WORKER_PATH);
+        const std::string fields = test::driveFields();
+        const std::string night = test::exampleStyle("night-studio"),
+                          sepia = test::exampleStyle("sepia-print");
+        REQUIRE((!night.empty() && !sepia.empty()));
+        Dawn dawn = makeDawn();
+        std::string error;
+        std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
+            dawn.instance, dawn.device, wgpu::TextureFormat::BGRA8Unorm, error);
+        REQUIRE_MESSAGE(web != nullptr, error);
+        giveLabelAtlas(*web);
+        std::unique_ptr<gpu::Renderer> metal =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(metal != nullptr);
+        const char* keep = std::getenv("GEOMETRYVIEW_WEBGPU_IMAGES");
+        for (u32 shot = 0; shot < 5; ++shot) {
+            GeoRenderOptions options = geo_default_render_options();
+            options.width = kWidth;
+            options.height = kHeight;
+            options.overlay = false;
+            options.look.color_mode = GeoColorParts;
+            options.look.style = shot == 1                ? GeoStyleBlueprint
+                                 : shot == 2 || shot == 3 ? GeoStyleStudio
+                                                          : GeoStyleIllustration;
+            options.look.cast_shadow = geo_style_casts_shadow(options.look.style);
+            if (shot < 3) {
+                options.drawings = fields.data();
+                options.drawings_length = fields.size();
+                options.pack_meshes = test::packMeshesHere;
+            } else {
+                const std::string& style = shot == 3 ? night : sepia;
+                options.style_data = style.data();
+                options.style_data_length = style.size();
+            }
+            const std::string name = std::format("extension-looks-{}", shot);
             CAPTURE(name);
             const std::vector<u8> expected = renderWith(*metal, blob, options);
             const std::vector<u8> image = renderWith(*web, blob, options);

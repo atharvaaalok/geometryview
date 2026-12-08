@@ -194,7 +194,6 @@ void Kit::closeAll() {
         focused_.reset();
         core_.emit(GeoEventFocusChanged);
     }
-    cameraBeforeFocus_.reset();
     placement_ = -1;
     placements_ = 0;
     composed_ = {};
@@ -494,9 +493,6 @@ void Kit::focus(std::string_view layer, std::string_view item) {
     const Item& it = layers_.layers()[found->layer].layer.items[found->item];
     recompose();
     core_.setCardShown(true); // framed clear of the detail card
-    if (!cameraBeforeFocus_) {
-        cameraBeforeFocus_ = core_.camera();
-    }
     core_.setSection(focusSection(it));
     // Framed in the clear part of the view, from its direction if it has one.
     refreshMarks();
@@ -630,8 +626,7 @@ void Kit::endFocus() {
     focused_.reset();
     core_.setCardShown(false);
     core_.setSection({});
-    core_.flyBack(cameraBeforeFocus_);
-    cameraBeforeFocus_.reset();
+    core_.back(); // to the view the first framing left, as camera.back
     core_.requestFrame();
     placement_ = -1;
     placements_ = 0;

@@ -2048,6 +2048,15 @@ function bridgeHandlers() {
         case Events.Picked:
           emit("pick", pickWithPath(JSON.parse(event.message)));
           break;
+        // The pointer pressed, moved or released, and keys nothing took (protocol 2, 0.13).
+        case Events.Pointer: {
+          const { under, ...pointer } = JSON.parse(event.message);
+          emit("pointer", { ...pointer, under: pickWithPath(under ?? {}) });
+          break;
+        }
+        case Events.Key:
+          emit("key", JSON.parse(event.message));
+          break;
         case Events.CameraMoved:
           emit("camera", JSON.parse(event.message));
           break;
@@ -2070,9 +2079,10 @@ function bridgeHandlers() {
           selected: selection.selected.map((s) => ({ ...placed(s.document, s.node), ...(s.face !== undefined ? { face: s.face } : {}) })),
         }, ...(focus ? { focus } : {}) });
       } else if (event.kind === Events.HookAsk) {
-        const { shift, ...under } = JSON.parse(event.message);
+        const { shift, for: owners, ...under } = JSON.parse(event.message);
         sendProtocolEvent("hook.ask", { ask: event.done, point: event.total === Hooks.Hover ? "hover" : "click",
-                                        under: pickWithPath(under), ...(shift ? { shift: true } : {}) });
+                                        under: pickWithPath(under), ...(shift ? { shift: true } : {}),
+                                        ...(Array.isArray(owners) ? { for: owners } : {}) });
       }
       // Every drawing went, as everything closed: the launcher lets its copies go.
       if (event.kind === Events.Drawing) sendProtocolEvent("drawings.cleared", {});
@@ -2129,12 +2139,15 @@ function bridgeHandlers() {
 
         async subscribe({ events = [] }) {
           wanted = new Set(events);
-          engine.setReports((wanted.has("camera") ? Reports.Camera : 0) | (wanted.has("pick") ? Reports.Picks : 0));
+          engine.setReports((wanted.has("camera") ? Reports.Camera : 0) | (wanted.has("pick") ? Reports.Picks : 0) |
+                            (wanted.has("pointer") ? Reports.Pointer : 0) | (wanted.has("key") ? Reports.Keys : 0));
           return {};
         },
 
-        // The hook points programs answer; each is asked with a hook.ask event.
-        async "hooks.set"({ points = [] }) {
+        // The hook points programs answer; each is asked with a hook.ask event, hover and clicks
+        // only over what some answering session's scope takes in, when the hub says (0.13).
+        async "hooks.set"({ points = [], scopes }) {
+          if (Array.isArray(scopes)) engine.setHookScopes(JSON.stringify(scopes));
           engine.setHooks((points.includes("hover") ? Hooks.Hover : 0) | (points.includes("click") ? Hooks.Click : 0) |
                           (points.includes("card") ? Hooks.Card : 0));
           return {};
@@ -2287,6 +2300,13 @@ function bridgeHandlers() {
           return {};
         },
 
+        // A session's views, focus and hover (api/2's views.set, views.clear, draw.focus and
+        // draw.hover, checked by the hub), or "clear" for all of `owner`'s.
+        async present({ owner, method, params }) {
+          engine.present(String(owner), String(method), params ?? {});
+          return {};
+        },
+
         // An extension's appearance over the person's state, `owner`'s: its report, or {error}.
         async "appearance.set"({ owner, params }) {
           return engine.setAppearance(String(owner), JSON.stringify(params ?? {}));
@@ -2353,10 +2373,16 @@ function bridgeHandlers() {
           return {};
         },
 
-        async "camera.frame"({ box, from, fly = false }) {
+        async "camera.frame"({ box, from, fly = false, turn = false }) {
           if (!box || !finite(box.min) || !finite(box.max)) throw invalid("The box is { min, max }, each three numbers.");
           if (from !== undefined && !finite(from)) throw invalid("from is three numbers.");
-          engine.frameBox(box, from, fly);
+          engine.frameBox(box, from, fly, Boolean(turn));
+          return {};
+        },
+
+        // Back to the view the first framing with turn left (api/2's camera.back).
+        async "camera.back"({ fly = true }) {
+          engine.cameraBack(Boolean(fly));
           return {};
         },
 

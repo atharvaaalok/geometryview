@@ -53,8 +53,9 @@ public:
     void setFaceTone(u32 occurrence, u32 face, u8 code);
     /// Lights an occurrence, or one of its faces (kWholeOccurrence for all of it), as hover lights
     /// a part: for a composed copy, as an extension's appearance gives it. Neither undone nor
-    /// summarised.
-    void setLit(u32 occurrence, u32 face);
+    /// summarised. `color` picks one of the frame's lit colours (kStateLitColorMask), 0 for the
+    /// style's; a face's is its occurrence's.
+    void setLit(u32 occurrence, u32 face, u8 color = 0);
     /// Marks a drawing's mesh coloured by its field (kStateField): for a composed copy, whose
     /// looks say where the field is. Neither undone nor summarised.
     void setField(u32 occurrence);
@@ -62,6 +63,9 @@ public:
     /// composed copy, as an extension's appearance or a drawing's mesh gives it. Neither undone nor
     /// summarised.
     void setFaded(u32 occurrence);
+    /// Adds how a drawing's mesh is drawn (kStateOpen, kStateNoEdges, kStateNoOutline) to an
+    /// occurrence: for a composed copy. Neither undone nor summarised.
+    void setDrawn(u32 occurrence, u32 flags);
 
     /// Sets `mask` on every occurrence whose entry in `keep` is 0, or that has none, in one pass:
     /// for a composed copy, as a focus's context hides or ghosts all but what it names.

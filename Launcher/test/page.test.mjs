@@ -17,6 +17,7 @@ import assert from "node:assert/strict";
 import { connect } from "../client/index.mjs";
 import { startViewer } from "../src/web.mjs";
 import { boxMesh } from "./box-mesh.mjs";
+import { lintAsks } from "./linter-asks.mjs";
 import { zip, zipFolder } from "./zip-writer.mjs";
 
 const chromePath = process.env.GEOMETRYVIEW_CHROME ?? {
@@ -633,7 +634,7 @@ test("protocol 2: a program draws on the model and the view, and hears of its it
     return check();
   };
   try {
-    assert.equal(client.welcome.protocol, "2.1");
+    assert.equal(client.welcome.protocol, "2.2");
     const { min, max } = await client.request("open", { path: model });
     const middle = min.map((v, k) => (v + max[k]) / 2);
     await page.key("f", "KeyF");
@@ -740,6 +741,347 @@ test("protocol 2: a program draws on the model and the view, and hears of its it
     page.close();
     client.close();
     other.close();
+  }
+});
+
+test("protocol 2.2: a program focuses its own item, shows a close view, frames turning and goes back", { skip: !enabled }, async () => {
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "focuser" },
+                                 protocols: [2, 1] });
+  const keep = process.env.GEOMETRYVIEW_E2E_PICTURE;
+  const picture = async (name) => {
+    const png = (await client.request("picture")).png;
+    if (keep) writeFileSync(keep.replace(/\.png$/, `-${name}.png`), Buffer.from(png, "base64"));
+    return png;
+  };
+  const changed = async (before, name) => {
+    let now = before;
+    for (const end = Date.now() + 5000; Date.now() < end && now === before;) {
+      await new Promise((done) => setTimeout(done, 50));
+      now = await picture(name);
+    }
+    return now;
+  };
+  try {
+    const { min, max } = await client.request("open", { path: model });
+    const middle = min.map((v, k) => (v + max[k]) / 2);
+    const across = Math.max(...max.map((v, k) => v - min[k]));
+    await new Promise((done) => setTimeout(done, 800));
+    const start = await client.request("camera.get");
+
+    // Two thick lines across the model; then the second focused, the first stepping back.
+    await client.request("draw.set", { id: "marks", items: [
+      { kind: "line", points: [min, max], colour: "#d02020", width: 6 },
+      { kind: "line", points: [[min[0], max[1], middle[2]], [max[0], min[1], middle[2]]], colour: "#2040d0", width: 6 }] });
+    const drawn = await changed("", "drawn");
+    await client.request("draw.focus", { drawing: "marks", item: 1, meshes: "quiet" });
+    const focused = await changed(drawn, "focused");
+    assert.notEqual(focused, drawn, "the first line steps back");
+
+    // A close view of the middle, beside the main one.
+    await client.request("views.set", { id: "near", at: middle, size: across / 8, letter: "B" });
+    const viewed = await changed(focused, "viewed");
+    assert.notEqual(viewed, focused, "the close view shows");
+
+    // Framed turning about a small box at the middle, and back to where the view was.
+    const small = { min: middle.map((v) => v - across / 20), max: middle.map((v) => v + across / 20) };
+    await client.request("camera.frame", { box: small, turn: true });
+    const framed = await client.request("camera.get");
+    assert.ok(framed.height < start.height * 0.5, JSON.stringify([framed.height, start.height]));
+    await client.request("camera.back", { fly: false });
+    const back = await client.request("camera.get");
+    for (const k of [0, 1, 2]) {
+      assert.ok(Math.abs(back.eye[k] - start.eye[k]) < 1e-6 * across, JSON.stringify([back.eye, start.eye]));
+    }
+
+    // Left and cleared, the view is as it was before.
+    await client.request("views.clear", {});
+    await client.request("draw.focus", {});
+    const left = await changed(viewed, "left");
+    assert.equal(left, drawn);
+    await client.request("draw.clear", {});
+  } finally {
+    client.close();
+  }
+});
+
+// Docs/api/protocol-2.md's examples, read from the file and run against the page as written, so the
+// reference can't drift from what the viewer does. Each ```json block is one or more values: a
+// program's request, answered as `→` shows; the viewer's ask, answered as `←` shows; an event; or a
+// method's params or result, told by its keys. `…` and `[...]` stand for what the text leaves out:
+// a mesh's left out is a box's.
+function protocolExamples(text) {
+  const values = [];
+  for (const [, block] of text.matchAll(/```json\n([\s\S]*?)```/g)) {
+    const source = block.replace(/,\s*…/g, "").replace(/\[\.\.\.\]/g, "[]");
+    for (let at = 0; at < source.length;) {
+      const start = source.indexOf("{", at);
+      if (start < 0) break;
+      const arrow = source.slice(at, start).trim();
+      let depth = 0, inString = false, end = start;
+      for (; end < source.length; ++end) {
+        const c = source[end];
+        if (inString) {
+          if (c === "\\") ++end;
+          else if (c === '"') inString = false;
+        } else if (c === '"') inString = true;
+        else if (c === "{") ++depth;
+        else if (c === "}" && --depth === 0) break;
+      }
+      values.push({ value: JSON.parse(source.slice(start, end + 1)),
+                    answers: arrow === "→" || arrow === "←" });
+      at = end + 1;
+    }
+  }
+  // Each value with the answer the block gives it, if any.
+  const examples = [];
+  for (const { value, answers } of values) {
+    if (answers && examples.length > 0) examples.at(-1).answer = value;
+    else examples.push({ value });
+  }
+  return examples;
+}
+
+test("protocol-2.md's examples run against the page as written", { skip: !enabled }, async () => {
+  const examples = protocolExamples(readFileSync(new URL("../../Docs/api/protocol-2.md", import.meta.url), "utf8"));
+  assert.ok(examples.length >= 20, String(examples.length));
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "reader" },
+                                 protocols: [2, 1] });
+  const welcome = client.welcome;
+  // A target the model doesn't have is refused as such, not for its shape.
+  const unresolved = (error) => error.code === -32602 && /names nothing|ambiguous|stale|unsupported/.test(error.message);
+  // A mesh whose points the text leaves out: a box's.
+  const filled = (items) => items.map((item) => {
+    if (item.kind !== "mesh") return item;
+    const box = boxMesh([0, 0, 0], [40, 20, 10], 0);
+    const mesh = { ...item };
+    if (Array.isArray(mesh.positions) && mesh.positions.length === 0) Object.assign(mesh, box);
+    if (mesh.field && mesh.field.values.length === 0) {
+      mesh.field = { ...mesh.field, values: Array.from({ length: 8 }, (_, k) => k * 50) };
+    }
+    return mesh;
+  });
+  const ran = new Map();
+  const count = (kind) => ran.set(kind, (ran.get(kind) ?? 0) + 1);
+  try {
+    await client.request("open", { path: model });
+    // The drawing draw.focus's example names, with its item 3.
+    await client.request("draw.set", { id: "findings", items: Array.from({ length: 4 }, (_, k) => (
+      { kind: "point", at: [k * 10, 0, 0] })) });
+    for (const { value, answer } of examples) {
+      const label = JSON.stringify(value).slice(0, 120);
+      if (value.jsonrpc && value.method && typeof value.id === "number") {
+        // A program's request; hello is the handshake connect made, in that shape.
+        if (value.method === "hello") {
+          assert.deepEqual(Object.keys(value.params).sort(), ["client", "protocols", "token"], label);
+          count("hello");
+          continue;
+        }
+        const result = await client.request(value.method, value.params);
+        if (answer) assert.deepEqual(result, answer, label);
+        count("request");
+      } else if (value.jsonrpc && value.method && typeof value.id === "string") {
+        // The viewer's ask, and an answer of the shape it takes.
+        const point = value.method.replace(/^hook\./, "");
+        assert.ok(welcome.hooks.points.includes(point), label);
+        assert.ok(answer && ("show" in answer.result || "select" in answer.result || "rows" in answer.result), label);
+        count("hook");
+      } else if (value.jsonrpc && value.method) {
+        // An event, offered to a session of protocol 2, with the params the types give it.
+        assert.ok(welcome.events.includes(value.method), label);
+        count("event");
+      } else if (value.method === "hooks.set") {
+        assert.deepEqual(await client.request("hooks.set", value.params), { points: { hover: "owner" } }, label);
+        await client.request("hooks.set", { points: [] });
+        count("request");
+      } else if (Array.isArray(value.items) && value.items.some((item) => item.kind)) {
+        const report = await client.request("draw.set", { ...value, items: filled(value.items) });
+        assert.equal(report.skipped, undefined, `${label}: ${JSON.stringify(report)}`);
+        assert.equal(report.drawn, value.items.length, `${label}: ${JSON.stringify(report)}`);
+        count("drawing");
+      } else if (Array.isArray(value.items) && value.items.some((item) => item.target || item.targets)) {
+        const report = await client.request("appearance.set", value);
+        assert.equal(report.appearance, value.id);
+        assert.equal(report.skipped, undefined, `${label}: ${JSON.stringify(report)}`);
+        assert.equal(report.items, value.items.length);
+        count("appearance");
+      } else if (value.kind) {
+        const report = await client.request("draw.set", { id: `example-${value.kind}`, items: filled([value]) });
+        assert.equal(report.skipped, undefined, `${label}: ${JSON.stringify(report)}`);
+        assert.equal(report.drawn, 1, `${label}: ${JSON.stringify(report)}`);
+        count("item");
+      } else if (value.html !== undefined) {
+        assert.deepEqual(await client.request("html.show", value), answer, label);
+        await client.request("html.hide", { id: value.id });
+        count("panel");
+      } else if (value.a && value.b) {
+        // Its targets aren't this model's: refused for that, not for its shape.
+        await assert.rejects(client.request("scene.distance", value), unresolved, label);
+        assert.deepEqual(Object.keys(answer).sort(), ["distance", "from", "to"]);
+        count("query");
+      } else if (value.drawing !== undefined || value.appearance !== undefined) {
+        // A report, as the viewer gives one: its keys among those the text names.
+        const given = value.drawing !== undefined
+          ? await client.request("draw.set", { id: value.drawing, items: [{ kind: "point", at: [0, 0, 0] }] })
+          : await client.request("appearance.set", { id: value.appearance, items: [{ target: { part: "#999999" }, hidden: true }] });
+        for (const key of Object.keys(given)) assert.ok(key in value, `${label}: ${key}`);
+        count("report");
+      } else if (value.faces && value.node !== undefined) {
+        // scene.faces's answer, for the body in the middle of the view.
+        const view = await client.request("camera.get");
+        const x = Math.round(view.clear.left + (view.viewport.width - view.clear.left - view.clear.right) / 2);
+        const y = Math.round(view.clear.top + (view.viewport.height - view.clear.top - view.clear.bottom) / 2);
+        const { node } = await client.request("pick", { x, y });
+        assert.ok(Number.isInteger(node), label);
+        const faces = await client.request("scene.faces", { node });
+        assert.deepEqual(Object.keys(faces).sort(), Object.keys(value).sort(), label);
+        for (const key of Object.keys(faces.faces[0])) assert.ok(key in value.faces[0], `${label}: ${key}`);
+        count("result");
+      } else {
+        assert.fail(`an example no rule runs: ${label}`);
+      }
+    }
+    assert.deepEqual(Object.fromEntries([...ran].sort()),
+                     { appearance: 1, drawing: 3, event: 2, hello: 1, hook: 1, item: 4, panel: 1, query: 1,
+                       report: 2, request: 7, result: 1 });
+  } finally {
+    await client.request("draw.clear", {}).catch(() => {});
+    await client.request("appearance.clear", {}).catch(() => {});
+    await client.request("views.clear", {}).catch(() => {});
+    client.close();
+  }
+});
+
+// The geometry linter's four paused asks (ADR 0023), built as a program on api/2 alone
+// (linter-asks.mjs): place shapes, a light hover over its own, a phantom and stand-offs.
+test("protocol 2.2: the linter's four paused asks, built as a program", { skip: !enabled }, async () => {
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "linter" },
+                                 protocols: [2, 1] });
+  const page = await devtools();
+  const keep = process.env.GEOMETRYVIEW_E2E_PICTURE;
+  const picture = async (name) => {
+    const png = (await client.request("picture")).png;
+    if (keep) writeFileSync(keep.replace(/\.png$/, `-lint-${name}.png`), Buffer.from(png, "base64"));
+    return png;
+  };
+  const changed = async (before, name) => {
+    let now = before;
+    for (const end = Date.now() + 5000; Date.now() < end && now === before;) {
+      await new Promise((done) => setTimeout(done, 50));
+      now = await picture(name);
+    }
+    return now;
+  };
+  const waitFor = async (check, ms = 5000) => {
+    for (const end = Date.now() + ms; Date.now() < end;) {
+      if (check()) return true;
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    return check();
+  };
+  try {
+    await client.request("open", { path: model });
+    await page.key("f", "KeyF");
+    await new Promise((done) => setTimeout(done, 800));
+    const view = await client.request("camera.get");
+    const x = Math.round(view.clear.left + (view.viewport.width - view.clear.left - view.clear.right) / 2);
+    const y = Math.round(view.clear.top + (view.viewport.height - view.clear.top - view.clear.bottom) / 2);
+    const picked = await client.request("pick", { x, y });
+    assert.ok(Number.isInteger(picked.node), JSON.stringify(picked));
+    const [box] = (await client.request("scene.box", { nodes: [picked.node] })).boxes;
+    await page.move(10, 10);
+    const plain = await picture("plain");
+
+    const lint = await lintAsks(client, picked, box);
+    assert.equal(lint.reports.layer.targets.ok, 1, JSON.stringify(lint.reports.layer));
+    assert.deepEqual(lint.reports.hooks, { points: { hover: "owner" } });
+    assert.equal(lint.reports.phantom.drawn, 1, JSON.stringify(lint.reports.phantom));
+    assert.equal(lint.reports.dimensions.drawn, 2, JSON.stringify(lint.reports.dimensions));
+    const drawn = await changed(plain, "drawn");
+    assert.notEqual(drawn, plain, "the phantom and the stand-offs show");
+
+    // Place shapes: drawn as the focus reaches each place, gone as it leaves.
+    await client.request("focus", { layer: "lint", item: "wall", place: 1 });
+    assert.ok(await waitFor(() => lint.drawn.at(-1) === 1), JSON.stringify(lint.drawn));
+    assert.equal(lint.reports.place.drawn, 3, JSON.stringify(lint.reports.place));
+    const first = await changed(drawn, "place-1");
+    await client.request("focus.step", { by: "place" });
+    assert.ok(await waitFor(() => lint.drawn.at(-1) === 2), JSON.stringify(lint.drawn));
+    const second = await changed(first, "place-2");
+    assert.notEqual(second, first, "the second place's shapes in the first's");
+    await client.request("focus", {});
+    assert.ok(await waitFor(() => lint.drawn.at(-1) === 0), JSON.stringify(lint.drawn));
+    await client.request("camera.set", { eye: view.eye, target: view.target, up: view.up, height: view.height,
+                                         fly: false });
+    await new Promise((done) => setTimeout(done, 300));
+
+    // A light hover: over its own finding's part, asked and lit in its colour.
+    assert.equal((await client.request("pick", { x, y })).node, picked.node);
+    await page.move(10, 10);
+    const unlit = await picture("unlit");
+    await page.move(x, y);
+    assert.ok(await waitFor(() => lint.hovered.some((u) => u.node === picked.node)), JSON.stringify(lint.hovered));
+    const lit = await changed(unlit, "lit");
+    assert.notEqual(lit, unlit, "the part is lit in the linter's colour");
+    await page.move(10, 10);
+  } finally {
+    await client.request("hooks.set", { points: [] }).catch(() => {});
+    await client.request("layers.clear", { id: "lint" }).catch(() => {});
+    await client.request("draw.clear", {}).catch(() => {});
+    page.close();
+    client.close();
+  }
+});
+
+test("protocol 2.2: a program hears the pointer, a move once a frame, and the keys nothing takes", { skip: !enabled }, async () => {
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "listener" },
+                                 protocols: [2, 1] });
+  const page = await devtools();
+  const heard = { pointer: [], key: [] };
+  client.on("pointer", (params) => heard.pointer.push(params));
+  client.on("key", (params) => heard.key.push(params));
+  const waitFor = async (check, ms = 5000) => {
+    for (const end = Date.now() + ms; Date.now() < end;) {
+      if (check()) return true;
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    return check();
+  };
+  try {
+    await client.request("open", { path: model });
+    await new Promise((done) => setTimeout(done, 800));
+    const view = await client.request("camera.get");
+    const x = Math.round(view.clear.left + (view.viewport.width - view.clear.left - view.clear.right) / 2);
+    const y = Math.round(view.clear.top + (view.viewport.height - view.clear.top - view.clear.bottom) / 2);
+    await client.subscribe(["pointer", "key"]);
+    await page.move(x - 30, y);
+    await page.move(x, y);
+    assert.ok(await waitFor(() => heard.pointer.some((p) => p.kind === "move" && Math.abs(p.x - x) < 1)),
+              JSON.stringify(heard.pointer));
+    await page.click(x, y);
+    assert.ok(await waitFor(() => heard.pointer.some((p) => p.kind === "up")), JSON.stringify(heard.pointer));
+    const down = heard.pointer.find((p) => p.kind === "down");
+    const up = heard.pointer.find((p) => p.kind === "up");
+    assert.deepEqual([down.button, down.buttons, up.button, up.buttons], ["left", ["left"], "left", []]);
+    assert.ok(Math.abs(down.x - x) < 1 && Math.abs(down.y - y) < 1, JSON.stringify(down));
+    assert.ok(Number.isInteger(down.under.part) && Array.isArray(down.under.path), JSON.stringify(down));
+
+    // A key nothing takes is said; one the viewer takes isn't.
+    await page.key("j", "KeyJ");
+    assert.ok(await waitFor(() => heard.key.length === 1));
+    assert.deepEqual(heard.key[0], { key: "j", modifiers: [] });
+    await page.key("f", "KeyF");
+    await new Promise((done) => setTimeout(done, 300));
+    assert.equal(heard.key.length, 1);
+
+    // Unsubscribed, nothing more.
+    await client.subscribe([]);
+    const before = heard.pointer.length;
+    await page.move(x + 30, y);
+    await new Promise((done) => setTimeout(done, 300));
+    assert.equal(heard.pointer.length, before);
+  } finally {
+    page.close();
+    client.close();
   }
 });
 
@@ -1127,7 +1469,7 @@ test("an extension inside the viewer runs in a sandbox, through the launcher's h
   const network = await origins();
   try {
     const { values, pressed } = await insideChecks(page, network);
-    assert.equal(values.protocol, "2.1");
+    assert.equal(values.protocol, "2.2");
     assert.equal(values.inside, "dev.geometryview.checks");
     assert.equal(values.origin, "null", "an opaque origin");
     assert.equal(values.idb, "SecurityError", "none of the page's storage");
@@ -1187,7 +1529,7 @@ test("an extension inside a page with no launcher has the page's own hub", { ski
   try {
     await page.until(`typeof geometryViewExtensions === "object"`);
     const { values, pressed } = await insideChecks(page, network);
-    assert.equal(values.protocol, "2.1");
+    assert.equal(values.protocol, "2.2");
     assert.equal(values.origin, "null");
     assert.equal(values.idb, "SecurityError");
     assert.equal(values.other, "refused");

@@ -54,6 +54,10 @@ enum EngineEvent: Sendable {
     /// A hook point programs answer asks what to do (GeoEventHookAsk): the ask's number, the
     /// GeoHook, and what is under the pointer, as JSON.
     case hookAsk(ask: UInt32, hook: UInt32, under: String)
+    /// The pointer pressed, moved or released, while programs asked to hear it (GeoEventPointer).
+    case pointer(json: String)
+    /// A key nothing took, while programs asked to hear keys (GeoEventKey).
+    case key(json: String)
 }
 
 /// A triangle of a mesh file, picked in triangle mode (GeoTriangleInfo).
@@ -284,6 +288,24 @@ final class EngineHandle {
         geo_engine_set_hooks(engine, hooks)
     }
 
+    /// Whom each hook point is asked of, by what is under the pointer, as JSON
+    /// (geo_engine_set_hook_scopes).
+    /// A session's views, focus and hover (geo_engine_present): `method` with its params as JSON,
+    /// or "clear" for all of `owner`'s.
+    func present(owner: String, method: String, params: Data) {
+        params.withUnsafeBytes { bytes in
+            let text = bytes.baseAddress?.assumingMemoryBound(to: CChar.self)
+            geo_engine_present(engine, owner, method, text, bytes.count)
+        }
+    }
+
+    func setHookScopes(_ json: Data) {
+        json.withUnsafeBytes { bytes in
+            let text = bytes.baseAddress?.assumingMemoryBound(to: CChar.self)
+            geo_engine_set_hook_scopes(engine, text, bytes.count)
+        }
+    }
+
     /// `owner`'s answer to the hook ask `ask`, as JSON ("" for the default's).
     func answerHook(owner: String, ask: UInt32, answer: Data) {
         answer.withUnsafeBytes { bytes in
@@ -445,7 +467,9 @@ final class EngineHandle {
     }
 
     /// Frames a box in the clear area, looking from `from` (a direction toward the eye) if given.
-    func frameBox(min: [Double], max: [Double], from: [Double]?, fly: Bool) {
+    /// With `turn`, the view turns about the box from then on, and cameraBack goes back to the
+    /// view the first such framing left.
+    func frameBox(min: [Double], max: [Double], from: [Double]?, fly: Bool, turn: Bool = false) {
         min.withUnsafeBufferPointer { low in
             max.withUnsafeBufferPointer { high in
                 if let from {
@@ -455,14 +479,20 @@ final class EngineHandle {
                             low.baseAddress,
                             high.baseAddress,
                             direction.baseAddress,
-                            fly
+                            fly,
+                            turn
                         )
                     }
                 } else {
-                    geo_engine_frame_box(engine, low.baseAddress, high.baseAddress, nil, fly)
+                    geo_engine_frame_box(engine, low.baseAddress, high.baseAddress, nil, fly, turn)
                 }
             }
         }
+    }
+
+    /// Back to the view the first framing with `turn` left, turning about everything again.
+    func cameraBack(fly: Bool) {
+        geo_engine_camera_back(engine, fly)
     }
 
     /// Cuts the model with up to six planes, in millimetres; none removes the section.
@@ -651,6 +681,8 @@ private func receiveEngineEvent(context: UnsafeMutableRawPointer?, event: Unsafe
         translated = .trianglesChanged(selected: event.done, hovered: event.total != 0)
     case GeoEventDrawing: translated = .drawing(request: event.done, report: message)
     case GeoEventHookAsk: translated = .hookAsk(ask: event.done, hook: event.total, under: message)
+    case GeoEventPointer: translated = .pointer(json: message)
+    case GeoEventKey: translated = .key(json: message)
     default: translated = nil
     }
     if let translated {

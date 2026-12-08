@@ -599,6 +599,24 @@ enum Automation {
                 }
                 try? await Task.sleep(for: .milliseconds(type == .mouseMoved ? 300 : 20))
             }
+            // And a key GeometryView doesn't use, which programs that hear keys are told of.
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                let event = NSEvent.keyEvent(
+                    with: type,
+                    location: .zero,
+                    modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber,
+                    context: nil,
+                    characters: "j",
+                    charactersIgnoringModifiers: "j",
+                    isARepeat: false,
+                    keyCode: 38
+                )
+                if let event {
+                    window.sendEvent(event)
+                }
+            }
             report("programs hooked: clicked the view")
         }
     }

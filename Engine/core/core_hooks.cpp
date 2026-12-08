@@ -10,7 +10,9 @@
 #include "core/core.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
+#include <cmath>
 
 namespace geo::engine {
 namespace {
@@ -44,13 +46,32 @@ void Core::setHooks(u32 hooks) {
     }
 }
 
-void Core::askHover(std::string under) {
-    clearHoverAnswer();
+void Core::askHover(std::string under, std::string body, const std::string& owners) {
+    // Another face of the body whose answer shows: it stays until the next answer, so hover
+    // doesn't blink at a face's edge.
+    std::string kept;
+    if (hoverAsk_ && hoverAsk_->body == body && !hoverAsk_->fallen) {
+        kept = std::move(hoverAsk_->shownBy);
+    } else {
+        clearHoverAnswer();
+    }
+    const bool kitShows = !hoverAsk_ || hoverAsk_->fallen;
     hoverAsk_.emplace();
     hoverAsk_->ask = nextHookAsk_++;
     hoverAsk_->under = std::move(under);
+    hoverAsk_->body = std::move(body);
+    hoverAsk_->shownBy = std::move(kept);
     hoverAsk_->deadline = host_.now() + kHoverSeconds;
-    emit(GeoEventHookAsk, hoverAsk_->under.c_str(), 0, GEO_NO_NODE, hoverAsk_->ask, GeoHookHover);
+    if (kitShows) {
+        kitHovers(false); // its preview held back until the answer
+    }
+    std::string message = hoverAsk_->under;
+    if (!owners.empty()) {
+        message =
+            (message == "{}" ? std::string("{") : message.substr(0, message.size() - 1) + ", ") +
+            "\"for\": " + owners + "}";
+    }
+    emit(GeoEventHookAsk, message.c_str(), 0, GEO_NO_NODE, hoverAsk_->ask, GeoHookHover);
     requestFrame(); // and so the frame clock runs to the ask's time
 }
 
@@ -60,11 +81,275 @@ void Core::hoverFalls() {
     }
     hoverAsk_->fallen = true;
     clearHoverAnswer();
-    // The kit hears of its own item under the pointer now, and shows its preview.
-    const u32 kitMark = markHover_ != 0 && drawnMark(markHover_ - 1) ? 0 : markHover_;
-    hooks_->hover(kitMark);
+    // The kit hears of its own item hovered now, and shows its preview.
+    kitHovers(true);
     refreshHover();
     requestFrame();
+}
+
+void Core::kitHovers(bool shows) {
+    const u32 kitMark = shows && markHover_ != 0 && !drawnMark(markHover_ - 1) ? markHover_ : 0;
+    hooks_->hover(kitMark);
+    if (listRow_ && shows) {
+        hooks_->hoverRow(listRow_->layer, listRow_->item);
+    } else {
+        hooks_->hoverRow("", "");
+    }
+}
+
+void Core::hoverItem(std::string_view layer, std::string_view item) {
+    std::optional<ListRow> row;
+    if (!item.empty()) {
+        row = ListRow{std::string(layer), std::string(item)};
+    }
+    if (row == listRow_) {
+        return;
+    }
+    listRow_ = std::move(row);
+    if ((hooked_ & GeoHookHover) == 0) {
+        hooks_->hoverRow(layer, item);
+        return;
+    }
+    refreshHover(); // asked, or the kit's preview at once where no scope takes the row in
+}
+
+void Core::setHookScopes(std::string_view text) {
+    hookScopes_.clear();
+    scopeRanges_.clear();
+    hookScoped_ = false;
+    json::Reader r(text);
+    if (r.peek() != json::Reader::Kind::Array) {
+        return;
+    }
+    hookScoped_ = true;
+    r.beginArray();
+    while (r.nextItem()) {
+        if (r.peek() != json::Reader::Kind::Object) {
+            r.skip();
+            continue;
+        }
+        HookScope scope;
+        std::optional<bool> faces;
+        r.beginObject();
+        std::string name;
+        while (r.nextMember(name)) {
+            if (name == "owner" && r.peek() == json::Reader::Kind::String) {
+                r.string(scope.owner);
+            } else if (name == "points" && r.peek() == json::Reader::Kind::Array) {
+                r.beginArray();
+                while (r.nextItem()) {
+                    std::string point;
+                    r.string(point);
+                    scope.points |= point == "hover"   ? u32(GeoHookHover)
+                                    : point == "click" ? u32(GeoHookClick)
+                                    : point == "card"  ? u32(GeoHookCard)
+                                                       : 0u;
+                }
+            } else if (name == "scope" && r.peek() == json::Reader::Kind::String) {
+                std::string value;
+                r.string(value);
+                scope.own = value == "own";
+            } else if (name == "faces" && r.peek() == json::Reader::Kind::Bool) {
+                bool value = true;
+                r.boolean(value);
+                faces = value;
+            } else if (name == "targets" && r.peek() == json::Reader::Kind::Array) {
+                r.beginArray();
+                while (r.nextItem()) {
+                    annotate::AppearanceItem::Named named;
+                    std::string why;
+                    if (annotate::target(r, named.target, why, &named.document)) {
+                        scope.targets.push_back(std::move(named));
+                    }
+                }
+            } else {
+                r.skip();
+            }
+        }
+        // Asked from face to face unless it says not, or is scoped to its own, which are asked
+        // as the pointer moves from body to body unless it says so.
+        scope.faces = faces.value_or(!scope.own);
+        hookScopes_.push_back(std::move(scope));
+    }
+    scopeRanges_.resize(hookScopes_.size());
+    refreshHover();
+}
+
+bool Core::inTargets(usize k, u32 occurrence) const {
+    if (k >= hookScopes_.size() || hookScopes_[k].targets.empty()) {
+        return false;
+    }
+    if (scopeRanges_.size() != hookScopes_.size()) {
+        scopeRanges_.assign(hookScopes_.size(), std::nullopt);
+    }
+    std::optional<std::vector<std::pair<u32, u32>>>& ranges = scopeRanges_[k];
+    if (!ranges) {
+        // Resolved once, and again as the scene changes: each node named, its occurrences.
+        ranges.emplace();
+        for (const annotate::AppearanceItem::Named& named : hookScopes_[k].targets) {
+            if (named.document >= scene_.documentCount() ||
+                !scene_.document(named.document).hasModel()) {
+                continue;
+            }
+            const format::SegmentView& model = scene_.document(named.document).model();
+            if (scopeAddresses_.size() < scene_.documentCount()) {
+                scopeAddresses_.resize(scene_.documentCount());
+            }
+            std::unique_ptr<annotate::Addresses>& addresses = scopeAddresses_[named.document];
+            if (!addresses || &addresses->model() != &model) {
+                addresses = std::make_unique<annotate::Addresses>(model);
+            }
+            const u32 base = scene_.occurrenceBase(named.document);
+            for (const u32 node : addresses->resolve(named.target).nodes) {
+                if (node < model.nodes.size()) {
+                    ranges->emplace_back(base + model.nodes[node].firstOccurrence,
+                                         base + model.nodes[node].occurrenceEnd);
+                }
+            }
+        }
+    }
+    return std::any_of(ranges->begin(), ranges->end(), [&](const std::pair<u32, u32>& range) {
+        return occurrence >= range.first && occurrence < range.second;
+    });
+}
+
+Core::HookAsked Core::hookAsked(u32 point, const HookSubject& subject) const {
+    HookAsked asked;
+    if (!hookScoped_) {
+        asked.any = true; // as before scopes: every one asked of everything, face to face
+        asked.faces = true;
+        return asked;
+    }
+    std::vector<std::string_view> owners;
+    for (usize k = 0; k < hookScopes_.size(); ++k) {
+        const HookScope& scope = hookScopes_[k];
+        if ((scope.points & point) == 0) {
+            continue;
+        }
+        const bool takes =
+            !scope.own || (!subject.owner.empty() && subject.owner == scope.owner) ||
+            (!scope.owner.empty() && subject.layer.size() > scope.owner.size() &&
+             subject.layer.starts_with(scope.owner) && subject.layer[scope.owner.size()] == ':') ||
+            (subject.occurrence && inTargets(k, *subject.occurrence));
+        if (takes) {
+            owners.push_back(scope.owner);
+            asked.faces = asked.faces || scope.faces;
+        }
+    }
+    asked.any = !owners.empty();
+    asked.owners = "[";
+    for (usize k = 0; k < owners.size(); ++k) {
+        if (k != 0) {
+            asked.owners += ", ";
+        }
+        json::writeString(asked.owners, owners[k]);
+    }
+    asked.owners += "]";
+    return asked;
+}
+
+Core::HookSubject Core::markSubject(u32 mark) const {
+    HookSubject subject;
+    subject.under = subject.body = describeMark(mark);
+    if (drawnMark(mark)) {
+        subject.owner = drawings_.owner(drawnItems_[mark - kitItems_].drawing);
+        return subject;
+    }
+    json::Reader r(subject.under);
+    if (r.peek() == json::Reader::Kind::Object) {
+        r.beginObject();
+        std::string name;
+        while (r.nextMember(name)) {
+            if (name == "layer" && r.peek() == json::Reader::Kind::String) {
+                r.string(subject.layer);
+            } else {
+                r.skip();
+            }
+        }
+    }
+    return subject;
+}
+
+Core::HookSubject Core::partSubject(u32 id) const {
+    HookSubject subject;
+    const std::optional<scene::PickTarget> target =
+        id != 0 ? scene_.resolve(id) : std::optional<scene::PickTarget>();
+    const std::optional<std::pair<model::NodeRef, u32>> part =
+        id != 0 ? interaction_.partAt(id) : std::nullopt;
+    const std::optional<model::NodeRef> body =
+        target ? interaction_.bodyOf(target->globalOccurrence) : std::nullopt;
+    if (!part || !body) {
+        subject.under = subject.body = "{}";
+        return subject;
+    }
+    subject.body = fmt(R"({{"document": {}, "node": {}, "part": {}}})", body->document, body->node,
+                       part->first.node);
+    subject.under = fmt(R"({{"document": {}, "node": {}, "part": {}, "face": {}}})", body->document,
+                        body->node, part->first.node, part->second);
+    subject.occurrence = target->globalOccurrence;
+    return subject;
+}
+
+void Core::emitPointer(std::string_view kind, double x, double y, GeoPointerButton button) {
+    static constexpr std::array<std::string_view, 4> kButtons = {"", "left", "right", "middle"};
+    static constexpr std::array<std::pair<u32, std::string_view>, 4> kModifiers = {{
+        {nav::kModifierShift, "shift"},
+        {nav::kModifierControl, "control"},
+        {nav::kModifierOption, "alt"},
+        {nav::kModifierCommand, "command"},
+    }};
+    const double scale = pixelsPerPoint_ > 0.0f ? double(pixelsPerPoint_) : 1.0;
+    std::string out = "{\"kind\": ";
+    json::writeString(out, kind);
+    out += fmt(", \"x\": {}, \"y\": {}", std::round(x / scale * 100.0) / 100.0,
+               std::round(y / scale * 100.0) / 100.0);
+    if (button > GeoButtonNone && u32(button) < kButtons.size()) {
+        out += ", \"button\": ";
+        json::writeString(out, kButtons[button]);
+    }
+    const auto list = [&](std::string_view name, auto&& each) {
+        out += fmt(", \"{}\": [", name);
+        bool first = true;
+        each([&](std::string_view word) {
+            out += first ? "" : ", ";
+            first = false;
+            json::writeString(out, word);
+        });
+        out += "]";
+    };
+    list("buttons", [&](auto&& say) {
+        for (u32 b = 1; b < kButtons.size(); ++b) {
+            if ((buttonsDown_ & (1u << b)) != 0) {
+                say(kButtons[b]);
+            }
+        }
+    });
+    list("modifiers", [&](auto&& say) {
+        for (const auto& [bit, word] : kModifiers) {
+            if ((pointerModifiers_ & bit) != 0) {
+                say(word);
+            }
+        }
+    });
+    out += ", \"under\": ";
+    out += markHover_ != 0 ? markSubject(markHover_ - 1).under : partSubject(hoveredId_).under;
+    out += "}";
+    emit(GeoEventPointer, out.c_str());
+}
+
+Core::HookSubject Core::hoverSubject() const {
+    if (listRow_) {
+        HookSubject subject;
+        subject.under = "{\"layer\": ";
+        json::writeString(subject.under, listRow_->layer);
+        subject.under += ", \"item\": ";
+        json::writeString(subject.under, listRow_->item);
+        subject.under += "}";
+        subject.body = subject.under;
+        subject.layer = listRow_->layer;
+        return subject;
+    }
+    return markHover_ != 0 ? markSubject(markHover_ - 1) : partSubject(hoveredId_);
 }
 
 void Core::clearHoverAnswer() {
@@ -74,20 +359,6 @@ void Core::clearHoverAnswer() {
         appearancesDirty_ = true;
         requestFrame();
     }
-}
-
-std::string Core::partUnder(u32 id) const {
-    const std::optional<scene::PickTarget> target =
-        id != 0 ? scene_.resolve(id) : std::optional<scene::PickTarget>();
-    const std::optional<std::pair<model::NodeRef, u32>> part =
-        id != 0 ? interaction_.partAt(id) : std::nullopt;
-    const std::optional<model::NodeRef> body =
-        target ? interaction_.bodyOf(target->globalOccurrence) : std::nullopt;
-    if (!part || !body) {
-        return "{}";
-    }
-    return fmt(R"({{"document": {}, "node": {}, "part": {}, "face": {}}})", body->document,
-               body->node, part->first.node, part->second);
 }
 
 bool Core::askClick(const ClickAsk& click, double x, double y, bool shift) {
@@ -102,16 +373,23 @@ bool Core::askClick(const ClickAsk& click, double x, double y, bool shift) {
         clickAsk_.reset();
         clickDefault(waiting);
     }
-    std::string under = "{}";
     const u32 mark = click.label ? click.label->mark + 1 : click.mark;
-    if (mark != 0) {
-        under = describeMark(mark - 1);
-    } else {
-        under = partUnder(click.clickedId);
+    const HookSubject subject = mark != 0 ? markSubject(mark - 1) : partSubject(click.clickedId);
+    const HookAsked asked = hookAsked(GeoHookClick, subject);
+    if (!asked.any) {
+        return false; // in no answering session's scope: the viewer's own click
     }
+    std::string under = subject.under;
+    const auto add = [&](std::string_view member) {
+        under = under == "{}"
+                    ? "{" + std::string(member) + "}"
+                    : under.substr(0, under.size() - 1) + ", " + std::string(member) + "}";
+    };
     if (shift) {
-        under = under == "{}" ? std::string(R"({"shift": true})")
-                              : under.substr(0, under.size() - 1) + R"(, "shift": true})";
+        add(R"("shift": true)");
+    }
+    if (hookScoped_) {
+        add("\"for\": " + asked.owners);
     }
     clickAsk_ = click;
     clickAsk_->ask = nextHookAsk_++;
@@ -190,7 +468,7 @@ void Core::answerHook(std::string owner, u32 ask, std::string_view text) {
         if (asked.fallen) {
             // Late: it replaces the default, the pointer being where it was asked.
             asked.fallen = false;
-            hooks_->hover(0);
+            kitHovers(false);
             refreshHover();
         }
         clearHoverAnswer();
@@ -248,7 +526,7 @@ void Core::answerHook(std::string owner, u32 ask, std::string_view text) {
 
 std::string Core::cardAbout() const {
     std::string about = "{\"selection\": " + selectionJson(kCardSelected);
-    if (const std::optional<std::pair<std::string, std::string>> focus = kit_.focused()) {
+    if (const std::optional<std::pair<std::string, std::string>> focus = hooks_->focused()) {
         about += ", \"focus\": {\"layer\": ";
         json::writeString(about, focus->first);
         about += ", \"item\": ";

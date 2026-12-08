@@ -20,6 +20,9 @@ protocol ProgramsHost: AnyObject {
     /// The keys programs' commands were given, under each program's name, for the shortcuts sheet
     /// and the view's keys.
     func programKeys(_ programs: [ProgramKeys])
+    /// Whether programs hear keys nothing takes: the view gives every key a command could have to
+    /// the engine, which says those none has.
+    func keysHeard(_ heard: Bool)
     /// Programs' commands' toolbar buttons, as the engine granted them.
     func programButtons(_ buttons: [Toolbar.ProgramButton])
     /// Programs answer these hook points now; `camera` is the view as camera.get answers it.
@@ -234,6 +237,7 @@ final class Programs {
     private func hubChanged() {
         wanted = []
         engine.setReports(0)
+        host?.keysHeard(false)
         engine.setHooks(0)
         hookPoints = []
         host?.showPrograms([], disconnect: { _ in })
@@ -338,7 +342,10 @@ final class Programs {
             engine.setReports(
                 (wanted.contains("camera") ? GeoReportCamera.rawValue : 0)
                     | (wanted.contains("pick") ? GeoReportPicks.rawValue : 0)
+                    | (wanted.contains("pointer") ? GeoReportPointer.rawValue : 0)
+                    | (wanted.contains("key") ? GeoReportKeys.rawValue : 0)
             )
+            host?.keysHeard(wanted.contains("key"))
             return [String: Any]()
 
         case "open":
@@ -493,6 +500,12 @@ final class Programs {
             // The hook points programs answer; each is asked with a hook.ask event.
             let points = params["points"] as? [String] ?? []
             hookPoints = points
+            // Hover and clicks asked only over what some answering session's scope takes in.
+            if let scopes = params["scopes"] as? [Any],
+                let json = try? JSONSerialization.data(withJSONObject: scopes)
+            {
+                engine.setHookScopes(json)
+            }
             engine.setHooks(
                 (points.contains("hover") ? GeoHookHover.rawValue : 0)
                     | (points.contains("click") ? GeoHookClick.rawValue : 0)
@@ -530,6 +543,21 @@ final class Programs {
             } else {
                 engine.clearAppearances(owner: owner, id: params["id"] as? String)
             }
+            return [String: Any]()
+
+        // A session's views, focus and hover (api/2's views.set, views.clear, draw.focus and
+        // draw.hover, checked by the hub), or "clear" for all of its own.
+        case "present":
+            guard let owner = params["owner"] as? String, let method = params["method"] as? String
+            else {
+                throw Self.invalid("A presentation has its owner and method.")
+            }
+            let given = params["params"] as? [String: Any] ?? [:]
+            engine.present(
+                owner: owner,
+                method: method,
+                params: (try? JSONSerialization.data(withJSONObject: given)) ?? Data("{}".utf8)
+            )
             return [String: Any]()
 
         case "annotations.list":
@@ -579,8 +607,13 @@ final class Programs {
                 min: low,
                 max: high,
                 from: from ?? nil,
-                fly: (params["fly"] as? Bool) ?? false
+                fly: (params["fly"] as? Bool) ?? false,
+                turn: (params["turn"] as? Bool) ?? false
             )
+            return [String: Any]()
+
+        case "camera.back":
+            engine.cameraBack(fly: (params["fly"] as? Bool) ?? true)
             return [String: Any]()
 
         case "section":
@@ -1215,6 +1248,16 @@ final class Programs {
                 "camera",
                 (try? JSONSerialization.jsonObject(with: Data(json.utf8))) ?? [String: Any]()
             )
+        case .pointer(let json):
+            var pointer =
+                (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+            pointer["under"] = withPaths(pointer["under"] as? [String: Any] ?? [:])
+            emit("pointer", pointer)
+        case .key(let json):
+            emit(
+                "key",
+                (try? JSONSerialization.jsonObject(with: Data(json.utf8))) ?? [String: Any]()
+            )
         case .focusChanged(let focus):
             currentFocus = focus
             for waiter in focusWaiters {
@@ -1283,12 +1326,16 @@ final class Programs {
                 break
             }
             let shift = under.removeValue(forKey: "shift") as? Bool ?? false
+            let owners = under.removeValue(forKey: "for") as? [String]
             var params: [String: Any] = [
                 "ask": Int(ask), "point": hook == GeoHookHover.rawValue ? "hover" : "click",
                 "under": withPaths(under),
             ]
             if shift {
                 params["shift"] = true
+            }
+            if let owners {
+                params["for"] = owners
             }
             if Automation.isRunning {
                 hooksAsked[Int(ask)] = ProcessInfo.processInfo.systemUptime

@@ -27,28 +27,29 @@ public:
     /// Shows a layer on the open file it names, else the first, replacing one with the same id.
     /// Its report comes as GeoEventAnnotations: at once if the document is refused, else once its
     /// file has finished opening.
-    void setAnnotations(std::string_view text);
+    void setAnnotations(std::string_view text) override;
     /// Takes away the layer `id`, or every layer if `id` is empty.
-    void clearAnnotations(std::string_view id);
+    void clearAnnotations(std::string_view id) override;
     /// Shows or hides the layer `id`; hidden, it tones nothing, and a focus on its items ends.
-    void showAnnotations(std::string_view id, bool shown);
+    void showAnnotations(std::string_view id, bool shown) override;
     const LayerSet& layers() const { return layers_; }
+    usize layerCount() const override { return layers_.size(); }
 
     // ---- Focus
     /// Focuses an item of a shown layer; an empty `item` leaves the focus.
-    void focus(std::string_view layer, std::string_view item);
-    void leaveFocus();
+    void focus(std::string_view layer, std::string_view item) override;
+    void leaveFocus() override;
     /// Focuses the next item, or the one before, through the shown layers in order.
-    void focusStep(i32 step);
+    void focusStep(i32 step) override;
     /// Frames the focused item's next place, or the one before.
-    void focusPlacement(i32 step);
+    void focusPlacement(i32 step) override;
     /// Frames the focused item's place `number`, from 1; 0 frames the item as a whole again.
-    void focusPlace(u32 number);
-    void setFocusContext(GeoFocusContext context);
+    void focusPlace(u32 number) override;
+    void setFocusContext(GeoFocusContext context) override;
     /// The item whose row in the Annotations list is under the pointer; an empty `item` for none.
-    void hoverRow(std::string_view layer, std::string_view item);
+    void hoverRow(std::string_view layer, std::string_view item) override;
     /// The layer and item focused, if any.
-    std::optional<std::pair<std::string, std::string>> focused() const;
+    std::optional<std::pair<std::string, std::string>> focused() const override;
 
     // ---- annotate::Hooks
     void closeAll() override;
@@ -104,7 +105,6 @@ private:
     // The item focused, the view there was before it, and of its places, the one framed (-1 for
     // the whole item) and how many there are, once stepped through.
     std::optional<Focused> focused_;
-    std::optional<nav::Camera> cameraBeforeFocus_;
     i32 placement_ = -1;
     u32 placements_ = 0;
     GeoFocusContext focusContext_ = GeoFocusQuiet;

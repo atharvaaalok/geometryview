@@ -35,6 +35,12 @@ const kMarkHideAside = 0x1000u;
 const kMarkOwn = 0x2000u;
 const kMarkToneColor = 0x4000u;
 const kMarkView = 0x8000u;
+const kMarkStandShift = 16u;
+const kMarkStandMask = 0x30000u;
+const kMarkOffsetShift = 18u;
+const kStandNone = 0u;
+const kStandLine = 1u;
+const kStandFromA = 2u;
 const kStrokeLine = 0u;
 const kStrokeCross = 1u;
 const kStrokeAxis = 2u;
@@ -206,8 +212,50 @@ fn markVertex(@builtin(vertex_index) vertexId: u32,
     if (clipA.w <= 1e-6 || (!aboutA && clipB.w <= 1e-6)) {
         return v;
     }
-    let screenA = clipA.xy / clipA.w * halfViewport;
-    let screenB = select(screenA, clipB.xy / clipB.w * halfViewport, clipB.w > 1e-6);
+    var screenA = clipA.xy / clipA.w * halfViewport;
+    var screenB = select(screenA, clipB.xy / clipB.w * halfViewport, clipB.w > 1e-6);
+    // A dimension's stroke stands off its points on screen: square to the line from a to b, toward
+    // the side facing up the screen, as its value is set, by its offset in points. An extension
+    // line runs out from its point, from a gap off it to as far past the line.
+    var stand = kStandNone;
+    if (own && !onView) {
+        stand = (s.flags & kMarkStandMask) >> kMarkStandShift;
+    }
+    var extension = false;
+    if (stand != kStandNone) {
+        let span0 = screenB - screenA;
+        let length0 = length(span0);
+        var n = vec2f(0.0, 1.0);
+        if (length0 > 1e-4) {
+            n = vec2f(-span0.y, span0.x) / length0;
+        }
+        if (dot(n, vec2f(-0.2, 0.98)) < 0.0) {
+            n = -n;
+        }
+        let offset = f32(bitcast<i32>(s.flags) >> kMarkOffsetShift) * 0.25 * pt;
+        if (stand == kStandLine) {
+            screenA += n * offset;
+            screenB += n * offset;
+        } else {
+            let fromA = stand == kStandFromA;
+            let at = select(screenB, screenA, fromA);
+            let sign = select(1.0, -1.0, offset < 0.0);
+            let gap = 2.0 * pt;
+            if (abs(offset) <= gap) {
+                return v; // no room between its point and the line
+            }
+            screenA = at + n * sign * gap;
+            screenB = at + n * (offset + sign * gap);
+            if (fromA) {
+                clipB = clipA;
+                b = a;
+            } else {
+                clipA = clipB;
+                a = b;
+            }
+            extension = true;
+        }
+    }
 
     let base = max(style.highlight, pt);
     var width = base * kRoleWidth[role] * select(1.0, 0.8, kHiddenPass);
@@ -230,7 +278,7 @@ fn markVertex(@builtin(vertex_index) vertexId: u32,
         } else if ((s.look & kMarkPatternMask) != 0u) {
             pattern = givenPattern((s.look & kMarkPatternMask) - 1u);
         }
-        screenAlong = onView;
+        screenAlong = onView || extension;
     } else if (stroke == kStrokeDot) {
         let reach = 0.5 * width + 1.0;
         p0 = screenA - vec2f(reach, 0.0);
@@ -292,6 +340,10 @@ fn markVertex(@builtin(vertex_index) vertexId: u32,
             } else if (hiddenMode == kHiddenFaint) {
                 alpha *= 1.0 / 3.0;
             }
+        }
+        // While another drawn item is focused (draw.focus), it steps back, but on the view.
+        if (frame.markFocusDrawn != 0u && !onView && frame.markFocus != s.mark + 1u) {
+            alpha *= 0.3;
         }
     } else {
         if (kHiddenPass) {

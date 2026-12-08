@@ -7,6 +7,7 @@
 #include "annotate/address.h"
 #include "annotate/drawing.h"
 #include "annotate/marks.h"
+#include "annotate/mesh_edges.h"
 #include "base/types.h"
 #include "scene/scene.h"
 #include "shaders/shared/gpu_types.h"
@@ -45,7 +46,7 @@ struct DrawField {
 };
 
 struct DrawItem {
-    enum class Kind : u8 { Line, Point, Text, Mesh, Legend };
+    enum class Kind : u8 { Line, Point, Text, Mesh, Legend, Dimension };
     enum class Shape : u8 { Disc, Square, Diamond, Cross }; // a point's
     enum class Align : u8 { Start, Middle, End };           // a text's, along its line
     Kind kind = Kind::Line;
@@ -53,7 +54,8 @@ struct DrawItem {
     // A mesh given by its id alone: its points and triangles are those it had in the drawing's
     // last version, found as the drawing replaces it.
     bool kept = false;
-    std::vector<Point> points;  // a line's, two or more; a point's or a text's, one; a mesh's
+    // A line's, two or more; a point's or a text's, one; a dimension's, from and to; a mesh's.
+    std::vector<Point> points;
     std::vector<u32> triangles; // a mesh's: three indices into its points a triangle
     bool closed = false;        // a line's: back to its first point
     float size = 0.0f;          // a point's across, a text's height, in points; 0 for the style's
@@ -61,6 +63,9 @@ struct DrawItem {
     std::string text;
     Align align = Align::Middle;
     std::array<float, 2> offset{};  // a text's, in points, right and down from its point
+    // A line's or a dimension's: how far it stands off its points on screen, in points, toward
+    // the side facing up the screen (negative, the other).
+    float standOff = 0.0f;
     bool service = false;           // a text laid out by the label service, else fixed where given
     std::optional<DrawField> field; // a mesh's; a legend's map and range, without values
     // A legend's: its bar's width and length in points, along which way, and its ticks, as a
@@ -70,6 +75,14 @@ struct DrawItem {
     u32 tickCount = 5;
     std::vector<double> ticks;
     DrawLook look;
+    // A mesh's: whether a section caps it where it cuts it, whether it is outlined, and its edges:
+    // the style's, none, or its own strokes, in `edgeLook`, found as it is set.
+    enum class Edges : u8 { Style, None, Own };
+    bool cap = true;
+    bool outline = true;
+    Edges edges = Edges::Style;
+    DrawLook edgeLook;
+    std::shared_ptr<const MeshEdges> meshEdges;
 };
 
 struct Drawing {

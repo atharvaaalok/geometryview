@@ -11,7 +11,7 @@ export const Events = Object.freeze({
   HoverChanged: 6, LooksChanged: 7, VisibilityChanged: 8, Annotations: 9, FocusChanged: 10,
   AnnotationLayers: 11, DetailChanged: 12, Answer: 13, CameraMoved: 14, Picked: 15,
   Programs: 16, ProgramsChanged: 17, ProgramCommand: 18, TrianglesChanged: 19, Drawing: 20,
-  HookAsk: 21,
+  HookAsk: 21, Pointer: 22, Key: 23,
 });
 // The hook points programs answer (engine.h's GeoHook), as `setHooks` takes them.
 export const Hooks = Object.freeze({ Hover: 1, Click: 2, Card: 4 });
@@ -20,7 +20,7 @@ export const SelectionModes = Object.freeze({ Faces: 0, Bodies: 1, Parts: 2, Tri
 const kHoveredTriangle = 0xFFFFFFFF;
 // What `ask` can ask, and the reports `setReports` turns on (engine.h).
 export const Questions = Object.freeze({ Camera: 0, Pick: 1, Selection: 2, Files: 3, Scene: 4, Query: 5 });
-export const Reports = Object.freeze({ Camera: 1, Picks: 2 });
+export const Reports = Object.freeze({ Camera: 1, Picks: 2, Pointer: 4, Keys: 8 });
 const kCameraFields = Object.freeze({ eye: 1, target: 2, up: 4, height: 8, fov: 16, projection: 32 });
 export const Actions = Object.freeze({
   Fit: 0, ClearSelection: 1, ToggleProjection: 2, ShowAll: 3, UnghostAll: 4, Isolate: 5,
@@ -312,11 +312,27 @@ export class Engine {
   }
 
   /** Frames a box { min, max } in millimetres in the clear area, from `from` if given. */
-  frameBox(box, from, fly = false) {
+  // With `turn`, the view turns about the box from then on, and cameraBack goes back to the view
+  // the first such framing left.
+  frameBox(box, from, fly = false, turn = false) {
     const m = this.#module;
     const pointer = m._malloc(9 * 8);
     new Float64Array(m.HEAPU8.buffer, pointer, 9).set([...box.min, ...box.max, ...(from ?? [0, 0, 0])]);
-    m._geo_web_frame_box(pointer, from ? 1 : 0, fly ? 1 : 0);
+    m._geo_web_frame_box(pointer, from ? 1 : 0, fly ? 1 : 0, turn ? 1 : 0);
+    m._free(pointer);
+  }
+
+  // Back to the view the first framing with `turn` left, turning about everything shown again.
+  cameraBack(fly = true) { this.#module._geo_web_camera_back(fly ? 1 : 0); }
+
+  // A session's say in what the view shows (engine.h, geo_engine_present): views.set, views.clear,
+  // draw.focus or draw.hover with its params, or "clear" for all of `owner`'s.
+  present(owner, method, params = {}) {
+    const bytes = new TextEncoder().encode(JSON.stringify(params));
+    const m = this.#module;
+    const pointer = m._malloc(Math.max(bytes.length, 1));
+    m.HEAPU8.set(bytes, pointer);
+    this.#withString(owner, (o) => this.#withString(method, (w) => m._geo_web_present(o, w, pointer, bytes.length)));
     m._free(pointer);
   }
 
@@ -436,6 +452,17 @@ export class Engine {
 
   // Which hook points programs answer, as Hooks bits: each is asked with a HookAsk event.
   setHooks(hooks) { this.#module._geo_web_set_hooks(hooks); }
+
+  // Whom each hook point is asked of, by what is under the pointer: JSON, a list of {owner, points,
+  // scope, faces, targets} (engine.h, geo_engine_set_hook_scopes).
+  setHookScopes(json) {
+    const m = this.#module;
+    const bytes = new TextEncoder().encode(json);
+    const pointer = m._malloc(Math.max(bytes.length, 1));
+    m.HEAPU8.set(bytes, pointer);
+    m._geo_web_set_hook_scopes(pointer, bytes.length);
+    m._free(pointer);
+  }
 
   // `owner`'s answer, as text, to the hook ask `ask` (Docs/api/protocol-2.md, "Hooks").
   answerHook(owner, ask, text) {

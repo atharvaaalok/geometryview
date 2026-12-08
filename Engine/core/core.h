@@ -104,9 +104,9 @@ public:
     /// first, replacing one with the same id. Its report comes as GeoEventAnnotations: at once if
     /// the document is refused, else once its file has finished opening. Layers go when
     /// everything closes.
-    void setAnnotations(std::string_view text) { kit_.setAnnotations(text); }
+    void setAnnotations(std::string_view text) { hooks_->setAnnotations(text); }
     /// Takes away the annotation layer `id`, or every layer if `id` is empty.
-    void clearAnnotations(std::string_view id) { kit_.clearAnnotations(id); }
+    void clearAnnotations(std::string_view id) { hooks_->clearAnnotations(id); }
     /// Shows `owner`'s drawing (geo_engine_set_drawing), its report as GeoEventDrawing with
     /// `request`.
     void setDrawing(std::string owner, u32 request, std::string_view text);
@@ -117,25 +117,28 @@ public:
     void setAppearance(std::string owner, u32 request, std::string_view text);
     /// Takes away `owner`'s appearance `id`, or all of its own for an empty id.
     void clearAppearances(std::string_view owner, std::string_view id);
-    const kit::LayerSet& annotations() const { return kit_.layers(); }
+    /// How many annotation layers are shown or hidden.
+    usize layerCount() const { return hooks_->layerCount(); }
     /// Focuses an item of a shown layer (geo_engine_focus); an empty `item` leaves the focus.
-    void focus(std::string_view layer, std::string_view item) { kit_.focus(layer, item); }
+    void focus(std::string_view layer, std::string_view item) { hooks_->focus(layer, item); }
     /// The item whose row in the Annotations list is under the pointer (geo_engine_hover_item);
     /// an empty `item` for none. While nothing is focused it shows as its focus would.
-    void hoverItem(std::string_view layer, std::string_view item) { kit_.hoverRow(layer, item); }
+    /// The Annotations list's row under the pointer, its layer's and item's ids; empty for none.
+    /// While a program answers hover, asked of it as the pointer over the item would be.
+    void hoverItem(std::string_view layer, std::string_view item);
     /// Focuses the next item, or the one before, through the shown layers in order.
-    void focusStep(i32 step) { kit_.focusStep(step); }
+    void focusStep(i32 step) { hooks_->focusStep(step); }
     /// Frames the focused item's next place, or the one before: each place it gives, in order, else
     /// each placement of a part it names, in tree order. Announced by GeoEventFocusChanged with the
     /// place and their count, even where there is nothing to step through.
-    void focusPlacement(i32 step) { kit_.focusPlacement(step); }
+    void focusPlacement(i32 step) { hooks_->focusPlacement(step); }
     /// Frames the focused item's place `number`, from 1, as stepping would reach it; 0 frames the
     /// item as a whole again. Announced as stepping is.
-    void focusPlace(u32 number) { kit_.focusPlace(number); }
+    void focusPlace(u32 number) { hooks_->focusPlace(number); }
     /// Shows or hides the annotation layer `id`; hidden, it tones nothing, and a focus on one of
     /// its items ends.
-    void showAnnotations(std::string_view id, bool shown) { kit_.showAnnotations(id, shown); }
-    void setFocusContext(GeoFocusContext context) { kit_.setFocusContext(context); }
+    void showAnnotations(std::string_view id, bool shown) { hooks_->showAnnotations(id, shown); }
+    void setFocusContext(GeoFocusContext context) { hooks_->setFocusContext(context); }
     /// Lands a flight at once, so a picture taken now shows where the view was going.
     void settleCamera();
     /// Answers a question (geo_engine_ask) as GeoEventAnswer, `x` and `y` in points. A pick the
@@ -157,6 +160,10 @@ public:
     void setHooks(u32 hooks);
     /// `owner`'s answer to the hook ask `ask`, as JSON.
     void answerHook(std::string owner, u32 ask, std::string_view text);
+    /// What each answering session is asked about (protocol-2.md, "Hooks"), as JSON: a list of
+    /// {owner, points, scope, faces, targets}. Hover and a click are asked only over what some
+    /// session's scope takes in, and say whose (`for`). None, as at first, asks of everything.
+    void setHookScopes(std::string_view json);
 
     // ---- What programs declare for the person to use (annotate/programs.h, core_programs.cpp)
     /// Every connected program's commands and panels at once, as the launcher sends them;
@@ -168,14 +175,23 @@ public:
     void setProgramsWidth(float width);
     /// The person used a program's control: an item's GeoTargetProgram target.
     void useProgram(u32 target);
-    /// A key none of the host's own took: true if a program's command has it.
+    /// A key none of the host's own took: true if a program's command has it. One none has is
+    /// said as GeoEventKey, while it is reported.
     bool programKey(std::string_view key);
     /// Sets the camera's fields that `camera.fields` names; flies there if `fly`.
     void setCamera(const GeoCamera& camera, bool fly);
-    /// Frames `box` in the clear area, looking from `from` (toward the eye) if given.
-    void frameBox(const Aabb& box, const std::optional<Vec3>& from, bool fly);
+    /// Frames `box` in the clear area, looking from `from` (toward the eye) if given; the view then
+    /// turns about `box` if `turn`, the camera before the first such framing kept for cameraBack.
+    void frameBox(const Aabb& box, const std::optional<Vec3>& from, bool fly, bool turn = false);
+    /// Goes back to the camera kept by the first framing that turned about its box, if one is
+    /// kept, and turns about everything shown again (protocol-2.md, camera.back).
+    void cameraBack(bool fly);
+    /// A session's say in what the view shows (protocol-2.md, core_present.cpp): `method` is
+    /// views.set, views.clear, draw.focus or draw.hover, with its params as JSON; "clear" takes
+    /// away all of `owner`'s. Draws on the next frame; answers nothing, the hub having checked.
+    void present(std::string owner, std::string_view method, std::string_view json);
     /// The layer and item focused, if any.
-    std::optional<std::pair<std::string, std::string>> focused() const { return kit_.focused(); }
+    std::optional<std::pair<std::string, std::string>> focused() const { return hooks_->focused(); }
     /// The focused item's detail card, `width` points wide: its display list, and its height in
     /// `height`. Null while nothing is focused; valid until the next call.
     /// While a program answers the card (GeoHookCard), its rows, once it has (core_hooks.cpp).
@@ -283,6 +299,9 @@ private:
     void syncScene();
     /// Lays the labels out for the view, and gives the renderer them if they changed.
     void syncLabels(const render::ViewState& view);
+    /// Drawings' meshes outlined in their own look, as seen from `view`'s eye: found again only
+    /// when the eye or the marks changed.
+    void syncOutlines(const render::ViewState& view);
     annotate::LabelView labelView(const render::ViewState& view) const;
     /// Where the detail view the hook points' owner gives goes in a frame of `view`, kept for the
     /// labels and picks, and its own frame; none where it has no room or the view shows its spot as
@@ -335,7 +354,7 @@ private:
         return flight_.active() ? flight_.destination() : camera_;
     }
     void frame(const Aabb& box, const nav::Camera& looking, bool turnAbout) override;
-    void flyBack(const std::optional<nav::Camera>& camera) override;
+    void back() override { cameraBack(true); }
     void setSection(const render::Section& section) override;
     void setExtraView(const std::optional<annotate::DetailView>& view) override;
     void setCardShown(bool shown) override;
@@ -527,13 +546,20 @@ private:
     // the items drawn show beside the one emphasised.
     annotate::Composed composed_;
     annotate::Presentation shown_;
-    annotate::DrawingFocus drawingFocus_;
+    // How the items drawn show beside the one emphasised: the kit's focus, else a session's
+    // (draw.focus), whose others step back too, its drawings' items among them (focusDrawn_).
+    annotate::DrawingFocus drawingFocus_, kitFocus_;
+    bool focusDrawn_ = false;
     // The kit's marks, as it gave them, kept apart while extensions' drawings (ADR 0023) are drawn
     // after them; else they are marks_ itself. The items of marks_ from kitItems_ on are
     // drawnItems_.
     annotate::Marks kitMarks_;
     bool kitApart_ = false;
     bool marksSent_ = false; // the renderer holds some
+    // The eye the outlines the renderer holds were found from, none if it holds none or the marks
+    // changed since.
+    std::optional<simd_float4> outlineEye_;
+    bool outlinesSent_ = false;
     annotate::Drawings drawings_;
     // Extensions' appearances, and what they give together, applied over the kit's presentation.
     annotate::Appearances appearances_;
@@ -575,8 +601,34 @@ private:
     std::vector<u32> meshFieldOf_; // each mesh occurrence's field, or MeshFields::kNone
     std::vector<u8> meshRequest_; // the request drawn or packing
     annotate::LabelLayout labels_; // as the renderer has them
-    // The close view the owner gives, and where it is drawn.
+    // The close view the kit gives, else the last a session set (views.set), and where it is drawn.
     std::optional<annotate::DetailView> extraView_;
+    // ---- What sessions present (core_present.cpp)
+    struct OwnerView {
+        std::string owner, id;
+        annotate::DetailView view;
+    };
+    struct DrawnRef {
+        std::string owner, drawing;
+        u32 item = 0;
+        bool operator==(const DrawnRef&) const = default;
+    };
+    struct OwnerFocus {
+        DrawnRef item;
+        u8 meshContext = 0; // the other items' meshes: 0, kStateGhost or kStateHidden
+        bool quietMeshes = false;
+    };
+    std::vector<OwnerView> ownerViews_; // in the order set, the last shown
+    std::optional<OwnerFocus> ownerFocus_;
+    std::optional<DrawnRef> ownerHover_;
+    u32 ownerHoverMark_ = 0; // ownerHover_'s mark plus one, while it is drawn
+    std::optional<nav::Camera> cameraBeforeTurn_;
+    /// The mark of a session's drawn item, if it is drawn.
+    std::optional<u32> drawnMarkOf(const DrawnRef& ref) const;
+    /// The kit's focus, else a session's; its hover. After the marks or either changes.
+    void refocus();
+    /// The detail view drawn: the kit's, else the last a session set.
+    const annotate::DetailView* shownView() const;
     std::optional<annotate::DetailPlacement> detailPlacement_;
     annotate::LabelHistory labelHistory_;
     u32 markHover_ = 0; // the item under the pointer, its pin, label, marks or meshes: mark + 1
@@ -586,6 +638,7 @@ private:
     struct HoverAsk {
         u32 ask = 0;
         std::string under; // what is under the pointer, as asked: a new one is asked again
+        std::string body;  // the same without its face: an answer stays while only that changes
         double deadline = 0.0;
         bool fallen = false; // the default shows: answered so, or not answered in time
         bool answered = false;
@@ -608,6 +661,50 @@ private:
         double deadline = 0.0;
         bool settled = false;
     };
+    // A session's scope: whose items and which targets it is asked about, and whether from face
+    // to face of a part.
+    struct HookScope {
+        std::string owner; // its drawings' owner; its layers' ids start with it and a colon
+        u32 points = 0;    // GeoHook bits
+        bool own = false;  // only its own items and targets; else everything
+        bool faces = true;
+        std::vector<annotate::AppearanceItem::Named> targets;
+    };
+    // What hover or a click is asked about: what is under, and what a scope may take in of it.
+    struct HookSubject {
+        std::string under;             // as asked, with its face
+        std::string body;              // without its face
+        std::string owner;             // a drawing's item's owner
+        std::string layer;             // a layer's item's layer
+        std::optional<u32> occurrence; // a part's, global
+    };
+    // Of the sessions answering `point`, those whose scope takes the subject in: their owners as
+    // a JSON list, whether any is, and whether any is asked from face to face.
+    struct HookAsked {
+        std::string owners;
+        bool any = false;
+        bool faces = false;
+    };
+    HookAsked hookAsked(u32 point, const HookSubject& subject) const;
+    bool inTargets(usize scope, u32 occurrence) const;
+    /// What is under the pointer, or the list's row hovered, as hover asks of it.
+    HookSubject hoverSubject() const;
+    /// The subject of the mark `mark`: an item of a layer or of a drawing.
+    HookSubject markSubject(u32 mark) const;
+    /// The subject of the part with pick id `id`.
+    HookSubject partSubject(u32 id) const;
+    /// The kit hears what is hovered of its own, the list's row or an item under the pointer, or,
+    /// while a program's answer is awaited or shows, nothing.
+    void kitHovers(bool shows);
+    std::vector<HookScope> hookScopes_;
+    bool hookScoped_ = false;
+    mutable std::vector<std::optional<std::vector<std::pair<u32, u32>>>> scopeRanges_;
+    mutable std::vector<std::unique_ptr<annotate::Addresses>> scopeAddresses_;
+    struct ListRow {
+        std::string layer, item;
+        bool operator==(const ListRow&) const = default;
+    };
+    std::optional<ListRow> listRow_;
     u32 hooked_ = 0;
     u32 nextHookAsk_ = 1;
     std::optional<HoverAsk> hoverAsk_;
@@ -623,13 +720,12 @@ private:
     void readCard(std::string_view owner, std::string_view text);
     /// Whether the default hover is held back for an answer.
     bool hoverHeld() const { return hoverAsk_ && !hoverAsk_->fallen; }
-    /// What is under the pointer changed to `under`: asked again, the default held back.
-    void askHover(std::string under);
+    /// What is under the pointer changed to `under`: asked again, the default held back. An
+    /// answer shown for the same body stays until the next comes. `owners` says whose to ask.
+    void askHover(std::string under, std::string body, const std::string& owners);
     /// The default hover shows for what was asked, and any answer shown goes.
     void hoverFalls();
     void clearHoverAnswer();
-    /// The part with pick id `id`, as a pick answer names it without its point; {} for none.
-    std::string partUnder(u32 id) const;
     /// A click, asked of its program; false if no program answers clicks.
     bool askClick(const ClickAsk& click, double x, double y, bool shift);
     void clickDefault(const ClickAsk& click);
@@ -637,6 +733,12 @@ private:
     /// Asks past their time take their defaults.
     void hookDeadlines(double now);
     u32 labelHover_ = 0;    // the item whose label shows as hovered though the pointer isn't on it
+    // ---- The pointer, for programs that hear it (GeoReportPointer)
+    u32 buttonsDown_ = 0;       // 1 << GeoPointerButton, for each held
+    u32 pointerModifiers_ = 0;  // as the last pointer event had them
+    bool pointerMoved_ = false; // a move not yet said: said once a frame, after hover is found
+    /// Says a pointer event: where, the buttons and modifiers, and what hover found there.
+    void emitPointer(std::string_view kind, double x, double y, GeoPointerButton button);
     std::string saidHover_; // what the last GeoEventHoverChanged said, to say each change once
     // The owner's section, drawn until you set one; whether its card shows, framed clear of.
     render::Section focusSection_;

@@ -10,6 +10,11 @@ to WebAssembly, so outside the few files that choose between platforms themselve
 include Apple's headers directly. Nor may they use std::format: in WebAssembly it brings in the
 whole C++ locale, 84 KB of the page's engine, for an option nothing uses; base/fmt.h writes the
 same text.
+
+The kit uses nothing an extension can't (ADR 0023, decision 6): each method of
+`annotate::Capabilities` names, after "api/2:", the methods, events or hook points through which an
+extension does the same, and each name must be one the hub offers (Web/viewer/api/sessions.js).
+The core reaches the kit only as the owner of its hook points, through `hooks_`.
 """
 
 from __future__ import annotations
@@ -65,6 +70,65 @@ def check_file(path: Path, module: str, allowed: set[str]) -> list[str]:
     return errors
 
 
+CAPABILITIES = "Engine/annotate/hooks.h"
+HUB = "Web/viewer/api/sessions.js"
+HUB_LISTS = re.compile(
+    r'const (kMethods2?|kEvents2?|kOwnEvents2?|kSceneQueries|kHookPoints)\s*=\s*\[(.*?)\]', re.DOTALL)
+QUOTED = re.compile(r'"([a-z][a-zA-Z0-9.]*)"')
+VIRTUAL = re.compile(r'^\s*virtual\s[^;{]*?\b(\w+)\s*\(', re.MULTILINE)
+API_NAMES = re.compile(r'`([a-z][a-zA-Z0-9.]*)`')
+
+
+def offered(root: Path) -> set[str]:
+    """The names the hub offers: version 1's and 2's methods and events, and the hook points' asks."""
+    names = {"hello"}
+    for name, body in HUB_LISTS.findall((root / HUB).read_text(encoding="utf-8")):
+        found = QUOTED.findall(body)
+        names.update(f"hook.{point}" for point in found) if name == "kHookPoints" else names.update(found)
+    return names
+
+
+def check_capabilities(root: Path) -> list[str]:
+    text = (root / CAPABILITIES).read_text(encoding="utf-8")
+    start = text.find("class Capabilities")
+    end = text.find("};", start)
+    if start < 0 or end < 0:
+        return [f"{CAPABILITIES}: no class Capabilities"]
+    block = text[start:end]
+    names = offered(root)
+    errors = []
+    for match in VIRTUAL.finditer(block):
+        # The comment just above the method, up to the blank line or code before it.
+        lines = block[: match.start()].rstrip("\n").split("\n")
+        comment = []
+        while lines and lines[-1].strip().startswith("///"):
+            comment.insert(0, lines.pop().strip()[3:])
+        said = " ".join(comment)
+        method = match.group(1)
+        if "api/2:" not in said:
+            errors.append(f"{CAPABILITIES}: Capabilities::{method} names no api/2 method (\"api/2:\")")
+            continue
+        listed = API_NAMES.findall(said.split("api/2:", 1)[1])
+        if not listed:
+            errors.append(f"{CAPABILITIES}: Capabilities::{method}'s api/2 names nothing in backticks")
+        for name in listed:
+            if name not in names:
+                errors.append(f"{CAPABILITIES}: Capabilities::{method} names {name}, which the hub "
+                              f"doesn't offer ({HUB})")
+    return errors
+
+
+def check_core_reaches_kit(root: Path) -> list[str]:
+    errors = []
+    for path in (root / "Engine" / "core").rglob("*"):
+        if path.suffix in SOURCE_SUFFIXES:
+            for number, line in enumerate(path.read_text(encoding="utf-8").split("\n"), 1):
+                if re.search(r'\bkit_\s*(\.|->)', line):
+                    errors.append(f"{path.relative_to(root)}:{number}: the core reaches the kit only "
+                                  "through hooks_, as the owner of its hook points")
+    return errors
+
+
 def main() -> int:
     root = Path(__file__).resolve().parent.parent
     errors: list[str] = []
@@ -97,6 +161,9 @@ def main() -> int:
             if relative not in FMT and STD_FORMAT.search(text):
                 errors.append(f"{relative}: portable code must not use std::format, which brings "
                               "the C++ locale into WebAssembly; use base/fmt.h")
+
+    errors.extend(check_capabilities(root))
+    errors.extend(check_core_reaches_kit(root))
 
     for error in errors:
         print(error, file=sys.stderr)

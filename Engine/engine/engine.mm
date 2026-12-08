@@ -126,7 +126,7 @@ struct CameraCommand {
 
 struct FrameCommand {
     double min[3], max[3], from[3];
-    bool hasFrom, fly;
+    bool hasFrom, fly, turn;
 };
 
 struct Command {
@@ -161,6 +161,7 @@ struct Command {
         AnswerHook,       // as SetDrawing, its `drawing`, the ask's number its request
         Query,            // as SetDrawing, its `drawing`: the method its owner, the ask its request
         SetStyleData,     // as SetDrawing, its `drawing`: a style's JSON, or none
+        Present,          // as SetDrawing, its `drawing`: the method, a newline, the params
         SetHooks,         // its `reports`, as GeoHook bits
         ClearAppearances, // as ClearDrawings, its `clear`
         SetSectionPlanes,
@@ -174,12 +175,14 @@ struct Command {
         Ask,
         SetReports,
         SetPrograms,
+        SetHookScopes, // its `text`
         SetTakenKeys,
         SetProgramsWidth,
         UseProgram,
         ProgramKey,
         SetCamera,
         FrameBox,
+        CameraBack, // `shown`: whether it flies
         Stop
     };
     Kind kind;
@@ -308,6 +311,7 @@ struct GeoEngine final : engine::Host {
             break;
         case Command::Kind::SetAnnotations:
         case Command::Kind::SetPrograms:
+        case Command::Kind::SetHookScopes:
             std::free(command.text.bytes);
             break;
         case Command::Kind::SetDrawing:
@@ -315,6 +319,7 @@ struct GeoEngine final : engine::Host {
         case Command::Kind::AnswerHook:
         case Command::Kind::Query:
         case Command::Kind::SetStyleData:
+        case Command::Kind::Present:
             std::free(command.drawing.owner);
             std::free(command.drawing.bytes);
             break;
@@ -629,6 +634,15 @@ struct GeoEngine final : engine::Host {
                 std::free(command->drawing.owner);
                 std::free(command->drawing.bytes);
                 break;
+            case Command::Kind::Present: {
+                const std::string_view text(command->drawing.bytes, command->drawing.length);
+                const usize line = std::min(text.find('\n'), text.size());
+                core->present(command->drawing.owner, text.substr(0, line),
+                              text.substr(std::min(line + 1, text.size())));
+                std::free(command->drawing.owner);
+                std::free(command->drawing.bytes);
+                break;
+            }
             case Command::Kind::ClearDrawings:
                 core->clearDrawings(command->clear.owner, command->clear.id);
                 std::free(command->clear.owner);
@@ -730,6 +744,10 @@ struct GeoEngine final : engine::Host {
                 core->setPrograms({command->text.bytes, command->text.length});
                 std::free(command->text.bytes);
                 break;
+            case Command::Kind::SetHookScopes:
+                core->setHookScopes({command->text.bytes, command->text.length});
+                std::free(command->text.bytes);
+                break;
             case Command::Kind::SetTakenKeys:
                 core->setTakenKeys(command->path);
                 std::free(command->path);
@@ -758,9 +776,12 @@ struct GeoEngine final : engine::Host {
                     box,
                     f.hasFrom ? std::optional(simd_make_double3(f.from[0], f.from[1], f.from[2]))
                               : std::nullopt,
-                    f.fly);
+                    f.fly, f.turn);
                 break;
             }
+            case Command::Kind::CameraBack:
+                core->cameraBack(command->shown);
+                break;
             case Command::Kind::SetOverlay:
                 core->setOverlayShown(command->shown);
                 break;
@@ -1377,6 +1398,20 @@ void geo_engine_query(GeoEngine* engine, uint32_t ask, const char* method, const
     postOwned(engine, Command::Kind::Query, method, ask, params, length);
 }
 
+void geo_engine_set_hook_scopes(GeoEngine* engine, const char* json, size_t length) {
+    Command command{};
+    command.kind = Command::Kind::SetHookScopes;
+    command.text.bytes = static_cast<char*>(std::malloc(std::max<size_t>(length, 1)));
+    if (command.text.bytes == nullptr) {
+        return;
+    }
+    if (length != 0) {
+        std::memcpy(command.text.bytes, json, length);
+    }
+    command.text.length = length;
+    engine->post(command);
+}
+
 void geo_engine_set_programs(GeoEngine* engine, const char* json, size_t length) {
     Command command{};
     command.kind = Command::Kind::SetPrograms;
@@ -1450,7 +1485,7 @@ void geo_engine_set_camera(GeoEngine* engine, const GeoCamera* camera, bool fly)
 }
 
 void geo_engine_frame_box(GeoEngine* engine, const double min[3], const double max[3],
-                          const double* from, bool fly) {
+                          const double* from, bool fly, bool turn) {
     if (min == nullptr || max == nullptr) {
         return;
     }
@@ -1464,7 +1499,26 @@ void geo_engine_frame_box(GeoEngine* engine, const double min[3], const double m
         std::copy(from, from + 3, f.from);
     }
     f.fly = fly;
+    f.turn = turn;
     engine->post(command);
+}
+
+void geo_engine_camera_back(GeoEngine* engine, bool fly) {
+    Command command{};
+    command.kind = Command::Kind::CameraBack;
+    command.shown = fly;
+    engine->post(command);
+}
+
+void geo_engine_present(GeoEngine* engine, const char* owner, const char* method, const char* json,
+                        size_t length) {
+    if (method == nullptr || (json == nullptr && length != 0)) {
+        return;
+    }
+    std::string text = method;
+    text += '\n';
+    text.append(json != nullptr ? json : "", length);
+    postOwned(engine, Command::Kind::Present, owner, 0, text.data(), text.size());
 }
 
 GeoSelectionSummary geo_engine_selection(GeoEngine* engine) {

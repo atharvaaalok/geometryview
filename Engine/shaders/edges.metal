@@ -71,7 +71,8 @@ void edgeObject(object_data EdgePayload& payload [[payload]], mesh_grid_properti
                 uint group [[threadgroup_position_in_grid]]) {
     // Whether this pass can draw anything of an occurrence. Faces are checked one by one later.
     const auto keeps = [&](uint flags, const device GpuOccurrence& occurrence) {
-        if ((flags & kStateHidden) != 0) {
+        // A drawing's mesh drawn with its own edges, or none, has none here.
+        if ((flags & (kStateHidden | kStateNoEdges)) != 0) {
             return false;
         }
         if (kGhostLinePass) {

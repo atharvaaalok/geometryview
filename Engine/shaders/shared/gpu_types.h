@@ -32,11 +32,16 @@ enum SectionLimits : unsigned {
 enum TagBits : unsigned {
     kTagCap = 0x80,   // in red: a section cap
     kTagShell = 0x80, // in green: the see-through shell, rather than a ghost
-    kTagValues = 127, // tags run from 1 to this
+    kTagValues = 126, // tags run from 1 to this
+    // A body with no outline of its own, a drawing's mesh drawn with `outline: false` or its own
+    // edges (kStateNoOutline): a line at its border is the other body's, drawn only where that one
+    // is in front.
+    kTagQuiet = 127,
     // In green, below the shell bit: a ghost with a skin, which dims what is behind it. A ghost's
-    // own tag then runs from 1 to kGhostTagValues.
+    // own tag then runs from 1 to kGhostTagValues, or is kGhostTagQuiet.
     kTagSkin = 0x40,
-    kGhostTagValues = 63,
+    kGhostTagValues = 62,
+    kGhostTagQuiet = 63,
 };
 
 // An occurrence's look index has its top bit set when the occurrence is part of the shell that
@@ -160,13 +165,25 @@ enum StateFlags : uint32_t {
     // Occurrence only, and only in a composed copy: a drawing's mesh coloured by its field, whose
     // look says where its values and its map are in the palette (LookState::setMeshFields).
     kStateField = 1u << 7,
-    // A closed part with a face hidden or ghosted is opened: its inside shows through the gap, so
-    // it draws both sides, as an open surface does, and has no cap where a section cuts it.
-    kStateOpened = kStateFaceHidden | kStateFaceGhost,
     // Occurrence only, and only in a composed copy: fainter by an opacity of its own, which its
     // look holds, as an extension's appearance or a drawing's mesh gives it. Drawn with the ghosts,
     // blended, but picked as a solid part is; where the person ghosts it too, the two multiply.
     kStateFaded = 1u << 8,
+    // Occurrence only, and only in a composed copy: a drawing's mesh drawn with `cap: false`,
+    // opened as a part with a face hidden is (below), though none is.
+    kStateOpen = 1u << 9,
+    // Occurrence only, and only in a composed copy: the edge pass draws none of its edges, as for
+    // a drawing's mesh whose edges are its own strokes, or none.
+    kStateNoEdges = 1u << 10,
+    // Occurrence only, and only in a composed copy: no outline of its own (kTagQuiet).
+    kStateNoOutline = 1u << 11,
+    // A composed copy's, with kStateLit or a face lit: which of FrameUniforms.litColors lights it,
+    // 0 for the style's hover colour.
+    kStateLitColorShift = 12,
+    kStateLitColorMask = 0x7u << 12,
+    // A closed part with a face hidden or ghosted is opened: its inside shows through the gap, so
+    // it draws both sides, as an open surface does, and has no cap where a section cuts it.
+    kStateOpened = kStateFaceHidden | kStateFaceGhost | kStateOpen,
 };
 
 // Per occurrence: its own flags, and where its per-face bytes start. Occurrences with no face-level
@@ -252,6 +269,19 @@ enum MarkFlags : uint32_t {
     kMarkToneColor = 1u << 14,
     // With kMarkOwn: anchored on the view, a and b in points from its top left, over the model.
     kMarkView = 1u << 15,
+    // With kMarkOwn: it stands off its points on screen (MarkStand), square to the line from a to
+    // b, toward the side facing up the screen, by its offset: a dimension's, or a line's.
+    kMarkStandShift = 16, // MarkStand, two bits
+    kMarkStandMask = 0x3u << 16,
+    kMarkOffsetShift = 18, // its offset, in quarter points, signed, in the fourteen bits above
+};
+
+// How a stroke stands off its points (kMarkStandMask).
+enum MarkStand : uint32_t {
+    kStandNone = 0,
+    kStandLine = 1,  // both ends moved by the offset
+    kStandFromA = 2, // an extension line out from a, from a gap off it to just past the offset
+    kStandFromB = 3, // the same from b
 };
 
 enum MarkStroke : uint32_t {
@@ -565,4 +595,10 @@ struct FrameUniforms {
     // The annotation item focused, as MarkSegment.mark plus one, kMarkFocusElsewhere for one with
     // no marks, or 0: other items' marks step back, or show as their aside says.
     uint32_t markFocus;
+    // 1 while the item focused is a drawing's (draw.focus): every other item's marks step back,
+    // the drawings' too, but those on the view.
+    uint32_t markFocusDrawn;
+    // The colours extensions light parts in (kStateLitColorMask), RGBA8 with red in the low byte,
+    // four to a vector: the first unused, a part lit without one taking the style's hover colour.
+    simd_uint4 litColors[2];
 };

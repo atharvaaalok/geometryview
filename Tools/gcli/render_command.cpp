@@ -395,6 +395,9 @@ int drawShots(const char* shaders, std::vector<Shot>& shots, bool sameScale, boo
                 if (picture.layout_report != nullptr) {
                     std::print(",\"layout\":{}", picture.layout_report);
                 }
+                if (picture.drawing_report != nullptr) {
+                    std::print(",\"drawings\":{}", picture.drawing_report);
+                }
             }
             std::println(",\"ms\":{:.1f}}}", ms);
         }

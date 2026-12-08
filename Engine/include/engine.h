@@ -260,8 +260,17 @@ typedef enum GeoEventKind {
     GeoEventDrawing = 20,
     // A hook point programs answer (geo_engine_set_hooks) asks what to do: done, the ask's
     // number, answered with geo_engine_answer_hook; total, the GeoHook; message, what is under the
-    // pointer as JSON, as GeoAskPick answers it, a click's with "shift": true where extended.
+    // pointer as JSON, as GeoAskPick answers it, a click's with "shift": true where extended,
+    // and, with scopes given (geo_engine_set_hook_scopes), "for": the owners to ask, in order.
     GeoEventHookAsk = 21,
+    // With GeoReportPointer: the person pressed, moved or released the pointer in the view, a move
+    // at most once a frame; message, JSON {"kind": "down", "move" or "up", "x", "y" (points),
+    // "button" (down and up), "buttons" held, "modifiers", "under": what hover found there, as
+    // GeoEventHookAsk's, a drawing's item with its "owner"} (Docs/api/protocol-2.md, "Events").
+    GeoEventPointer = 22,
+    // With GeoReportKeys: a key nothing took, neither the host nor a program's command
+    // (geo_engine_program_key); message, JSON {"key", "modifiers"}.
+    GeoEventKey = 23,
 } GeoEventKind;
 
 #define GEO_NO_NODE UINT32_MAX
@@ -523,8 +532,10 @@ void geo_engine_query(GeoEngine* engine, uint32_t ask, const char* method, const
 
 /// Reports made as things happen, which cost nothing until asked for.
 typedef enum GeoReport {
-    GeoReportCamera = 1, // GeoEventCameraMoved
-    GeoReportPicks = 2,  // GeoEventPicked
+    GeoReportCamera = 1,  // GeoEventCameraMoved
+    GeoReportPicks = 2,   // GeoEventPicked
+    GeoReportPointer = 4, // GeoEventPointer
+    GeoReportKeys = 8,    // GeoEventKey
 } GeoReport;
 
 /// Which reports are made, as GeoReport bits; none, as at first, makes none.
@@ -551,6 +562,13 @@ void geo_engine_set_hooks(GeoEngine* engine, uint32_t hooks);
 /// viewer does without the hook, {} for nothing.
 void geo_engine_answer_hook(GeoEngine* engine, const char* owner, uint32_t ask, const char* text,
                             size_t length);
+
+/// Whom each hook point is asked of, by what is under the pointer: `length` bytes of JSON, a list
+/// of {owner, points, scope: "all" or "own", faces, targets} (Docs/api/protocol-2.md, "Hooks").
+/// Hover and a click are asked only over what some scope takes in, a session's own drawings'
+/// items and layers' items and its targets' parts for "own", and the ask's message says whose
+/// ("for"). Until this is given, every point is asked of everything.
+void geo_engine_set_hook_scopes(GeoEngine* engine, const char* json, size_t length);
 
 // ---- What programs declare for the person to use (ADR 0020, decision 12) -----------------------
 
@@ -597,9 +615,22 @@ typedef enum GeoCameraField {
 void geo_engine_set_camera(GeoEngine* engine, const GeoCamera* camera, bool fly);
 
 /// Frames a box, in millimetres, in the clear area: looking from `from` (a direction from the box
-/// toward the eye) if it is not NULL, else as the camera looks now.
+/// toward the eye) if it is not NULL, else as the camera looks now. With `turn`, the view turns
+/// about the box from then on, and the first such framing keeps the view it left for
+/// geo_engine_camera_back.
 void geo_engine_frame_box(GeoEngine* engine, const double min[3], const double max[3],
-                          const double* from, bool fly);
+                          const double* from, bool fly, bool turn);
+
+/// Goes back to the view the first framing with `turn` left, if one is kept, flying there if
+/// `fly`, and turns about everything shown again (protocol-2.md, camera.back).
+void geo_engine_camera_back(GeoEngine* engine, bool fly);
+
+/// A session's say in what the view shows (Docs/api/protocol-2.md, "Views" and "Focus and
+/// hover"): `method` is "views.set", "views.clear", "draw.focus" or "draw.hover", with `length`
+/// bytes of its params as JSON, or "clear" to take away all of `owner`'s. The kit's own focus and
+/// detail view come first. Checked by the hub; anything else is ignored.
+void geo_engine_present(GeoEngine* engine, const char* owner, const char* method, const char* json,
+                        size_t length);
 
 void geo_engine_perform(GeoEngine* engine, GeoAction action);
 
@@ -809,9 +840,9 @@ typedef struct GeoRenderOptions {
     // `unsupported`.
     int (*pack_meshes)(const uint8_t* request, size_t size, void* context);
     void* pack_meshes_context;
-    // Measures the annotation layer's labels in the picture (GeoThumbnail.layout_report): what
-    // overlaps, leaves the clear area or crosses, the focus's place, and, asked for, how steadily
-    // the labels hold while the view turns round once.
+    // Measures the labels in the picture, the annotation layer's and the drawings'
+    // (GeoThumbnail.layout_report): what overlaps, leaves the clear area or crosses, the focus's
+    // place, and, asked for, how steadily the labels hold while the view turns round once.
     GeoLayoutCheck check_layout;
     // Drawings to show over the look and the layer (ADR 0023; Docs/api/protocol-2.md, "Drawing"):
     // `drawings_length` bytes of a JSON list of draw.set params, or null for none.
@@ -820,6 +851,11 @@ typedef struct GeoRenderOptions {
     // `appearances_length` bytes of a JSON list of appearance.set params, or null for none.
     const char* appearances;
     size_t appearances_length;
+    // A style from an extension (Docs/api/style-1.schema.json), drawn in place of the look's own
+    // style as geo_engine_set_style_data draws it, the look's style its base: `style_data_length`
+    // bytes, or null for none. One that can't be read fails the picture, saying why.
+    const char* style_data;
+    size_t style_data_length;
 } GeoRenderOptions;
 
 /// The options gcli render starts from: 1600 by 1000 pixels at 2 per point, from the front right
@@ -852,6 +888,9 @@ typedef struct GeoThumbnail {
     char* annotation_report;
     // What GeoRenderOptions.check_layout measured, as JSON (Docs/EXTENDING.md), or null.
     char* layout_report;
+    // The drawings' reports, as a JSON list of what draw.set answers for each (protocol-2.md, "The
+    // report"), or null if none were given.
+    char* drawing_report;
 } GeoThumbnail;
 
 /// Returns null if the device cannot run the renderer, printing why.

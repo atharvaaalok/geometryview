@@ -31,6 +31,7 @@ struct AppearanceItem {
     std::optional<float> opacity; // 0 to 1, a part's only; from the colour's alpha if not given
     std::optional<bool> hidden;
     std::optional<bool> lit;
+    std::optional<u32> litColor; // lit in this colour, RGB, not the style's hover colour
 };
 
 struct Appearance {
@@ -65,11 +66,15 @@ struct Applied {
     static constexpr u8 kHidden = 1u << 0;
     static constexpr u8 kLit = 1u << 1;
 
+    // The colours parts are lit in, at most this many at once; past them, the style's.
+    static constexpr usize kLitColors = 7;
+
     struct Face {
         u32 occurrence;
         u32 face;
         u8 tone;  // a tone code, 0 for none given
         u8 flags; // kHidden, kLit
+        u8 litColor = 0; // lit in litColors[litColor - 1], or the style's for 0
         bool operator==(const Face&) const = default;
     };
 
@@ -77,6 +82,9 @@ struct Applied {
     std::vector<u32> paint;
     std::vector<u8> alpha; // 255 for opaque
     std::vector<u8> flags;
+    std::vector<u8> litColor; // as a face's
+    /// The colours lit in, RGB, in the order first given.
+    std::vector<u32> litColors;
     /// By occurrence then face, one entry each.
     std::vector<Face> faces;
 

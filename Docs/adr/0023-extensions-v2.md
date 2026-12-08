@@ -146,7 +146,7 @@ base, and the iPhone, with no launcher, has no packages until X8.
 
 **As built (X2, meshes):**
 - **`{kind: "mesh", positions, triangles}`** in a drawing, in the model or a frame's placements,
-  never on the view. `edges` (crease, all, none) waits: a mesh is outlined as parts are.
+  never on the view. A mesh is outlined as parts are; its own edges came in 0.13 (below).
 - **Packed with the layers' meshes in one request.** `Drawings::build` reads the kit's request back
   and writes it again with the drawings' meshes after it, so the importer packs both into the one
   annotation document the renderer already draws. Drawn again with the same points, nothing is
@@ -156,6 +156,39 @@ base, and the iPhone, with no launcher, has no packages until X8.
   kit's quiet look and context for a drawn mesh. Below an opacity of 1 the mesh is ghosted, so the
   pointer passes through it, as through a fainter part.
 - **Hover and pick go to the owner** through the marks' items, as a drawing's strokes do.
+
+**As built (0.13, phantoms):**
+- **`cap: false`** opens the mesh as a hidden face opens a part: a state bit, `kStateOpen`, that
+  `kStateOpened` takes in, so it draws both sides and has no cap, in both renderers. A look, not
+  geometry: drawn again with another cap, nothing is packed again.
+- **`edges: {look}`** draws the mesh's creases and border as the drawing's own strokes, with every
+  look a line has. They are found once, as the mesh is set (`annotate/mesh_edges.h`): its points
+  welded as the importer welds them, a crease where faces meet at 30 degrees or more.
+- **Its outline in that look** is found again whenever the eye moves, from the smooth edges whose
+  two triangles face either way, joined into lines so a pattern runs on along them. Those strokes
+  are a second marks buffer (`Backend::syncOutlines`), so a turning view sends only them, not every
+  layer's marks. The GPU's own outline can't be dashed: it is a change of tag between pixels.
+- **`outline: false`** gives the mesh's occurrences the quiet tag (`kTagQuiet`, the last of the
+  red tags, and `kGhostTagQuiet` of the green). Compositing draws a line at a quiet body's border
+  only where the other body is nearer, so a part in front keeps its outline. Ordinary tags now run
+  from 1 to 126, and ghosts' from 1 to 62.
+- **`edges: false`**, and `edges` with a look, set `kStateNoEdges`, which the edge passes skip.
+
+**As built (0.13, dimensions):**
+- **A `dimension` item `{from, to, offset, text}`:** its line, an arrow at each end, an extension
+  line from each point, and its value set by the label service from its line, as the kit's
+  dimensions' are (`MarkText`, now with its own colour, opacity, size and offset), with no pin.
+- **Standing off is the shaders' work:** a stroke carries how it stands off (`kMarkStandMask`) and
+  by how many quarter points (`kMarkOffsetShift`) in its flags, and the marks' vertex shader moves
+  its two ends on screen square to it, toward the side facing up the screen, as the layout sets the
+  value. A turning view sends nothing again. A line's `offset` uses the same bits on each stroke.
+
+**As built (0.13, checking drawings):** `annotate-check --drawings` draws a list of `draw.set`
+params, alone or over a layer, through the same pictures (`GeoRenderOptions.drawings`), and the
+layout check measures their text with the layer's labels. Fixed text is a hit of its own
+(`LabelHit.fixed`): pins whose disc would touch it, and counts, wider, are left out, as by the view
+cube, and text put on the view wholly off it is outside. The picture returns the drawings' reports
+(`GeoThumbnail.drawing_report`), which now list text with characters the atlas lacks.
 
 **As built (X2, fields):**
 - **Fields are on drawn meshes, not on the model's parts.** A part's packed vertices are welded,
@@ -297,6 +330,22 @@ buttons", is the reference.
   `Toolbar.programRank`).
 - **`keys`** are version 1's commands' keys, unchanged.
 - **Nothing installed, nothing asked:** with no hook set, the engine takes none of these paths.
+
+**As built (0.13, one's own):**
+- **The engine knows each session's scope** (`geo_engine_set_hook_scopes`): its owner, its points,
+  `all` or `own`, its targets and whether it is asked by face. It asks hover and a click only over
+  what some scope takes in, and names whom (`for`); the hub asks those alone, in the person's
+  order. Elsewhere the default is at once, as with no hook. An `own` scope takes in its drawings'
+  items by owner, its layers' items by the `c<n>:` prefix their ids carry, and its targets' parts,
+  resolved once a scene as occurrence ranges.
+- **By body, or by face without the blink:** an `own` scope is asked as the pointer moves between
+  bodies. One asked by face keeps the answer shown while the next ask, for another face of the
+  same body, waits.
+- **The Annotations list's hover is the hook's:** `Core::hoverItem` holds the row and asks it as
+  `{layer, item}`; the kit's preview follows only the default.
+- **`lit` in a colour:** up to seven at once, in `FrameUniforms.litColors`, picked by three state
+  bits (`kStateLitColorMask`) a surface's vertex carries to its fragment. Seven, since a part's
+  state word had three bits to spare; past them, the style's colour. A face takes its part's.
 
 ### 4. Two runtimes
 
@@ -542,6 +591,21 @@ proved itself; nothing here needs it.
   only `kit/kit.h` and `kit/picture.h`. `Tests/unit/kit_test.cpp` drives the kit through a stand-in
   that records only what the capabilities are asked.
 
+**As built (0.13, the kit on `api/2` alone):**
+- **Every capability the kit uses is an extension's too.** Detail views became `views.set`; the
+  others stepping back while an item is focused, with their meshes quiet, in glass or hidden,
+  `draw.focus`; a label shown as hovered, `draw.hover`; a framing that turns about its box,
+  `camera.frame`'s `turn`; and going back, `camera.back`, with the view kept by the core where the
+  kit kept its own. A session's show while the kit's focus and detail view don't, the last set by
+  any session (`Engine/core/core_present.cpp`); one call carries them, `geo_engine_present`.
+- **The layer check holds the kit to them:** each method of `Capabilities` (`annotate/hooks.h`)
+  says after "api/2:" which methods, events or hook asks do the same, and each must be one the hub
+  offers (`sessions.js`). A capability with none fails the check, as does the core calling the kit
+  but through `hooks_`: the layers and focus the C API hands on are `Hooks`' methods now.
+- **Not yet in `api/2`:** the kit's layer format itself, `annotations-1.md`, which programs give
+  through version 1's `layers.set`. Pictures with a view of their own leave sessions' views, focus
+  and hover out.
+
 ### 7. Packages, programs started from the viewer, and the login item
 
 **A package** is a folder with a manifest (`geometryview-extension.json`, `manifest-1.schema.json`):
@@ -688,10 +752,14 @@ sheet of its own.
 - **Place-specific shapes:** the linter draws each place's shapes when its own focus reaches that
   place, through Drawing, and clears them after. No core feature.
 - **A "light" hover:** the `hover` hook answers "light these occurrences, in this colour at 30%".
+  *Built (0.13):* a hook scoped to the linter's own items and targets, asked by body, the list's
+  hover through it, and `lit` in its colour (above, "As built (0.13, one's own)").
 - **Phantom meshes (another position of a part):** a mesh with opacity 0.35, dashed edges and
-  `hide: faint`, through Drawing.
+  `hide: faint`, through Drawing. *Built (0.13):* `cap: false`, `edges` with a look of their own,
+  and `outline` (below, "As built (0.13, phantoms)").
 - **Dimension stand-offs:** lines and text placed by the linter with offsets in points, using the
-  label service for the value if it likes.
+  label service for the value if it likes. *Built (0.13):* the `dimension` item and a line's
+  `offset` (above, "As built (0.13, dimensions)").
 
 **A simulation viewer:** per-vertex scalars on parts through a colour map with a legend
 (Appearance); time steps by sending the next field, batched by frame; its controls as an HTML panel.
@@ -714,9 +782,9 @@ pin looks if they want them.
 | | Milestone | Brings |
 |---|---|---|
 | X0 | This ADR, and its drafts made the reference | Built: the drafts became the reference documents above, and went |
-| X1 | The kit split: the annotate code onto a capability layer and hook points, no visible change; the layer check keeps the kit to them | Built, but for four capabilities the kit still calls privately (below) |
-| X2 | `api/2` Appearance and Drawing with explicit looks; colour maps and a legend; the cost of replacing a large mesh each time step | Built: appearances, drawings of lines, points, text, meshes and legends, colour maps; not images, nor a drawn mesh's own edges |
-| X3 | Hooks, from outside; the person's order | Built: hover, click, card, toolbar; the order in the Programs view |
+| X1 | The kit split: the annotate code onto a capability layer and hook points, no visible change; the layer check keeps the kit to them | Built; the four capabilities the kit called privately are `api/2`'s in 0.13 |
+| X2 | `api/2` Appearance and Drawing with explicit looks; colour maps and a legend; the cost of replacing a large mesh each time step | Built: appearances, drawings of lines, points, text, meshes and legends, colour maps; a drawn mesh's own edges, outline and cap, dimensions and lines that stand off, in 0.13; not images |
+| X3 | Hooks, from outside; the person's order | Built: hover, click, card, toolbar; the order in the Programs view; scoped to one's own and the list's hover, in 0.13 |
 | X4 | The inside runtime on the page and the iPhone: a frame with an opaque origin per extension, its Worker inside; permissions | Built: the sandbox, one hub a viewer, network origins, budgets, safe mode |
 | X5 | The Mac runtime: the spike (a hover's round trip within 4 ms, start cost, memory), then the hidden WKWebView, or JavaScriptCore if it doesn't fit | Built: WebKit, the app with the network and the helpers behind an offline service; both hubs |
 | X6 | HTML panels; the simulation viewer example, in JavaScript on `api/2` | Built: panels sandboxed off the network, on every surface; the simulation viewer |
@@ -728,7 +796,7 @@ pin looks if they want them.
 Each lands on Metal and WebGPU, the Mac app and the page (and with it the iPhone), `gcli` and MCP
 together, as ADR 0020's milestones did.
 
-### Not built yet (as of 0.11.2)
+### Not built yet (as of 0.13)
 
 Each is planned in the shape it was outlined in, which may still change when it is built. A
 viewer offers none of them, and its capability report lists none.
@@ -736,18 +804,22 @@ viewer offers none of them, and its capability report lists none.
 - **Text, the label layout service as a call:** `labels.layout {pins: [{at, label, tone or
   colour}]}` answers `{id}`, laid out with every other label on the view each frame, as the kit's
   are; `labels.clear {id}`. The kit uses the service; no extension can yet.
-- **Extra views:** `views.set {id, rect?, corner?, camera or {at, size}, caption?}`, drawn by the
-  engine as a detail view is; `views.clear {id}`.
-- **Events:** `pointer {kind: down, move or up, x, y, buttons, modifiers}`, `move` only while
-  subscribed and at most once a frame; `key {key, modifiers}`, for keys it declared; `frame
-  {time}`, at most once a drawn frame, only while subscribed.
+- **Extra views:** built in 0.13 as the kit's detail views, `views.set {id, at, size, letter}`
+  and `views.clear {id}`, one showing at a time. Not yet: a `rect` or `corner` of its own, a
+  camera of its own, a caption, or several at once.
+- **Events:** built in 0.13: `pointer {kind, x, y, button, buttons, modifiers, under}`, a move at
+  most once a frame, said by the engine (GeoEventPointer) only while a session subscribes; and
+  `key {key, modifiers}` for the letters and digits nothing takes, the engine saying those no
+  program's command has (GeoEventKey). Not yet: `frame {time}`, and a program taking the pointer
+  whole (capture), to drag handles of its own.
 - **Hooks:** `hook.contextMenu {under}`, answered `{items: [{command, title}]}` and added to the
   viewer's.
-- **Drawing:** images; a drawn mesh's own edges and outline, and one drawn without a cap where the
-  section cuts it.
-- **The kit's last private calls (X1):** detail views, the others stepping back while one is in
-  focus, hovering its own marks, and framing with a turn. Each becomes a method of `api/2`; then the
-  layer check keeps the kit to them.
+- **Drawing:** images. A drawn mesh's own edges and outline, and one without a cap, came in 0.13.
+- **The kit's last private calls (X1):** built in 0.13: `views.set` and `views.clear` (detail
+  views), `draw.focus` (the others stepping back, their meshes quiet, in glass or hidden),
+  `draw.hover`, and `camera.frame`'s `turn` with `camera.back`. Each of `Capabilities`' methods
+  names its `api/2` methods, and the layer check holds it to names the hub offers (below, "As
+  built (X1)").
 - **A program's commands before it runs (X7):** built in 0.12. A package's manifest commands show
   before its program runs, under the package's name, those with a `when` only while files of its
   kinds are open; pressing one starts the program and gives it the command once it has declared it

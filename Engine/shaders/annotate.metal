@@ -182,8 +182,44 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
     if (clipA.w <= 1e-6 || (!aboutA && clipB.w <= 1e-6)) {
         return v;
     }
-    const float2 screenA = clipA.xy / clipA.w * halfViewport;
-    const float2 screenB = clipB.w > 1e-6 ? clipB.xy / clipB.w * halfViewport : screenA;
+    float2 screenA = clipA.xy / clipA.w * halfViewport;
+    float2 screenB = clipB.w > 1e-6 ? clipB.xy / clipB.w * halfViewport : screenA;
+    // A dimension's stroke stands off its points on screen: square to the line from a to b, toward
+    // the side facing up the screen, as its value is set, by its offset in points. An extension
+    // line runs out from its point, from a gap off it to as far past the line.
+    const uint stand = own && !onView ? (s.flags & kMarkStandMask) >> kMarkStandShift : kStandNone;
+    bool extension = false;
+    if (stand != kStandNone) {
+        const float2 span0 = screenB - screenA;
+        const float length0 = length(span0);
+        float2 n = length0 > 1e-4 ? float2(-span0.y, span0.x) / length0 : float2(0.0, 1.0);
+        if (dot(n, float2(-0.2, 0.98)) < 0.0) {
+            n = -n;
+        }
+        const float offset = float(as_type<int>(s.flags) >> kMarkOffsetShift) * 0.25 * pt;
+        if (stand == kStandLine) {
+            screenA += n * offset;
+            screenB += n * offset;
+        } else {
+            const bool fromA = stand == kStandFromA;
+            const float2 at = fromA ? screenA : screenB;
+            const float sign = offset < 0.0 ? -1.0 : 1.0;
+            const float gap = 2.0 * pt;
+            if (abs(offset) <= gap) {
+                return v; // no room between its point and the line
+            }
+            screenA = at + n * sign * gap;
+            screenB = at + n * (offset + sign * gap);
+            if (fromA) {
+                clipB = clipA;
+                b = a;
+            } else {
+                clipA = clipB;
+                a = b;
+            }
+            extension = true;
+        }
+    }
 
     // The stroke's two ends on screen, and its width by role: a result heavy, a measure and a
     // limit thin, as on a drawing; fainter and a little thinner where hidden. An own mark's width
@@ -211,7 +247,7 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
                 *(const device MarkPattern*)&marks[(s.look & kMarkPatternMask) - 1];
             pattern = {given.on0, given.on1, given.period};
         }
-        screenAlong = onView;
+        screenAlong = onView || extension;
     } else if (stroke == kStrokeDot) {
         // A shape about a, `width` across, with a pixel more each way for its soft edge.
         const float reach = 0.5 * width + 1.0;
@@ -274,6 +310,10 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
                            : hiddenMode == kHiddenDashed ? 0.5
                            : hiddenMode == kHiddenFaint  ? 1.0 / 3.0
                                                          : 1.0);
+        // While another drawn item is focused (draw.focus), it steps back, but on the view.
+        if (frame.markFocusDrawn != 0 && !onView && frame.markFocus != s.mark + 1) {
+            alpha *= 0.3;
+        }
     } else {
         alpha = kHiddenPass ? (role == kRoleLimit || role == kRoleMeasure ? 0.35 : 0.5) : 1.0;
         // While an item is focused, the others' marks step back.

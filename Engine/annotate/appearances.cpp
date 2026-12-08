@@ -102,10 +102,22 @@ bool item(json::Reader& r, AppearanceItem& out, u32 mostTargets, std::string& wh
             } else {
                 out.opacity = float(value);
             }
+        } else if (name == "lit" && r.peek() == Kind::String) {
+            // Lit in a colour of its own, rather than the style's hover colour.
+            std::string text;
+            const std::optional<u32> color =
+                annotate::text(r, text) ? colorNamed(text) : std::optional<u32>();
+            if (!color) {
+                why = "its lit is not true, false or \"#rrggbb\"";
+            } else {
+                out.lit = true;
+                out.litColor = *color & 0x00FFFFFFu;
+            }
         } else if (name == "hidden" || name == "lit") {
             bool value = false;
             if (r.peek() != Kind::Bool || !r.boolean(value)) {
-                why = fmt("its {} is not true or false", name);
+                why = name == "lit" ? "its lit is not true, false or \"#rrggbb\""
+                                    : fmt("its {} is not true or false", name);
                 r.skip();
             } else {
                 (name == "hidden" ? out.hidden : out.lit) = value;
@@ -297,7 +309,8 @@ void apply(model::FaceState& state, const Applied& applied) {
             state.set({o, model::Target::kWholeOccurrence}, kStateHidden, true);
         }
         if ((applied.flags[o] & Applied::kLit) != 0) {
-            state.setLit(o, model::Target::kWholeOccurrence);
+            state.setLit(o, model::Target::kWholeOccurrence,
+                         o < applied.litColor.size() ? applied.litColor[o] : 0);
         }
     }
     for (const Applied::Face& face : applied.faces) {
@@ -311,7 +324,7 @@ void apply(model::FaceState& state, const Applied& applied) {
             state.set({face.occurrence, face.face}, kStateHidden, true);
         }
         if ((face.flags & Applied::kLit) != 0) {
-            state.setLit(face.occurrence, face.face);
+            state.setLit(face.occurrence, face.face, face.litColor);
         }
     }
 }
@@ -398,6 +411,10 @@ bool Appearances::clear(std::string_view owner, std::string_view id) {
     return shown_.size() != before;
 }
 
+namespace {
+constexpr u32 kLitOwn = 1u << 24; // a lit field's value: lit in the colour in its low 24 bits
+} // namespace
+
 Applied Appearances::compose(const scene::Scene& scene) const {
     Applied out;
     const u32 count = scene.occurrenceCount();
@@ -416,6 +433,22 @@ Applied Appearances::compose(const scene::Scene& scene) const {
         u32 occurrence, face, order;
         u8 tone;
         std::optional<bool> hidden, lit;
+        std::optional<u32> litColor;
+    };
+    // Each colour lit in, its place in out.litColors plus one; past their room, the style's.
+    const auto litIndex = [&](std::optional<u32> color) -> u8 {
+        if (!color) {
+            return 0;
+        }
+        const auto found = std::find(out.litColors.begin(), out.litColors.end(), *color);
+        if (found != out.litColors.end()) {
+            return u8(found - out.litColors.begin() + 1);
+        }
+        if (out.litColors.size() >= Applied::kLitColors) {
+            return 0;
+        }
+        out.litColors.push_back(*color);
+        return u8(out.litColors.size());
     };
     std::vector<u32> painted[kFields]; // per field, sized only once something gives it
     std::vector<FaceGiven> faces;
@@ -452,8 +485,9 @@ Applied Appearances::compose(const scene::Scene& scene) const {
                     values[kHidden] = *item.hidden ? 1 : 0;
                 }
                 if (item.lit) {
+                    // 1 for the style's colour; a colour of its own above its low 24 bits.
                     gives[kLit] = true;
-                    values[kLit] = *item.lit ? 1 : 0;
+                    values[kLit] = !*item.lit ? 0u : item.litColor ? kLitOwn | *item.litColor : 1u;
                 }
                 for (const AppearanceItem::Named& named : item.targets) {
                     if (named.document != d) {
@@ -466,9 +500,11 @@ Applied Appearances::compose(const scene::Scene& scene) const {
                     if (!named.target.faces.empty()) {
                         for (const FaceRef& face : r.faces) {
                             if (face.occurrence < span) {
-                                faces.push_back({base + face.occurrence, face.face, order,
-                                                 u8(item.tone ? toneCode(*item.tone) : 0),
-                                                 item.hidden, item.lit});
+                                faces.push_back(
+                                    {base + face.occurrence, face.face, order,
+                                     u8(item.tone ? toneCode(*item.tone) : 0), item.hidden,
+                                     item.lit,
+                                     item.lit && *item.lit ? item.litColor : std::nullopt});
                             }
                         }
                         continue;
@@ -527,6 +563,12 @@ Applied Appearances::compose(const scene::Scene& scene) const {
         for (u32 o = 0; o < count; ++o) {
             out.flags[o] = u8((hidden && painted[kHidden][o] != 0 ? Applied::kHidden : 0) |
                               (lit && painted[kLit][o] != 0 ? Applied::kLit : 0));
+            if (lit && (painted[kLit][o] & kLitOwn) != 0) {
+                if (out.litColor.empty()) {
+                    out.litColor.assign(count, 0);
+                }
+                out.litColor[o] = litIndex(painted[kLit][o] & 0x00FFFFFFu);
+            }
         }
     }
     // Faces: by occurrence and face, each field the last given; a face given nothing in the end
@@ -538,15 +580,20 @@ Applied Appearances::compose(const scene::Scene& scene) const {
         usize end = k;
         Applied::Face face{faces[k].occurrence, faces[k].face, 0, 0};
         bool faceHidden = false, faceLit = false;
+        std::optional<u32> faceColor;
         for (; end < faces.size() && faces[end].occurrence == face.occurrence &&
                faces[end].face == face.face;
              ++end) {
             const FaceGiven& given = faces[end];
             face.tone = given.tone != 0 ? given.tone : face.tone;
             faceHidden = given.hidden.value_or(faceHidden);
-            faceLit = given.lit.value_or(faceLit);
+            if (given.lit) {
+                faceLit = *given.lit;
+                faceColor = given.litColor;
+            }
         }
         face.flags = u8((faceHidden ? Applied::kHidden : 0) | (faceLit ? Applied::kLit : 0));
+        face.litColor = faceLit ? litIndex(faceColor) : 0;
         if (face.tone != 0 || face.flags != 0) {
             out.faces.push_back(face);
         }

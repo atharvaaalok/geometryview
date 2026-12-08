@@ -53,7 +53,7 @@ struct StandIn final : Capabilities {
     }
     nav::Camera camera() const override { return {}; }
     void frame(const Aabb& box, const nav::Camera&, bool) override { framed = box; }
-    void flyBack(const std::optional<nav::Camera>&) override { ++flownBack; }
+    void back() override { ++flownBack; }
     void setSection(const render::Section& s) override { section = s; }
     void setExtraView(const std::optional<DetailView>& view) override { extra = view; }
     void setCardShown(bool on) override { card = on; }

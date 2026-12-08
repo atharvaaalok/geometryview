@@ -801,6 +801,22 @@ EMSCRIPTEN_KEEPALIVE void geo_web_set_hooks(u32 hooks) {
     web.core->setHooks(hooks);
 }
 
+/// Whom each hook point is asked of, `length` bytes of JSON (geo_engine_set_hook_scopes).
+EMSCRIPTEN_KEEPALIVE void geo_web_set_hook_scopes(const char* json, u32 length) {
+    if (web.core) {
+        web.core->setHookScopes({json, length});
+    }
+}
+
+/// A session's say in what the view shows, as geo_engine_present: `method`, then `length` bytes
+/// of its params as JSON at `json`.
+EMSCRIPTEN_KEEPALIVE void geo_web_present(const char* owner, const char* method, const char* json,
+                                          u32 length) {
+    if (web.core) {
+        web.core->present(owner, method, {json, length});
+    }
+}
+
 /// `owner`'s answer to the hook ask `ask`, `length` bytes of JSON at `text`, as
 /// geo_engine_answer_hook.
 EMSCRIPTEN_KEEPALIVE void geo_web_answer_hook(const char* owner, u32 ask, const char* text,
@@ -922,7 +938,7 @@ EMSCRIPTEN_KEEPALIVE void geo_web_set_camera(const double* values, u32 perspecti
 }
 
 // values: the box's least and greatest corners, then the direction it is seen from, if `from`.
-EMSCRIPTEN_KEEPALIVE void geo_web_frame_box(const double* values, int from, int fly) {
+EMSCRIPTEN_KEEPALIVE void geo_web_frame_box(const double* values, int from, int fly, int turn) {
     if (web.core) {
         const Aabb box{simd_make_double3(values[0], values[1], values[2]),
                        simd_make_double3(values[3], values[4], values[5])};
@@ -930,7 +946,14 @@ EMSCRIPTEN_KEEPALIVE void geo_web_frame_box(const double* values, int from, int 
                            from != 0
                                ? std::optional(simd_make_double3(values[6], values[7], values[8]))
                                : std::nullopt,
-                           fly != 0);
+                           fly != 0, turn != 0);
+    }
+}
+
+/// As geo_engine_camera_back.
+EMSCRIPTEN_KEEPALIVE void geo_web_camera_back(int fly) {
+    if (web.core) {
+        web.core->cameraBack(fly != 0);
     }
 }
 

@@ -188,16 +188,24 @@ std::optional<nav::SurfaceHit> Core::surfaceOf(const render::PixelHit& pixel, do
 // What hover lights up: a tree row the pointer is over, or else the surface under the pointer;
 // while a program answers hover, what it says, the default held back until it does.
 void Core::refreshHover() {
-    const bool hooked = (hooked_ & GeoHookHover) != 0;
+    bool hooked = (hooked_ & GeoHookHover) != 0;
     if (hooked && !hoveredNode_) {
-        std::string under = "{}";
-        if (markHover_ != 0) {
-            under = describeMark(markHover_ - 1);
+        HookSubject subject = hoverSubject();
+        const HookAsked asked = hookAsked(GeoHookHover, subject);
+        if (!asked.any) {
+            // In no answering session's scope: the viewer's own hover, at once.
+            if (hoverAsk_) {
+                clearHoverAnswer();
+                hoverAsk_.reset();
+            }
+            kitHovers(true);
+            hooked = false;
         } else {
-            under = partUnder(hoveredId_);
-        }
-        if (!hoverAsk_ || hoverAsk_->under != under) {
-            askHover(std::move(under));
+            std::string under = asked.faces ? subject.under : subject.body;
+            if (!hoverAsk_ || hoverAsk_->under != under) {
+                askHover(std::move(under), std::move(subject.body),
+                         hookScoped_ ? asked.owners : std::string());
+            }
         }
     }
     const std::pair<u32, u32> range = hoveredNode_ ? interaction_.nodeRange(*hoveredNode_)
@@ -211,7 +219,9 @@ void Core::refreshHover() {
     // an item, a part, or nothing. The kit's item is said as a pick says it while hover is a
     // program's, so holding back the kit's preview changes nothing said.
     std::optional<std::pair<model::NodeRef, u32>> part;
-    std::string item = hooked && markHover_ != 0 ? describeMark(markHover_ - 1) : hooks_->hovered();
+    std::string item = (hooked_ & GeoHookHover) != 0 && markHover_ != 0
+                           ? describeMark(markHover_ - 1)
+                           : hooks_->hovered();
     if (item.empty() && markHover_ != 0 && drawnMark(markHover_ - 1)) {
         item = describeMark(markHover_ - 1); // a drawing's item
     }
@@ -451,6 +461,25 @@ void Core::frameIsolated() {
 
 void Core::pointer(const GeoPointerEvent& event) {
     lastActivity_ = host_.now();
+    pointerModifiers_ = event.modifiers;
+    if (event.kind == GeoPointerDown) {
+        buttonsDown_ |= 1u << event.button;
+    } else if (event.kind == GeoPointerUp) {
+        buttonsDown_ &= ~(1u << event.button);
+    } else if (event.kind == GeoPointerCancel) {
+        buttonsDown_ = 0;
+    }
+    if ((reports_ & GeoReportPointer) != 0) {
+        // A press is said before it does anything, with what hover found there; a release, its
+        // button let go; a move, once the next frame has found what is under it.
+        if (event.kind == GeoPointerDown || event.kind == GeoPointerUp) {
+            emitPointer(event.kind == GeoPointerDown ? "down" : "up", event.x, event.y,
+                        event.button);
+        } else if (event.kind == GeoPointerMove) {
+            pointerMoved_ = true;
+            host_.runFrames(true);
+        }
+    }
     if (event.kind == GeoPointerLeave) {
         cursorInside_ = false;
         updateHover();
@@ -623,7 +652,7 @@ void Core::perform(GeoAction action) {
         fitSelection();
         return;
     case GeoActionLeaveFocus:
-        kit_.leaveFocus();
+        hooks_->leaveFocus();
         return;
     case GeoActionNextItem:
     case GeoActionPreviousItem:
@@ -883,6 +912,11 @@ void Core::closeAll() {
         renderer_.syncMarks({});
         marksSent_ = false;
     }
+    if (outlinesSent_) {
+        renderer_.syncOutlines({});
+        outlinesSent_ = false;
+    }
+    outlineEye_.reset();
     marks_ = {};
     kitMarks_ = {};
     kitApart_ = false;
@@ -904,10 +938,16 @@ void Core::closeAll() {
     faceReads_.clear();
     focusSection_ = {};
     extraView_.reset();
+    ownerViews_.clear();
+    ownerFocus_.reset();
+    ownerHover_.reset();
+    ownerHoverMark_ = 0;
+    cameraBeforeTurn_.reset();
     cardShown_ = false;
     composed_ = {};
     shown_ = {};
-    drawingFocus_ = {};
+    drawingFocus_ = kitFocus_ = {};
+    focusDrawn_ = false;
     presentedState_ = {};
     presenting_ = false;
     ++presentation_;
@@ -1001,6 +1041,8 @@ void Core::mergeMarks() {
         drawings_.build(scene_, marks_, drawnItems_);
     }
     markHover_ = 0;
+    refocus();           // a session's focus and hover, on their items' new marks
+    outlineEye_.reset(); // found again for the next frame
     std::vector<MarkSegment> scratch;
     const std::span<const MarkSegment> upload = marks_.uploaded(scratch);
     if (marksSent_ || !upload.empty()) {
@@ -1034,6 +1076,16 @@ void Core::setDrawing(std::string owner, u32 request, std::string_view text) {
 }
 
 void Core::clearDrawings(std::string_view owner, std::string_view id) {
+    // Its focus and hover go with the drawing.
+    const auto gone = [&](const DrawnRef& ref) {
+        return ref.owner == owner && (id.empty() || ref.drawing == id);
+    };
+    if (ownerFocus_ && gone(ownerFocus_->item)) {
+        ownerFocus_.reset();
+    }
+    if (ownerHover_ && gone(*ownerHover_)) {
+        ownerHover_.reset();
+    }
     if (drawings_.clear(owner, id)) {
         drawingsDirty_ = true;
         requestFrame();
@@ -1101,27 +1153,24 @@ void Core::setComposed(const annotate::Composed& composed) {
 
 void Core::setPresentation(const annotate::Presentation& shown,
                            const annotate::DrawingFocus& drawing) {
-    if (shown != shown_ || drawing != drawingFocus_) {
+    if (shown != shown_ || drawing != kitFocus_) {
         shown_ = shown;
-        drawingFocus_ = drawing;
+        kitFocus_ = drawing;
         ++presentation_; // the meshes show by it too
+        refocus();
     }
 }
 
 void Core::frame(const Aabb& box, const nav::Camera& looking, bool turnAbout) {
+    if (turnAbout && !cameraBeforeTurn_) {
+        cameraBeforeTurn_ = camera();
+    }
     nav::Camera target = looking;
     nav::fit(target, box, viewport_, kFitMargin, insets_);
     flyTo(target);
     if (turnAbout) {
         orbit_.setVisibleBounds(box);
     }
-}
-
-void Core::flyBack(const std::optional<nav::Camera>& camera) {
-    if (camera) {
-        flyTo(*camera);
-    }
-    orbit_.setVisibleBounds(visible_);
 }
 
 void Core::setSection(const render::Section& section) {
@@ -1165,7 +1214,10 @@ annotate::LabelView Core::labelView(const render::ViewState& view) const {
         .pixelsPerPoint = pixelsPerPoint_,
         .sectionPlanes = {view.uniforms.sectionPlanes, view.uniforms.sectionPlaneCount},
         .markFocus = drawingFocus_.markFocus,
-        .markHover = markHover_ != 0 ? markHover_ : labelHover_,
+        .markHover = markHover_ != 0    ? markHover_
+                     : labelHover_ != 0 ? labelHover_
+                                        : ownerHoverMark_,
+        .focusDrawn = focusDrawn_,
         .style = look_.settings().style,
         .styleData = &look_.style(),
         .insets = insets_,
@@ -1177,8 +1229,8 @@ annotate::LabelView Core::labelView(const render::ViewState& view) const {
 
 std::optional<render::DetailFrame> Core::placeDetail(const render::ViewState& view) {
     detailPlacement_.reset();
-    if (extraView_) {
-        detailPlacement_ = annotate::placeDetail(*extraView_, labelView(view));
+    if (const annotate::DetailView* shown = shownView()) {
+        detailPlacement_ = annotate::placeDetail(*shown, labelView(view));
     }
     if (!detailPlacement_) {
         return std::nullopt;
@@ -1195,6 +1247,26 @@ std::optional<render::PixelHit> Core::pixelAt(double x, double y) const {
         }
     }
     return renderer_.readPixel(int(x), int(y), depthDecoder_);
+}
+
+void Core::syncOutlines(const render::ViewState& view) {
+    const FrameUniforms& u = view.uniforms;
+    // A point, or in an orthographic view the way toward the eye.
+    const simd_float4 eye = u.perspective != 0
+                                ? simd_make_float4(u.eye.x, u.eye.y, u.eye.z, 1.0f)
+                                : simd_make_float4(-u.forward.x, -u.forward.y, -u.forward.z, 0.0f);
+    if (outlineEye_ && outlineEye_->x == eye.x && outlineEye_->y == eye.y &&
+        outlineEye_->z == eye.z && outlineEye_->w == eye.w) {
+        return;
+    }
+    outlineEye_ = eye;
+    std::vector<MarkSegment> scratch;
+    const std::span<const MarkSegment> upload =
+        marks_.outlined({simd_make_double3(eye.x, eye.y, eye.z), u.perspective != 0}, scratch);
+    if (outlinesSent_ || !upload.empty()) {
+        renderer_.syncOutlines(upload);
+        outlinesSent_ = !upload.empty();
+    }
 }
 
 void Core::syncLabels(const render::ViewState& view) {
@@ -1314,6 +1386,8 @@ void Core::syncScene() {
     drawingsDirty_ = drawingsDirty_ || !drawings_.empty();
     appearances_.sceneChanged();
     appearancesDirty_ = appearancesDirty_ || !appearances_.empty();
+    scopeRanges_.assign(hookScopes_.size(), std::nullopt); // hooks' targets, too
+    scopeAddresses_.clear();
     if (meshes_) {
         renderer_.syncScene(drawnScene());
     } else {
@@ -1344,10 +1418,14 @@ Core::MeshLooks Core::meshLooks() const {
     for (const u32 m : meshes_->meshOfOccurrence) {
         const annotate::MarkMesh& mesh = meshes_->marks[m];
         if (drawnMesh(m)) {
-            // A drawing's: its own colour or tone, at its own opacity, whatever the kit focuses.
-            out.paint.push_back(mesh.color ? annotate::Applied::kPaintColor | *mesh.color
-                                           : annotate::Applied::kPaintTone |
-                                                 annotate::toneCode(mesh.tone));
+            // A drawing's: its own colour or tone, at its own opacity, whatever the kit focuses;
+            // the quiet look while a session focuses another item and asks it.
+            const bool quiet = focusDrawn_ && drawingFocus_.quietMeshes &&
+                               drawingFocus_.markFocus != mesh.mark + 1;
+            out.paint.push_back(quiet        ? 0
+                                : mesh.color ? annotate::Applied::kPaintColor | *mesh.color
+                                             : annotate::Applied::kPaintTone |
+                                                   annotate::toneCode(mesh.tone));
             const u8 alpha = u8(std::lround(std::clamp(mesh.opacity, 0.0f, 1.0f) * 255.0f));
             if (alpha != 255 && out.alpha.empty()) {
                 out.alpha.assign(out.paint.size() - 1, 255);
@@ -1385,19 +1463,26 @@ void Core::presentMeshes(model::FaceState& state) const {
         const u32 mark = mesh.mark;
         if (drawnMesh(m)) {
             // A drawing's: fainter as its opacity says, none of the kit's focus; coloured by its
-            // field, if it has one.
-            if (o < meshFieldOf_.size() && meshFieldOf_[o] != MeshFields::kNone) {
+            // field, if it has one. While a session focuses another item, it takes the context
+            // that asks, and the quiet look leaves its field.
+            const bool aside = focusDrawn_ && drawingFocus_.markFocus != mark + 1;
+            if (o < meshFieldOf_.size() && meshFieldOf_[o] != MeshFields::kNone &&
+                !(aside && drawingFocus_.quietMeshes)) {
                 state.setField(u32(first + o));
             }
             // See-through below an opacity of 1, and clicked through to what lies behind, as a
             // ghost is (protocol-2.md, "A mesh"): unlike a part faded by an appearance, which the
             // pointer still finds.
-            const u8 flag = mesh.opacity <= 0.0f  ? kStateHidden
-                            : mesh.opacity < 1.0f ? kStateGhost
-                                                  : 0;
+            const u8 own = mesh.opacity <= 0.0f  ? kStateHidden
+                           : mesh.opacity < 1.0f ? kStateGhost
+                                                 : 0;
+            const u8 flag = aside && context == kStateHidden ? kStateHidden
+                            : aside && own == 0              ? context
+                                                             : own;
             if (flag != 0) {
                 state.set({u32(first + o), model::Target::kWholeOccurrence}, flag, true);
             }
+            state.setDrawn(u32(first + o), mesh.drawn); // its cap, edges and outline
             continue;
         }
         const u8 flag = mark >= marks_.items.size() ||
@@ -2073,6 +2158,8 @@ render::ViewState Core::frameView() const {
     render::ViewState view = render::makeView(camera_, viewport_, marks_.reach(bounds_));
     view.uniforms.hoverFirst = hover_.first;
     view.uniforms.markFocus = drawingFocus_.markFocus;
+    view.uniforms.markFocusDrawn = focusDrawn_ ? 1 : 0;
+    render::setLitColors(view.uniforms, applied_.litColors);
     view.uniforms.hoverEnd = hover_.second;
     view.uniforms.ghostPickable = tool_ == GeoToolGhost ? 1 : 0;
     view.uniforms.hoverHides = tool_ == GeoToolHide ? 1 : 0;
@@ -2091,6 +2178,12 @@ render::ViewState Core::frameView() const {
 std::optional<Frame> Core::frame() {
     // The surface under a still pointer changes as the camera moves, so hover is checked here too.
     updateHover();
+    if (pointerMoved_) {
+        pointerMoved_ = false;
+        if ((reports_ & GeoReportPointer) != 0 && cursorInside_) {
+            emitPointer("move", cursorX_, cursorY_, GeoButtonNone);
+        }
+    }
     takeTriangleAnswer();
     if (!heldPicks_.empty()) {
         answerPicks();
@@ -2142,6 +2235,7 @@ std::optional<Frame> Core::frame() {
     pendingInputTime_ = 0.0;
     depthDecoder_ = frame.view.depth;
     frame.detail = placeDetail(frame.view);
+    syncOutlines(frame.view);
     syncLabels(frame.view);
     if (scene_.hasGeometry() && overlayShown_) {
         frame.overlay = render::makeOverlay(camera_, viewport_, frame.view.uniforms.viewRotation,
@@ -2156,6 +2250,7 @@ std::vector<u8> Core::snapshot(bool withOverlay) {
     syncStateAndLooks();
     const render::ViewState view = frameView();
     const std::optional<render::DetailFrame> detail = placeDetail(view);
+    syncOutlines(view);
     syncLabels(view);
     render::Overlay overlay;
     if (withOverlay && scene_.hasGeometry() && overlayShown_) {

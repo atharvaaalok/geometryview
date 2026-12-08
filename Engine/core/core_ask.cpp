@@ -277,10 +277,17 @@ void Core::setCamera(const GeoCamera& given, bool fly) {
     requestFrame();
 }
 
-void Core::frameBox(const Aabb& box, const std::optional<Vec3>& from, bool fly) {
+void Core::frameBox(const Aabb& box, const std::optional<Vec3>& from, bool fly, bool turn) {
     if (!finite(box.min) || !finite(box.max) || box.min.x > box.max.x || box.min.y > box.max.y ||
         box.min.z > box.max.z) {
         return;
+    }
+    if (turn) {
+        // Turned about the box from now on; the view before the first such framing is kept.
+        if (!cameraBeforeTurn_) {
+            cameraBeforeTurn_ = camera();
+        }
+        orbit_.setVisibleBounds(box);
     }
     nav::Camera target = flight_.active() ? flight_.destination() : camera_;
     if (from && simd_length(*from) > 1e-12 && std::isfinite(simd_length(*from))) {

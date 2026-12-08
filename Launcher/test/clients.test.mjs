@@ -355,12 +355,12 @@ test("protocol 2: drawings are their session's own, heard of by it alone, and go
     assert.equal(old.welcome.protocol, "1.2");
     assert.equal(old.welcome.groups, undefined);
     assert.ok(!old.welcome.methods.includes("draw.set"));
-    assert.equal(one.welcome.protocol, "2.1");
+    assert.equal(one.welcome.protocol, "2.2");
     assert.deepEqual(validate(welcomeSchema, one.welcome), []);
     assert.ok(one.welcome.groups.includes("drawing"));
     assert.ok(one.welcome.methods.includes("draw.set") && one.welcome.methods.includes("layers.set"));
     assert.equal(one.welcome.drawing.most, 64);
-    assert.deepEqual(one.welcome.drawing.items, ["line", "point", "text", "mesh", "legend"]);
+    assert.deepEqual(one.welcome.drawing.items, ["line", "point", "text", "mesh", "legend", "dimension"]);
     assert.deepEqual(one.welcome.drawing.maps, ["viridis", "inferno", "coolwarm", "grey"]);
     await assert.rejects(old.request("draw.set", { id: "d", items: [] }), (error) => error.code === -32601);
 
@@ -516,6 +516,187 @@ test("protocol 2: appearances are their session's own, the last set wins, and th
   }
 });
 
+test("protocol 2.2: a hook scoped to its own is asked only where the viewer says its scope takes in", async () => {
+  const page = fakePage();
+  viewer.bridge.attach(page.connection);
+  const own = await connect({ home, protocols: [2], client: { name: "scoped-own" } });
+  const all = await connect({ home, protocols: [2], client: { name: "scoped-all" } });
+  const answers = () => page.asked.filter((a) => a.method === "hook.answer").map((a) => a.params);
+  try {
+    const refused = (params) => assert.rejects(own.request("hooks.set", params), (error) => error.code === -32602);
+    await refused({ points: ["hover"], scope: "mine" });
+    await refused({ points: ["hover"], scope: "own", faces: "no" });
+    await refused({ points: ["hover"], targets: [{ part: "#5" }] });
+    await refused({ points: ["hover"], scope: "own", targets: { part: "#5" } });
+    await refused({ points: ["hover"], scope: "own", targets: ["#5"] });
+
+    // Each session's scope goes to the viewer, its own asked by body unless it says.
+    assert.deepEqual(await own.request("hooks.set", { points: ["hover", "click"], scope: "own", targets: [{ part: "#5" }] }),
+                     { points: { hover: "owner", click: "owner" } });
+    await all.request("hooks.set", { points: ["hover"] });
+    const { points, scopes } = page.asked.findLast((a) => a.method === "hooks.set").params;
+    assert.deepEqual(points, ["hover", "click"]);
+    assert.equal(scopes.length, 2);
+    const ownScope = scopes.find((s) => s.scope === "own");
+    const allScope = scopes.find((s) => s.scope === "all");
+    assert.deepEqual(ownScope, { owner: ownScope.owner, points: ["hover", "click"], scope: "own", faces: false,
+                                 targets: [{ part: "#5" }] });
+    assert.deepEqual(allScope, { owner: allScope.owner, points: ["hover"], scope: "all", faces: true });
+
+    // Asked only of those the viewer names: here the one scoped to everything.
+    const heard = { own: 0, all: 0 };
+    own.handle("hook.hover", () => { heard.own += 1; return { show: [{ target: { part: "#5" }, lit: "#2060d0" }] }; });
+    all.handle("hook.hover", () => { heard.all += 1; return { default: true }; });
+    page.emit("hook.ask", { ask: 1, point: "hover", under: { document: 0, node: 3 }, for: [allScope.owner] });
+    assert.ok(await until(() => answers().length === 1));
+    assert.deepEqual(heard, { own: 0, all: 1 });
+    assert.deepEqual(answers()[0], { ask: 1, owner: "", answer: { default: true } });
+    // Both named: the one first in the order answers, its lit colour passed as given.
+    page.emit("hook.ask", { ask: 2, point: "hover", under: { document: 0, node: 1 },
+                            for: [ownScope.owner, allScope.owner] });
+    assert.ok(await until(() => answers().length === 2));
+    assert.equal(heard.own, 1);
+    assert.deepEqual(answers()[1].answer, { show: [{ target: { part: "#5" }, lit: "#2060d0" }] });
+    // Named by nobody: nobody is asked.
+    page.emit("hook.ask", { ask: 3, point: "hover", under: {}, for: [] });
+    assert.ok(await until(() => answers().length === 3));
+    assert.deepEqual(answers()[2], { ask: 3, owner: "", answer: { default: true } });
+    assert.deepEqual(heard, { own: 1, all: 1 });
+
+    // Scoped to everything again, by face, it is sent so.
+    await own.request("hooks.set", { points: ["hover"], faces: true });
+    const again = page.asked.findLast((a) => a.method === "hooks.set").params.scopes;
+    assert.deepEqual(again.find((s) => s.owner === ownScope.owner),
+                     { owner: ownScope.owner, points: ["hover"], scope: "all", faces: true });
+  } finally {
+    own.close();
+    all.close();
+    page.detach();
+  }
+});
+
+test("protocol 2.2: a session's views, focus and hover go to the viewer checked, and go with it", async () => {
+  const page = fakePage({ "drawing.set": (params) => ({ owner: params.owner, drawing: params.params.id, items: 2, drawn: 2 }) });
+  viewer.bridge.attach(page.connection);
+  const one = await connect({ home, protocols: [2], client: { name: "presenting" } });
+  const old = await connect({ home, protocols: [1], client: { name: "presenting-1" } });
+  const presented = () => page.asked.filter((a) => a.method === "present").map((a) => a.params);
+  try {
+    const welcome = one.welcome;
+    for (const method of ["views.set", "views.clear", "draw.focus", "draw.hover", "camera.back"]) {
+      assert.ok(welcome.methods.includes(method), method);
+    }
+    assert.deepEqual(welcome.views, { most: 8 });
+    assert.deepEqual(welcome.drawing.focusMeshes, ["quiet", "glass", "hidden"]);
+    await assert.rejects(old.request("views.set", { id: "a", at: [0, 0, 0], size: 4 }), (error) => error.code === -32601);
+    await assert.rejects(old.request("camera.frame", { box: { min: [0, 0, 0], max: [1, 1, 1] }, turn: true }),
+                         (error) => error.code === -32601);
+
+    // A view: checked, then sent as the viewer takes it.
+    const refused = (method, params, code = -32602) =>
+      assert.rejects(one.request(method, params), (error) => error.code === code);
+    await refused("views.set", { id: "", at: [0, 0, 0], size: 4 });
+    await refused("views.set", { id: "a", at: [0, 0], size: 4 });
+    await refused("views.set", { id: "a", at: [0, 0, 0], size: 0 });
+    await refused("views.set", { id: "a", at: [0, 0, 0], size: 4, letter: "ABCD" });
+    await refused("views.clear", { id: "a" }, -32003);
+    assert.deepEqual(await one.request("views.set", { id: "a", at: [1, 2, 3], size: 4, letter: "A" }), {});
+    const owner = presented().at(-1).owner;
+    assert.deepEqual(presented().at(-1), { owner, method: "views.set", params: { id: "a", at: [1, 2, 3], size: 4, letter: "A" } });
+    for (let n = 1; n < 8; n += 1) await one.request("views.set", { id: `v${n}`, at: [0, 0, 0], size: 1 });
+    await refused("views.set", { id: "v8", at: [0, 0, 0], size: 1 }, -32002);
+    await one.request("views.clear", { id: "v7" });
+    assert.deepEqual(presented().at(-1), { owner, method: "views.clear", params: { id: "v7" } });
+
+    // Focus and hover: on an item of its own drawing, said to the viewer; {} leaves.
+    await refused("draw.focus", { drawing: "d", item: 0 }, -32003);
+    await one.request("draw.set", { id: "d", items: [{ kind: "line", points: [[0, 0, 0], [1, 0, 0]] },
+                                                     { kind: "point", at: [0, 0, 0] }] });
+    await refused("draw.focus", { drawing: "d", item: 2 });
+    await refused("draw.focus", { drawing: "d", item: 1, meshes: "faded" });
+    await one.request("draw.focus", { drawing: "d", item: 1, meshes: "glass" });
+    assert.deepEqual(presented().at(-1), { owner, method: "draw.focus", params: { drawing: "d", item: 1, meshes: "glass" } });
+    await one.request("draw.hover", { drawing: "d", item: 0, meshes: "glass" });
+    assert.deepEqual(presented().at(-1), { owner, method: "draw.hover", params: { drawing: "d", item: 0 } });
+    await one.request("draw.hover", {});
+    assert.deepEqual(presented().at(-1), { owner, method: "draw.hover", params: {} });
+    const sent = presented().length;
+    await one.request("draw.hover", {}); // none to leave: nothing sent
+    assert.equal(presented().length, sent);
+
+    // Framing that turns, and going back.
+    await one.request("camera.frame", { box: { min: [0, 0, 0], max: [1, 1, 1] }, turn: true });
+    assert.equal(page.asked.findLast((a) => a.method === "camera.frame").params.turn, true);
+    await refused("camera.frame", { box: { min: [0, 0, 0], max: [1, 1, 1] }, turn: "yes" });
+    await one.request("camera.back", {});
+    assert.deepEqual(page.asked.findLast((a) => a.method === "camera.back").params, { fly: true });
+
+    // A viewer that is the newest now is shown them again; the one before, told to clear them.
+    const next = fakePage({ "drawing.set": (params) => ({ owner: params.owner, drawing: params.params.id, items: 2, drawn: 2 }) });
+    viewer.bridge.attach(next.connection);
+    assert.ok(await until(() => next.asked.filter((a) => a.method === "present").length === 8));
+    const replayed = next.asked.filter((a) => a.method === "present").map((a) => a.params);
+    assert.equal(replayed.filter((p) => p.method === "views.set").length, 7);
+    assert.deepEqual(replayed.at(-1), { owner, method: "draw.focus", params: { drawing: "d", item: 1, meshes: "glass" } });
+    assert.ok(await until(() => presented().some((p) => p.method === "clear")));
+
+    // Its drawing cleared, its focus goes with it; closed, what it showed goes.
+    await one.request("draw.clear", { id: "d" });
+    await one.request("draw.focus", {}); // nothing left to leave
+    assert.equal(next.asked.filter((a) => a.method === "present").length, 8);
+    one.close();
+    assert.ok(await until(() => next.asked.some((a) => a.method === "present" && a.params.method === "clear")));
+    next.detach();
+  } finally {
+    one.close();
+    old.close();
+    page.detach();
+  }
+});
+
+test("protocol 2.2: pointer and key events, to those subscribed, each hearing of its own drawn items alone", async () => {
+  const page = fakePage();
+  viewer.bridge.attach(page.connection);
+  const mine = await connect({ home, protocols: [2], client: { name: "pointer-mine" } });
+  const theirs = await connect({ home, protocols: [2], client: { name: "pointer-theirs" } });
+  const old = await connect({ home, protocols: [1], client: { name: "pointer-old" } });
+  const heard = { mine: [], theirs: [], keys: [] };
+  mine.on("pointer", (params) => heard.mine.push(params));
+  theirs.on("pointer", (params) => heard.theirs.push(params));
+  mine.on("key", (params) => heard.keys.push(params));
+  try {
+    assert.ok(mine.welcome.events.includes("pointer") && mine.welcome.events.includes("key"));
+    assert.ok(!old.welcome.events.includes("pointer"));
+    await assert.rejects(old.subscribe(["pointer"]), (error) => error.code === -32005);
+    assert.deepEqual(await mine.subscribe(["pointer", "key"]), { events: ["pointer", "key"] });
+    await theirs.subscribe(["pointer"]);
+    assert.deepEqual(page.asked.findLast((a) => a.method === "subscribe").params.events, ["key", "pointer"]);
+    await mine.request("draw.set", { id: "d", items: [{ kind: "point", at: [0, 0, 0] }] });
+    const owner = page.asked.findLast((a) => a.method === "drawing.set").params.owner;
+
+    // Over its drawn item: the item, to it; nothing, to the other.
+    page.emit("pointer", { kind: "down", x: 10, y: 20, button: "left", buttons: ["left"], modifiers: ["shift"],
+                           under: { owner, drawing: "d", item: 0 } });
+    assert.ok(await until(() => heard.mine.length === 1 && heard.theirs.length === 1));
+    assert.deepEqual(heard.mine[0], { kind: "down", x: 10, y: 20, button: "left", buttons: ["left"], modifiers: ["shift"],
+                                      under: { drawing: "d", item: 0 } });
+    assert.deepEqual(heard.theirs[0].under, {});
+    // Over a part: the part, to both.
+    page.emit("pointer", { kind: "move", x: 11, y: 21, buttons: [], modifiers: [], under: { document: 0, node: 3, part: 3, face: 1 } });
+    assert.ok(await until(() => heard.theirs.length === 2));
+    assert.deepEqual(heard.theirs[1].under, { document: 0, node: 3, part: 3, face: 1 });
+    page.emit("key", { key: "k", modifiers: ["shift"] });
+    assert.ok(await until(() => heard.keys.length === 1));
+    assert.deepEqual(heard.keys[0], { key: "k", modifiers: ["shift"] });
+    assert.equal(heard.theirs.length, 2);
+  } finally {
+    mine.close();
+    theirs.close();
+    old.close();
+    page.detach();
+  }
+});
+
 test("protocol 2: hooks are asked of their programs in the person's order; late three times, a hook is off", async () => {
   const page = fakePage();
   viewer.bridge.attach(page.connection);
@@ -523,7 +704,7 @@ test("protocol 2: hooks are asked of their programs in the person's order; late 
   const second = await connect({ home, protocols: [2], client: { name: "hooks-second" } });
   const answers = () => page.asked.filter((a) => a.method === "hook.answer").map((a) => a.params);
   try {
-    assert.deepEqual(first.welcome.hooks, { points: ["hover", "click", "card"],
+    assert.deepEqual(first.welcome.hooks, { points: ["hover", "click", "card"], scopes: ["all", "own"],
                                             budgetMs: { hover: 50, click: 200, card: 200 } });
     assert.ok(first.welcome.events.includes("hooks.off"));
     await assert.rejects(first.request("hooks.set", { points: ["contextMenu"] }), (error) => error.code === -32005);
@@ -532,13 +713,13 @@ test("protocol 2: hooks are asked of their programs in the person's order; late 
     // The person's order is kept in their folder: whoever registers first goes first in it, and
     // after that the order decides, not who registers first. Here the second program is put first.
     assert.deepEqual(await second.request("hooks.set", { points: ["hover"] }), { points: { hover: "owner" } });
-    assert.deepEqual(page.asked.findLast((a) => a.method === "hooks.set").params, { points: ["hover"] });
+    assert.deepEqual(page.asked.findLast((a) => a.method === "hooks.set").params.points, ["hover"]);
     const order = join(home, "extensions.json");
     assert.deepEqual(JSON.parse(readFileSync(order, "utf8")).order.slice(-1), ["hooks-second"]);
     writeFileSync(order, JSON.stringify({ order: ["hooks-first", "hooks-second"], kept: true }));
     assert.deepEqual(await first.request("hooks.set", { points: ["hover", "click"] }),
                      { points: { hover: "owner", click: "owner" } });
-    assert.deepEqual(page.asked.findLast((a) => a.method === "hooks.set").params, { points: ["hover", "click"] });
+    assert.deepEqual(page.asked.findLast((a) => a.method === "hooks.set").params.points, ["hover", "click"]);
     assert.equal(JSON.parse(readFileSync(order, "utf8")).kept, true, "what else the file keeps is kept");
 
     // The Programs view says who answers what, after whom; the person's Ask first puts a program
@@ -606,12 +787,12 @@ test("protocol 2: hooks are asked of their programs in the person's order; late 
     page.emit("hook.ask", { ask: 14, point: "hover", under: {} });
     assert.ok(await until(() => answers().length === 8));
     assert.equal(answers().at(-1).answer.show.length, 1, "the second program's");
-    assert.deepEqual(page.asked.findLast((a) => a.method === "hooks.set").params, { points: ["hover", "click"] });
+    assert.deepEqual(page.asked.findLast((a) => a.method === "hooks.set").params.points, ["hover", "click"]);
 
     // The card: asked about the selection and the focus; its rows go to the viewer with the
     // program's name, to say whose they are.
     await second.request("hooks.set", { points: ["hover", "card"] });
-    assert.deepEqual(page.asked.findLast((a) => a.method === "hooks.set").params, { points: ["hover", "click", "card"] });
+    assert.deepEqual(page.asked.findLast((a) => a.method === "hooks.set").params.points, ["hover", "click", "card"]);
     const cards = [];
     second.handle("hook.card", (params) => {
       cards.push(params);
@@ -1125,7 +1306,7 @@ test("an extension inside a page the launcher opened: its session at /inside, wi
     // Hello says what it is: no token, since the page vouched for it.
     const hello = await ask(1, "hello", { protocols: [2, 1], client: { name: "checks", version: "1.0" },
                                           inside: { id: "dev.checks", permissions: { network: ["https://a.example", 7] } } });
-    assert.equal(hello.result.protocol, "2.1");
+    assert.equal(hello.result.protocol, "2.2");
     assert.deepEqual(hello.result.inside, { id: "dev.checks", permissions: { network: ["https://a.example"] } });
     assert.ok(await until(() => viewer.clients.sessions.some((s) => s.name === "checks")), "listed as connected");
     // No file by path, and none of the others' commands, which are the AI app's to list and run:
@@ -1382,7 +1563,7 @@ test("a viewer that stops being the newest is cleared of what programs showed th
     assert.deepEqual(last(first, "hooks.set"), { points: [] });
     assert.deepEqual(last(first, "programs"), { programs: [] });
     assert.deepEqual(last(second, "subscribe"), { events: ["selection"] });
-    assert.deepEqual(last(second, "hooks.set"), { points: ["hover"] });
+    assert.deepEqual(last(second, "hooks.set").points, ["hover"]);
     assert.equal(last(second, "programs").programs[0].commands[0].id, "check");
     assert.equal(JSON.parse(last(second, "annotations").text).title, "Mine");
     assert.deepEqual(last(second, "drawing.set").params.items, [line]);

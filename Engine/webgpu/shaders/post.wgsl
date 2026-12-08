@@ -156,6 +156,14 @@ fn tagAt(q: vec2i) -> vec2u {
     return textureLoad(tagTexture, clamp(q, vec2i(0), last), 0).rg;
 }
 
+// A body with no outline of its own (kTagQuiet), in red, or a ghost's in green.
+fn quietSolid(tag: u32) -> bool {
+    return (tag & ~kTagCap) == kTagQuiet;
+}
+fn quietGhost(tag: u32) -> bool {
+    return (tag & kTagShell) == 0u && (tag & kGhostTagQuiet) == kGhostTagQuiet;
+}
+
 @fragment
 fn compositeFragment(in: ScreenVertex) -> @location(0) vec4f {
     let px = in.position.xy;
@@ -174,13 +182,21 @@ fn compositeFragment(in: ScreenVertex) -> @location(0) vec4f {
             // Against the background a line is as heavy as the silhouette, and so is a cut face
             // against an uncut surface, as on a drafted section. Between bodies it is the lighter
             // part line, so two cut parts side by side keep their colour between the lines.
-            if (n.r != c.r) {
+            // At a quiet body's border, the line is the nearer body's: none where it is the
+            // quiet one, nor against the background. Depth is stored reversed: the nearer is the
+            // greater.
+            var drawn = n.r != c.r;
+            if (drawn && (quietSolid(c.r) || quietSolid(n.r))) {
+                let nearer = n.r == 0u || (c.r != 0u && depthAt(p) >= depthAt(p + o));
+                drawn = !quietSolid(select(n.r, c.r, nearer));
+            }
+            if (drawn) {
                 let background = c.r == 0u || n.r == 0u;
                 let cut = ((c.r ^ n.r) & kTagCap) != 0u;
                 solid = max(solid, lineCover(select(style.partLine, style.silhouette,
                                                     background || cut), distance));
             }
-            if (n.g != c.g) {
+            if (n.g != c.g && !quietGhost(c.g) && !quietGhost(n.g)) {
                 let background = c.g == 0u || n.g == 0u;
                 ghost = max(ghost, lineCover(select(style.partLine, style.silhouette, background),
                                              distance));
@@ -191,7 +207,8 @@ fn compositeFragment(in: ScreenVertex) -> @location(0) vec4f {
     // A body folding in front of itself, such as a boss before its own plate: a step in depth
     // within one body. A step, not a kink: the second difference must be large in world terms and
     // large against the slope, so a curved surface seen edge on does not ink its facets.
-    if (kOutlines && style.fold > 0.0 && c.r != 0u && (c.r & kTagCap) == 0u && solid < 1.0) {
+    if (kOutlines && style.fold > 0.0 && c.r != 0u && (c.r & kTagCap) == 0u && !quietSolid(c.r) &&
+        solid < 1.0) {
         let s = max(1, i32(round(style.pixelsPerPoint)));
         let left = p - vec2i(s, 0);
         let right = p + vec2i(s, 0);

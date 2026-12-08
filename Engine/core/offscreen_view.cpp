@@ -11,6 +11,7 @@
 #include "model/face_state.h"
 #include "model/visibility.h"
 #include "nav/camera.h"
+#include "render/style_data.h"
 
 #include <algorithm>
 #include <cctype>
@@ -124,6 +125,9 @@ bool packMeshes(const GeoRenderOptions& options, const annotate::Marks& marks,
             if (field) {
                 state.setField(o);
             }
+            if (drawn) {
+                state.setDrawn(o, mesh.drawn); // its cap, edges and outline
+            }
         }
     }
     out = std::move(document);
@@ -188,9 +192,12 @@ bool prepareOffscreen(render::Backend& backend,
             return false;
         }
         annotate::Drawings drawings;
+        out.drawingReport = "[";
         for (annotate::Drawing& drawing : given) {
-            drawings.set("picture", std::move(drawing), out.scene);
+            out.drawingReport += out.drawingReport.size() > 1 ? ", " : "";
+            out.drawingReport += drawings.set("picture", std::move(drawing), out.scene);
         }
+        out.drawingReport += "]";
         std::vector<annotate::DrawnItem> items;
         drawings.build(out.scene, picture.marks, items);
     }
@@ -232,6 +239,16 @@ bool prepareOffscreen(render::Backend& backend,
         options.pixels_per_point > 0.0f ? std::clamp(options.pixels_per_point, 0.25f, 8.0f) : 2.0f;
     LookState looks;
     looks.set(lookSettings(options.look));
+    if (options.style_data != nullptr && options.style_data_length > 0) {
+        std::string why;
+        std::optional<render::StyleData> data =
+            render::parseStyle({options.style_data, options.style_data_length}, why);
+        if (!data) {
+            error = "The style can't be read: " + why;
+            return false;
+        }
+        looks.setCustom(std::move(data->style));
+    }
     looks.setRaster(
         {.pixelsPerPoint = pixelsPerPoint,
          .lineScale = options.line_scale > 0.0f ? std::min(options.line_scale, 4.0f) : 1.0f,
@@ -284,9 +301,21 @@ bool prepareOffscreen(render::Backend& backend,
     out.worldPerPixel = 2.0 * camera.halfHeightAt(camera.focusDistance) / double(height);
 
     out.view = render::makeView(camera, viewport, marks.reach(bounds));
+    // Drawings' meshes outlined in their own look, from this picture's eye; none takes away a
+    // picture before's.
+    {
+        const FrameUniforms& u = out.view.uniforms;
+        const annotate::Eye eye{u.perspective != 0
+                                    ? simd_make_double3(u.eye.x, u.eye.y, u.eye.z)
+                                    : simd_make_double3(-u.forward.x, -u.forward.y, -u.forward.z),
+                                u.perspective != 0};
+        std::vector<MarkSegment> outlines;
+        backend.syncOutlines(marks.outlined(eye, outlines));
+    }
     out.view.uniforms.aoRadius = float(0.025 * simd_length(bounds.max - bounds.min));
     out.view.uniforms.aoSamples = 12;
     out.view.uniforms.markFocus = markFocus;
+    render::setLitColors(out.view.uniforms, applied.litColors);
     // The picture's own section, planes or axis cuts, else the focus's.
     render::Section section;
     if (options.section_planes != nullptr && options.section_plane_count > 0) {
@@ -316,7 +345,7 @@ bool prepareOffscreen(render::Backend& backend,
     // Across the whole file, as the live view places it, whatever is isolated.
     render::applySection(section, *sceneBounds, out.view.uniforms);
     render::OverlayLayout layout;
-    if (geo_style_on_dark(options.look.style)) {
+    if (looks.style().dark) {
         layout.ink = render::kOverlayInkOnDark;
     }
     // Laid out cold, with no history: the same model, view and layer give the same picture. A
@@ -328,7 +357,9 @@ bool prepareOffscreen(render::Backend& backend,
         .sectionPlanes = {out.view.uniforms.sectionPlanes, out.view.uniforms.sectionPlaneCount},
         .markFocus = markFocus,
         .markHover = 0,
+        .focusDrawn = false,
         .style = looks.settings().style,
+        .styleData = &looks.style(),
         .insets = {},
         .keepOut = options.overlay ? render::overlayAreas(viewport, pixelsPerPoint, layout)
                                    : std::array<simd_float4, 2>{},
@@ -344,7 +375,8 @@ bool prepareOffscreen(render::Backend& backend,
             render::detailFrame(out.view, detail->camera, detail->rect, marks.reach(bounds));
     }
     const annotate::LabelLayout labels = annotate::layoutLabels(marks, labelView);
-    if (options.check_layout != GeoLayoutCheckNone && options.annotations != nullptr) {
+    if (options.check_layout != GeoLayoutCheckNone &&
+        (options.annotations != nullptr || options.drawings != nullptr)) {
         const annotate::LayoutProblems problems = annotate::checkLayout(marks, labelView, labels);
         std::optional<annotate::Steadiness> steadiness;
         if (options.check_layout == GeoLayoutCheckSteadiness) {
@@ -397,5 +429,7 @@ GeoRenderOptions geo_default_render_options(void) {
             .drawings = nullptr,
             .drawings_length = 0,
             .appearances = nullptr,
-            .appearances_length = 0};
+            .appearances_length = 0,
+            .style_data = nullptr,
+            .style_data_length = 0};
 }
