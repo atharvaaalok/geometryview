@@ -10,7 +10,9 @@
 #include "core/core.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
+#include <cmath>
 
 namespace geo::engine {
 namespace {
@@ -286,6 +288,53 @@ Core::HookSubject Core::partSubject(u32 id) const {
                         body->node, part->first.node, part->second);
     subject.occurrence = target->globalOccurrence;
     return subject;
+}
+
+void Core::emitPointer(std::string_view kind, double x, double y, GeoPointerButton button) {
+    static constexpr std::array<std::string_view, 4> kButtons = {"", "left", "right", "middle"};
+    static constexpr std::array<std::pair<u32, std::string_view>, 4> kModifiers = {{
+        {nav::kModifierShift, "shift"},
+        {nav::kModifierControl, "control"},
+        {nav::kModifierOption, "alt"},
+        {nav::kModifierCommand, "command"},
+    }};
+    const double scale = pixelsPerPoint_ > 0.0f ? double(pixelsPerPoint_) : 1.0;
+    std::string out = "{\"kind\": ";
+    json::writeString(out, kind);
+    out += fmt(", \"x\": {}, \"y\": {}", std::round(x / scale * 100.0) / 100.0,
+               std::round(y / scale * 100.0) / 100.0);
+    if (button > GeoButtonNone && u32(button) < kButtons.size()) {
+        out += ", \"button\": ";
+        json::writeString(out, kButtons[button]);
+    }
+    const auto list = [&](std::string_view name, auto&& each) {
+        out += fmt(", \"{}\": [", name);
+        bool first = true;
+        each([&](std::string_view word) {
+            out += first ? "" : ", ";
+            first = false;
+            json::writeString(out, word);
+        });
+        out += "]";
+    };
+    list("buttons", [&](auto&& say) {
+        for (u32 b = 1; b < kButtons.size(); ++b) {
+            if ((buttonsDown_ & (1u << b)) != 0) {
+                say(kButtons[b]);
+            }
+        }
+    });
+    list("modifiers", [&](auto&& say) {
+        for (const auto& [bit, word] : kModifiers) {
+            if ((pointerModifiers_ & bit) != 0) {
+                say(word);
+            }
+        }
+    });
+    out += ", \"under\": ";
+    out += markHover_ != 0 ? markSubject(markHover_ - 1).under : partSubject(hoveredId_).under;
+    out += "}";
+    emit(GeoEventPointer, out.c_str());
 }
 
 Core::HookSubject Core::hoverSubject() const {

@@ -654,6 +654,49 @@ test("protocol 2.2: a session's views, focus and hover go to the viewer checked,
   }
 });
 
+test("protocol 2.2: pointer and key events, to those subscribed, each hearing of its own drawn items alone", async () => {
+  const page = fakePage();
+  viewer.bridge.attach(page.connection);
+  const mine = await connect({ home, protocols: [2], client: { name: "pointer-mine" } });
+  const theirs = await connect({ home, protocols: [2], client: { name: "pointer-theirs" } });
+  const old = await connect({ home, protocols: [1], client: { name: "pointer-old" } });
+  const heard = { mine: [], theirs: [], keys: [] };
+  mine.on("pointer", (params) => heard.mine.push(params));
+  theirs.on("pointer", (params) => heard.theirs.push(params));
+  mine.on("key", (params) => heard.keys.push(params));
+  try {
+    assert.ok(mine.welcome.events.includes("pointer") && mine.welcome.events.includes("key"));
+    assert.ok(!old.welcome.events.includes("pointer"));
+    await assert.rejects(old.subscribe(["pointer"]), (error) => error.code === -32005);
+    assert.deepEqual(await mine.subscribe(["pointer", "key"]), { events: ["pointer", "key"] });
+    await theirs.subscribe(["pointer"]);
+    assert.deepEqual(page.asked.findLast((a) => a.method === "subscribe").params.events, ["key", "pointer"]);
+    await mine.request("draw.set", { id: "d", items: [{ kind: "point", at: [0, 0, 0] }] });
+    const owner = page.asked.findLast((a) => a.method === "drawing.set").params.owner;
+
+    // Over its drawn item: the item, to it; nothing, to the other.
+    page.emit("pointer", { kind: "down", x: 10, y: 20, button: "left", buttons: ["left"], modifiers: ["shift"],
+                           under: { owner, drawing: "d", item: 0 } });
+    assert.ok(await until(() => heard.mine.length === 1 && heard.theirs.length === 1));
+    assert.deepEqual(heard.mine[0], { kind: "down", x: 10, y: 20, button: "left", buttons: ["left"], modifiers: ["shift"],
+                                      under: { drawing: "d", item: 0 } });
+    assert.deepEqual(heard.theirs[0].under, {});
+    // Over a part: the part, to both.
+    page.emit("pointer", { kind: "move", x: 11, y: 21, buttons: [], modifiers: [], under: { document: 0, node: 3, part: 3, face: 1 } });
+    assert.ok(await until(() => heard.theirs.length === 2));
+    assert.deepEqual(heard.theirs[1].under, { document: 0, node: 3, part: 3, face: 1 });
+    page.emit("key", { key: "k", modifiers: ["shift"] });
+    assert.ok(await until(() => heard.keys.length === 1));
+    assert.deepEqual(heard.keys[0], { key: "k", modifiers: ["shift"] });
+    assert.equal(heard.theirs.length, 2);
+  } finally {
+    mine.close();
+    theirs.close();
+    old.close();
+    page.detach();
+  }
+});
+
 test("protocol 2: hooks are asked of their programs in the person's order; late three times, a hook is off", async () => {
   const page = fakePage();
   viewer.bridge.attach(page.connection);

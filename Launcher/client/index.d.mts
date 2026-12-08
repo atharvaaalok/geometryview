@@ -541,6 +541,20 @@ export interface Events {
   camera: Camera;
   style: { style: string; colour: string; dark: boolean };
   focus: Focus;
+  /** (api/2, 0.13) The person pressed, moved (at most once a frame) or released the pointer in the
+   *  view: where, in points; the button pressed or released, those held, the modifiers; and what
+   *  is under it, as hover asks it, a drawing's item only to the session that drew it. */
+  pointer: {
+    kind: "down" | "move" | "up";
+    x: number;
+    y: number;
+    button?: "left" | "right" | "middle";
+    buttons: Array<"left" | "right" | "middle">;
+    modifiers: Array<"shift" | "control" | "alt" | "command">;
+    under: HookUnder | Record<string, never>;
+  };
+  /** (api/2, 0.13) A key neither the viewer nor a program's command took: a letter or a digit. */
+  key: { key: string; modifiers: Array<"shift"> };
   /** One of this program's commands or controls used: sent whether subscribed to or not. */
   command: { command: string; panel?: string; value?: boolean | string };
   /** (api/2) A hook point is this session's no longer: three answers in a row were late. Sent

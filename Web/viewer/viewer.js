@@ -2048,6 +2048,15 @@ function bridgeHandlers() {
         case Events.Picked:
           emit("pick", pickWithPath(JSON.parse(event.message)));
           break;
+        // The pointer pressed, moved or released, and keys nothing took (protocol 2, 0.13).
+        case Events.Pointer: {
+          const { under, ...pointer } = JSON.parse(event.message);
+          emit("pointer", { ...pointer, under: pickWithPath(under ?? {}) });
+          break;
+        }
+        case Events.Key:
+          emit("key", JSON.parse(event.message));
+          break;
         case Events.CameraMoved:
           emit("camera", JSON.parse(event.message));
           break;
@@ -2130,7 +2139,8 @@ function bridgeHandlers() {
 
         async subscribe({ events = [] }) {
           wanted = new Set(events);
-          engine.setReports((wanted.has("camera") ? Reports.Camera : 0) | (wanted.has("pick") ? Reports.Picks : 0));
+          engine.setReports((wanted.has("camera") ? Reports.Camera : 0) | (wanted.has("pick") ? Reports.Picks : 0) |
+                            (wanted.has("pointer") ? Reports.Pointer : 0) | (wanted.has("key") ? Reports.Keys : 0));
           return {};
         },
 

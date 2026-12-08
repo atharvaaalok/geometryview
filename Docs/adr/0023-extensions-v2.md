@@ -800,9 +800,11 @@ viewer offers none of them, and its capability report lists none.
 - **Extra views:** built in 0.13 as the kit's detail views, `views.set {id, at, size, letter}`
   and `views.clear {id}`, one showing at a time. Not yet: a `rect` or `corner` of its own, a
   camera of its own, a caption, or several at once.
-- **Events:** `pointer {kind: down, move or up, x, y, buttons, modifiers}`, `move` only while
-  subscribed and at most once a frame; `key {key, modifiers}`, for keys it declared; `frame
-  {time}`, at most once a drawn frame, only while subscribed.
+- **Events:** built in 0.13: `pointer {kind, x, y, button, buttons, modifiers, under}`, a move at
+  most once a frame, said by the engine (GeoEventPointer) only while a session subscribes; and
+  `key {key, modifiers}` for the letters and digits nothing takes, the engine saying those no
+  program's command has (GeoEventKey). Not yet: `frame {time}`, and a program taking the pointer
+  whole (capture), to drag handles of its own.
 - **Hooks:** `hook.contextMenu {under}`, answered `{items: [{command, title}]}` and added to the
   viewer's.
 - **Drawing:** images. A drawn mesh's own edges and outline, and one without a cap, came in 0.13.

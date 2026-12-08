@@ -27,9 +27,12 @@ const kBufferedBytes = 4 << 20; // past this, events wait for the client to read
 const kQueuedEvents = 1000; // past this many waiting, a client that doesn't read is closed
 const kLayerIdLength = 64;
 // The newest of these wins while a client is behind: each says where something is now.
-const kCoalesced = new Set(["camera", "hover"]);
+const kCoalesced = new Set(["camera", "hover", "pointer.move"]);
 
 export const kEvents = ["model", "selection", "hover", "pick", "camera", "style", "focus"];
+// Version 2's (0.13): the pointer pressed, moved (at most once a frame) and released in the view,
+// with what is under it; and keys neither the viewer nor a program's command took.
+const kEvents2 = ["pointer", "key"];
 // Sent to the program whose command or control the person used, asked for or not.
 const kOwnEvents = ["command"];
 const kContexts = ["quiet", "glass", "hidden"]; // what a focus shows the rest as
@@ -189,7 +192,7 @@ export function welcome(version, surface = "browser", protocol = 1) {
       features: ["places", "show", "hover", "facts", "group", "detail"],
     },
     methods: two ? [...kMethods, ...kMethods2] : kMethods,
-    events: [...kEvents, ...kOwnEvents, ...(two ? kOwnEvents2 : [])],
+    events: [...kEvents, ...kOwnEvents, ...(two ? [...kEvents2, ...kOwnEvents2] : [])],
     ...(two ? {
       scene: { queries: kSceneQueries, triangles: kSceneTriangles },
       appearance: {
@@ -958,9 +961,10 @@ export class Sessions {
       case "subscribe": {
         const events = (Array.isArray(params.events) ? params.events : [])
           .filter((e) => !kOwnEvents.includes(e) && !kOwnEvents2.includes(e));
-        const unknown = events.filter((event) => !kEvents.includes(event));
+        const offered = session.protocol >= 2 ? [...kEvents, ...kEvents2] : kEvents;
+        const unknown = events.filter((event) => !offered.includes(event));
         if (unknown.length > 0) {
-          throw new ProtocolError(Codes.NotOffered, `Not offered: ${unknown.join(", ")}.`, { events: kEvents });
+          throw new ProtocolError(Codes.NotOffered, `Not offered: ${unknown.join(", ")}.`, { events: offered });
         }
         session.events = new Set(events);
         await this.#subscribe();
@@ -1749,6 +1753,16 @@ export class Sessions {
       const owner = [...this.#sessions].find((s) => s.id === params?.client && s.client);
       const { client, ...rest } = params ?? {};
       if (owner) this.#deliver(owner, event, { method: "command", params: rest });
+      return;
+    }
+    // The pointer: what is under it, as each session may hear of it; the newest move wins while a
+    // session is behind, a press or release never.
+    if (event === "pointer") {
+      for (const session of this.#sessions) {
+        if (!session.client || !session.events.has(event)) continue;
+        const said = { ...params, under: this.#forSession(session, this.#ownIds(session, params?.under ?? {})) };
+        this.#deliver(session, params?.kind === "move" ? "pointer.move" : event, { method: event, params: said });
+      }
       return;
     }
     for (const session of this.#sessions) {

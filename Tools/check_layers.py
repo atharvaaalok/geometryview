@@ -73,7 +73,7 @@ def check_file(path: Path, module: str, allowed: set[str]) -> list[str]:
 CAPABILITIES = "Engine/annotate/hooks.h"
 HUB = "Web/viewer/api/sessions.js"
 HUB_LISTS = re.compile(
-    r'const (kMethods2?|kEvents|kOwnEvents2?|kSceneQueries|kHookPoints)\s*=\s*\[(.*?)\]', re.DOTALL)
+    r'const (kMethods2?|kEvents2?|kOwnEvents2?|kSceneQueries|kHookPoints)\s*=\s*\[(.*?)\]', re.DOTALL)
 QUOTED = re.compile(r'"([a-z][a-zA-Z0-9.]*)"')
 VIRTUAL = re.compile(r'^\s*virtual\s[^;{]*?\b(\w+)\s*\(', re.MULTILINE)
 API_NAMES = re.compile(r'`([a-z][a-zA-Z0-9.]*)`')

@@ -59,7 +59,7 @@ adds:
 - `methods`: version 1's, the `scene` queries, `appearance.set`, `appearance.clear`, `draw.set`,
   `draw.clear`, `draw.focus`, `draw.hover`, `hooks.set`, `views.set`, `views.clear`, `camera.back`,
   and the HTML panels';
-- `events`: version 1's, and `hooks.off`.
+- `events`: version 1's, `pointer` and `key` (0.13), and `hooks.off`.
 
 A client that offers only `[1]` speaks version 1, and can't call version 2's methods (`-32601`).
 
@@ -496,6 +496,35 @@ main one, as the viewer does for an annotation's item it focuses.
 { "jsonrpc": "2.0", "id": 12, "method": "camera.back", "params": {} }
 ```
 
+## Events (0.13)
+
+`subscribe` takes two events more in version 2, beside version 1's:
+
+| Event | Params | When |
+|---|---|---|
+| `pointer` | `{kind, x, y, button?, buttons, modifiers, under}` | The person pressed (`down`), moved (`move`) or released (`up`) the pointer in the view. |
+| `key` | `{key, modifiers}` | A key neither the viewer nor any program's command took: a letter or a digit, with or without shift. |
+
+```json
+{ "jsonrpc": "2.0", "method": "pointer",
+  "params": { "kind": "down", "x": 412.5, "y": 230, "button": "left", "buttons": ["left"],
+              "modifiers": ["shift"], "under": { "drawing": "findings", "item": 3 } } }
+{ "jsonrpc": "2.0", "method": "key", "params": { "key": "k", "modifiers": [] } }
+```
+
+- **Where:** `x` and `y` in points from the view's top left, as `pick` takes them. `button` is the
+  one pressed or released, `left`, `right` or `middle`; `buttons`, those held after it; `modifiers`,
+  of `shift`, `control`, `alt` and `command`.
+- **`under`:** what hover found there, as a hook is asked it: a part, with its `face`; an
+  annotation item; this session's own drawn item as `{drawing, item}`, another's as `{}`; or
+  `{}` for nothing.
+- **A move at most once a frame,** the last, once hover has found what is under it. A press is
+  said before the viewer acts on it; a release, after. A session behind hears the newest move, and
+  every press and release.
+- **Nothing is taken:** the viewer still turns, selects and hovers as it would. A program that
+  wants a click for itself answers the `click` hook (below); taking the pointer whole, to drag a
+  handle of its own, is not yet offered.
+
 ## Hooks
 
 A hook point is something the viewer does that a program may do instead: what hover lights, what
@@ -754,7 +783,7 @@ beside version 2, and the handshake picks.
   `hooks.set`'s `scope`, `targets` and `faces`, listed in `hooks.scopes`, and the Annotations
   list's hover asked as hover; `lit` in a colour; `draw.focus` and `draw.hover`; `views.set`,
   `views.clear`, `camera.back` and `camera.frame`'s `turn`, the welcome's `views` and
-  `drawing.focusMeshes`.
+  `drawing.focusMeshes`; and the `pointer` and `key` events.
 - **2.1** (GeometryView 0.12) added to 2.0 (0.11): `files.read`, an open file's bytes, offered to
   the person's own programs and to packages whose manifest asks for `permissions.files: ["open"]`;
   and what version 1.2 added.

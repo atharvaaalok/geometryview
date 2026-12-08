@@ -27,6 +27,9 @@ What extensions still couldn't build.
   item's label as hovered; `camera.frame` takes `turn`, and `camera.back` goes back to the view
   the first such framing left. The built-in annotations use these and nothing else an extension
   can't: the layer check holds them to it.
+- **Pointer and key events** (protocol 2.2): a session subscribed to `pointer` hears each press,
+  release and move (a move at most once a frame) in the view, with the buttons, modifiers and what
+  is under it; one subscribed to `key` hears the letters and digits nothing else takes.
 
 ### Fixed
 

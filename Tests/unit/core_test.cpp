@@ -3427,6 +3427,73 @@ TEST_CASE("reports cost nothing until asked for: the camera once a frame it move
     CHECK(messagesOf(rig.host, GeoEventPicked).size() == 1);
 }
 
+TEST_CASE("the pointer and keys nothing took, said while programs hear them, a move once a frame") {
+    Rig rig;
+    rig.core.resize(800, 600, 2.0f);
+    rig.open();
+    while (rig.core.frame()) {
+    }
+    const auto said = [&](GeoEventKind kind) {
+        std::vector<std::string> out;
+        for (usize e = 0; e < rig.host.events.size(); ++e) {
+            if (rig.host.events[e] == kind) {
+                out.push_back(rig.host.messages[e]);
+            }
+        }
+        return out;
+    };
+    const auto at = [&](GeoPointerKind kind, GeoPointerButton button, float x, float y,
+                        u32 modifiers) {
+        rig.core.pointer({kind, button, x, y, 0, modifiers, 1.0});
+    };
+    // Not heard, nothing is said.
+    at(GeoPointerMove, GeoButtonNone, 100, 100, 0);
+    rig.core.frame();
+    CHECK(said(GeoEventPointer).empty());
+    CHECK_FALSE(rig.core.programKey("k"));
+    CHECK(said(GeoEventKey).empty());
+
+    rig.core.setReports(GeoReportPointer | GeoReportKeys);
+    // A press, at once, in points, with what hover found there.
+    rig.renderer.pixel = render::PixelHit{1, 10.0};
+    at(GeoPointerMove, GeoButtonNone, 400, 300, 0);
+    rig.core.frame();
+    REQUIRE(said(GeoEventPointer).size() == 1);
+    CHECK(said(GeoEventPointer)[0].starts_with(
+        R"({"kind": "move", "x": 200, "y": 150, "buttons": [], "modifiers": [], "under": {"document": 0)"));
+    at(GeoPointerDown, GeoButtonLeft, 400, 300, nav::kModifierShift);
+    REQUIRE(said(GeoEventPointer).size() == 2);
+    CHECK(said(GeoEventPointer)[1].starts_with(
+        R"({"kind": "down", "x": 200, "y": 150, "button": "left", "buttons": ["left"], "modifiers": ["shift"], "under": {"document": 0)"));
+    // Moves, however many, are said once a frame, the last.
+    at(GeoPointerMove, GeoButtonNone, 402, 300, nav::kModifierShift);
+    at(GeoPointerMove, GeoButtonNone, 404, 301, nav::kModifierShift);
+    CHECK(said(GeoEventPointer).size() == 2);
+    rig.core.frame();
+    REQUIRE(said(GeoEventPointer).size() == 3);
+    CHECK(said(GeoEventPointer)[2].starts_with(
+        R"({"kind": "move", "x": 202, "y": 150.5, "buttons": ["left"], "modifiers": ["shift"])"));
+    rig.core.frame();
+    CHECK(said(GeoEventPointer).size() == 3);
+    at(GeoPointerUp, GeoButtonLeft, 404, 301, 0);
+    REQUIRE(said(GeoEventPointer).size() == 4);
+    CHECK(said(GeoEventPointer)[3].starts_with(
+        R"({"kind": "up", "x": 202, "y": 150.5, "button": "left", "buttons": [], "modifiers": [])"));
+    rig.renderer.pixel.reset();
+
+    // A key no command has is said; one a command has is its command's alone.
+    rig.core.setPrograms(R"([{"client": 2, "name": "glint",
+        "commands": [{"id": "next", "title": "Next", "key": "n"}]}])");
+    CHECK_FALSE(rig.core.programKey("shift+k"));
+    REQUIRE(said(GeoEventKey).size() == 1);
+    CHECK(said(GeoEventKey)[0] == R"({"key": "k", "modifiers": ["shift"]})");
+    CHECK(rig.core.programKey("n"));
+    CHECK(said(GeoEventKey).size() == 1);
+    rig.core.setReports(0);
+    CHECK_FALSE(rig.core.programKey("k"));
+    CHECK(said(GeoEventKey).size() == 1);
+}
+
 TEST_CASE("programs' commands and panels are chrome: published, used and keyed, with no frame") {
     Rig rig;
     rig.core.resize(800, 600, 2.0f);

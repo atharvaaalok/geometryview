@@ -1881,7 +1881,8 @@ final class MainWindow: NSWindow {
                 refreshSelection()
             }
             showHover()
-        case .answer, .cameraMoved, .picked, .programs, .programCommand, .drawing, .hookAsk:
+        case .answer, .cameraMoved, .picked, .programs, .programCommand, .drawing, .hookAsk,
+            .pointer, .key:
             break  // for programs, above
         }
     }
@@ -2222,6 +2223,10 @@ extension MainWindow: ProgramsHost {
 
     func hooksSet(_ points: [String], camera: [String: Any]) {
         Automation.useHooks(points, camera: camera, in: self, viewport: viewport)
+    }
+
+    func keysHeard(_ heard: Bool) {
+        viewport.keysHeard = heard
     }
 
     func programKeys(_ list: [ProgramKeys]) {

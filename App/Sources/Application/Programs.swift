@@ -20,6 +20,9 @@ protocol ProgramsHost: AnyObject {
     /// The keys programs' commands were given, under each program's name, for the shortcuts sheet
     /// and the view's keys.
     func programKeys(_ programs: [ProgramKeys])
+    /// Whether programs hear keys nothing takes: the view gives every key a command could have to
+    /// the engine, which says those none has.
+    func keysHeard(_ heard: Bool)
     /// Programs' commands' toolbar buttons, as the engine granted them.
     func programButtons(_ buttons: [Toolbar.ProgramButton])
     /// Programs answer these hook points now; `camera` is the view as camera.get answers it.
@@ -234,6 +237,7 @@ final class Programs {
     private func hubChanged() {
         wanted = []
         engine.setReports(0)
+        host?.keysHeard(false)
         engine.setHooks(0)
         hookPoints = []
         host?.showPrograms([], disconnect: { _ in })
@@ -338,7 +342,10 @@ final class Programs {
             engine.setReports(
                 (wanted.contains("camera") ? GeoReportCamera.rawValue : 0)
                     | (wanted.contains("pick") ? GeoReportPicks.rawValue : 0)
+                    | (wanted.contains("pointer") ? GeoReportPointer.rawValue : 0)
+                    | (wanted.contains("key") ? GeoReportKeys.rawValue : 0)
             )
+            host?.keysHeard(wanted.contains("key"))
             return [String: Any]()
 
         case "open":
@@ -1239,6 +1246,16 @@ final class Programs {
         case .cameraMoved(let json):
             emit(
                 "camera",
+                (try? JSONSerialization.jsonObject(with: Data(json.utf8))) ?? [String: Any]()
+            )
+        case .pointer(let json):
+            var pointer =
+                (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+            pointer["under"] = withPaths(pointer["under"] as? [String: Any] ?? [:])
+            emit("pointer", pointer)
+        case .key(let json):
+            emit(
+                "key",
                 (try? JSONSerialization.jsonObject(with: Data(json.utf8))) ?? [String: Any]()
             )
         case .focusChanged(let focus):

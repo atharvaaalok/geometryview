@@ -263,6 +263,14 @@ typedef enum GeoEventKind {
     // pointer as JSON, as GeoAskPick answers it, a click's with "shift": true where extended,
     // and, with scopes given (geo_engine_set_hook_scopes), "for": the owners to ask, in order.
     GeoEventHookAsk = 21,
+    // With GeoReportPointer: the person pressed, moved or released the pointer in the view, a move
+    // at most once a frame; message, JSON {"kind": "down", "move" or "up", "x", "y" (points),
+    // "button" (down and up), "buttons" held, "modifiers", "under": what hover found there, as
+    // GeoEventHookAsk's, a drawing's item with its "owner"} (Docs/api/protocol-2.md, "Events").
+    GeoEventPointer = 22,
+    // With GeoReportKeys: a key nothing took, neither the host nor a program's command
+    // (geo_engine_program_key); message, JSON {"key", "modifiers"}.
+    GeoEventKey = 23,
 } GeoEventKind;
 
 #define GEO_NO_NODE UINT32_MAX
@@ -524,8 +532,10 @@ void geo_engine_query(GeoEngine* engine, uint32_t ask, const char* method, const
 
 /// Reports made as things happen, which cost nothing until asked for.
 typedef enum GeoReport {
-    GeoReportCamera = 1, // GeoEventCameraMoved
-    GeoReportPicks = 2,  // GeoEventPicked
+    GeoReportCamera = 1,  // GeoEventCameraMoved
+    GeoReportPicks = 2,   // GeoEventPicked
+    GeoReportPointer = 4, // GeoEventPointer
+    GeoReportKeys = 8,    // GeoEventKey
 } GeoReport;
 
 /// Which reports are made, as GeoReport bits; none, as at first, makes none.

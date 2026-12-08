@@ -461,6 +461,25 @@ void Core::frameIsolated() {
 
 void Core::pointer(const GeoPointerEvent& event) {
     lastActivity_ = host_.now();
+    pointerModifiers_ = event.modifiers;
+    if (event.kind == GeoPointerDown) {
+        buttonsDown_ |= 1u << event.button;
+    } else if (event.kind == GeoPointerUp) {
+        buttonsDown_ &= ~(1u << event.button);
+    } else if (event.kind == GeoPointerCancel) {
+        buttonsDown_ = 0;
+    }
+    if ((reports_ & GeoReportPointer) != 0) {
+        // A press is said before it does anything, with what hover found there; a release, its
+        // button let go; a move, once the next frame has found what is under it.
+        if (event.kind == GeoPointerDown || event.kind == GeoPointerUp) {
+            emitPointer(event.kind == GeoPointerDown ? "down" : "up", event.x, event.y,
+                        event.button);
+        } else if (event.kind == GeoPointerMove) {
+            pointerMoved_ = true;
+            host_.runFrames(true);
+        }
+    }
     if (event.kind == GeoPointerLeave) {
         cursorInside_ = false;
         updateHover();
@@ -2159,6 +2178,12 @@ render::ViewState Core::frameView() const {
 std::optional<Frame> Core::frame() {
     // The surface under a still pointer changes as the camera moves, so hover is checked here too.
     updateHover();
+    if (pointerMoved_) {
+        pointerMoved_ = false;
+        if ((reports_ & GeoReportPointer) != 0 && cursorInside_) {
+            emitPointer("move", cursorX_, cursorY_, GeoButtonNone);
+        }
+    }
     takeTriangleAnswer();
     if (!heldPicks_.empty()) {
         answerPicks();

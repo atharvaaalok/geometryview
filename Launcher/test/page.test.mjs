@@ -803,6 +803,59 @@ test("protocol 2.2: a program focuses its own item, shows a close view, frames t
   }
 });
 
+test("protocol 2.2: a program hears the pointer, a move once a frame, and the keys nothing takes", { skip: !enabled }, async () => {
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "listener" },
+                                 protocols: [2, 1] });
+  const page = await devtools();
+  const heard = { pointer: [], key: [] };
+  client.on("pointer", (params) => heard.pointer.push(params));
+  client.on("key", (params) => heard.key.push(params));
+  const waitFor = async (check, ms = 5000) => {
+    for (const end = Date.now() + ms; Date.now() < end;) {
+      if (check()) return true;
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    return check();
+  };
+  try {
+    await client.request("open", { path: model });
+    await new Promise((done) => setTimeout(done, 800));
+    const view = await client.request("camera.get");
+    const x = Math.round(view.clear.left + (view.viewport.width - view.clear.left - view.clear.right) / 2);
+    const y = Math.round(view.clear.top + (view.viewport.height - view.clear.top - view.clear.bottom) / 2);
+    await client.subscribe(["pointer", "key"]);
+    await page.move(x - 30, y);
+    await page.move(x, y);
+    assert.ok(await waitFor(() => heard.pointer.some((p) => p.kind === "move" && Math.abs(p.x - x) < 1)),
+              JSON.stringify(heard.pointer));
+    await page.click(x, y);
+    assert.ok(await waitFor(() => heard.pointer.some((p) => p.kind === "up")), JSON.stringify(heard.pointer));
+    const down = heard.pointer.find((p) => p.kind === "down");
+    const up = heard.pointer.find((p) => p.kind === "up");
+    assert.deepEqual([down.button, down.buttons, up.button, up.buttons], ["left", ["left"], "left", []]);
+    assert.ok(Math.abs(down.x - x) < 1 && Math.abs(down.y - y) < 1, JSON.stringify(down));
+    assert.ok(Number.isInteger(down.under.part) && Array.isArray(down.under.path), JSON.stringify(down));
+
+    // A key nothing takes is said; one the viewer takes isn't.
+    await page.key("j", "KeyJ");
+    assert.ok(await waitFor(() => heard.key.length === 1));
+    assert.deepEqual(heard.key[0], { key: "j", modifiers: [] });
+    await page.key("f", "KeyF");
+    await new Promise((done) => setTimeout(done, 300));
+    assert.equal(heard.key.length, 1);
+
+    // Unsubscribed, nothing more.
+    await client.subscribe([]);
+    const before = heard.pointer.length;
+    await page.move(x + 30, y);
+    await new Promise((done) => setTimeout(done, 300));
+    assert.equal(heard.pointer.length, before);
+  } finally {
+    page.close();
+    client.close();
+  }
+});
+
 test("protocol 2: geometry queries measure the model as drawn, read on the page from its cache file", { skip: !enabled }, async () => {
   const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "measurer" }, protocols: [2, 1] });
   const old = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "old" } });

@@ -281,6 +281,9 @@ final class ViewportView: NSView {
     /// The keys programs' commands were given, as programs name keys ("n", "shift+r"), each pressed
     /// through the engine to its command.
     var programKeys: Set<String> = []
+    /// Whether programs hear keys nothing takes: then every key a command could have goes to the
+    /// engine, which says those none has.
+    var keysHeard = false
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == Self.escapeKeyCode, onEscape?() == true {
@@ -299,7 +302,7 @@ final class ViewportView: NSView {
         let chord = KeyChord(key: key, modifiers: event.modifierFlags)
         guard let action = KeyMap.shared.action(for: chord) else {
             // Not the app's: a program's command may have it.
-            if let programKey = chord.programKey, programKeys.contains(programKey) {
+            if let programKey = chord.programKey, programKeys.contains(programKey) || keysHeard {
                 engine.programKey(programKey)
             } else {
                 super.keyDown(with: event)

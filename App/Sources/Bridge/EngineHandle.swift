@@ -54,6 +54,10 @@ enum EngineEvent: Sendable {
     /// A hook point programs answer asks what to do (GeoEventHookAsk): the ask's number, the
     /// GeoHook, and what is under the pointer, as JSON.
     case hookAsk(ask: UInt32, hook: UInt32, under: String)
+    /// The pointer pressed, moved or released, while programs asked to hear it (GeoEventPointer).
+    case pointer(json: String)
+    /// A key nothing took, while programs asked to hear keys (GeoEventKey).
+    case key(json: String)
 }
 
 /// A triangle of a mesh file, picked in triangle mode (GeoTriangleInfo).
@@ -677,6 +681,8 @@ private func receiveEngineEvent(context: UnsafeMutableRawPointer?, event: Unsafe
         translated = .trianglesChanged(selected: event.done, hovered: event.total != 0)
     case GeoEventDrawing: translated = .drawing(request: event.done, report: message)
     case GeoEventHookAsk: translated = .hookAsk(ask: event.done, hook: event.total, under: message)
+    case GeoEventPointer: translated = .pointer(json: message)
+    case GeoEventKey: translated = .key(json: message)
     default: translated = nil
     }
     if let translated {

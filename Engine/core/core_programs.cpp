@@ -68,6 +68,13 @@ bool Core::programKey(std::string_view key) {
     const std::optional<std::string> use = annotate::programKey(programs_, key);
     if (use) {
         emit(GeoEventProgramCommand, use->c_str());
+    } else if ((reports_ & GeoReportKeys) != 0 && !key.empty() && key.size() <= 16) {
+        // Nothing took it: said to programs that hear keys, as commands name keys ("shift+k").
+        const bool shift = key.starts_with("shift+");
+        std::string said = "{\"key\": ";
+        json::writeString(said, shift ? key.substr(6) : key);
+        said += shift ? R"(, "modifiers": ["shift"]})" : R"(, "modifiers": []})";
+        emit(GeoEventKey, said.c_str());
     }
     return use.has_value();
 }

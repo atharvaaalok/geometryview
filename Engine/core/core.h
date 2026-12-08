@@ -175,7 +175,8 @@ public:
     void setProgramsWidth(float width);
     /// The person used a program's control: an item's GeoTargetProgram target.
     void useProgram(u32 target);
-    /// A key none of the host's own took: true if a program's command has it.
+    /// A key none of the host's own took: true if a program's command has it. One none has is
+    /// said as GeoEventKey, while it is reported.
     bool programKey(std::string_view key);
     /// Sets the camera's fields that `camera.fields` names; flies there if `fly`.
     void setCamera(const GeoCamera& camera, bool fly);
@@ -732,6 +733,12 @@ private:
     /// Asks past their time take their defaults.
     void hookDeadlines(double now);
     u32 labelHover_ = 0;    // the item whose label shows as hovered though the pointer isn't on it
+    // ---- The pointer, for programs that hear it (GeoReportPointer)
+    u32 buttonsDown_ = 0;       // 1 << GeoPointerButton, for each held
+    u32 pointerModifiers_ = 0;  // as the last pointer event had them
+    bool pointerMoved_ = false; // a move not yet said: said once a frame, after hover is found
+    /// Says a pointer event: where, the buttons and modifiers, and what hover found there.
+    void emitPointer(std::string_view kind, double x, double y, GeoPointerButton button);
     std::string saidHover_; // what the last GeoEventHoverChanged said, to say each change once
     // The owner's section, drawn until you set one; whether its card shows, framed clear of.
     render::Section focusSection_;

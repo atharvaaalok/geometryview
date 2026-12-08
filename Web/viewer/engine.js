@@ -11,7 +11,7 @@ export const Events = Object.freeze({
   HoverChanged: 6, LooksChanged: 7, VisibilityChanged: 8, Annotations: 9, FocusChanged: 10,
   AnnotationLayers: 11, DetailChanged: 12, Answer: 13, CameraMoved: 14, Picked: 15,
   Programs: 16, ProgramsChanged: 17, ProgramCommand: 18, TrianglesChanged: 19, Drawing: 20,
-  HookAsk: 21,
+  HookAsk: 21, Pointer: 22, Key: 23,
 });
 // The hook points programs answer (engine.h's GeoHook), as `setHooks` takes them.
 export const Hooks = Object.freeze({ Hover: 1, Click: 2, Card: 4 });
@@ -20,7 +20,7 @@ export const SelectionModes = Object.freeze({ Faces: 0, Bodies: 1, Parts: 2, Tri
 const kHoveredTriangle = 0xFFFFFFFF;
 // What `ask` can ask, and the reports `setReports` turns on (engine.h).
 export const Questions = Object.freeze({ Camera: 0, Pick: 1, Selection: 2, Files: 3, Scene: 4, Query: 5 });
-export const Reports = Object.freeze({ Camera: 1, Picks: 2 });
+export const Reports = Object.freeze({ Camera: 1, Picks: 2, Pointer: 4, Keys: 8 });
 const kCameraFields = Object.freeze({ eye: 1, target: 2, up: 4, height: 8, fov: 16, projection: 32 });
 export const Actions = Object.freeze({
   Fit: 0, ClearSelection: 1, ToggleProjection: 2, ShowAll: 3, UnghostAll: 4, Isolate: 5,
