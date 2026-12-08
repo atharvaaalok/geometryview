@@ -62,6 +62,11 @@ offered what they do, hooks asked together, and tighter checks around extensions
 
 ### Fixed
 
+- **Every frame costs what 0.12's did again.** Since 0.13, drawn meshes with no outline and parts
+  lit in an extension's colour made every frame dearer, used or not: by 0.24–0.28 ms on WebGPU, and
+  0.17 ms on Metal for a 10M-triangle model. Neither costs anything now until it shows
+  (`Docs/measurements/extensions/release-0.14.0.md`).
+- **A long homepage** wraps inside an extension's page, rather than running past its edge.
 - **A layer file** whose id is in a program's form (`c1:…`) shows as the file's own.
 - **The TypeScript types** give protocol 2.2's and 2.3's fields and the package and launcher
   methods, and a test keeps them in step with protocol-2.md.
