@@ -466,8 +466,9 @@ test("protocol 2: appearances are their session's own, the last set wins, and th
   try {
     assert.ok(!old.welcome.methods.includes("appearance.set"));
     assert.ok(one.welcome.groups.includes("appearance"));
-    assert.deepEqual(one.welcome.appearance, { most: 64, parts: ["colour", "tone", "opacity", "hidden", "lit"],
-                                               faces: ["tone", "hidden", "lit"] });
+    assert.deepEqual(one.welcome.appearance, {
+      most: 64, parts: ["colour", "tone", "opacity", "quiet", "hidden", "lit"], faces: ["tone", "hidden", "lit"],
+    });
     await assert.rejects(old.request("appearance.set", { id: "a", items: [] }), (error) => error.code === -32601);
 
     // Each session's is its own; the report as the viewer gave it, less whose it is.

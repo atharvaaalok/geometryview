@@ -197,7 +197,7 @@ export function welcome(version, surface = "browser", protocol = 1) {
       scene: { queries: kSceneQueries, triangles: kSceneTriangles },
       appearance: {
         most: kAppearancesPerSession,
-        parts: ["colour", "tone", "opacity", "hidden", "lit"],
+        parts: ["colour", "tone", "opacity", "quiet", "hidden", "lit"],
         faces: ["tone", "hidden", "lit"],
       },
       drawing: {
