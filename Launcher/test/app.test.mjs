@@ -6,9 +6,9 @@
 //
 // It runs a copy of the release build, with GEOMETRYVIEW_E2E_APP=1, on a Mac. The copy is the
 // app as built but for three things: its own bundle id, so its settings and caches are its own and
-// nothing sent to it can reach the person's app; the network service may also read this test's run
-// folder, as it reads ~/.geometryview; and a probe helper for --network-probe, beside the importer
-// in the helper service. It is unregistered from Launch Services when done.
+// nothing sent to it can reach the person's app; the network service may also read this test's
+// run.json, as it reads ~/.geometryview/run.json; and a probe helper for --network-probe, beside the
+// importer in the helper service. It is unregistered from Launch Services when done.
 
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -22,7 +22,9 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { connect } from "../client/index.mjs";
 import { importModel, nativeAvailable, render } from "../src/native.mjs";
+import { writeRunFile } from "../src/run-file.mjs";
 import { startViewer } from "../src/web.mjs";
+import { acceptWebSocket } from "../src/websocket.mjs";
 import { boxMesh } from "./box-mesh.mjs";
 import { zip } from "./zip-writer.mjs";
 
@@ -96,9 +98,9 @@ before(async () => {
     <key>com.apple.security.app-sandbox</key><true/>
     <key>com.apple.security.network.client</key><true/>
     <key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
-    <array><string>/.geometryview/</string></array>
+    <array><string>/.geometryview/run.json</string></array>
     <key>com.apple.security.temporary-exception.files.absolute-path.read-only</key>
-    <array><string>${home}/</string></array>`));
+    <array><string>${home}/run.json</string></array>`));
   sign(service, join(copy, "Contents/XPCServices/GeometryViewNetwork.xpc"));
   sign(join(root, "App/Resources/GeometryView.entitlements"), copy);
   // A catalogue on this computer, in GeometryView's own's place: a style of someone's.
@@ -658,6 +660,29 @@ test("a program drives the Mac app through the launcher, and hears what happens 
   assert.ok(await until(() => said().trimEnd().endsWith("programs listed:"), 5000), said().slice(-400));
 });
 
+// What answers at a run.json's port but isn't a launcher of this app's: one from before the app
+// proved the token (it wants the token itself), or one that doesn't hold the token run.json has.
+// Each keeps what it heard.
+async function notTheLauncher(answer) {
+  const heard = [];
+  const server = createServer();
+  server.on("upgrade", (request, socket) => {
+    const connection = acceptWebSocket(request, socket);
+    if (!connection) return;
+    connection.onmessage = (text) => {
+      heard.push(text);
+      const id = JSON.parse(text).id ?? null;
+      connection.send(JSON.stringify(answer === "older"
+        ? { jsonrpc: "2.0", id, error: { code: -32001, message: "Say hello first, with the token." } }
+        : { jsonrpc: "2.0", id, result: { proof: "0".repeat(64), challenge: "1".repeat(64) } }));
+      if (answer === "older") connection.close(1008);
+    };
+    connection.onclose = () => {};
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  return { heard, port: server.address().port, close: () => new Promise((done) => server.close(done)) };
+}
+
 test("the Mac app joins a launcher by itself once a file is open, one that starts later too", { skip: !enabled }, async () => {
   // No launcher at first: the app opens its file on its own hub, and says so quietly.
   await viewer.close();
@@ -666,10 +691,30 @@ test("the Mac app joins a launcher by itself once a file is open, one that start
   const text = () => readFileSync(said, "utf8");
   const fresh = join(folder, "join.step");
   copyFileSync(model, fresh);
+  const older = await notTheLauncher("older");
+  const other = await notTheLauncher("other");
+  const token = "a".repeat(32);
   try {
     await run("open", ["-n", "-a", copy, "--env", `GEOMETRYVIEW_HOME=${home}`, "--stdout", said, "--stderr", said,
                        fresh, "--args", "--join-check"]);
     assert.ok(await until(() => /^programs could not join: GeometryView isn't running/m.test(text()), 60_000), text());
+    // A launcher from before the app proved the token: the app doesn't join it, and says why.
+    let gone = writeRunFile(home, { port: older.port, token, version: "0.13.1" });
+    assert.ok(await until(() => /^programs could not join: GeometryView's launcher here is older than this app/m.test(text()),
+                          15_000), text());
+    gone();
+    // What answers at run.json's port without the token: not joined either, and the app never
+    // proves the token to it.
+    gone = writeRunFile(home, { port: other.port, token, version: "0.13.1" });
+    assert.ok(await until(() => /^programs could not join: What answers on port \d+ didn't prove it holds the token/m.test(text()),
+                          15_000), text());
+    gone();
+    const heard = [...older.heard, ...other.heard];
+    assert.ok(heard.length >= 2, heard.join("\n"));
+    for (const hello of heard.map((h) => JSON.parse(h))) {
+      assert.deepEqual(Object.keys(hello.params).sort(), ["challenge", "viewer"], "a challenge, and nothing of the token");
+    }
+    assert.ok(!heard.some((h) => h.includes(token)));
     // A launcher starts: the app, told by its network service, joins it, and is its viewer.
     viewer = await startViewer({ home, runFile: true });
     assert.ok(await until(() => /^programs joined$/m.test(text()), 15_000), text());
@@ -679,6 +724,8 @@ test("the Mac app joins a launcher by itself once a file is open, one that start
     program.close();
   } finally {
     await quit();
+    await older.close();
+    await other.close();
   }
 });
 

@@ -1,20 +1,25 @@
+import CryptoKit
 import Foundation
 
 /// GeometryView's network service (ADR 0020, decision 11). It holds
-/// com.apple.security.network.client and may read ~/.geometryview, nothing else. The importer and
-/// the OCCT workers stay offline: the helper service starts them (ADR 0023, X5, which gave the app
-/// the network, for WebKit).
+/// com.apple.security.network.client and may read ~/.geometryview/run.json, nothing else. The
+/// importer and the OCCT workers stay offline: the helper service starts them (ADR 0023, X5, which
+/// gave the app the network, for WebKit).
 ///
-/// It joins the launcher on this computer (127.0.0.1 only) as a viewer, with the token in the
-/// launcher's run.json, and relays text between the launcher and the app. It reads nothing it
-/// relays, and never parses a model.
+/// It joins the launcher on this computer (127.0.0.1 only) as a viewer, by the token in the
+/// launcher's run.json: it sends a challenge, which the launcher answers with its proof of the
+/// token and a challenge of its own; only then does it answer with its own proof. The token itself
+/// is never sent there. Then it relays text between the launcher and the app. It reads nothing it
+/// relays but the hellos, and never parses a model.
 final class Link: NSObject, NetworkService, URLSessionWebSocketDelegate, @unchecked Sendable {
     private let connection: NSXPCConnection
     private let queue = DispatchQueue(label: "geo.network")
     private var session: URLSession?
     private var task: URLSessionWebSocketTask?
-    /// The launcher joined, while joined: its port and token.
+    /// The launcher joined, once it and the app have proved they hold the token: its port and token.
     private var joinedAt: (port: Int, token: String)?
+    /// The launcher being joined, until it has proved it holds the token: what proves it.
+    private var joining: (port: Int, token: String, challenge: String, version: String)?
     /// Extensions' sessions to the launcher's hub, and whether each has said its hello.
     private var sessions: [Int: (task: URLSessionWebSocketTask, greeted: Bool)] = [:]
 
@@ -55,11 +60,12 @@ final class Link: NSObject, NetworkService, URLSessionWebSocketDelegate, @unchec
             task.maximumMessageSize = 64 << 20
             self.session = session
             self.task = task
-            joinedAt = (port, token)
+            let challenge = Self.challenge()
+            joining = (port, token, challenge, version)
             task.resume()
             let hello: [String: Any] = [
                 "jsonrpc": "2.0", "id": 0, "method": "hello",
-                "params": ["token": token, "viewer": ["surface": "mac", "version": version]],
+                "params": ["challenge": challenge, "viewer": ["surface": "mac", "version": version]],
             ]
             let text = String(
                 decoding: try! JSONSerialization.data(withJSONObject: hello),
@@ -124,10 +130,94 @@ final class Link: NSObject, NetworkService, URLSessionWebSocketDelegate, @unchec
         }
         sessions = [:]
         joinedAt = nil
+        joining = nil
         task?.cancel(with: .normalClosure, reason: nil)
         task = nil
         session?.invalidateAndCancel()
         session = nil
+    }
+
+    // MARK: Proving the token
+
+    /// 32 random bytes, in hex.
+    private static func challenge() -> String {
+        SymmetricKey(size: .bits256).withUnsafeBytes { bytes in
+            bytes.map { String(format: "%02x", $0) }.joined()
+        }
+    }
+
+    /// Proof that `who` holds `token`, for `challenge`, as the launcher makes it (clients.mjs,
+    /// proofOf): HMAC-SHA256 under the token, of who and the challenge, in hex.
+    static func proof(_ token: String, _ who: String, _ challenge: String) -> String {
+        HMAC<SHA256>.authenticationCode(
+            for: Data("\(who):\(challenge)".utf8),
+            using: SymmetricKey(data: Data(token.utf8))
+        ).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Whether two proofs are the same, in a time that doesn't depend on where they differ.
+    private static func same(_ given: String, _ expected: String) -> Bool {
+        let a = Array(given.utf8)
+        let b = Array(expected.utf8)
+        guard a.count == b.count else {
+            return false
+        }
+        return zip(a, b).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
+    }
+
+    /// The launcher's answer to the app's challenge: its proof, which must be right, and its own
+    /// challenge, which the app's proof answers. Then the app has joined. Anything else, and it
+    /// leaves, the app told why.
+    private func answerChallenge(_ text: String, on task: URLSessionWebSocketTask) {
+        guard let joining else {
+            return
+        }
+        let message = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+        let result = message?["result"] as? [String: Any]
+        guard (message?["id"] as? Int) == 0, message?["error"] == nil,
+            let proof = result?["proof"] as? String,
+            let theirs = result?["challenge"] as? String, !theirs.isEmpty, theirs.count <= 256
+        else {
+            refuse(
+                "GeometryView's launcher here is older than this app, which no longer joins it: "
+                    + "update it with npx geometryview@latest, and start it again."
+            )
+            return
+        }
+        guard Self.same(proof, Self.proof(joining.token, "launcher", joining.challenge)) else {
+            refuse(
+                "What answers on port \(joining.port) didn't prove it holds the token in "
+                    + "GeometryView's run.json: the app doesn't join it."
+            )
+            return
+        }
+        let hello: [String: Any] = [
+            "jsonrpc": "2.0", "id": 0, "method": "hello",
+            "params": [
+                "proof": Self.proof(joining.token, "viewer", theirs),
+                "viewer": ["surface": "mac", "version": joining.version],
+            ],
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: hello) else {
+            refuse("The app couldn't answer the launcher.")
+            return
+        }
+        joinedAt = (joining.port, joining.token)
+        self.joining = nil
+        task.send(.string(String(decoding: data, as: UTF8.self))) { _ in }
+    }
+
+    /// Leaves the launcher being joined, and tells the app why, as the launcher's own refusal
+    /// would: the answer to its hello, an error.
+    private func refuse(_ why: String) {
+        NSLog("GeometryView's network service doesn't join the launcher: %@", why)
+        leaveNow()
+        let answer: [String: Any] = [
+            "jsonrpc": "2.0", "id": 0, "error": ["code": -32001, "message": why],
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: answer) {
+            viewer?.received(String(decoding: data, as: UTF8.self))
+        }
     }
 
     // MARK: Extensions' sessions
@@ -164,8 +254,12 @@ final class Link: NSObject, NetworkService, URLSessionWebSocketDelegate, @unchec
                     closeNow(id)
                     return
                 }
+                // The token only for an extension's session, as it says it is: the hub takes it
+                // as one, and offers it what an extension inside is offered, no more.
                 var params = hello["params"] as? [String: Any] ?? [:]
-                params["token"] = joinedAt.token
+                if params["inside"] is [String: Any] {
+                    params["token"] = joinedAt.token
+                }
                 hello["params"] = params
                 guard let data = try? JSONSerialization.data(withJSONObject: hello) else {
                     closeNow(id)
@@ -208,6 +302,11 @@ final class Link: NSObject, NetworkService, URLSessionWebSocketDelegate, @unchec
         task.receive { [self] result in
             guard task === self.task else { return }
             switch result {
+            case .success(.string(let text)) where joining != nil:
+                answerChallenge(text, on: task)
+                if task === self.task {
+                    receive(task)
+                }
             case .success(.string(let text)):
                 viewer?.received(text)
                 receive(task)
