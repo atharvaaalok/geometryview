@@ -851,6 +851,11 @@ typedef struct GeoRenderOptions {
     // `appearances_length` bytes of a JSON list of appearance.set params, or null for none.
     const char* appearances;
     size_t appearances_length;
+    // A style from an extension (Docs/api/style-1.schema.json), drawn in place of the look's own
+    // style as geo_engine_set_style_data draws it, the look's style its base: `style_data_length`
+    // bytes, or null for none. One that can't be read fails the picture, saying why.
+    const char* style_data;
+    size_t style_data_length;
 } GeoRenderOptions;
 
 /// The options gcli render starts from: 1600 by 1000 pixels at 2 per point, from the front right

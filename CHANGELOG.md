@@ -31,6 +31,8 @@ What extensions still couldn't build.
   style and size to the label layout's checks: fixed text over another, over the cube or off the
   view, service text and values as a layer's. A drawing's report now lists text with characters
   drawn as `?` (`missingGlyphs`).
+- **Pictures in an extension's style:** the engine's pictures (`GeoRenderOptions.style_data`) take
+  a style given as data, as the live view does.
 - **Pointer and key events** (protocol 2.2): a session subscribed to `pointer` hears each press,
   release and move (a move at most once a frame) in the view, with the buttons, modifiers and what
   is under it; one subscribed to `key` hears the letters and digits nothing else takes.
