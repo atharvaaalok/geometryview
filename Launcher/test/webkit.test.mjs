@@ -102,7 +102,7 @@ test("an extension inside the viewer runs in its sandbox in WebKit, and is stopp
         await new Promise((d) => setTimeout(d, 100));
       }
       return { checks, busy, seconds: (performance.now() - started) / 1000 };`);
-    assert.deepEqual(result.checks, { protocol: "2.1", origin: "null", idb: "SecurityError", opfs: "SecurityError",
+    assert.deepEqual(result.checks, { protocol: "2.2", origin: "null", idb: "SecurityError", opfs: "SecurityError",
                                       other: "refused", listed: "reached", open: -32005, wasm: "ran", eval: "EvalError",
                                       nested: "undefined/undefined", capture: "none", home: "refused" },
                      JSON.stringify(result));

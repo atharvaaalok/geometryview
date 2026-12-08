@@ -883,6 +883,11 @@ void Core::closeAll() {
         renderer_.syncMarks({});
         marksSent_ = false;
     }
+    if (outlinesSent_) {
+        renderer_.syncOutlines({});
+        outlinesSent_ = false;
+    }
+    outlineEye_.reset();
     marks_ = {};
     kitMarks_ = {};
     kitApart_ = false;
@@ -1001,6 +1006,7 @@ void Core::mergeMarks() {
         drawings_.build(scene_, marks_, drawnItems_);
     }
     markHover_ = 0;
+    outlineEye_.reset(); // found again for the next frame
     std::vector<MarkSegment> scratch;
     const std::span<const MarkSegment> upload = marks_.uploaded(scratch);
     if (marksSent_ || !upload.empty()) {
@@ -1195,6 +1201,26 @@ std::optional<render::PixelHit> Core::pixelAt(double x, double y) const {
         }
     }
     return renderer_.readPixel(int(x), int(y), depthDecoder_);
+}
+
+void Core::syncOutlines(const render::ViewState& view) {
+    const FrameUniforms& u = view.uniforms;
+    // A point, or in an orthographic view the way toward the eye.
+    const simd_float4 eye = u.perspective != 0
+                                ? simd_make_float4(u.eye.x, u.eye.y, u.eye.z, 1.0f)
+                                : simd_make_float4(-u.forward.x, -u.forward.y, -u.forward.z, 0.0f);
+    if (outlineEye_ && outlineEye_->x == eye.x && outlineEye_->y == eye.y &&
+        outlineEye_->z == eye.z && outlineEye_->w == eye.w) {
+        return;
+    }
+    outlineEye_ = eye;
+    std::vector<MarkSegment> scratch;
+    const std::span<const MarkSegment> upload =
+        marks_.outlined({simd_make_double3(eye.x, eye.y, eye.z), u.perspective != 0}, scratch);
+    if (outlinesSent_ || !upload.empty()) {
+        renderer_.syncOutlines(upload);
+        outlinesSent_ = !upload.empty();
+    }
 }
 
 void Core::syncLabels(const render::ViewState& view) {
@@ -1398,6 +1424,7 @@ void Core::presentMeshes(model::FaceState& state) const {
             if (flag != 0) {
                 state.set({u32(first + o), model::Target::kWholeOccurrence}, flag, true);
             }
+            state.setDrawn(u32(first + o), mesh.drawn); // its cap, edges and outline
             continue;
         }
         const u8 flag = mark >= marks_.items.size() ||
@@ -2142,6 +2169,7 @@ std::optional<Frame> Core::frame() {
     pendingInputTime_ = 0.0;
     depthDecoder_ = frame.view.depth;
     frame.detail = placeDetail(frame.view);
+    syncOutlines(frame.view);
     syncLabels(frame.view);
     if (scene_.hasGeometry() && overlayShown_) {
         frame.overlay = render::makeOverlay(camera_, viewport_, frame.view.uniforms.viewRotation,
@@ -2156,6 +2184,7 @@ std::vector<u8> Core::snapshot(bool withOverlay) {
     syncStateAndLooks();
     const render::ViewState view = frameView();
     const std::optional<render::DetailFrame> detail = placeDetail(view);
+    syncOutlines(view);
     syncLabels(view);
     render::Overlay overlay;
     if (withOverlay && scene_.hasGeometry() && overlayShown_) {

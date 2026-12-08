@@ -144,8 +144,9 @@ fn pullVertex(index: u32) -> SurfaceVertex {
     out.normal = frame.viewRotation * normal;
     out.id = o.idBase + face + 1u;
     out.world = world;
-    // Neighbouring bodies have different tags, unless their indices differ by a multiple of 127.
-    let tag = 1u + slot.x % kTagValues;
+    // Neighbouring bodies have different tags, unless their indices differ by a multiple of 126.
+    // One with no outline of its own has the quiet tag.
+    let tag = select(1u + slot.x % kTagValues, kTagQuiet, (state.flags & kStateNoOutline) != 0u);
     // An open surface, or a closed part opened by a hidden or ghosted face: its back faces are its
     // inside, and a cut through it has no cap.
     let open = select(0u, kFlagOpen, (d.flags & kDefinitionOpen) != 0u || opened);
@@ -667,7 +668,8 @@ fn shade(in: SurfaceVertex, frontFacing: bool, depth: f32, lines: f32) -> Surfac
             alpha = max(alpha, style.ghostAlpha) * 1.6;
         }
         // The tag says whether the skin dims what is behind; the cap bit is kept.
-        let body = 1u + ((tag & ~kTagCap) - 1u) % kGhostTagValues;
+        let value = tag & ~kTagCap;
+        let body = select(1u + (value - 1u) % kGhostTagValues, kGhostTagQuiet, value == kTagQuiet);
         let ghostTag = (tag & kTagCap) | select(0u, kTagSkin, skin) | body;
         return SurfaceOutput(vec4f(color, alpha), in.id, depth, vec2u(ghostTag));
     }

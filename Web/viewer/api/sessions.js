@@ -19,7 +19,7 @@ import { fileKind } from "./kinds.js";
 import { viewOf } from "./view.js";
 
 export const kProtocol = "1.2";
-export const kProtocol2 = "2.1";
+export const kProtocol2 = "2.2";
 const kMessageBytes = 16 << 20;
 const kRequestsPerSecond = 1000;
 const kOutstanding = 64; // requests a session may have waiting at once
@@ -190,6 +190,7 @@ export function welcome(version, surface = "browser", protocol = 1) {
         patterns: ["solid", "dashed", "phantom", "centre"],
         anchors: ["model", "view"],
         layouts: ["fixed", "service"],
+        mesh: ["cap", "edges", "outline"],
       },
       hooks: { points: kHookPoints, budgetMs: kHookBudgetMs },
       toolbar: { most: kMostToolbar, icons: kToolbarIcons },

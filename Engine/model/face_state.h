@@ -62,6 +62,9 @@ public:
     /// composed copy, as an extension's appearance or a drawing's mesh gives it. Neither undone nor
     /// summarised.
     void setFaded(u32 occurrence);
+    /// Adds how a drawing's mesh is drawn (kStateOpen, kStateNoEdges, kStateNoOutline) to an
+    /// occurrence: for a composed copy. Neither undone nor summarised.
+    void setDrawn(u32 occurrence, u32 flags);
 
     /// Sets `mask` on every occurrence whose entry in `keep` is 0, or that has none, in one pass:
     /// for a composed copy, as a focus's context hides or ghosts all but what it names.

@@ -7,6 +7,7 @@
 #include "annotate/address.h"
 #include "annotate/drawing.h"
 #include "annotate/marks.h"
+#include "annotate/mesh_edges.h"
 #include "base/types.h"
 #include "scene/scene.h"
 #include "shaders/shared/gpu_types.h"
@@ -70,6 +71,14 @@ struct DrawItem {
     u32 tickCount = 5;
     std::vector<double> ticks;
     DrawLook look;
+    // A mesh's: whether a section caps it where it cuts it, whether it is outlined, and its edges:
+    // the style's, none, or its own strokes, in `edgeLook`, found as it is set.
+    enum class Edges : u8 { Style, None, Own };
+    bool cap = true;
+    bool outline = true;
+    Edges edges = Edges::Style;
+    DrawLook edgeLook;
+    std::shared_ptr<const MeshEdges> meshEdges;
 };
 
 struct Drawing {

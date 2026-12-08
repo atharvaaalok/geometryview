@@ -7,6 +7,7 @@
 #pragma once
 
 #include "annotate/drawing.h"
+#include "annotate/mesh_edges.h"
 #include "base/types.h"
 #include "format/blob.h"
 #include "math/geometry.h"
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -113,7 +115,21 @@ struct MarkMesh {
     std::optional<u32> color; // a drawing's own, RGB in the low 24 bits; its tone's without
     float opacity = 1.0f;     // a drawing's own
     u32 field = kNoField;     // its place among Marks::fields, if values colour it
+    /// How a drawing's mesh is drawn beside its look: kStateOpen, kStateNoEdges, kStateNoOutline.
+    u32 drawn = 0;
     static constexpr u32 kNoField = 0xFFFFFFFF;
+};
+
+/// A drawing's mesh whose outline is drawn in its edges' look: found again for each view, from
+/// where the mesh turns away from the eye, and drawn as its edges' strokes are.
+struct MarkOutline {
+    u32 mark = 0;  // its item's place among the items
+    u32 flags = 0; // its strokes' MarkFlags
+    float width = 0.0f;
+    u32 color = 0;
+    u32 look = 0; // MarkLookBits; a pattern's place among Marks::patterns
+    std::shared_ptr<const MeshEdges> edges;
+    std::vector<std::array<float, 12>> placements;
 };
 
 /// A drawing's mesh's values, one a point as its mesh was asked for, drawn through a colour map:
@@ -135,6 +151,7 @@ struct Marks {
     std::vector<MarkText> texts; // dimensions' values, in the order of their lines
     std::vector<MarkPin> pins;   // in the order of the items
     std::vector<MarkLabel> labels; // drawings' fixed text
+    std::vector<MarkOutline> outlines; // drawings' meshes outlined in their own look
     /// The meshes for an importer to pack (format/mesh_request.h); empty if there are none.
     std::vector<u8> meshRequest;
 
@@ -151,6 +168,9 @@ struct Marks {
     /// The segments as the renderer takes them: the patterns first, where their strokes find
     /// them, in `scratch`; without patterns, the segments themselves.
     std::span<const MarkSegment> uploaded(std::vector<MarkSegment>& scratch) const;
+    /// The outlines seen from `eye`, as the renderer takes them: the patterns first, as in
+    /// `uploaded`, then the strokes, in `out`; none without strokes.
+    std::span<const MarkSegment> outlined(const Eye& eye, std::vector<MarkSegment>& out) const;
 
 private:
     std::optional<Aabb> extent_; // of all the marks

@@ -2,10 +2,14 @@
 // read with a common look and items' own over it, what can't be drawn skipped and said, limits
 // refusing the whole, and the items built into marks with their explicit looks, after the kit's.
 #include "annotate/drawings.h"
+#include "base/fmt.h"
 #include "render/colour_maps.h"
 
 #include <doctest/doctest.h>
 
+#include <cmath>
+#include <numbers>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -450,4 +454,185 @@ TEST_CASE("a mesh given by its id alone keeps the points and triangles of the la
     const std::string other = drawings.set(
         "c2", read(R"({"id": "sim", "items": [{"kind": "mesh", "id": "sheet"}]})"), scene);
     CHECK(other.find("has no mesh sheet") != std::string::npos);
+}
+
+TEST_CASE(
+    "a mesh's cap, outline and edges: read, refused where not a mesh's, and its edges' look") {
+    const Drawing drawing = read(R"({"id": "d", "look": {"width": 2}, "items": [
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "colour": "#2060d0", "opacity": 0.35, "cap": false, "outline": false,
+         "edges": {"pattern": "phantom", "hidden": "faint"}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "edges": false},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "tone": "caution", "edges": {"colour": "#ff0000", "opacity": 0.5, "width": 3}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "cap": "no"},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "edges": "dashed"},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "edges": {"frame": {"part": "#5"}}},
+        {"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "triangles": [0, 1, 2],
+         "edges": {"width": 0}},
+        {"kind": "line", "points": [[0, 0, 0], [1, 0, 0]], "edges": false},
+        {"kind": "point", "at": [0, 0, 0], "cap": false},
+        {"kind": "mesh", "id": "kept", "edges": {}, "outline": true}]})");
+    CHECK(drawing.skipped == std::vector<std::string>{
+                                 "Item 3: its cap is not true or false.",
+                                 "Item 4: its edges are not a look, nor false.",
+                                 "Item 5: its edges' frame is the mesh's.",
+                                 "Item 6: its edges' width is not above 0 and at most 100 points.",
+                                 "Item 7: a line has no edges; a mesh has.",
+                                 "Item 8: a point has no cap; a mesh has.",
+                             });
+    // A phantom: no cap, no outline, its own edges in the pattern named, faint where hidden; in
+    // the mesh's colour and the drawing's width, at an opacity of 1 where the mesh is faint.
+    const DrawItem& phantom = drawing.items[0];
+    CHECK_FALSE(phantom.cap);
+    CHECK_FALSE(phantom.outline);
+    CHECK(phantom.edges == DrawItem::Edges::Own);
+    CHECK(phantom.edgeLook.dashes == std::vector<float>{14, 2, 2, 2, 2, 2});
+    CHECK(phantom.edgeLook.hidden == kHiddenFaint);
+    CHECK(phantom.edgeLook.color == phantom.look.color);
+    CHECK(phantom.edgeLook.width == 2.0f);
+    CHECK(phantom.edgeLook.opacity == 1.0f);
+    CHECK(phantom.look.opacity == 0.35f);
+    CHECK(drawing.items[1].edges == DrawItem::Edges::None);
+    CHECK(drawing.items[1].cap);
+    CHECK(drawing.items[1].outline);
+    // Its edges' own colour over the mesh's tone, their opacity and width their own.
+    const DrawLook& own = drawing.items[2].edgeLook;
+    CHECK(own.color == 0xFF0000FFu);
+    CHECK(own.opacity == 0.5f);
+    CHECK(own.width == 3.0f);
+    CHECK(drawing.items[9].kept);
+    CHECK(drawing.items[9].edges == DrawItem::Edges::Own);
+}
+
+TEST_CASE("a mesh drawn with its own edges: its creases as strokes, its outline kept for a view") {
+    const scene::Scene scene;
+    Drawings drawings;
+    // A box, each face its own four points.
+    std::string positions, triangles;
+    const int c[8][3] = {{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0},
+                         {0, 0, 2}, {2, 0, 2}, {2, 2, 2}, {0, 2, 2}};
+    const int faces[6][4] = {{0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4},
+                             {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}};
+    for (int f = 0; f < 6; ++f) {
+        for (const int k : faces[f]) {
+            positions +=
+                fmt("{}{}, {}, {}", positions.empty() ? "" : ", ", c[k][0], c[k][1], c[k][2]);
+        }
+        const int b = 4 * f;
+        triangles += fmt("{}{}, {}, {}, {}, {}, {}", triangles.empty() ? "" : ", ", b, b + 1, b + 2,
+                         b, b + 2, b + 3);
+    }
+    const auto box = [&](const std::string& more) {
+        return fmt(R"({{"kind": "mesh", "id": "box", "positions": [{}], "triangles": [{}]{}}})",
+                   positions, triangles, more);
+    };
+    drawings.set("c1",
+                 read(fmt(R"({{"id": "d", "items": [{}, {}]}})",
+                          box(R"(, "colour": "#2060d0", "opacity": 0.35, "cap": false,
+                                 "edges": {"pattern": "dashed", "width": 1.5})"),
+                          R"({"kind": "mesh", "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0],
+                              "triangles": [0, 1, 2], "edges": false, "outline": false})")),
+                 scene);
+    Marks marks;
+    std::vector<DrawnItem> items;
+    drawings.build(scene, marks, items);
+    REQUIRE(marks.meshes.size() == 2);
+    CHECK(marks.meshes[0].drawn == (kStateOpen | kStateNoEdges | kStateNoOutline));
+    CHECK(marks.meshes[1].drawn == (kStateNoEdges | kStateNoOutline));
+    // Its twelve edges, one stroke each, in its colour at full opacity, dashed, as the mesh's item.
+    REQUIRE(marks.segments.size() == 12);
+    REQUIRE(marks.patterns.size() == 1);
+    for (const MarkSegment& s : marks.segments) {
+        CHECK(s.mark == 0);
+        CHECK((s.flags & kMarkOwn) != 0);
+        CHECK((s.flags & kMarkToneColor) == 0);
+        CHECK(s.color == 0xFFD06020u);
+        CHECK(s.b.w == 1.5f);
+        CHECK((s.look & kMarkPatternMask) == 1);
+        const simd_float4 d = s.b - s.a;
+        CHECK(std::abs(d.x) + std::abs(d.y) + std::abs(d.z) == 2.0f); // along one axis
+    }
+    // Its outline is the view's to find: none across a box's faces, from anywhere.
+    REQUIRE(marks.outlines.size() == 1);
+    CHECK(marks.outlines[0].mark == 0);
+    CHECK(marks.outlines[0].placements.size() == 1);
+    std::vector<MarkSegment> outlined;
+    CHECK(marks.outlined({simd_make_double3(9, -5, 4), true}, outlined).empty());
+
+    // Its edges stay found as the mesh is drawn again by its id; drawn without its own, they go.
+    const MeshEdges* found = marks.outlines[0].edges.get();
+    drawings.set("c1", read(R"({"id": "d", "items": [{"kind": "mesh", "id": "box",
+                                  "edges": {"pattern": "dashed"}}]})"),
+                 scene);
+    Marks again;
+    drawings.build(scene, again, items);
+    REQUIRE(again.outlines.size() == 1);
+    CHECK(again.outlines[0].edges.get() == found);
+    CHECK(again.meshRequest.size() > 0);
+    drawings.set("c1", read(R"({"id": "d", "items": [{"kind": "mesh", "id": "box"}]})"), scene);
+    Marks plain;
+    drawings.build(scene, plain, items);
+    CHECK(plain.outlines.empty());
+    CHECK(plain.segments.empty());
+    CHECK(plain.meshes[0].drawn == 0);
+}
+
+TEST_CASE("a mesh's outline from an eye: strokes in its edges' look, after the patterns") {
+    const scene::Scene scene;
+    Drawings drawings;
+    // The side of a tube, 32 facets round, radius 10.
+    std::string positions, triangles;
+    for (int k = 0; k < 32; ++k) {
+        const double a = 2.0 * std::numbers::pi * k / 32;
+        positions += fmt("{}{}, {}, 0, {}, {}, 10", positions.empty() ? "" : ", ", 10 * std::cos(a),
+                         10 * std::sin(a), 10 * std::cos(a), 10 * std::sin(a));
+        const int i = 2 * k, j = 2 * ((k + 1) % 32);
+        triangles += fmt("{}{}, {}, {}, {}, {}, {}", triangles.empty() ? "" : ", ", i, j, j + 1, i,
+                         j + 1, i + 1);
+    }
+    drawings.set("c1",
+                 read(fmt(R"({{"id": "d", "items": [{{"kind": "mesh", "positions": [{}],
+                     "triangles": [{}], "tone": "note", "edges": {{"pattern": "phantom"}},
+                     "frame": {{"part": "#1"}}}}, {{"kind": "line", "points": [[0, 0, 0], [1, 0, 0]],
+                     "pattern": "dashed"}}]}})",
+                          positions, triangles)),
+                 scene);
+    // Its frame resolves to nothing in an empty scene: not drawn, no outline.
+    Marks none;
+    std::vector<DrawnItem> items;
+    drawings.build(scene, none, items);
+    CHECK(none.outlines.empty());
+
+    drawings.set("c1",
+                 read(fmt(R"({{"id": "d", "items": [{{"kind": "line", "points": [[0, 0, 0],
+                     [1, 0, 0]], "pattern": "dashed"}}, {{"kind": "mesh", "positions": [{}],
+                     "triangles": [{}], "tone": "caution", "edges": {{"pattern": "phantom"}}}}]}})",
+                          positions, triangles)),
+                 scene);
+    Marks marks;
+    drawings.build(scene, marks, items);
+    REQUIRE(marks.patterns.size() == 2); // the line's, then the edges'
+    REQUIRE(marks.outlines.size() == 1);
+    const usize rims = marks.segments.size() - 1; // after the line's stroke
+    CHECK(rims == 64);
+    std::vector<MarkSegment> outlined;
+    const std::span<const MarkSegment> seen =
+        marks.outlined({simd_make_double3(1, 0, 0), false}, outlined);
+    // The patterns, where strokes find them, then two lines along its sides.
+    REQUIRE(seen.size() == 2 + 2);
+    CHECK(strokeOf(seen[0]) == kStrokeNone);
+    CHECK(strokeOf(seen[1]) == kStrokeNone);
+    for (usize k = 2; k < 4; ++k) {
+        CHECK(seen[k].mark == 1);
+        CHECK((seen[k].flags & kMarkToneColor) != 0);
+        CHECK((seen[k].flags & kMarkToneMask) == u32(Tone::Caution));
+        CHECK((seen[k].look & kMarkPatternMask) == 2);
+        CHECK(std::abs(std::abs(seen[k].a.y) - 10.0f) < 1e-4f);
+        CHECK(std::abs(seen[k].a.z - seen[k].b.z) == 10.0f);
+    }
 }

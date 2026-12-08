@@ -146,7 +146,7 @@ base, and the iPhone, with no launcher, has no packages until X8.
 
 **As built (X2, meshes):**
 - **`{kind: "mesh", positions, triangles}`** in a drawing, in the model or a frame's placements,
-  never on the view. `edges` (crease, all, none) waits: a mesh is outlined as parts are.
+  never on the view. A mesh is outlined as parts are; its own edges came in 0.13 (below).
 - **Packed with the layers' meshes in one request.** `Drawings::build` reads the kit's request back
   and writes it again with the drawings' meshes after it, so the importer packs both into the one
   annotation document the renderer already draws. Drawn again with the same points, nothing is
@@ -156,6 +156,23 @@ base, and the iPhone, with no launcher, has no packages until X8.
   kit's quiet look and context for a drawn mesh. Below an opacity of 1 the mesh is ghosted, so the
   pointer passes through it, as through a fainter part.
 - **Hover and pick go to the owner** through the marks' items, as a drawing's strokes do.
+
+**As built (0.13, phantoms):**
+- **`cap: false`** opens the mesh as a hidden face opens a part: a state bit, `kStateOpen`, that
+  `kStateOpened` takes in, so it draws both sides and has no cap, in both renderers. A look, not
+  geometry: drawn again with another cap, nothing is packed again.
+- **`edges: {look}`** draws the mesh's creases and border as the drawing's own strokes, with every
+  look a line has. They are found once, as the mesh is set (`annotate/mesh_edges.h`): its points
+  welded as the importer welds them, a crease where faces meet at 30 degrees or more.
+- **Its outline in that look** is found again whenever the eye moves, from the smooth edges whose
+  two triangles face either way, joined into lines so a pattern runs on along them. Those strokes
+  are a second marks buffer (`Backend::syncOutlines`), so a turning view sends only them, not every
+  layer's marks. The GPU's own outline can't be dashed: it is a change of tag between pixels.
+- **`outline: false`** gives the mesh's occurrences the quiet tag (`kTagQuiet`, the last of the
+  red tags, and `kGhostTagQuiet` of the green). Compositing draws a line at a quiet body's border
+  only where the other body is nearer, so a part in front keeps its outline. Ordinary tags now run
+  from 1 to 126, and ghosts' from 1 to 62.
+- **`edges: false`**, and `edges` with a look, set `kStateNoEdges`, which the edge passes skip.
 
 **As built (X2, fields):**
 - **Fields are on drawn meshes, not on the model's parts.** A part's packed vertices are welded,
@@ -689,7 +706,8 @@ sheet of its own.
   place, through Drawing, and clears them after. No core feature.
 - **A "light" hover:** the `hover` hook answers "light these occurrences, in this colour at 30%".
 - **Phantom meshes (another position of a part):** a mesh with opacity 0.35, dashed edges and
-  `hide: faint`, through Drawing.
+  `hide: faint`, through Drawing. *Built (0.13):* `cap: false`, `edges` with a look of their own,
+  and `outline` (below, "As built (0.13, phantoms)").
 - **Dimension stand-offs:** lines and text placed by the linter with offsets in points, using the
   label service for the value if it likes.
 
@@ -715,7 +733,7 @@ pin looks if they want them.
 |---|---|---|
 | X0 | This ADR, and its drafts made the reference | Built: the drafts became the reference documents above, and went |
 | X1 | The kit split: the annotate code onto a capability layer and hook points, no visible change; the layer check keeps the kit to them | Built, but for four capabilities the kit still calls privately (below) |
-| X2 | `api/2` Appearance and Drawing with explicit looks; colour maps and a legend; the cost of replacing a large mesh each time step | Built: appearances, drawings of lines, points, text, meshes and legends, colour maps; not images, nor a drawn mesh's own edges |
+| X2 | `api/2` Appearance and Drawing with explicit looks; colour maps and a legend; the cost of replacing a large mesh each time step | Built: appearances, drawings of lines, points, text, meshes and legends, colour maps; a drawn mesh's own edges, outline and cap in 0.13; not images |
 | X3 | Hooks, from outside; the person's order | Built: hover, click, card, toolbar; the order in the Programs view |
 | X4 | The inside runtime on the page and the iPhone: a frame with an opaque origin per extension, its Worker inside; permissions | Built: the sandbox, one hub a viewer, network origins, budgets, safe mode |
 | X5 | The Mac runtime: the spike (a hover's round trip within 4 ms, start cost, memory), then the hidden WKWebView, or JavaScriptCore if it doesn't fit | Built: WebKit, the app with the network and the helpers behind an offline service; both hubs |
@@ -743,8 +761,7 @@ viewer offers none of them, and its capability report lists none.
   {time}`, at most once a drawn frame, only while subscribed.
 - **Hooks:** `hook.contextMenu {under}`, answered `{items: [{command, title}]}` and added to the
   viewer's.
-- **Drawing:** images; a drawn mesh's own edges and outline, and one drawn without a cap where the
-  section cuts it.
+- **Drawing:** images. A drawn mesh's own edges and outline, and one without a cap, came in 0.13.
 - **The kit's last private calls (X1):** detail views, the others stepping back while one is in
   focus, hovering its own marks, and framing with a turn. Each becomes a method of `api/2`; then the
   layer check keeps the kit to them.

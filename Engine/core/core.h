@@ -283,6 +283,9 @@ private:
     void syncScene();
     /// Lays the labels out for the view, and gives the renderer them if they changed.
     void syncLabels(const render::ViewState& view);
+    /// Drawings' meshes outlined in their own look, as seen from `view`'s eye: found again only
+    /// when the eye or the marks changed.
+    void syncOutlines(const render::ViewState& view);
     annotate::LabelView labelView(const render::ViewState& view) const;
     /// Where the detail view the hook points' owner gives goes in a frame of `view`, kept for the
     /// labels and picks, and its own frame; none where it has no room or the view shows its spot as
@@ -534,6 +537,10 @@ private:
     annotate::Marks kitMarks_;
     bool kitApart_ = false;
     bool marksSent_ = false; // the renderer holds some
+    // The eye the outlines the renderer holds were found from, none if it holds none or the marks
+    // changed since.
+    std::optional<simd_float4> outlineEye_;
+    bool outlinesSent_ = false;
     annotate::Drawings drawings_;
     // Extensions' appearances, and what they give together, applied over the kit's presentation.
     annotate::Appearances appearances_;

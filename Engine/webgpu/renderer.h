@@ -35,6 +35,7 @@ public:
     void setStyle(const StyleUniforms& style, bool physical) override;
     void syncLooks(std::span<const u16> lookOfOccurrence, std::span<const u32> palette) override;
     void syncMarks(std::span<const MarkSegment> segments) override;
+    void syncOutlines(std::span<const MarkSegment> segments) override;
     void queryTriangle(const TriangleQuery& query) override;
     std::optional<TriangleAnswer> triangleAnswer() const override;
     void syncTriangleMarks(std::span<const TriangleMark> selected, bool hovered) override;

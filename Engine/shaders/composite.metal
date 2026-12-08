@@ -46,6 +46,14 @@ static inline float pixelWorld(float z, constant FrameUniforms& frame) {
 }
 
 // Coverage of a line `width` pixels wide whose middle is `distance` pixels away.
+// A body with no outline of its own (kTagQuiet), in red, or a ghost's in green.
+static inline bool quietSolid(uint tag) {
+    return (tag & ~uint(kTagCap)) == kTagQuiet;
+}
+static inline bool quietGhost(uint tag) {
+    return (tag & kTagShell) == 0 && (tag & kGhostTagQuiet) == kGhostTagQuiet;
+}
+
 static inline float lineCover(float width, float distance) {
     return 1.0 - smoothstep(0.5 * width - 0.5, 0.5 * width + 0.5, distance);
 }
@@ -78,13 +86,22 @@ fragment CompositeOut compositeFragment(float4 position [[position]],
             // Against the background a line is as heavy as the silhouette, and so is a cut face
             // against an uncut surface, as on a drafted section. Between bodies it is the lighter
             // part line, so two cut parts side by side keep their colour between the lines.
-            if (n.r != c.r) {
+            // At a quiet body's border, the line is the nearer body's: none where it is the
+            // quiet one, nor against the background.
+            bool drawn = n.r != c.r;
+            if (drawn && (quietSolid(c.r) || quietSolid(n.r))) {
+                // Depth is stored reversed: the nearer is the greater.
+                const bool nearer =
+                    n.r == 0 || (c.r != 0 && depths.read(at(p)).r >= depths.read(at(p + o)).r);
+                drawn = !quietSolid(nearer ? c.r : n.r);
+            }
+            if (drawn) {
                 const bool background = c.r == 0 || n.r == 0;
                 const bool cut = ((c.r ^ n.r) & kTagCap) != 0;
                 solid = max(solid, lineCover(background || cut ? style.silhouette : style.partLine,
                                              distance));
             }
-            if (n.g != c.g) {
+            if (n.g != c.g && !quietGhost(c.g) && !quietGhost(n.g)) {
                 // The shell's outline is stronger than a ghost's, at the shell's own opacity, but
                 // never weaker than 0.6 k.
                 const bool background = c.g == 0 || n.g == 0;
@@ -97,7 +114,8 @@ fragment CompositeOut compositeFragment(float4 position [[position]],
     // A body folding in front of itself, such as a boss before its own plate: a step in depth
     // within one body. A step, not a kink: the second difference must be large in world terms and
     // large against the slope, so a curved surface seen edge on does not ink its facets.
-    if (kOutlines && style.fold > 0.0 && c.r != 0 && (c.r & kTagCap) == 0 && solid < 1.0) {
+    if (kOutlines && style.fold > 0.0 && c.r != 0 && (c.r & kTagCap) == 0 && !quietSolid(c.r) &&
+        solid < 1.0) {
         const int s = max(1, int(round(style.pixelsPerPoint)));
         const int2 left = p - int2(s, 0), right = p + int2(s, 0);
         const int2 down = p + int2(0, s), up = p - int2(0, s);

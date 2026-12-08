@@ -84,7 +84,8 @@
         "patterns": { "$ref": "#/$defs/names" },
         "anchors": { "$ref": "#/$defs/names" },
         "layouts": { "$ref": "#/$defs/names" },
-        "maps": { "$ref": "#/$defs/names" }
+        "maps": { "$ref": "#/$defs/names" },
+        "mesh": { "description": "A mesh's own looks beside its colour, tone and opacity: cap, edges and outline (0.13).", "$ref": "#/$defs/names" }
       }
     },
     "toolbar": {

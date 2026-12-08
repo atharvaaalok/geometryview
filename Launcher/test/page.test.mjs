@@ -633,7 +633,7 @@ test("protocol 2: a program draws on the model and the view, and hears of its it
     return check();
   };
   try {
-    assert.equal(client.welcome.protocol, "2.1");
+    assert.equal(client.welcome.protocol, "2.2");
     const { min, max } = await client.request("open", { path: model });
     const middle = min.map((v, k) => (v + max[k]) / 2);
     await page.key("f", "KeyF");
@@ -1127,7 +1127,7 @@ test("an extension inside the viewer runs in a sandbox, through the launcher's h
   const network = await origins();
   try {
     const { values, pressed } = await insideChecks(page, network);
-    assert.equal(values.protocol, "2.1");
+    assert.equal(values.protocol, "2.2");
     assert.equal(values.inside, "dev.geometryview.checks");
     assert.equal(values.origin, "null", "an opaque origin");
     assert.equal(values.idb, "SecurityError", "none of the page's storage");
@@ -1187,7 +1187,7 @@ test("an extension inside a page with no launcher has the page's own hub", { ski
   try {
     await page.until(`typeof geometryViewExtensions === "object"`);
     const { values, pressed } = await insideChecks(page, network);
-    assert.equal(values.protocol, "2.1");
+    assert.equal(values.protocol, "2.2");
     assert.equal(values.origin, "null");
     assert.equal(values.idb, "SecurityError");
     assert.equal(values.other, "refused");

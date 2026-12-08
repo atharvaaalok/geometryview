@@ -124,6 +124,9 @@ bool packMeshes(const GeoRenderOptions& options, const annotate::Marks& marks,
             if (field) {
                 state.setField(o);
             }
+            if (drawn) {
+                state.setDrawn(o, mesh.drawn); // its cap, edges and outline
+            }
         }
     }
     out = std::move(document);
@@ -284,6 +287,17 @@ bool prepareOffscreen(render::Backend& backend,
     out.worldPerPixel = 2.0 * camera.halfHeightAt(camera.focusDistance) / double(height);
 
     out.view = render::makeView(camera, viewport, marks.reach(bounds));
+    // Drawings' meshes outlined in their own look, from this picture's eye; none takes away a
+    // picture before's.
+    {
+        const FrameUniforms& u = out.view.uniforms;
+        const annotate::Eye eye{u.perspective != 0
+                                    ? simd_make_double3(u.eye.x, u.eye.y, u.eye.z)
+                                    : simd_make_double3(-u.forward.x, -u.forward.y, -u.forward.z),
+                                u.perspective != 0};
+        std::vector<MarkSegment> outlines;
+        backend.syncOutlines(marks.outlined(eye, outlines));
+    }
     out.view.uniforms.aoRadius = float(0.025 * simd_length(bounds.max - bounds.min));
     out.view.uniforms.aoSamples = 12;
     out.view.uniforms.markFocus = markFocus;

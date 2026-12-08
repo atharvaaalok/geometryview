@@ -50,6 +50,10 @@ public:
     /// memory for them.
     virtual void syncMarks(std::span<const MarkSegment> segments) = 0;
 
+    /// Sets the outlines of drawings' meshes seen from this view, drawn as the marks are, their
+    /// patterns first as the marks' are, replacing those set before; none draws none.
+    virtual void syncOutlines(std::span<const MarkSegment> segments) = 0;
+
     /// Sets the labels drawn over the frames that follow, in pixels of the view, replacing those
     /// set before; none draws none. The labels' atlas is read the first time there are any.
     virtual void syncLabels(std::span<const LabelGlyph> glyphs) = 0;

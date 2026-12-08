@@ -299,8 +299,10 @@ decodeVertex(const device Meshlet& m, const device GpuDefinition& definition,
     }
     out.normal = frame.viewRotation * normal;
     out.id = occurrence.idBase + face + 1;
-    // Neighbouring bodies have different tags, unless their indices differ by a multiple of 127.
-    const uint tag = 1 + occurrenceIndex % kTagValues;
+    // Neighbouring bodies have different tags, unless their indices differ by a multiple of 126.
+    // One with no outline of its own has the quiet tag.
+    const uint tag =
+        (state.flags & kStateNoOutline) != 0 ? uint(kTagQuiet) : 1 + occurrenceIndex % kTagValues;
     const uint open = (definition.flags & kDefinitionOpen) != 0 || opened ? kFlagOpen : 0;
     const bool shell = (look & kLookShell) != 0;
     // A face an annotation tones takes its tone's look. A cap keeps the part's: it is the solid
@@ -800,7 +802,9 @@ static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant Fram
             alpha = max(alpha, style.ghostAlpha) * 1.6;
         }
         // The tag says whether the skin dims what is behind; the cap bit is kept.
-        const uint body = 1 + ((tag & ~uint(kTagCap)) - 1) % kGhostTagValues;
+        const uint value = tag & ~uint(kTagCap);
+        const uint body =
+            value == kTagQuiet ? uint(kGhostTagQuiet) : 1 + (value - 1) % kGhostTagValues;
         const uint ghostTag = (tag & kTagCap) | (skin ? kTagSkin : 0) | body;
         return {float4(color, alpha), in.id, in.position.z, uint2(ghostTag)};
     }

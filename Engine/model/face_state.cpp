@@ -106,6 +106,14 @@ void FaceState::setFaded(u32 occurrence) {
     }
 }
 
+void FaceState::setDrawn(u32 occurrence, u32 flags) {
+    flags &= u32(kStateOpen) | u32(kStateNoEdges) | u32(kStateNoOutline);
+    if (occurrence < words_.size() && flags != 0) {
+        words_[occurrence].flags |= flags;
+        version_ = nextVersion();
+    }
+}
+
 void FaceState::setAllBut(std::span<const u8> keep, u8 mask) {
     mask &= kFaceFlags;
     for (usize o = 0; o < words_.size(); ++o) {

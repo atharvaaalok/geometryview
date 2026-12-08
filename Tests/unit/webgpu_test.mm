@@ -1278,6 +1278,13 @@ TEST_CASE("the WebGPU renderer draws extensions' drawings as Metal does") {
              "opacity": 0.6},
             {"kind": "mesh", "positions": [-6, -14, 0, 2, -14, 0, -2, -6, 0, -2, -10, 12],
              "triangles": [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3], "tone": "critical"},
+            {"kind": "mesh", "positions": [8, 4, 2, 30, 4, 2, 19, 24, 2, 19, 12, 24],
+             "triangles": [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3], "colour": "#2060d0",
+             "opacity": 0.35, "cap": false, "edges": {"pattern": "phantom", "width": 1.5,
+             "hidden": "faint"}},
+            {"kind": "mesh", "positions": [54, 20, 0, 64, 20, 0, 59, 30, 0, 59, 25, 16],
+             "triangles": [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3], "colour": "#d06020",
+             "outline": false, "edges": false},
             )" + fieldSheet(30, 50, 34, 50, 22, "\"viridis\"") +
                                      R"(]},
           {"id": "hud", "look": {"anchor": "view"}, "items": [

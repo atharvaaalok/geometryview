@@ -415,4 +415,95 @@ TEST_CASE("a mesh drawn into a part has its cap where a section cuts both, over 
     }
 }
 
+TEST_CASE("a drawing's mesh without a cap shows the part's through its cut; without an outline, "
+          "no line round it") {
+    // A red block drawn into the box, as above, cut at y = 10: capped, its cut is red; with
+    // `cap: false` it is opened, and the box's own cap shows where it is cut. Then a block beside
+    // the box, uncut, outlined as parts are, and drawn with no outline and no edges.
+    @autoreleasepool {
+        std::unique_ptr<gpu::Renderer> renderer =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(renderer != nullptr);
+        const std::string blob =
+            test::importBoxes({{{0, 0, 0}, {20, 20, 20}}}, GEO_TEST_WORKER_PATH);
+        const int fd = open(blob.c_str(), O_RDONLY);
+        REQUIRE(fd >= 0);
+        std::vector<std::shared_ptr<scene::Segment>> segments;
+        std::string error;
+        REQUIRE_MESSAGE(scene::openCacheFile(fd, segments, error), error);
+        close(fd);
+        unlink(blob.c_str());
+        const auto block = [](double x0, double x1, const std::string& more) {
+            return std::format(
+                R"({{"kind": "mesh", "colour": "#ff0000",
+                   "positions": [{0}, 4, 6, {1}, 4, 6, {0}, 16, 6, {1}, 16, 6,
+                                 {0}, 4, 14, {1}, 4, 14, {0}, 16, 14, {1}, 16, 14],
+                   "triangles": [0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4,
+                                 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5]{2}}})",
+                x0, x1, more);
+        };
+        const auto render = [&](const std::string& items, bool cut) {
+            const std::string drawings = R"([{"id": "d", "items": [)" + items + "]}]";
+            const std::vector<GeoPlane> plane = {{{0.0, 10.0, 0.0}, {0.0, -1.0, 0.0}}};
+            GeoRenderOptions options = geo_default_render_options();
+            options.width = kWidth;
+            options.height = kHeight;
+            options.overlay = false;
+            options.azimuth_degrees = 0;
+            options.elevation_degrees = 0;
+            options.world_per_pixel = 0.2;
+            options.look.style = GeoStyleTechnical;
+            options.look.cast_shadow = false;
+            options.drawings = drawings.data();
+            options.drawings_length = drawings.size();
+            options.pack_meshes = packHere;
+            if (cut) {
+                options.section_planes = plane.data();
+                options.section_plane_count = 1;
+            }
+            engine::OffscreenView frame;
+            std::string why;
+            REQUIRE_MESSAGE(engine::prepareOffscreen(*renderer, segments, options, frame, why),
+                            why);
+            std::vector<u8> bgra = renderer->renderOffscreen(frame.view);
+            REQUIRE(bgra.size() == usize(kWidth) * kHeight * 4);
+            return bgra;
+        };
+        // The most red over a few pixels round a point.
+        const auto redness = [](const std::vector<u8>& bgra, int cx, int cy) {
+            int most = -255;
+            for (int y = cy - 3; y <= cy + 3; ++y) {
+                for (int x = cx - 3; x <= cx + 3; ++x) {
+                    const usize i = (usize(y) * kWidth + usize(x)) * 4;
+                    most = std::max(most, int(bgra[i + 2]) - (int(bgra[i]) + int(bgra[i + 1])) / 2);
+                }
+            }
+            return most;
+        };
+        CHECK(redness(render(block(6, 14, ""), true), 200, kHeight / 2) > 60);
+        CHECK(redness(render(block(6, 14, R"(, "cap": false)"), true), 200, kHeight / 2) < 10);
+
+        // Beside the box, columns 300 to 340, rows 80 to 120: ink is dark, and the block's own
+        // colour and the paper are not. Its outline and creases ink a band round it and across
+        // it; without either, none.
+        const auto ink = [](const std::vector<u8>& bgra) {
+            usize dark = 0;
+            for (int y = 70; y <= 130; ++y) {
+                for (int x = 290; x <= 350; ++x) {
+                    const usize i = (usize(y) * kWidth + usize(x)) * 4;
+                    dark += bgra[i] < 90 && bgra[i + 1] < 90 && bgra[i + 2] < 90 ? 1 : 0;
+                }
+            }
+            return dark;
+        };
+        const usize outlined = ink(render(block(30, 38, ""), false));
+        const usize quiet =
+            ink(render(block(30, 38, R"(, "outline": false, "edges": false)"), false));
+        CAPTURE(outlined);
+        CAPTURE(quiet);
+        CHECK(outlined > 100);
+        CHECK(quiet == 0);
+    }
+}
+
 #endif

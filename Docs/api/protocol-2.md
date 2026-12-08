@@ -40,7 +40,7 @@ A client that speaks both says so, newest first:
   "params": { "token": "…", "protocols": [2, 1], "client": { "name": "sim", "version": "0.1.0" } } }
 ```
 
-**The viewer picks the newest it speaks.** Its capability report then says `"protocol": "2.1"`, and
+**The viewer picks the newest it speaks.** Its capability report then says `"protocol": "2.2"`, and
 adds:
 - `groups`: the groups it offers this session, of `scene`, `appearance`, `drawing`, `text`, `views`,
   `events`, `hooks`, `ui`, `pictures` and `storage` (`storage` to an extension or program known by
@@ -221,7 +221,7 @@ session that set it: only that session can replace or clear it, or hear of its i
 | `line` | `points`: two or more; `closed`: back to the first | Strokes between the points |
 | `point` | `at`; `shape`: `disc` (the default), `square`, `diamond` or `cross`; `size` in points: 6, or 10 for a cross | A dot, or a cross. It stands off a face by half its size, so one on a face shows whole. |
 | `text` | `at`; `text`: 1 to 1,000 characters; `layout`, `size`, `offset`, `align` (below) | Text, on the engine's atlas |
-| `mesh` | `positions`: `x, y, z` a point, flat, three points or more; `triangles`: three indices into them a triangle, counter-clockwise seen from outside | A surface in the model, drawn as parts are (below) |
+| `mesh` | `positions`: `x, y, z` a point, flat, three points or more; `triangles`: three indices into them a triangle, counter-clockwise seen from outside; `cap`, `outline`, `edges` (below) | A surface in the model, drawn as parts are (below) |
 | `legend` | `at`: `[x, y]` on the view; `range`; `map`, `title`, `ticks`, `bar`, `direction` (below) | A key to a colour map: a bar of its colours, ticked, with values and a title |
 
 **An item's `id`**, if it has one, is 1 to 64 letters, digits and `. _ : -`, another than its
@@ -237,11 +237,39 @@ its colour or tone. Below an opacity of 1 it is see-through, and the pointer pas
 what lies behind, as through a part the person ghosts (a part an appearance fades, the pointer
 still finds). It is none of the files' parts: it has no place in the
 tree, isn't framed or counted, and a click on it selects nothing. `width`, `pattern`,
-`hidden` and `lift` don't apply to it, and it can't be on the view. Its triangles are packed into
+`hidden` and `lift` are its own edges' (below), and it can't be on the view. Its triangles are packed into
 pieces the renderer draws, beside the layers' meshes. Together they have room for 2,000,000 points,
 4,000,000 triangles, 200,000 meshes and 2,000,000 placements; a mesh past that room is left out.
 Drawn again with other points or triangles, a mesh is packed again; with only another look or
 field, it isn't.
+
+**A mesh's cap, outline and edges** say how it is cut and lined, beside its colour:
+
+| Field | What | Default |
+|---|---|---|
+| `cap` | `false`: open where a section cuts it, its inside showing, as a surface's is, rather than capped | `true` |
+| `outline` | `false`: no outline round it, against the background or what lies behind it; a part in front of it keeps its own | `true` |
+| `edges` | `false`: none of its edges; or a look of their own, `{colour or tone, opacity, width, pattern, hidden, lift}`: its creases, its border and its outline drawn as lines of its own, each field the mesh's where not given, at an opacity of 1 | The style's |
+
+A phantom, a part where it could be, is see-through, open where cut, and lined in a pattern:
+
+```json
+{ "kind": "mesh", "positions": [...], "triangles": [...], "colour": "#2060d0", "opacity": 0.35,
+  "cap": false, "edges": { "pattern": "phantom", "hidden": "faint" } }
+```
+
+- **Its creases** are where its faces meet at 30 degrees or more, as the importer groups a mesh's
+  triangles into faces, and where more than two meet; its border, where a triangle has no
+  neighbour. They are found once, as it is drawn, and kept with a mesh kept by its id. For a mesh
+  of 102,400 triangles that takes 17 ms, on an Apple M4 Max.
+- **Its outline in its own look** is found again whenever the view turns, where the mesh turns
+  from facing the eye to facing away, so a curved mesh's sides keep it. For the same mesh, 0.18 ms
+  a view. Without `edges`, the outline is the style's, as a part's.
+- **Its lines are its item's:** hovered or picked, they are the mesh, as its surface is. A section
+  cuts them where it cuts the mesh. Drawn with `edges`, the mesh has no edges or outline of the
+  style's.
+- **The welcome says so:** `drawing.mesh` lists `cap`, `edges` and `outline`. A viewer before 0.13
+  lists none, and draws the mesh as the style does.
 
 **A mesh's field** colours it by values at its points, in place of its colour or tone:
 
@@ -618,6 +646,8 @@ console runs an extension: `geometryViewExtensions.start({id, name, version, mod
 
 As version 1's: additions raise the minor version (`2.0`, `2.1`, …). A viewer speaks version 1
 beside version 2, and the handshake picks.
+- **2.2** (GeometryView 0.13) added to 2.1: a mesh's `cap`, `outline` and `edges`, listed in
+  the welcome's `drawing.mesh`.
 - **2.1** (GeometryView 0.12) added to 2.0 (0.11): `files.read`, an open file's bytes, offered to
   the person's own programs and to packages whose manifest asks for `permissions.files: ["open"]`;
   and what version 1.2 added.

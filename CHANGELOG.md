@@ -3,6 +3,23 @@
 What each release changed, newest first. Releases before 0.11.2 are described in their notes on
 [GitHub](https://github.com/atharvaaalok/geometryview/releases).
 
+## 0.13.0 (unreleased)
+
+What extensions still couldn't build.
+
+### Added
+
+- **Phantoms** (protocol 2.2): a drawing's mesh may be drawn with `cap: false`, open where a
+  section cuts it; `outline: false`, with no outline round it; and `edges` with a look of their
+  own (colour or tone, width, pattern, how they show where hidden), its creases, border and
+  outline drawn as its own lines, the outline found again as the view turns. Or `edges: false`, none.
+
+### Changed
+
+- **Outlines between parts:** neighbouring bodies' tags now run to 126, not 127, so two parts
+  whose places in the file differ by a multiple of 126 share one and have no line between them,
+  where before it was 127.
+
 ## 0.12.0 (2026-12-07)
 
 Programs from the viewer: a package's Run button, and the Mac app with or without a launcher.

@@ -22,9 +22,11 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <format>
 #include <functional>
+#include <numbers>
 #include <random>
 #include <string>
 #include <vector>
@@ -69,6 +71,10 @@ public:
     void syncMarks(std::span<const MarkSegment> segments) override {
         marks.assign(segments.begin(), segments.end());
         ++markSyncs;
+    }
+    void syncOutlines(std::span<const MarkSegment> segments) override {
+        outlines.assign(segments.begin(), segments.end());
+        ++outlineSyncs;
     }
     void syncLabels(std::span<const LabelGlyph> glyphs) override {
         labels.assign(glyphs.begin(), glyphs.end());
@@ -136,6 +142,8 @@ public:
     u32 toneLooks = 0;
     std::vector<MarkSegment> marks;
     u32 markSyncs = 0;
+    std::vector<MarkSegment> outlines;
+    u32 outlineSyncs = 0;
     std::vector<LabelGlyph> labels;
     u32 labelSyncs = 0;
     std::optional<render::PixelHit> pixel; // what every pixel shows
@@ -3452,6 +3460,73 @@ TEST_CASE("a triangle selected while another's corners are read has its own read
     rig.core.bytesRead(rig.host.byteReads[0].read, std::nullopt);
     REQUIRE(rig.host.byteReads.size() == 2);
     CHECK(rig.host.byteReads[1].offset != rig.host.byteReads[0].offset);
+}
+
+TEST_CASE("a drawing's mesh outlined in its own look: found again as the eye moves, only then") {
+    Rig rig;
+    rig.core.resize(64, 48, 1.0f);
+    rig.openMesh();
+    REQUIRE(rig.core.frame().has_value());
+    // Looking along -x at the side of a tube about z, 32 facets round, radius 10.
+    const auto look = [&](double x, double y) {
+        GeoCamera camera{};
+        camera.eye[0] = x, camera.eye[1] = y, camera.eye[2] = 5;
+        camera.target[2] = 5;
+        camera.up[2] = 1;
+        camera.fields = GeoCameraEye | GeoCameraTarget | GeoCameraUp;
+        rig.core.setCamera(camera, false);
+    };
+    look(60, 0);
+    std::string positions, triangles;
+    for (int k = 0; k < 32; ++k) {
+        const double a = 2.0 * std::numbers::pi * k / 32;
+        positions +=
+            std::format("{}{}, {}, 0, {}, {}, 10", positions.empty() ? "" : ", ", 10 * std::cos(a),
+                        10 * std::sin(a), 10 * std::cos(a), 10 * std::sin(a));
+        const int i = 2 * k, j = 2 * ((k + 1) % 32);
+        triangles += std::format("{}{}, {}, {}, {}, {}, {}", triangles.empty() ? "" : ", ", i, j,
+                                 j + 1, i, j + 1, i + 1);
+    }
+    rig.core.setDrawing("c1", 1,
+                        std::format(R"({{"id": "d", "items": [{{"kind": "mesh",
+        "positions": [{}], "triangles": [{}], "opacity": 0.35, "cap": false,
+        "edges": {{"pattern": "phantom"}}}}]}})",
+                                    positions, triangles));
+    REQUIRE(rig.core.frame().has_value());
+    // The pattern, then a line down each side, at y = ±10.
+    const auto sides = [&](int across) {
+        REQUIRE(rig.renderer.outlines.size() == 3);
+        for (usize k = 1; k < 3; ++k) {
+            const MarkSegment& s = rig.renderer.outlines[k];
+            CHECK(std::abs(std::abs(across == 1 ? s.a.y : s.a.x) - 10.0f) < 1e-3f);
+            CHECK(std::abs(s.a.z - s.b.z) == doctest::Approx(10.0f));
+        }
+    };
+    CHECK(rig.renderer.outlineSyncs == 1);
+    sides(1);
+    // Its mesh drawn as its look says: no cap, no edges of the style's, no outline of its own.
+    const u32 flags = kStateOpen | kStateNoEdges | kStateNoOutline;
+    REQUIRE_FALSE(rig.host.meshes.empty());
+    packFor(rig, rig.host.meshes.back().first, rig.host.meshes.back().second);
+    REQUIRE(rig.core.frame().has_value());
+    REQUIRE(rig.renderer.words.size() == 2);
+    CHECK((rig.renderer.words[1].flags & flags) == flags);
+    // The same eye: not found again, unless the marks are made again, as the packed mesh makes
+    // them.
+    const u32 syncs = rig.renderer.outlineSyncs;
+    rig.core.requestFrame();
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.outlineSyncs == syncs);
+    // Another: found again, along its other sides.
+    look(0, -60);
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.outlineSyncs == syncs + 1);
+    sides(0);
+    // Gone with its drawing.
+    rig.core.clearDrawings("c1", "");
+    REQUIRE(rig.core.frame().has_value());
+    CHECK(rig.renderer.outlineSyncs == syncs + 2);
+    CHECK(rig.renderer.outlines.empty());
 }
 
 TEST_CASE("a drawing's meshes are packed with a layer's, in their own looks, none of its focus") {

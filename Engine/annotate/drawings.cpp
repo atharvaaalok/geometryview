@@ -385,6 +385,8 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
     render::ColourMap legendMap = *render::namedColourMap("viridis");
     std::optional<std::array<double, 2>> legendRange;
     std::string legendKey; // one of a legend's own fields, if it has any
+    std::string meshKey;   // one of a mesh's own looks, if it has any
+    std::optional<LookPatch> edges; // a mesh's own edges' look
     while (r.nextMember(name)) {
         std::string reason;
         if (lookField(r, name, own, reason)) {
@@ -474,6 +476,49 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
                 ok = false;
                 why = "its offset is not two numbers, in points, within 1,000";
             }
+        } else if (name == "cap" || name == "outline") {
+            meshKey = name;
+            bool value = true;
+            if (r.peek() == Kind::Bool && r.boolean(value)) {
+                (name == "cap" ? out.cap : out.outline) = value;
+            } else {
+                r.skip();
+                ok = false;
+                why = fmt("its {} is not true or false", name);
+            }
+        } else if (name == "edges") {
+            // false for none, or a look of their own: the mesh's own colour or tone, width,
+            // pattern, hidden and lift where it gives none, at an opacity of 1.
+            meshKey = name;
+            if (r.peek() == Kind::Bool) {
+                bool value = true;
+                r.boolean(value);
+                out.edges = value ? DrawItem::Edges::Style : DrawItem::Edges::None;
+                continue;
+            }
+            if (r.peek() != Kind::Object) {
+                r.skip();
+                ok = false;
+                why = "its edges are not a look, nor false";
+                continue;
+            }
+            r.beginObject();
+            edges.emplace();
+            std::string member;
+            while (r.nextMember(member)) {
+                std::string problem;
+                if (member == "anchor" || member == "frame") {
+                    r.skip();
+                    problem = fmt("its {} is the mesh's", member);
+                } else if (!lookField(r, member, *edges, problem)) {
+                    r.skip();
+                }
+                if (!problem.empty()) {
+                    ok = false;
+                    why = "its edges' " + problem.substr(4);
+                }
+            }
+            out.edges = DrawItem::Edges::Own;
         } else if (name == "positions") {
             // A mesh's points, as a flat list: x, y, z, x, y, z, ...
             if (r.peek() != Kind::Array) {
@@ -612,6 +657,15 @@ bool item(json::Reader& r, const LookPatch& common, DrawItem& out, std::string& 
                : kind == "text"  ? DrawItem::Kind::Text
                : kind == "mesh"  ? DrawItem::Kind::Mesh
                                  : DrawItem::Kind::Legend;
+    if (!meshKey.empty() && out.kind != DrawItem::Kind::Mesh) {
+        why = fmt("a {} has no {}; a mesh has", kind, meshKey);
+        return false;
+    }
+    if (edges) {
+        out.edgeLook = out.look;
+        out.edgeLook.opacity = 1.0f;
+        edges->over(out.edgeLook);
+    }
     if (out.kind == DrawItem::Kind::Legend) {
         // On the view, always: a key to colours, wherever the model turns.
         if (out.points.size() != 1 || dimensions != 2) {
@@ -989,6 +1043,15 @@ std::string Drawings::set(std::string owner, Drawing drawing, const scene::Scene
     };
     const auto it = std::find_if(shown_.begin(), shown_.end(), same);
     keep(drawing, it != shown_.end() ? &it->drawing : nullptr);
+    // A mesh drawing its own edges finds them now, once; a kept mesh has them from before.
+    for (DrawItem& item : drawing.items) {
+        if (item.kind != DrawItem::Kind::Mesh || item.edges != DrawItem::Edges::Own) {
+            item.meshEdges.reset();
+        } else if (!item.meshEdges && !item.points.empty()) {
+            item.meshEdges =
+                std::make_shared<const MeshEdges>(findMeshEdges(item.points, item.triangles));
+        }
+    }
     std::string report = "{\"drawing\": ";
     json::writeString(report, drawing.id);
     report += fmt(", \"items\": {}", drawing.items.size());
@@ -1066,6 +1129,7 @@ void Drawings::keep(Drawing& drawing, Drawing* last) {
             // The last version goes as this one replaces it: its arrays move over.
             item.points = std::move(found->second->points);
             item.triangles = std::move(found->second->triangles);
+            item.meshEdges = std::move(found->second->meshEdges);
             points += item.points.size();
             triangles += item.triangles.size() / 3;
             continue;
@@ -1177,11 +1241,49 @@ void Drawings::build(const scene::Scene& scene, Marks& marks, std::vector<DrawnI
                     marks.fields.push_back(
                         {item.field->values, item.field->map, item.field->low, item.field->high});
                 }
+                const bool ownEdges = item.edges == DrawItem::Edges::Own && item.meshEdges;
                 marks.meshes.push_back(
                     {mark, tone, u32(frames.size()),
                      look.color ? std::optional<u32>(*look.color & 0x00FFFFFFu) : std::nullopt,
-                     look.opacity * float(look.color.value_or(0xFF000000u) >> 24) / 255.0f,
-                     fieldOf});
+                     look.opacity * float(look.color.value_or(0xFF000000u) >> 24) / 255.0f, fieldOf,
+                     (item.cap ? 0u : u32(kStateOpen)) |
+                         (item.edges != DrawItem::Edges::Style ? u32(kStateNoEdges) : 0u) |
+                         (!item.outline || ownEdges ? u32(kStateNoOutline) : 0u)});
+                if (ownEdges) {
+                    // Its creases and border, its own strokes at each placement; its outline,
+                    // found again for each view, drawn as they are.
+                    const DrawLook& edge = item.edgeLook;
+                    const u32 edgeFlags =
+                        u32(kMarkOwn) |
+                        (edge.color ? 0u
+                                    : u32(kMarkToneColor) | u32(edge.tone.value_or(Tone::Note)));
+                    const u32 edgeColor =
+                        withOpacity(edge.color.value_or(0xFF000000u), edge.opacity);
+                    u32 edgeWord =
+                        (u32(edge.hidden) << kMarkHiddenShift) |
+                        (std::min(u32(std::lround(edge.lift * 4.0f)), 0xFFFu) << kMarkBiasShift);
+                    if (!edge.dashes.empty() && marks.patterns.size() < kMarkPatternMask) {
+                        marks.patterns.push_back(patternOf(edge.dashes));
+                        edgeWord |= u32(marks.patterns.size()); // its place, plus one
+                    }
+                    const MeshEdges& found = *item.meshEdges;
+                    StrokeWriter strokes(marks, mark, edgeFlags, {edge.width, edgeColor, edgeWord});
+                    std::vector<Vec3> points;
+                    for (const std::array<float, 12>& frame : frames) {
+                        for (const EdgeLine& line : found.creases) {
+                            points.clear();
+                            for (const u32 p : line.points) {
+                                const simd_float3 q = found.points[p];
+                                points.push_back(placed(frame, simd_make_double3(q.x, q.y, q.z)));
+                            }
+                            strokes.line(points, line.closed);
+                        }
+                    }
+                    if (item.outline) {
+                        marks.outlines.push_back({mark, edgeFlags, edge.width, edgeColor, edgeWord,
+                                                  item.meshEdges, frames});
+                    }
+                }
                 Vec3 low =
                     simd_make_double3(item.points[0][0], item.points[0][1], item.points[0][2]);
                 Vec3 high = low;

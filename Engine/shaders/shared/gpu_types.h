@@ -32,11 +32,16 @@ enum SectionLimits : unsigned {
 enum TagBits : unsigned {
     kTagCap = 0x80,   // in red: a section cap
     kTagShell = 0x80, // in green: the see-through shell, rather than a ghost
-    kTagValues = 127, // tags run from 1 to this
+    kTagValues = 126, // tags run from 1 to this
+    // A body with no outline of its own, a drawing's mesh drawn with `outline: false` or its own
+    // edges (kStateNoOutline): a line at its border is the other body's, drawn only where that one
+    // is in front.
+    kTagQuiet = 127,
     // In green, below the shell bit: a ghost with a skin, which dims what is behind it. A ghost's
-    // own tag then runs from 1 to kGhostTagValues.
+    // own tag then runs from 1 to kGhostTagValues, or is kGhostTagQuiet.
     kTagSkin = 0x40,
-    kGhostTagValues = 63,
+    kGhostTagValues = 62,
+    kGhostTagQuiet = 63,
 };
 
 // An occurrence's look index has its top bit set when the occurrence is part of the shell that
@@ -160,13 +165,21 @@ enum StateFlags : uint32_t {
     // Occurrence only, and only in a composed copy: a drawing's mesh coloured by its field, whose
     // look says where its values and its map are in the palette (LookState::setMeshFields).
     kStateField = 1u << 7,
-    // A closed part with a face hidden or ghosted is opened: its inside shows through the gap, so
-    // it draws both sides, as an open surface does, and has no cap where a section cuts it.
-    kStateOpened = kStateFaceHidden | kStateFaceGhost,
     // Occurrence only, and only in a composed copy: fainter by an opacity of its own, which its
     // look holds, as an extension's appearance or a drawing's mesh gives it. Drawn with the ghosts,
     // blended, but picked as a solid part is; where the person ghosts it too, the two multiply.
     kStateFaded = 1u << 8,
+    // Occurrence only, and only in a composed copy: a drawing's mesh drawn with `cap: false`,
+    // opened as a part with a face hidden is (below), though none is.
+    kStateOpen = 1u << 9,
+    // Occurrence only, and only in a composed copy: the edge pass draws none of its edges, as for
+    // a drawing's mesh whose edges are its own strokes, or none.
+    kStateNoEdges = 1u << 10,
+    // Occurrence only, and only in a composed copy: no outline of its own (kTagQuiet).
+    kStateNoOutline = 1u << 11,
+    // A closed part with a face hidden or ghosted is opened: its inside shows through the gap, so
+    // it draws both sides, as an open surface does, and has no cap where a section cuts it.
+    kStateOpened = kStateFaceHidden | kStateFaceGhost | kStateOpen,
 };
 
 // Per occurrence: its own flags, and where its per-face bytes start. Occurrences with no face-level

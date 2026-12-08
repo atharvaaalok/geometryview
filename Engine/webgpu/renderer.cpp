@@ -297,6 +297,11 @@ struct Renderer::State {
     wgpu::BindGroup markGroup;
     u64 markCapacity = 0;
     u32 markCount = 0;
+    // Drawings' meshes' outlines from this view, drawn as marks are; none while none is.
+    wgpu::Buffer outlineBuffer;
+    wgpu::BindGroup outlineGroup;
+    u64 outlineCapacity = 0;
+    u32 outlineCount = 0;
     // Triangle mode (ADR 0021), made when first used: the ray test asked for, which runs in each
     // frame until one carries its answer back on the probe's readback; the hovered mark it
     // writes, and the selected marks, drawn over the model. triangles.wgsl.
@@ -2042,12 +2047,17 @@ struct Renderer::State {
             }
         }
         encodeTriangleMarks(pass, section);
-        if (markCount != 0) {
-            // First where the model hides them, then where they are seen.
-            pass.SetBindGroup(1, markGroup);
+        // First where the model hides them, then where they are seen; drawings' meshes' outlines
+        // after them, from their own buffer.
+        for (const auto& [group, count] :
+             {std::pair{markGroup, markCount}, std::pair{outlineGroup, outlineCount}}) {
+            if (count == 0) {
+                continue;
+            }
+            pass.SetBindGroup(1, group);
             for (const bool hidden : {true, false}) {
                 pass.SetPipeline(markPipelines[hidden][section]);
-                pass.Draw(4, markCount);
+                pass.Draw(4, count);
             }
         }
         if (overlay != nullptr && overlay->visible && overlayGroup) {
@@ -2817,6 +2827,28 @@ void Renderer::syncMarks(std::span<const MarkSegment> segments) {
     s.viewMarks = std::any_of(segments.begin(), segments.end(), [](const MarkSegment& m) {
         return (m.flags & kMarkOwn) != 0 && (m.flags & kMarkView) != 0;
     });
+}
+
+void Renderer::syncOutlines(std::span<const MarkSegment> segments) {
+    State& s = *state_;
+    if (segments.empty()) {
+        s.outlineBuffer = nullptr;
+        s.outlineGroup = nullptr;
+        s.outlineCapacity = 0;
+        s.outlineCount = 0;
+        return;
+    }
+    if (!s.markModule && !s.createMarkPipelines()) {
+        std::fprintf(stderr, "Could not create the annotation marks' pipelines.\n");
+        return;
+    }
+    if (segments.size_bytes() > s.outlineCapacity) {
+        s.outlineCapacity = std::bit_ceil(u64(segments.size_bytes()));
+        s.outlineBuffer = s.buffer(s.outlineCapacity, U::Storage | U::CopyDst, "outlines");
+        s.outlineGroup = makeGroup(s.device, s.edgeLayout, {bufferEntry(0, s.outlineBuffer)});
+    }
+    s.queue.WriteBuffer(s.outlineBuffer, 0, segments.data(), segments.size_bytes());
+    s.outlineCount = u32(segments.size());
 }
 
 void Renderer::queryTriangle(const TriangleQuery& query) {

@@ -75,7 +75,7 @@ struct Renderer::State {
     id<MTL4CommandBuffer> commandBuffer;
     std::array<id<MTL4CommandAllocator>, kFramesInFlight> allocators;
     id<MTL4ArgumentTable> surfaceTable, tileTable, overlayTable, compositeTable, markTable,
-        labelTable;
+        outlineTable, labelTable;
 
     // A focused item's detail view (ADR 0022 #7): its own targets, made for the first frame that
     // has one and let go with the first that doesn't, and its copy into the frame.
@@ -104,6 +104,9 @@ struct Renderer::State {
     // Annotation marks' strokes, none while no layer draws any.
     id<MTLBuffer> marks;
     u32 markCount = 0;
+    // Drawings' meshes' outlines from this view, drawn as marks are; none while none is.
+    id<MTLBuffer> outlines;
+    u32 outlineCount = 0;
     bool viewMarks = false; // some drawn on the view, whose colour comes after the outlines
     // Labels, written into this frame's slot as it is encoded; the atlas read on the first.
     std::vector<LabelGlyph> labels;
@@ -173,10 +176,11 @@ struct Renderer::State {
         classify.maxTextureBindCount = 2;
         classifyTable = [context.device newArgumentTableWithDescriptor:classify error:&error];
         markTable = [context.device newArgumentTableWithDescriptor:surface error:&error];
+        outlineTable = [context.device newArgumentTableWithDescriptor:surface error:&error];
         labelTable = [context.device newArgumentTableWithDescriptor:overlay error:&error];
         detailTable = [context.device newArgumentTableWithDescriptor:overlay error:&error];
         if (!surfaceTable || !tileTable || !overlayTable || !compositeTable || !classifyTable ||
-            !markTable || !labelTable || !detailTable) {
+            !markTable || !outlineTable || !labelTable || !detailTable) {
             reportFailure("Could not create argument tables", error);
             return false;
         }
@@ -318,17 +322,26 @@ struct Renderer::State {
     }
 
     // Annotation marks, six vertices a stroke: first where the model hides them, then where seen.
+    // Drawings' meshes' outlines after them, from their own buffer, through a table of its own.
     void encodeMarks(id<MTL4RenderCommandEncoder> encoder) {
-        [markTable setAddress:marks.gpuAddress atIndex:kBufferMarks];
-        [encoder setArgumentTable:markTable atStages:MTLRenderStageVertex | MTLRenderStageFragment];
         [encoder setCullMode:MTLCullModeNone];
-        for (const bool hidden : {true, false}) {
-            [encoder setRenderPipelineState:pipelines.marks[hidden][section]];
-            [encoder setDepthStencilState:hidden ? pipelines.depthBehind : pipelines.depthTest];
-            [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip
-                        vertexStart:0
-                        vertexCount:4
-                      instanceCount:markCount];
+        const auto draw = [&](id<MTL4ArgumentTable> table, id<MTLBuffer> buffer, u32 count) {
+            [table setAddress:buffer.gpuAddress atIndex:kBufferMarks];
+            [encoder setArgumentTable:table atStages:MTLRenderStageVertex | MTLRenderStageFragment];
+            for (const bool hidden : {true, false}) {
+                [encoder setRenderPipelineState:pipelines.marks[hidden][section]];
+                [encoder setDepthStencilState:hidden ? pipelines.depthBehind : pipelines.depthTest];
+                [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip
+                            vertexStart:0
+                            vertexCount:4
+                          instanceCount:count];
+            }
+        };
+        if (markCount != 0) {
+            draw(markTable, marks, markCount);
+        }
+        if (outlineCount != 0) {
+            draw(outlineTable, outlines, outlineCount);
         }
     }
 
@@ -512,7 +525,7 @@ struct Renderer::State {
         frameAddress = frameUniforms.writeAt(frame, record, view.uniforms);
         styleAddress = styleUniforms.write(frame, &style);
         for (id<MTL4ArgumentTable> table :
-             {surfaceTable, compositeTable, tileTable, classifyTable, markTable}) {
+             {surfaceTable, compositeTable, tileTable, classifyTable, markTable, outlineTable}) {
             [table setAddress:frameAddress atIndex:kBufferFrame];
             [table setAddress:styleAddress atIndex:kBufferStyle];
         }
@@ -640,7 +653,7 @@ struct Renderer::State {
         }
 
         encodeTriangleMarks(encoder);
-        if (markCount != 0) {
+        if (markCount != 0 || outlineCount != 0) {
             encodeMarks(encoder);
         }
         if (overlay != nullptr && overlay->visible) {
@@ -890,6 +903,20 @@ void Renderer::syncMarks(std::span<const MarkSegment> segments) {
     s.viewMarks = std::any_of(segments.begin(), segments.end(), [](const MarkSegment& m) {
         return (m.flags & kMarkOwn) != 0 && (m.flags & kMarkView) != 0;
     });
+}
+
+void Renderer::syncOutlines(std::span<const MarkSegment> segments) {
+    State& s = *state_;
+    if (segments.empty()) {
+        if (s.outlines != nil) {
+            s.retirement.retire(s.context.frameCount, {s.outlines});
+            s.outlines = nil;
+        }
+        s.outlineCount = 0;
+        return;
+    }
+    s.replace(s.outlines, segments.data(), segments.size_bytes());
+    s.outlineCount = u32(segments.size());
 }
 
 void Renderer::syncLabels(std::span<const LabelGlyph> glyphs) {
