@@ -97,6 +97,9 @@ struct MarkText {
     /// A drawing's: its arrows go outside its line where it is too short on screen for them
     /// inside, and its line runs on past them, as the shaders draw it (kMarkDimension).
     bool outside = false;
+    /// A drawing's: a unit direction in the world, which it stands off toward on screen in place of
+    /// up; 0 for none.
+    Vec3 side{};
 };
 
 /// Text an extension places itself (api/2 drawings' fixed text): at a point in the model or on the

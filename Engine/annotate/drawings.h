@@ -66,6 +66,8 @@ struct DrawItem {
     // A line's or a dimension's: how far it stands off its points on screen, in points, toward
     // the side facing up the screen (negative, the other).
     float standOff = 0.0f;
+    // A dimension's: a direction in the model, which it stands off toward on screen in place of up.
+    std::optional<Point> side;
     bool service = false;           // a text laid out by the label service, else fixed where given
     std::optional<DrawField> field; // a mesh's; a legend's map and range, without values
     // A legend's: its bar's width and length in points, along which way, and its ticks, as a

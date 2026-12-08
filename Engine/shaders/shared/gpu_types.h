@@ -356,9 +356,12 @@ struct MarkPattern {
     simd_float4 on0; // the first two stretches: start, end, start, end
     simd_float4 on1; // the next two; an end at or before its start is none
     uint32_t flags;  // kStrokeNone << kMarkStrokeShift, as a segment's
-    float period;    // points
-    uint32_t pad0;
-    uint32_t pad1;
+    float period;    // points; 0 for none, solid
+    // A dimension's side (protocol-2.md, "A dimension"): a unit direction in the world, which it
+    // stands off toward on screen in place of up, as two snorm16 each: x and y, then z and 1. All
+    // 0 for none.
+    uint32_t sideXY;
+    uint32_t sideZ;
 };
 #if !defined(__METAL_VERSION__)
 static_assert(sizeof(MarkPattern) == sizeof(MarkSegment) &&

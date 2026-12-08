@@ -27,6 +27,9 @@ constexpr float kLeaderInk = 0.7f;    // a leader's alpha, to its label's
 // The side a value takes: the one facing this way, up the screen and a little to the left, so a
 // line standing upright has its value on its left.
 constexpr double kPreferX = -0.2, kPreferY = -0.98;
+// A drawing's dimension's side says which way only while it lies more than about a degree off its
+// line on the view, and off the line of sight, as the shaders take it.
+constexpr double kSideAlong = 0.9998, kSideSeen = 0.02;
 
 // Where a label may go round its pin, in the order tried: beside it to the right, the left, the
 // four diagonals, above, below; then the same again farther off, on a leader.
@@ -96,6 +99,21 @@ public:
     }
 
     bool behind(const Point& p) const { return perspective_ && p.depth <= 0.0; }
+
+    // How the pixel at p moves on the view as p moves along d in the world, pixels a unit. In
+    // perspective, p before the eye.
+    simd_double2 toward(Vec3 p, Vec3 d) const {
+        const Vec3 offset = p - position_;
+        const double x = dot(offset, right_), y = dot(offset, up_), dx = dot(d, right_),
+                     dy = dot(d, up_);
+        const double scale = 0.5 * viewport_.height / halfHeight_;
+        if (!perspective_) {
+            return simd_make_double2(dx, -dy) * scale;
+        }
+        const double depth = dot(offset, forward_), dd = dot(d, forward_);
+        return simd_make_double2(dx * depth - x * dd, -(dy * depth - y * dd)) *
+               (scale / (depth * depth));
+    }
 
 private:
     Vec3 position_, right_, up_, forward_;
@@ -609,7 +627,8 @@ std::optional<DimensionOnView> dimensionOnView(const MarkText& text, const Label
     if (project.behind(m) || project.behind(a) || project.behind(b)) {
         return std::nullopt;
     }
-    // Across the line on screen, toward the side preferred; straight up if seen end on.
+    // Across the line on screen, toward its side, as the shaders find it; else toward the side
+    // preferred, up; straight up if seen end on.
     double nx = -(double(b.pixel.y) - a.pixel.y), ny = double(b.pixel.x) - a.pixel.x;
     const double length = std::sqrt(nx * nx + ny * ny);
     if (length < 1e-3) {
@@ -618,7 +637,15 @@ std::optional<DimensionOnView> dimensionOnView(const MarkText& text, const Label
     } else {
         nx /= length;
         ny /= length;
-        if (nx * kPreferX + ny * kPreferY < 0.0) {
+        // Its side says which way while it lies off the line on screen, and isn't seen end on:
+        // moving along it moves a point a fiftieth as far as along the line, at least.
+        const simd_double2 side = project.toward((text.from + text.to) * 0.5, text.side);
+        const double reach = std::sqrt(side.x * side.x + side.y * side.y);
+        const Vec3 span = text.to - text.from;
+        const bool sided = dot(text.side, text.side) > 0.0 &&
+                           reach * std::sqrt(dot(span, span)) > kSideSeen * length &&
+                           std::abs(side.x * ny - side.y * nx) < kSideAlong * reach;
+        if (sided ? nx * side.x + ny * side.y < 0.0 : nx * kPreferX + ny * kPreferY < 0.0) {
             nx = -nx;
             ny = -ny;
         }

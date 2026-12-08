@@ -234,7 +234,24 @@ fn markVertex(@builtin(vertex_index) vertexId: u32,
         if (length0 > 1e-4) {
             n = vec2f(-span0.y, span0.x) / length0;
         }
-        if (dot(n, vec2f(-0.2, 0.98)) < 0.0) {
+        // Toward a dimension's side, where it gives one: which way it lies on screen at its
+        // middle, pixels a unit, while it lies more than about a degree off the line and off the
+        // line of sight; else up.
+        var side = vec2f(0.0);
+        var seen = 0.0;
+        if ((s.look & kMarkPatternMask) != 0u && length0 > 1e-4) {
+            let given = marks[(s.look & kMarkPatternMask) - 1u];
+            let zGiven = unpack2x16snorm(given.look);
+            if (zGiven.y > 0.5) {
+                let d = frame.viewProjection * vec4f(unpack2x16snorm(given.color), zGiven.x, 0.0);
+                let m = frame.viewProjection * vec4f(0.5 * (s.a.xyz + s.b.xyz), 1.0);
+                side = (d.xy * m.w - m.xy * d.w) / (m.w * m.w) * halfViewport;
+                seen = 0.02 * length0 / max(distance(s.a.xyz, s.b.xyz), 1e-12);
+            }
+        }
+        let reach = length(side);
+        let sided = reach > seen && seen > 0.0 && abs(dot(side, span0)) < 0.9998 * reach * length0;
+        if (select(dot(n, vec2f(-0.2, 0.98)) < 0.0, dot(n, side) < 0.0, sided)) {
             n = -n;
         }
         let offset = f32(bitcast<i32>(s.flags) >> kMarkOffsetShift) * 0.25 * pt;

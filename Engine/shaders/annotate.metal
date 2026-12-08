@@ -193,7 +193,27 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
         const float2 span0 = screenB - screenA;
         const float length0 = length(span0);
         float2 n = length0 > 1e-4 ? float2(-span0.y, span0.x) / length0 : float2(0.0, 1.0);
-        if (dot(n, float2(-0.2, 0.98)) < 0.0) {
+        // Toward a dimension's side, where it gives one: which way it lies on screen at its
+        // middle, pixels a unit, while it lies more than about a degree off the line and off the
+        // line of sight; else up.
+        float2 side = float2(0.0);
+        float seen = 0.0;
+        if ((s.look & kMarkPatternMask) != 0 && length0 > 1e-4) {
+            const device MarkPattern& given =
+                *(const device MarkPattern*)&marks[(s.look & kMarkPatternMask) - 1];
+            const float2 zGiven = unpack_snorm2x16_to_float(given.sideZ);
+            if (zGiven.y > 0.5) {
+                const float4 d = frame.viewProjection *
+                                 float4(unpack_snorm2x16_to_float(given.sideXY), zGiven.x, 0.0);
+                const float4 m = frame.viewProjection * float4(0.5 * (s.a.xyz + s.b.xyz), 1.0);
+                side = (d.xy * m.w - m.xy * d.w) / (m.w * m.w) * halfViewport;
+                seen = 0.02 * length0 / max(distance(s.a.xyz, s.b.xyz), 1e-12);
+            }
+        }
+        const float reach = length(side);
+        const bool sided =
+            reach > seen && seen > 0.0 && abs(dot(side, span0)) < 0.9998 * reach * length0;
+        if (sided ? dot(n, side) < 0.0 : dot(n, float2(-0.2, 0.98)) < 0.0) {
             n = -n;
         }
         const float offset = float(as_type<int>(s.flags) >> kMarkOffsetShift) * 0.25 * pt;

@@ -215,6 +215,32 @@ TEST_CASE("a drawing's dimension's value stands off with its line, in its own si
     CHECK(layoutLabels(marks, view).glyphs.empty());
 }
 
+TEST_CASE("a drawing's dimension's side, in the model, is the side it stands off toward") {
+    // Looking down -z: a level line from 75 to 125 pixels across at 50 down, standing 5 points
+    // off toward -y in the model, down the screen; its value past it, below.
+    const LabelView view = flatView();
+    const float gap = 6.0f, half = 0.349f * kLabelPoints * 2.0f;
+    Marks marks = drawnDimension(at(-0.5, 0, 0), at(0.5, 0, 0), 5.0f);
+    marks.texts[0].side = at(0, -1, 0);
+    const std::optional<DimensionOnView> on = dimensionOnView(marks.texts[0], view);
+    REQUIRE(on);
+    CHECK(on->across.x == doctest::Approx(0.0f));
+    CHECK(on->across.y == doctest::Approx(1.0f));
+    CHECK(on->line.y == doctest::Approx(60.0f));
+    const LabelLayout below = layoutLabels(marks, view);
+    REQUIRE(below.glyphs.size() == 2);
+    CHECK(middleOf(below.glyphs).y == doctest::Approx(60.0f + half + gap).epsilon(1e-4));
+    // A negative offset, away from its side.
+    marks.texts[0].offset = -5.0f;
+    CHECK(dimensionOnView(marks.texts[0], view)->line.y == doctest::Approx(40.0f));
+    // A side seen along the line, or end on, says nothing: up the screen, as without one.
+    marks.texts[0].offset = 5.0f;
+    marks.texts[0].side = at(1, 0, 0.5);
+    CHECK(dimensionOnView(marks.texts[0], view)->line.y == doctest::Approx(40.0f));
+    marks.texts[0].side = at(0, 0, 1);
+    CHECK(dimensionOnView(marks.texts[0], view)->line.y == doctest::Approx(40.0f));
+}
+
 TEST_CASE("a drawing's dimension too short for its value has it in line, past its arrows outside") {
     const LabelView view = flatView();
     const float em = kLabelPoints * 2.0f, gap = 6.0f, halfWidth = 0.6f * em;
