@@ -595,6 +595,9 @@ struct FrameUniforms {
     // The annotation item focused, as MarkSegment.mark plus one, kMarkFocusElsewhere for one with
     // no marks, or 0: other items' marks step back, or show as their aside says.
     uint32_t markFocus;
+    // 1 while the item focused is a drawing's (draw.focus): every other item's marks step back,
+    // the drawings' too, but those on the view.
+    uint32_t markFocusDrawn;
     // The colours extensions light parts in (kStateLitColorMask), RGBA8 with red in the low byte,
     // four to a vector: the first unused, a part lit without one taking the style's hover colour.
     simd_uint4 litColors[2];

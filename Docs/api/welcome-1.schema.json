@@ -85,7 +85,16 @@
         "anchors": { "$ref": "#/$defs/names" },
         "layouts": { "$ref": "#/$defs/names" },
         "maps": { "$ref": "#/$defs/names" },
-        "mesh": { "description": "A mesh's own looks beside its colour, tone and opacity: cap, edges and outline (0.13).", "$ref": "#/$defs/names" }
+        "mesh": { "description": "A mesh's own looks beside its colour, tone and opacity: cap, edges and outline (0.13).", "$ref": "#/$defs/names" },
+        "focusMeshes": { "description": "How the other items' meshes may show while draw.focus focuses one (0.13).", "$ref": "#/$defs/names" }
+      }
+    },
+    "views": {
+      "description": "Protocol 2 (0.13): the close views beside the main one a session may set with views.set (protocol-2.md, \"Views\").",
+      "type": "object",
+      "required": ["most"],
+      "properties": {
+        "most": { "type": "integer", "minimum": 0 }
       }
     },
     "toolbar": {

@@ -456,7 +456,16 @@ export interface Methods {
   "focus.context": [{ context: "quiet" | "glass" | "hidden" }, Record<string, never>];
   "camera.get": [Record<string, never>, Camera];
   "camera.set": [Partial<Pick<Camera, "eye" | "target" | "up" | "height" | "fov" | "projection">> & { fly?: boolean }, Record<string, never>];
-  "camera.frame": [{ box: Box; from?: Point; fly?: boolean }, Record<string, never>];
+  /** With `turn` (api/2, 0.13), the view turns about the box from then on; the first such framing
+   *  keeps the view it left, for camera.back. */
+  "camera.frame": [{ box: Box; from?: Point; fly?: boolean; turn?: boolean }, Record<string, never>];
+  /** (api/2, 0.13) Back to the view the first framing with `turn` left, if one is kept, turning
+   *  about everything shown again. Flies unless `fly` is false. */
+  "camera.back": [{ fly?: boolean }, Record<string, never>];
+  /** (api/2, 0.13) A close view beside the main one, `size` millimetres across about `at`, its spot
+   *  marked with `letter`; the last set shows, while the person focuses nothing with a view. */
+  "views.set": [{ id: string; at: Point; size: number; letter?: string }, Record<string, never>];
+  "views.clear": [{ id?: string }, Record<string, never>];
   section: [{ planes: Plane[] }, Record<string, never>];
   picture: [Record<string, unknown>, { png: string; width: number; height: number }];
   pick: [{ x: number; y: number }, PickResult];
@@ -472,11 +481,30 @@ export interface Methods {
   /** (api/2) This session's drawing, in place of the one with its id. */
   "draw.set": [Drawing, DrawingReport];
   "draw.clear": [{ id?: string }, Record<string, never>];
+  /** (api/2, 0.13) One of this session's drawn items focused, every other item stepping back, the
+   *  others' meshes as `meshes` says; `{}` leaves it. */
+  "draw.focus": [
+    { drawing?: string; item?: number; meshes?: "quiet" | "glass" | "hidden" },
+    Record<string, never>,
+  ];
+  /** (api/2, 0.13) One of this session's drawn items shown as hovered: its label laid out first and
+   *  shown though the pointer isn't on it; `{}` for none. */
+  "draw.hover": [{ drawing?: string; item?: number }, Record<string, never>];
   "appearance.set": [Appearance, AppearanceReport];
   "appearance.clear": [{ id?: string }, Record<string, never>];
   /** (api/2) The hook points this session answers, in place of those before; each is this
    *  session's (`owner`) or another's that comes first in the person's order (`waiting`). */
-  "hooks.set": [{ points: HookPoint[] }, { points: Partial<Record<HookPoint, "owner" | "waiting">> }];
+  "hooks.set": [
+    {
+      points: HookPoint[];
+      /** (0.13) `own`: asked only over this session's drawings' and layers' items and `targets`. */
+      scope?: "all" | "own";
+      /** (0.13) Asked as the pointer moves between faces; by body, if false. */
+      faces?: boolean;
+      targets?: Target[];
+    },
+    { points: Partial<Record<HookPoint, "owner" | "waiting">> },
+  ];
   /** (api/2) This session's HTML panel, in place of the one with its id; `shown` is false while no
    *  viewer is connected, which shows it once one is. */
   "html.show": [HtmlPanel, { shown: boolean }];

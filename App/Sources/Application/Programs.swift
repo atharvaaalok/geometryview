@@ -538,6 +538,21 @@ final class Programs {
             }
             return [String: Any]()
 
+        // A session's views, focus and hover (api/2's views.set, views.clear, draw.focus and
+        // draw.hover, checked by the hub), or "clear" for all of its own.
+        case "present":
+            guard let owner = params["owner"] as? String, let method = params["method"] as? String
+            else {
+                throw Self.invalid("A presentation has its owner and method.")
+            }
+            let given = params["params"] as? [String: Any] ?? [:]
+            engine.present(
+                owner: owner,
+                method: method,
+                params: (try? JSONSerialization.data(withJSONObject: given)) ?? Data("{}".utf8)
+            )
+            return [String: Any]()
+
         case "annotations.list":
             return layersList
 
@@ -585,8 +600,13 @@ final class Programs {
                 min: low,
                 max: high,
                 from: from ?? nil,
-                fly: (params["fly"] as? Bool) ?? false
+                fly: (params["fly"] as? Bool) ?? false,
+                turn: (params["turn"] as? Bool) ?? false
             )
+            return [String: Any]()
+
+        case "camera.back":
+            engine.cameraBack(fly: (params["fly"] as? Bool) ?? true)
             return [String: Any]()
 
         case "section":

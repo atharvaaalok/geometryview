@@ -575,6 +575,85 @@ test("protocol 2.2: a hook scoped to its own is asked only where the viewer says
   }
 });
 
+test("protocol 2.2: a session's views, focus and hover go to the viewer checked, and go with it", async () => {
+  const page = fakePage({ "drawing.set": (params) => ({ owner: params.owner, drawing: params.params.id, items: 2, drawn: 2 }) });
+  viewer.bridge.attach(page.connection);
+  const one = await connect({ home, protocols: [2], client: { name: "presenting" } });
+  const old = await connect({ home, protocols: [1], client: { name: "presenting-1" } });
+  const presented = () => page.asked.filter((a) => a.method === "present").map((a) => a.params);
+  try {
+    const welcome = one.welcome;
+    for (const method of ["views.set", "views.clear", "draw.focus", "draw.hover", "camera.back"]) {
+      assert.ok(welcome.methods.includes(method), method);
+    }
+    assert.deepEqual(welcome.views, { most: 8 });
+    assert.deepEqual(welcome.drawing.focusMeshes, ["quiet", "glass", "hidden"]);
+    await assert.rejects(old.request("views.set", { id: "a", at: [0, 0, 0], size: 4 }), (error) => error.code === -32601);
+    await assert.rejects(old.request("camera.frame", { box: { min: [0, 0, 0], max: [1, 1, 1] }, turn: true }),
+                         (error) => error.code === -32601);
+
+    // A view: checked, then sent as the viewer takes it.
+    const refused = (method, params, code = -32602) =>
+      assert.rejects(one.request(method, params), (error) => error.code === code);
+    await refused("views.set", { id: "", at: [0, 0, 0], size: 4 });
+    await refused("views.set", { id: "a", at: [0, 0], size: 4 });
+    await refused("views.set", { id: "a", at: [0, 0, 0], size: 0 });
+    await refused("views.set", { id: "a", at: [0, 0, 0], size: 4, letter: "ABCD" });
+    await refused("views.clear", { id: "a" }, -32003);
+    assert.deepEqual(await one.request("views.set", { id: "a", at: [1, 2, 3], size: 4, letter: "A" }), {});
+    const owner = presented().at(-1).owner;
+    assert.deepEqual(presented().at(-1), { owner, method: "views.set", params: { id: "a", at: [1, 2, 3], size: 4, letter: "A" } });
+    for (let n = 1; n < 8; n += 1) await one.request("views.set", { id: `v${n}`, at: [0, 0, 0], size: 1 });
+    await refused("views.set", { id: "v8", at: [0, 0, 0], size: 1 }, -32002);
+    await one.request("views.clear", { id: "v7" });
+    assert.deepEqual(presented().at(-1), { owner, method: "views.clear", params: { id: "v7" } });
+
+    // Focus and hover: on an item of its own drawing, said to the viewer; {} leaves.
+    await refused("draw.focus", { drawing: "d", item: 0 }, -32003);
+    await one.request("draw.set", { id: "d", items: [{ kind: "line", points: [[0, 0, 0], [1, 0, 0]] },
+                                                     { kind: "point", at: [0, 0, 0] }] });
+    await refused("draw.focus", { drawing: "d", item: 2 });
+    await refused("draw.focus", { drawing: "d", item: 1, meshes: "faded" });
+    await one.request("draw.focus", { drawing: "d", item: 1, meshes: "glass" });
+    assert.deepEqual(presented().at(-1), { owner, method: "draw.focus", params: { drawing: "d", item: 1, meshes: "glass" } });
+    await one.request("draw.hover", { drawing: "d", item: 0, meshes: "glass" });
+    assert.deepEqual(presented().at(-1), { owner, method: "draw.hover", params: { drawing: "d", item: 0 } });
+    await one.request("draw.hover", {});
+    assert.deepEqual(presented().at(-1), { owner, method: "draw.hover", params: {} });
+    const sent = presented().length;
+    await one.request("draw.hover", {}); // none to leave: nothing sent
+    assert.equal(presented().length, sent);
+
+    // Framing that turns, and going back.
+    await one.request("camera.frame", { box: { min: [0, 0, 0], max: [1, 1, 1] }, turn: true });
+    assert.equal(page.asked.findLast((a) => a.method === "camera.frame").params.turn, true);
+    await refused("camera.frame", { box: { min: [0, 0, 0], max: [1, 1, 1] }, turn: "yes" });
+    await one.request("camera.back", {});
+    assert.deepEqual(page.asked.findLast((a) => a.method === "camera.back").params, { fly: true });
+
+    // A viewer that is the newest now is shown them again; the one before, told to clear them.
+    const next = fakePage({ "drawing.set": (params) => ({ owner: params.owner, drawing: params.params.id, items: 2, drawn: 2 }) });
+    viewer.bridge.attach(next.connection);
+    assert.ok(await until(() => next.asked.filter((a) => a.method === "present").length === 8));
+    const replayed = next.asked.filter((a) => a.method === "present").map((a) => a.params);
+    assert.equal(replayed.filter((p) => p.method === "views.set").length, 7);
+    assert.deepEqual(replayed.at(-1), { owner, method: "draw.focus", params: { drawing: "d", item: 1, meshes: "glass" } });
+    assert.ok(await until(() => presented().some((p) => p.method === "clear")));
+
+    // Its drawing cleared, its focus goes with it; closed, what it showed goes.
+    await one.request("draw.clear", { id: "d" });
+    await one.request("draw.focus", {}); // nothing left to leave
+    assert.equal(next.asked.filter((a) => a.method === "present").length, 8);
+    one.close();
+    assert.ok(await until(() => next.asked.some((a) => a.method === "present" && a.params.method === "clear")));
+    next.detach();
+  } finally {
+    one.close();
+    old.close();
+    page.detach();
+  }
+});
+
 test("protocol 2: hooks are asked of their programs in the person's order; late three times, a hook is off", async () => {
   const page = fakePage();
   viewer.bridge.attach(page.connection);

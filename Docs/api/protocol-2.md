@@ -50,12 +50,15 @@ adds:
 - `appearance`: what appearances may give: `most` appearances a session, and what a part and a face
   may each be given;
 - `drawing`: what drawings may be: `most` drawings a session, the item kinds, point shapes, hidden
-  looks, named patterns, anchors and text layouts;
+  looks, named patterns, anchors and text layouts, and how others' meshes may show behind a focus
+  (`focusMeshes`);
+- `views`: the close views a session may set, `most` (0.13);
 - `hooks`: the hook points a program may answer, and the time each answer has from outside, in
   milliseconds: `{"points": ["hover", "click", "card"], "budgetMs": {"hover": 50, "click": 200,
   "card": 200}}`;
 - `methods`: version 1's, the `scene` queries, `appearance.set`, `appearance.clear`, `draw.set`,
-  `draw.clear`, `hooks.set`, and the HTML panels';
+  `draw.clear`, `draw.focus`, `draw.hover`, `hooks.set`, `views.set`, `views.clear`, `camera.back`,
+  and the HTML panels';
 - `events`: version 1's, and `hooks.off`.
 
 A client that offers only `[1]` speaks version 1, and can't call version 2's methods (`-32601`).
@@ -422,6 +425,31 @@ quality.
 - **Pictures:** what the person sees includes every drawing. On a Mac, another view drawn by
   `gcli` includes this session's drawings.
 
+### Focus and hover (0.13)
+
+What the viewer does for its own annotations' items, a session may do for its drawings' items:
+
+| Method | Params | Result |
+|---|---|---|
+| `draw.focus` | `{drawing, item, meshes?}`, or `{}` to leave it | `{}`. `-32003` for a drawing this session hasn't set; `-32602` for an item it hasn't. |
+| `draw.hover` | `{drawing, item}`, or `{}` for none | `{}`, as `draw.focus`'s. |
+
+- **`draw.focus`:** the item stands out; every other item's lines, points and texts step back to
+  30%, the viewer's annotations' and other drawings' alike, but those on the view. `meshes` says
+  how the other items' meshes show: `quiet` (the style's quiet look, no colour or field),
+  `glass` (ghosted), `hidden`; as they are, if none. The model's own parts are left as they are:
+  an appearance fades them.
+- **`draw.hover`:** the item's label is laid out first, and shown though crowded, as the pointer
+  over it would show it.
+- **One of each at a time:** the last set, by any session, until it is left. The person's focus on
+  an annotation comes first, and the session's shows again once it is left.
+- **They go with their drawing,** as it is cleared, and with the session.
+
+```json
+{ "jsonrpc": "2.0", "id": 9, "method": "draw.focus",
+  "params": { "drawing": "findings", "item": 3, "meshes": "quiet" } }
+```
+
 ### When drawings go
 
 - **A session's drawings go when it closes,** unlike its layers: nothing would be left to clear
@@ -439,6 +467,34 @@ quality.
 | A drawing | 16 MB, 100,000 items, 1,000,000 points, 10,000 texts, 2,000,000 triangles, 16 legends | `-32602` |
 | A text | 1,000 characters | The item is skipped |
 | A coordinate | 1,000 km, as 10⁹ model units | The item is skipped |
+| Views a session | 8 | `-32002` |
+
+## Views (0.13)
+
+A session may frame a part of the model and come back from it, and show a close view beside the
+main one, as the viewer does for an annotation's item it focuses.
+
+| Method | Params | Result |
+|---|---|---|
+| `camera.frame` | Version 1's `{box, from?, fly?}`, and `turn` | `{}`. With `turn: true`, the view turns about `box` from then on, and the first such framing keeps the view it left. |
+| `camera.back` | `{fly?}` | `{}`. Back to the view the first framing with `turn` left, if one is kept, flying unless `fly` is false; the view turns about everything shown again. |
+| `views.set` | `{id, at, size, letter?}` | `{}`. A close view of `size` millimetres across about the point `at`, its spot and its frame marked with `letter` (1 to 3 letters or digits, `A` if none), in place of this session's view with the same id. |
+| `views.clear` | `{id}`, or `{}` for all of this session's | `{}`. `-32003` for an id this session hasn't set. |
+
+- **One close view shows,** in a corner of the clear view: the person's focused annotation's, if
+  it has one, else the last set by any session. It looks as the main view looks; the labels keep
+  clear of it, and the pointer passes over its square. None shows while its spot is behind the
+  eye, or the main view already shows the spot as large.
+- **Views go with the session,** and when everything closes; the kept view of `camera.back`, too.
+- **Pictures** of a view of their own leave views, focus and hover out.
+
+```json
+{ "jsonrpc": "2.0", "id": 10, "method": "camera.frame",
+  "params": { "box": { "min": [10, 0, 4], "max": [14, 3, 8] }, "fly": true, "turn": true } }
+{ "jsonrpc": "2.0", "id": 11, "method": "views.set",
+  "params": { "id": "fillet", "at": [12, 1.5, 6], "size": 2.5, "letter": "B" } }
+{ "jsonrpc": "2.0", "id": 12, "method": "camera.back", "params": {} }
+```
 
 ## Hooks
 
@@ -696,7 +752,9 @@ beside version 2, and the handshake picks.
 - **2.2** (GeometryView 0.13) added to 2.1: a mesh's `cap`, `outline` and `edges`, listed in
   the welcome's `drawing.mesh`; the `dimension` item, in `drawing.items`; a line's `offset`;
   `hooks.set`'s `scope`, `targets` and `faces`, listed in `hooks.scopes`, and the Annotations
-  list's hover asked as hover; and `lit` in a colour.
+  list's hover asked as hover; `lit` in a colour; `draw.focus` and `draw.hover`; `views.set`,
+  `views.clear`, `camera.back` and `camera.frame`'s `turn`, the welcome's `views` and
+  `drawing.focusMeshes`.
 - **2.1** (GeometryView 0.12) added to 2.0 (0.11): `files.read`, an open file's bytes, offered to
   the person's own programs and to packages whose manifest asks for `permissions.files: ["open"]`;
   and what version 1.2 added.

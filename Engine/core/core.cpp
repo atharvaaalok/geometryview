@@ -633,7 +633,7 @@ void Core::perform(GeoAction action) {
         fitSelection();
         return;
     case GeoActionLeaveFocus:
-        kit_.leaveFocus();
+        hooks_->leaveFocus();
         return;
     case GeoActionNextItem:
     case GeoActionPreviousItem:
@@ -919,10 +919,16 @@ void Core::closeAll() {
     faceReads_.clear();
     focusSection_ = {};
     extraView_.reset();
+    ownerViews_.clear();
+    ownerFocus_.reset();
+    ownerHover_.reset();
+    ownerHoverMark_ = 0;
+    cameraBeforeTurn_.reset();
     cardShown_ = false;
     composed_ = {};
     shown_ = {};
-    drawingFocus_ = {};
+    drawingFocus_ = kitFocus_ = {};
+    focusDrawn_ = false;
     presentedState_ = {};
     presenting_ = false;
     ++presentation_;
@@ -1016,6 +1022,7 @@ void Core::mergeMarks() {
         drawings_.build(scene_, marks_, drawnItems_);
     }
     markHover_ = 0;
+    refocus();           // a session's focus and hover, on their items' new marks
     outlineEye_.reset(); // found again for the next frame
     std::vector<MarkSegment> scratch;
     const std::span<const MarkSegment> upload = marks_.uploaded(scratch);
@@ -1050,6 +1057,16 @@ void Core::setDrawing(std::string owner, u32 request, std::string_view text) {
 }
 
 void Core::clearDrawings(std::string_view owner, std::string_view id) {
+    // Its focus and hover go with the drawing.
+    const auto gone = [&](const DrawnRef& ref) {
+        return ref.owner == owner && (id.empty() || ref.drawing == id);
+    };
+    if (ownerFocus_ && gone(ownerFocus_->item)) {
+        ownerFocus_.reset();
+    }
+    if (ownerHover_ && gone(*ownerHover_)) {
+        ownerHover_.reset();
+    }
     if (drawings_.clear(owner, id)) {
         drawingsDirty_ = true;
         requestFrame();
@@ -1117,27 +1134,24 @@ void Core::setComposed(const annotate::Composed& composed) {
 
 void Core::setPresentation(const annotate::Presentation& shown,
                            const annotate::DrawingFocus& drawing) {
-    if (shown != shown_ || drawing != drawingFocus_) {
+    if (shown != shown_ || drawing != kitFocus_) {
         shown_ = shown;
-        drawingFocus_ = drawing;
+        kitFocus_ = drawing;
         ++presentation_; // the meshes show by it too
+        refocus();
     }
 }
 
 void Core::frame(const Aabb& box, const nav::Camera& looking, bool turnAbout) {
+    if (turnAbout && !cameraBeforeTurn_) {
+        cameraBeforeTurn_ = camera();
+    }
     nav::Camera target = looking;
     nav::fit(target, box, viewport_, kFitMargin, insets_);
     flyTo(target);
     if (turnAbout) {
         orbit_.setVisibleBounds(box);
     }
-}
-
-void Core::flyBack(const std::optional<nav::Camera>& camera) {
-    if (camera) {
-        flyTo(*camera);
-    }
-    orbit_.setVisibleBounds(visible_);
 }
 
 void Core::setSection(const render::Section& section) {
@@ -1181,7 +1195,10 @@ annotate::LabelView Core::labelView(const render::ViewState& view) const {
         .pixelsPerPoint = pixelsPerPoint_,
         .sectionPlanes = {view.uniforms.sectionPlanes, view.uniforms.sectionPlaneCount},
         .markFocus = drawingFocus_.markFocus,
-        .markHover = markHover_ != 0 ? markHover_ : labelHover_,
+        .markHover = markHover_ != 0    ? markHover_
+                     : labelHover_ != 0 ? labelHover_
+                                        : ownerHoverMark_,
+        .focusDrawn = focusDrawn_,
         .style = look_.settings().style,
         .styleData = &look_.style(),
         .insets = insets_,
@@ -1193,8 +1210,8 @@ annotate::LabelView Core::labelView(const render::ViewState& view) const {
 
 std::optional<render::DetailFrame> Core::placeDetail(const render::ViewState& view) {
     detailPlacement_.reset();
-    if (extraView_) {
-        detailPlacement_ = annotate::placeDetail(*extraView_, labelView(view));
+    if (const annotate::DetailView* shown = shownView()) {
+        detailPlacement_ = annotate::placeDetail(*shown, labelView(view));
     }
     if (!detailPlacement_) {
         return std::nullopt;
@@ -1382,10 +1399,14 @@ Core::MeshLooks Core::meshLooks() const {
     for (const u32 m : meshes_->meshOfOccurrence) {
         const annotate::MarkMesh& mesh = meshes_->marks[m];
         if (drawnMesh(m)) {
-            // A drawing's: its own colour or tone, at its own opacity, whatever the kit focuses.
-            out.paint.push_back(mesh.color ? annotate::Applied::kPaintColor | *mesh.color
-                                           : annotate::Applied::kPaintTone |
-                                                 annotate::toneCode(mesh.tone));
+            // A drawing's: its own colour or tone, at its own opacity, whatever the kit focuses;
+            // the quiet look while a session focuses another item and asks it.
+            const bool quiet = focusDrawn_ && drawingFocus_.quietMeshes &&
+                               drawingFocus_.markFocus != mesh.mark + 1;
+            out.paint.push_back(quiet        ? 0
+                                : mesh.color ? annotate::Applied::kPaintColor | *mesh.color
+                                             : annotate::Applied::kPaintTone |
+                                                   annotate::toneCode(mesh.tone));
             const u8 alpha = u8(std::lround(std::clamp(mesh.opacity, 0.0f, 1.0f) * 255.0f));
             if (alpha != 255 && out.alpha.empty()) {
                 out.alpha.assign(out.paint.size() - 1, 255);
@@ -1423,16 +1444,22 @@ void Core::presentMeshes(model::FaceState& state) const {
         const u32 mark = mesh.mark;
         if (drawnMesh(m)) {
             // A drawing's: fainter as its opacity says, none of the kit's focus; coloured by its
-            // field, if it has one.
-            if (o < meshFieldOf_.size() && meshFieldOf_[o] != MeshFields::kNone) {
+            // field, if it has one. While a session focuses another item, it takes the context
+            // that asks, and the quiet look leaves its field.
+            const bool aside = focusDrawn_ && drawingFocus_.markFocus != mark + 1;
+            if (o < meshFieldOf_.size() && meshFieldOf_[o] != MeshFields::kNone &&
+                !(aside && drawingFocus_.quietMeshes)) {
                 state.setField(u32(first + o));
             }
             // See-through below an opacity of 1, and clicked through to what lies behind, as a
             // ghost is (protocol-2.md, "A mesh"): unlike a part faded by an appearance, which the
             // pointer still finds.
-            const u8 flag = mesh.opacity <= 0.0f  ? kStateHidden
-                            : mesh.opacity < 1.0f ? kStateGhost
-                                                  : 0;
+            const u8 own = mesh.opacity <= 0.0f  ? kStateHidden
+                           : mesh.opacity < 1.0f ? kStateGhost
+                                                 : 0;
+            const u8 flag = aside && context == kStateHidden ? kStateHidden
+                            : aside && own == 0              ? context
+                                                             : own;
             if (flag != 0) {
                 state.set({u32(first + o), model::Target::kWholeOccurrence}, flag, true);
             }
@@ -2112,6 +2139,7 @@ render::ViewState Core::frameView() const {
     render::ViewState view = render::makeView(camera_, viewport_, marks_.reach(bounds_));
     view.uniforms.hoverFirst = hover_.first;
     view.uniforms.markFocus = drawingFocus_.markFocus;
+    view.uniforms.markFocusDrawn = focusDrawn_ ? 1 : 0;
     render::setLitColors(view.uniforms, applied_.litColors);
     view.uniforms.hoverEnd = hover_.second;
     view.uniforms.ghostPickable = tool_ == GeoToolGhost ? 1 : 0;

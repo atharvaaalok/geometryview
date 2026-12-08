@@ -286,6 +286,15 @@ final class EngineHandle {
 
     /// Whom each hook point is asked of, by what is under the pointer, as JSON
     /// (geo_engine_set_hook_scopes).
+    /// A session's views, focus and hover (geo_engine_present): `method` with its params as JSON,
+    /// or "clear" for all of `owner`'s.
+    func present(owner: String, method: String, params: Data) {
+        params.withUnsafeBytes { bytes in
+            let text = bytes.baseAddress?.assumingMemoryBound(to: CChar.self)
+            geo_engine_present(engine, owner, method, text, bytes.count)
+        }
+    }
+
     func setHookScopes(_ json: Data) {
         json.withUnsafeBytes { bytes in
             let text = bytes.baseAddress?.assumingMemoryBound(to: CChar.self)
@@ -454,7 +463,9 @@ final class EngineHandle {
     }
 
     /// Frames a box in the clear area, looking from `from` (a direction toward the eye) if given.
-    func frameBox(min: [Double], max: [Double], from: [Double]?, fly: Bool) {
+    /// With `turn`, the view turns about the box from then on, and cameraBack goes back to the
+    /// view the first such framing left.
+    func frameBox(min: [Double], max: [Double], from: [Double]?, fly: Bool, turn: Bool = false) {
         min.withUnsafeBufferPointer { low in
             max.withUnsafeBufferPointer { high in
                 if let from {
@@ -464,14 +475,20 @@ final class EngineHandle {
                             low.baseAddress,
                             high.baseAddress,
                             direction.baseAddress,
-                            fly
+                            fly,
+                            turn
                         )
                     }
                 } else {
-                    geo_engine_frame_box(engine, low.baseAddress, high.baseAddress, nil, fly)
+                    geo_engine_frame_box(engine, low.baseAddress, high.baseAddress, nil, fly, turn)
                 }
             }
         }
+    }
+
+    /// Back to the view the first framing with `turn` left, turning about everything again.
+    func cameraBack(fly: Bool) {
+        geo_engine_camera_back(engine, fly)
     }
 
     /// Cuts the model with up to six planes, in millimetres; none removes the section.

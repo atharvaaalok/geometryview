@@ -312,11 +312,27 @@ export class Engine {
   }
 
   /** Frames a box { min, max } in millimetres in the clear area, from `from` if given. */
-  frameBox(box, from, fly = false) {
+  // With `turn`, the view turns about the box from then on, and cameraBack goes back to the view
+  // the first such framing left.
+  frameBox(box, from, fly = false, turn = false) {
     const m = this.#module;
     const pointer = m._malloc(9 * 8);
     new Float64Array(m.HEAPU8.buffer, pointer, 9).set([...box.min, ...box.max, ...(from ?? [0, 0, 0])]);
-    m._geo_web_frame_box(pointer, from ? 1 : 0, fly ? 1 : 0);
+    m._geo_web_frame_box(pointer, from ? 1 : 0, fly ? 1 : 0, turn ? 1 : 0);
+    m._free(pointer);
+  }
+
+  // Back to the view the first framing with `turn` left, turning about everything shown again.
+  cameraBack(fly = true) { this.#module._geo_web_camera_back(fly ? 1 : 0); }
+
+  // A session's say in what the view shows (engine.h, geo_engine_present): views.set, views.clear,
+  // draw.focus or draw.hover with its params, or "clear" for all of `owner`'s.
+  present(owner, method, params = {}) {
+    const bytes = new TextEncoder().encode(JSON.stringify(params));
+    const m = this.#module;
+    const pointer = m._malloc(Math.max(bytes.length, 1));
+    m.HEAPU8.set(bytes, pointer);
+    this.#withString(owner, (o) => this.#withString(method, (w) => m._geo_web_present(o, w, pointer, bytes.length)));
     m._free(pointer);
   }
 

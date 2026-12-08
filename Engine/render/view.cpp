@@ -245,6 +245,8 @@ DetailFrame detailFrame(const ViewState& main, const nav::Camera& camera, simd_f
     u.excludeShells = m.excludeShells;
     u.classifyGroup = m.classifyGroup;
     u.markFocus = m.markFocus;
+    u.markFocusDrawn = m.markFocusDrawn;
+    std::copy(std::begin(m.litColors), std::end(m.litColors), std::begin(u.litColors));
     u.shadowVisibility = 0.0f;
     return out;
 }

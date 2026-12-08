@@ -605,9 +605,22 @@ typedef enum GeoCameraField {
 void geo_engine_set_camera(GeoEngine* engine, const GeoCamera* camera, bool fly);
 
 /// Frames a box, in millimetres, in the clear area: looking from `from` (a direction from the box
-/// toward the eye) if it is not NULL, else as the camera looks now.
+/// toward the eye) if it is not NULL, else as the camera looks now. With `turn`, the view turns
+/// about the box from then on, and the first such framing keeps the view it left for
+/// geo_engine_camera_back.
 void geo_engine_frame_box(GeoEngine* engine, const double min[3], const double max[3],
-                          const double* from, bool fly);
+                          const double* from, bool fly, bool turn);
+
+/// Goes back to the view the first framing with `turn` left, if one is kept, flying there if
+/// `fly`, and turns about everything shown again (protocol-2.md, camera.back).
+void geo_engine_camera_back(GeoEngine* engine, bool fly);
+
+/// A session's say in what the view shows (Docs/api/protocol-2.md, "Views" and "Focus and
+/// hover"): `method` is "views.set", "views.clear", "draw.focus" or "draw.hover", with `length`
+/// bytes of its params as JSON, or "clear" to take away all of `owner`'s. The kit's own focus and
+/// detail view come first. Checked by the hub; anything else is ignored.
+void geo_engine_present(GeoEngine* engine, const char* owner, const char* method, const char* json,
+                        size_t length);
 
 void geo_engine_perform(GeoEngine* engine, GeoAction action);
 

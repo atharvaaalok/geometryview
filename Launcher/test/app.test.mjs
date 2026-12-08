@@ -451,6 +451,30 @@ test("a program drives the Mac app through the launcher, and hears what happens 
       }
       await drawer.request("draw.clear", {});
       assert.ok(await until(async () => (await program.request("pick", { x, y })).part === there.part, 2000));
+
+      // One of its items focused, a close view of its own, and a framing that turns, then back:
+      // the app's engine takes each as the page's does.
+      const middle = described.min.map((v, k) => (v + described.max[k]) / 2);
+      const across = Math.max(...described.max.map((v, k) => v - described.min[k]));
+      await drawer.request("draw.set", { id: "marks", items: [
+        { kind: "line", points: [described.min, described.max], colour: "#d02020", width: 6 },
+        { kind: "line", points: [[described.min[0], described.max[1], middle[2]], [described.max[0], described.min[1], middle[2]]],
+          colour: "#2040d0", width: 6 }] });
+      assert.deepEqual(await drawer.request("draw.focus", { drawing: "marks", item: 1, meshes: "quiet" }), {});
+      assert.deepEqual(await drawer.request("draw.hover", { drawing: "marks", item: 0 }), {});
+      assert.deepEqual(await drawer.request("views.set", { id: "near", at: middle, size: across / 8, letter: "B" }), {});
+      const start = await drawer.request("camera.get");
+      const small = { min: middle.map((v) => v - across / 20), max: middle.map((v) => v + across / 20) };
+      await drawer.request("camera.frame", { box: small, turn: true });
+      assert.ok(await until(async () => (await drawer.request("camera.get")).height < start.height * 0.5, 2000));
+      await drawer.request("camera.back", { fly: false });
+      assert.ok(await until(async () => {
+        const back = await drawer.request("camera.get");
+        return back.eye.every((v, k) => Math.abs(v - start.eye[k]) < 1e-6 * across);
+      }, 2000));
+      await drawer.request("views.clear", {});
+      await drawer.request("draw.focus", {});
+      await drawer.request("draw.clear", {});
     } finally {
       drawer.close();
     }

@@ -743,6 +743,66 @@ test("protocol 2: a program draws on the model and the view, and hears of its it
   }
 });
 
+test("protocol 2.2: a program focuses its own item, shows a close view, frames turning and goes back", { skip: !enabled }, async () => {
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "focuser" },
+                                 protocols: [2, 1] });
+  const keep = process.env.GEOMETRYVIEW_E2E_PICTURE;
+  const picture = async (name) => {
+    const png = (await client.request("picture")).png;
+    if (keep) writeFileSync(keep.replace(/\.png$/, `-${name}.png`), Buffer.from(png, "base64"));
+    return png;
+  };
+  const changed = async (before, name) => {
+    let now = before;
+    for (const end = Date.now() + 5000; Date.now() < end && now === before;) {
+      await new Promise((done) => setTimeout(done, 50));
+      now = await picture(name);
+    }
+    return now;
+  };
+  try {
+    const { min, max } = await client.request("open", { path: model });
+    const middle = min.map((v, k) => (v + max[k]) / 2);
+    const across = Math.max(...max.map((v, k) => v - min[k]));
+    await new Promise((done) => setTimeout(done, 800));
+    const start = await client.request("camera.get");
+
+    // Two thick lines across the model; then the second focused, the first stepping back.
+    await client.request("draw.set", { id: "marks", items: [
+      { kind: "line", points: [min, max], colour: "#d02020", width: 6 },
+      { kind: "line", points: [[min[0], max[1], middle[2]], [max[0], min[1], middle[2]]], colour: "#2040d0", width: 6 }] });
+    const drawn = await changed("", "drawn");
+    await client.request("draw.focus", { drawing: "marks", item: 1, meshes: "quiet" });
+    const focused = await changed(drawn, "focused");
+    assert.notEqual(focused, drawn, "the first line steps back");
+
+    // A close view of the middle, beside the main one.
+    await client.request("views.set", { id: "near", at: middle, size: across / 8, letter: "B" });
+    const viewed = await changed(focused, "viewed");
+    assert.notEqual(viewed, focused, "the close view shows");
+
+    // Framed turning about a small box at the middle, and back to where the view was.
+    const small = { min: middle.map((v) => v - across / 20), max: middle.map((v) => v + across / 20) };
+    await client.request("camera.frame", { box: small, turn: true });
+    const framed = await client.request("camera.get");
+    assert.ok(framed.height < start.height * 0.5, JSON.stringify([framed.height, start.height]));
+    await client.request("camera.back", { fly: false });
+    const back = await client.request("camera.get");
+    for (const k of [0, 1, 2]) {
+      assert.ok(Math.abs(back.eye[k] - start.eye[k]) < 1e-6 * across, JSON.stringify([back.eye, start.eye]));
+    }
+
+    // Left and cleared, the view is as it was before.
+    await client.request("views.clear", {});
+    await client.request("draw.focus", {});
+    const left = await changed(viewed, "left");
+    assert.equal(left, drawn);
+    await client.request("draw.clear", {});
+  } finally {
+    client.close();
+  }
+});
+
 test("protocol 2: geometry queries measure the model as drawn, read on the page from its cache file", { skip: !enabled }, async () => {
   const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "measurer" }, protocols: [2, 1] });
   const old = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "old" } });

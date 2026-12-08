@@ -584,6 +584,21 @@ proved itself; nothing here needs it.
   only `kit/kit.h` and `kit/picture.h`. `Tests/unit/kit_test.cpp` drives the kit through a stand-in
   that records only what the capabilities are asked.
 
+**As built (0.13, the kit on `api/2` alone):**
+- **Every capability the kit uses is an extension's too.** Detail views became `views.set`; the
+  others stepping back while an item is focused, with their meshes quiet, in glass or hidden,
+  `draw.focus`; a label shown as hovered, `draw.hover`; a framing that turns about its box,
+  `camera.frame`'s `turn`; and going back, `camera.back`, with the view kept by the core where the
+  kit kept its own. A session's show while the kit's focus and detail view don't, the last set by
+  any session (`Engine/core/core_present.cpp`); one call carries them, `geo_engine_present`.
+- **The layer check holds the kit to them:** each method of `Capabilities` (`annotate/hooks.h`)
+  says after "api/2:" which methods, events or hook asks do the same, and each must be one the hub
+  offers (`sessions.js`). A capability with none fails the check, as does the core calling the kit
+  but through `hooks_`: the layers and focus the C API hands on are `Hooks`' methods now.
+- **Not yet in `api/2`:** the kit's layer format itself, `annotations-1.md`, which programs give
+  through version 1's `layers.set`. Pictures with a view of their own leave sessions' views, focus
+  and hover out.
+
 ### 7. Packages, programs started from the viewer, and the login item
 
 **A package** is a folder with a manifest (`geometryview-extension.json`, `manifest-1.schema.json`):
@@ -760,7 +775,7 @@ pin looks if they want them.
 | | Milestone | Brings |
 |---|---|---|
 | X0 | This ADR, and its drafts made the reference | Built: the drafts became the reference documents above, and went |
-| X1 | The kit split: the annotate code onto a capability layer and hook points, no visible change; the layer check keeps the kit to them | Built, but for four capabilities the kit still calls privately (below) |
+| X1 | The kit split: the annotate code onto a capability layer and hook points, no visible change; the layer check keeps the kit to them | Built; the four capabilities the kit called privately are `api/2`'s in 0.13 |
 | X2 | `api/2` Appearance and Drawing with explicit looks; colour maps and a legend; the cost of replacing a large mesh each time step | Built: appearances, drawings of lines, points, text, meshes and legends, colour maps; a drawn mesh's own edges, outline and cap, dimensions and lines that stand off, in 0.13; not images |
 | X3 | Hooks, from outside; the person's order | Built: hover, click, card, toolbar; the order in the Programs view; scoped to one's own and the list's hover, in 0.13 |
 | X4 | The inside runtime on the page and the iPhone: a frame with an opaque origin per extension, its Worker inside; permissions | Built: the sandbox, one hub a viewer, network origins, budgets, safe mode |
@@ -774,7 +789,7 @@ pin looks if they want them.
 Each lands on Metal and WebGPU, the Mac app and the page (and with it the iPhone), `gcli` and MCP
 together, as ADR 0020's milestones did.
 
-### Not built yet (as of 0.11.2)
+### Not built yet (as of 0.13)
 
 Each is planned in the shape it was outlined in, which may still change when it is built. A
 viewer offers none of them, and its capability report lists none.
@@ -782,17 +797,20 @@ viewer offers none of them, and its capability report lists none.
 - **Text, the label layout service as a call:** `labels.layout {pins: [{at, label, tone or
   colour}]}` answers `{id}`, laid out with every other label on the view each frame, as the kit's
   are; `labels.clear {id}`. The kit uses the service; no extension can yet.
-- **Extra views:** `views.set {id, rect?, corner?, camera or {at, size}, caption?}`, drawn by the
-  engine as a detail view is; `views.clear {id}`.
+- **Extra views:** built in 0.13 as the kit's detail views, `views.set {id, at, size, letter}`
+  and `views.clear {id}`, one showing at a time. Not yet: a `rect` or `corner` of its own, a
+  camera of its own, a caption, or several at once.
 - **Events:** `pointer {kind: down, move or up, x, y, buttons, modifiers}`, `move` only while
   subscribed and at most once a frame; `key {key, modifiers}`, for keys it declared; `frame
   {time}`, at most once a drawn frame, only while subscribed.
 - **Hooks:** `hook.contextMenu {under}`, answered `{items: [{command, title}]}` and added to the
   viewer's.
 - **Drawing:** images. A drawn mesh's own edges and outline, and one without a cap, came in 0.13.
-- **The kit's last private calls (X1):** detail views, the others stepping back while one is in
-  focus, hovering its own marks, and framing with a turn. Each becomes a method of `api/2`; then the
-  layer check keeps the kit to them.
+- **The kit's last private calls (X1):** built in 0.13: `views.set` and `views.clear` (detail
+  views), `draw.focus` (the others stepping back, their meshes quiet, in glass or hidden),
+  `draw.hover`, and `camera.frame`'s `turn` with `camera.back`. Each of `Capabilities`' methods
+  names its `api/2` methods, and the layer check holds it to names the hub offers (below, "As
+  built (X1)").
 - **A program's commands before it runs (X7):** built in 0.12. A package's manifest commands show
   before its program runs, under the package's name, those with a `when` only while files of its
   kinds are open; pressing one starts the program and gives it the command once it has declared it

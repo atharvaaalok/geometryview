@@ -21,6 +21,12 @@ What extensions still couldn't build.
   it names, as the pointer moves between bodies (`faces: true` for faces); elsewhere the viewer
   hovers and clicks at once. The Annotations list's hover is asked as hover. An appearance's `lit`
   takes a colour.
+- **Views, focus and hover for extensions** (protocol 2.2): `views.set` shows a close view beside
+  the main one, as an annotation's detail view; `draw.focus` makes one drawn item stand out while
+  every other steps back, the others' meshes quiet, in glass or hidden; `draw.hover` shows an
+  item's label as hovered; `camera.frame` takes `turn`, and `camera.back` goes back to the view
+  the first such framing left. The built-in annotations use these and nothing else an extension
+  can't: the layer check holds them to it.
 
 ### Fixed
 

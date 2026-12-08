@@ -2290,6 +2290,13 @@ function bridgeHandlers() {
           return {};
         },
 
+        // A session's views, focus and hover (api/2's views.set, views.clear, draw.focus and
+        // draw.hover, checked by the hub), or "clear" for all of `owner`'s.
+        async present({ owner, method, params }) {
+          engine.present(String(owner), String(method), params ?? {});
+          return {};
+        },
+
         // An extension's appearance over the person's state, `owner`'s: its report, or {error}.
         async "appearance.set"({ owner, params }) {
           return engine.setAppearance(String(owner), JSON.stringify(params ?? {}));
@@ -2356,10 +2363,16 @@ function bridgeHandlers() {
           return {};
         },
 
-        async "camera.frame"({ box, from, fly = false }) {
+        async "camera.frame"({ box, from, fly = false, turn = false }) {
           if (!box || !finite(box.min) || !finite(box.max)) throw invalid("The box is { min, max }, each three numbers.");
           if (from !== undefined && !finite(from)) throw invalid("from is three numbers.");
-          engine.frameBox(box, from, fly);
+          engine.frameBox(box, from, fly, Boolean(turn));
+          return {};
+        },
+
+        // Back to the view the first framing with turn left (api/2's camera.back).
+        async "camera.back"({ fly = true }) {
+          engine.cameraBack(Boolean(fly));
           return {};
         },
 

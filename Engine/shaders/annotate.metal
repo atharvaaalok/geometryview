@@ -310,6 +310,10 @@ vertex MarkVertex markVertex(uint vertexId [[vertex_id]], uint instance [[instan
                            : hiddenMode == kHiddenDashed ? 0.5
                            : hiddenMode == kHiddenFaint  ? 1.0 / 3.0
                                                          : 1.0);
+        // While another drawn item is focused (draw.focus), it steps back, but on the view.
+        if (frame.markFocusDrawn != 0 && !onView && frame.markFocus != s.mark + 1) {
+            alpha *= 0.3;
+        }
     } else {
         alpha = kHiddenPass ? (role == kRoleLimit || role == kRoleMeasure ? 0.35 : 0.5) : 1.0;
         // While an item is focused, the others' marks step back.

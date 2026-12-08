@@ -43,6 +43,7 @@ struct Frame {
     classifyGroup: u32,
     sampleOffset: vec2f,
     markFocus: u32,
+    markFocusDrawn: u32,
     litColors: array<vec4u, 2>,
 }
 

@@ -68,6 +68,8 @@ struct LabelView {
     std::span<const simd_float4> sectionPlanes;
     u32 markFocus = 0; // FrameUniforms.markFocus: while an item is focused, others step back
     u32 markHover = 0; // the mark plus one of the pin or label under the pointer, laid out next
+    // The item focused is a drawing's (draw.focus): the drawings' other items step back too.
+    bool focusDrawn = false;
     render::StyleName style = render::StyleName::Illustration;
     const render::Style* styleData = nullptr; // an extension's style, in place of `style`'s own
     nav::Insets insets; // pixels the cards cover at each edge

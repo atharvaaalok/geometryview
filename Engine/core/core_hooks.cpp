@@ -89,9 +89,9 @@ void Core::kitHovers(bool shows) {
     const u32 kitMark = shows && markHover_ != 0 && !drawnMark(markHover_ - 1) ? markHover_ : 0;
     hooks_->hover(kitMark);
     if (listRow_ && shows) {
-        kit_.hoverRow(listRow_->layer, listRow_->item);
+        hooks_->hoverRow(listRow_->layer, listRow_->item);
     } else {
-        kit_.hoverRow("", "");
+        hooks_->hoverRow("", "");
     }
 }
 
@@ -105,7 +105,7 @@ void Core::hoverItem(std::string_view layer, std::string_view item) {
     }
     listRow_ = std::move(row);
     if ((hooked_ & GeoHookHover) == 0) {
-        kit_.hoverRow(layer, item);
+        hooks_->hoverRow(layer, item);
         return;
     }
     refreshHover(); // asked, or the kit's preview at once where no scope takes the row in
@@ -477,7 +477,7 @@ void Core::answerHook(std::string owner, u32 ask, std::string_view text) {
 
 std::string Core::cardAbout() const {
     std::string about = "{\"selection\": " + selectionJson(kCardSelected);
-    if (const std::optional<std::pair<std::string, std::string>> focus = kit_.focused()) {
+    if (const std::optional<std::pair<std::string, std::string>> focus = hooks_->focused()) {
         about += ", \"focus\": {\"layer\": ";
         json::writeString(about, focus->first);
         about += ", \"item\": ";

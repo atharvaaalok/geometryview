@@ -341,6 +341,10 @@ fn markVertex(@builtin(vertex_index) vertexId: u32,
                 alpha *= 1.0 / 3.0;
             }
         }
+        // While another drawn item is focused (draw.focus), it steps back, but on the view.
+        if (frame.markFocusDrawn != 0u && !onView && frame.markFocus != s.mark + 1u) {
+            alpha *= 0.3;
+        }
     } else {
         if (kHiddenPass) {
             alpha = select(0.5, 0.35, role == kRoleLimit || role == kRoleMeasure);

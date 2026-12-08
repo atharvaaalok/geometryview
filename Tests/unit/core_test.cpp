@@ -656,7 +656,7 @@ TEST_CASE("a layer is refused when no model is open, and says why") {
     REQUIRE(reports.size() == 1);
     CHECK(reports[0]["layer"].asString() == "l");
     CHECK(reports[0]["refused"].asString().find("No model") != std::string::npos);
-    CHECK(rig.core.annotations().empty());
+    CHECK(rig.core.layerCount() == 0);
     rig.core.setAnnotations("{not json");
     CHECK(annotationReports(rig.host).back()["refused"].isString());
 }
@@ -687,7 +687,7 @@ TEST_CASE("a layer resolves once its file has finished opening, and reports how"
                                         {"target": {"part": "#5"}, "tone": "caution"},
                                         {"target": {"names": ["nothing"]}, "tone": "note"})"));
     CHECK(annotationReports(rig.host).empty()); // not yet: the file is still opening
-    CHECK(rig.core.annotations().size() == 1);
+    CHECK(rig.core.layerCount() == 1);
     engine::ImportResult result{true, false, "", "/cache/rig.geoblob"};
     result.sourceBytes = 1234;
     rig.core.importFinished(token, result);
@@ -715,14 +715,14 @@ TEST_CASE("a layer resolves once its file has finished opening, and reports how"
     REQUIRE(reports.size() == 2);
     CHECK(reports[1]["stale"].asBool());
     CHECK(reports[1]["targets"]["stale"].asNumber() == 1);
-    CHECK(rig.core.annotations().size() == 1);
+    CHECK(rig.core.layerCount() == 1);
 
     rig.core.setAnnotations(rigLayer("m", "rig.step", ""));
-    CHECK(rig.core.annotations().size() == 2);
+    CHECK(rig.core.layerCount() == 2);
     rig.core.clearAnnotations("l");
-    CHECK(rig.core.annotations().size() == 1);
+    CHECK(rig.core.layerCount() == 1);
     rig.core.close();
-    CHECK(rig.core.annotations().empty()); // layers go with the files they are on
+    CHECK(rig.core.layerCount() == 0); // layers go with the files they are on
 }
 
 namespace {
@@ -1281,6 +1281,146 @@ TEST_CASE("an item that doesn't reveal leaves what you hid hidden, in every cont
     CHECK(rig.core.focused().has_value());
     CHECK((rig.renderer.words[2].flags & kStateHidden) == 0);
     unlink(blob.c_str());
+}
+
+TEST_CASE("a session's views, focus and hover: the kit's first, theirs to clear") {
+    Rig rig;
+    openDrive(rig);
+    rig.core.resize(1600, 1200, 2.0f);
+    REQUIRE(rig.core.frame().has_value());
+    const auto shown = [&]() -> std::optional<float> {
+        std::optional<engine::Frame> frame = rig.core.frame();
+        REQUIRE(frame.has_value());
+        return frame->detail ? std::optional(frame->detail->view.uniforms.halfHeight)
+                             : std::nullopt;
+    };
+
+    // A close view of its own; another's, set later, shows in its place until cleared.
+    rig.core.present("c1", "views.set",
+                     R"({"id": "a", "at": [0, 0, 0], "size": 0.002, "letter": "A"})");
+    CHECK(shown() == doctest::Approx(0.001f));
+    rig.core.present("c2", "views.set", R"({"id": "b", "at": [0, 0, 0], "size": 0.004})");
+    CHECK(shown() == doctest::Approx(0.002f));
+    rig.core.present("c2", "views.clear", "{}");
+    CHECK(shown() == doctest::Approx(0.001f));
+    // What isn't a view is let be: nothing is drawn again.
+    rig.core.present("c1", "views.set", R"({"id": "c", "at": [0, 0], "size": 1})");
+    rig.core.present("c1", "views.set", R"({"id": "c", "at": [0, 0, 0], "size": -1})");
+    rig.core.present("c1", "views.set",
+                     R"({"id": "c", "at": [0, 0, 0], "size": 1, "letter": "ABCD"})");
+    rig.core.present("c1", "views.sett", "{}");
+    CHECK(!rig.core.frame().has_value());
+    // The kit's focused item's view comes first, and the session's again once it is left.
+    rig.core.setAnnotations(R"({"schema": "geometryview.annotations/1", "id": "focus",
+        "title": "F", "items": [{"id": "winding", "title": "W",
+          "emphasis": [{"target": {"names": ["drive", "winding"]}, "tone": "caution"}],
+          "view": {"detail": {"at": [0, 0, 0], "size": 0.0006, "letter": "C"}}}]})");
+    rig.core.focus("focus", "winding");
+    rig.core.settleCamera();
+    CHECK(shown() == doctest::Approx(0.0003f));
+    rig.core.focus("focus", "");
+    rig.core.settleCamera();
+    CHECK(shown() == doctest::Approx(0.001f));
+    rig.core.present("c1", "clear", "");
+    CHECK(!shown());
+
+    // One of its drawn items focused: it, and only it, stands out, the drawings' others stepping
+    // back too.
+    rig.core.setDrawing("c1", 1, R"({"id": "d", "items": [
+        {"kind": "line", "points": [[0, 0, 0], [10, 0, 0]]},
+        {"kind": "line", "points": [[0, 0, 0], [0, 10, 0]]}]})");
+    REQUIRE(rig.core.frame().has_value());
+    u32 second = 0;
+    for (const MarkSegment& s : rig.renderer.marks) {
+        if ((s.flags & kMarkOwn) != 0) {
+            second = std::max(second, s.mark);
+        }
+    }
+    REQUIRE(second > 0);
+    const auto focus = [&] {
+        std::optional<engine::Frame> frame = rig.core.frame();
+        REQUIRE(frame.has_value());
+        return std::pair(frame->view.uniforms.markFocus, frame->view.uniforms.markFocusDrawn);
+    };
+    rig.core.present("c1", "draw.focus", R"({"drawing": "d", "item": 1, "meshes": "glass"})");
+    CHECK(focus() == std::pair(second + 1, 1u));
+    // A close view shows it so too, and a part lit in a colour lit in it.
+    rig.core.setAppearance("c1", 3, R"({"id": "lit", "items": [
+        {"target": {"names": ["drive", "winding"]}, "lit": "#20c040"}]})");
+    rig.core.present("c1", "views.set", R"({"id": "a", "at": [0, 0, 0], "size": 0.002})");
+    {
+        std::optional<engine::Frame> frame = rig.core.frame();
+        REQUIRE(frame.has_value());
+        REQUIRE(frame->detail);
+        const FrameUniforms& u = frame->detail->view.uniforms;
+        CHECK(u.markFocus == second + 1);
+        CHECK(u.markFocusDrawn == 1);
+        const u32 detailLit = u.litColors[0].y, mainLit = frame->view.uniforms.litColors[0].y;
+        CHECK(detailLit == mainLit);
+        CHECK(detailLit == (0x20u | 0xc0u << 8 | 0x40u << 16 | 0xffu << 24));
+    }
+    rig.core.present("c1", "views.clear", "{}");
+    rig.core.clearAppearances("c1", "");
+    rig.core.present("c2", "draw.focus", "{}"); // another's leaving is not this one's
+    CHECK(focus() == std::pair(second + 1, 1u));
+    // The kit's focus comes first; left, the session's shows again.
+    rig.core.focus("focus", "winding");
+    rig.core.settleCamera();
+    const auto [kit, drawn] = focus();
+    CHECK(kit != 0);
+    CHECK(kit != second + 1);
+    CHECK(drawn == 0);
+    rig.core.focus("focus", "");
+    rig.core.settleCamera();
+    rig.core.clearAnnotations("");
+    REQUIRE(rig.core.frame().has_value());
+    u32 now = 0;
+    for (const MarkSegment& s : rig.renderer.marks) {
+        if ((s.flags & kMarkOwn) != 0) {
+            now = std::max(now, s.mark);
+        }
+    }
+    CHECK(focus() == std::pair(now + 1, 1u)); // on its item's mark as the marks change
+    // Its hover is taken, and goes, without a frame's trouble.
+    rig.core.present("c1", "draw.hover", R"({"drawing": "d", "item": 0})");
+    rig.core.present("c1", "draw.hover", "{}");
+    // Its drawing cleared, the focus goes with it, and doesn't come back with a drawing set again.
+    rig.core.clearDrawings("c1", "d");
+    CHECK(focus() == std::pair(0u, 0u));
+    rig.core.setDrawing("c1", 2, R"({"id": "d", "items": [
+        {"kind": "line", "points": [[0, 0, 0], [10, 0, 0]]},
+        {"kind": "line", "points": [[0, 0, 0], [0, 10, 0]]}]})");
+    CHECK(focus() == std::pair(0u, 0u));
+}
+
+TEST_CASE("framing that turns about its box keeps the view it left, and goes back to it") {
+    Rig rig;
+    openDrive(rig);
+    rig.core.resize(800, 600, 2.0f);
+    std::optional<engine::Frame> frame = rig.core.frame();
+    REQUIRE(frame.has_value());
+    const simd_float3 eye = frame->view.uniforms.eye;
+    const float half = frame->view.uniforms.halfHeight;
+    const auto at = [&] {
+        rig.core.settleCamera();
+        std::optional<engine::Frame> next = rig.core.frame();
+        REQUIRE(next.has_value());
+        return std::pair(next->view.uniforms.eye, next->view.uniforms.halfHeight);
+    };
+    rig.core.frameBox(Aabb{simd_make_double3(0, 0, 0), simd_make_double3(1, 1, 1)}, std::nullopt,
+                      false, true);
+    CHECK(at().second < half);
+    // A second framing keeps the first's view, not its own.
+    rig.core.frameBox(Aabb{simd_make_double3(2, 2, 2), simd_make_double3(3, 3, 3)},
+                      simd_make_double3(1, 0, 0), true, true);
+    CHECK(simd_distance(at().first, eye) > 1e-3f);
+    rig.core.cameraBack(false);
+    const auto [back, backHalf] = at();
+    CHECK(simd_distance(back, eye) < 1e-4f * std::max(1.0f, simd_length(eye)));
+    CHECK(backHalf == doctest::Approx(half));
+    // Kept once: going back again stays.
+    rig.core.cameraBack(true);
+    CHECK(simd_distance(at().first, back) < 1e-6f * std::max(1.0f, simd_length(eye)));
 }
 
 TEST_CASE("a focused item's detail view comes with its frames, and picks pass over its square") {

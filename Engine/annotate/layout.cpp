@@ -587,13 +587,16 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         history->places.resize(marks.items.size());
         ++history->frame;
     }
-    // A drawing's items have none of the kit's focus.
+    // A drawing's items have none of the kit's focus; while a drawing's item is focused
+    // (draw.focus), every other item steps back.
     const auto ofDrawing = [&](u32 mark) {
         return mark < marks.items.size() && marks.items[mark].layer == kDrawnLayer;
     };
     const auto alphaOf = [&](u32 mark) {
-        return view.markFocus != 0 && view.markFocus != mark + 1 && !ofDrawing(mark) ? kSteppedBack
-                                                                                     : 1.0f;
+        return view.markFocus != 0 && view.markFocus != mark + 1 &&
+                       (view.focusDrawn || !ofDrawing(mark))
+                   ? kSteppedBack
+                   : 1.0f;
     };
     // A drawing's own colour, else its tone's.
     const auto inkOf = [&](const std::optional<u32>& color, Tone tone, float alpha) {
@@ -663,8 +666,10 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
             continue;
         }
         taken.add(box);
-        texts.push_back({label.text, centre, em, inkOf(label.color, label.tone, label.opacity),
-                         inks.sheet(centre.y, label.opacity)});
+        // Stepped back while another drawn item is focused, but on the view.
+        const float alpha = label.opacity * (label.onView ? 1.0f : alphaOf(label.mark));
+        texts.push_back({label.text, centre, em, inkOf(label.color, label.tone, alpha),
+                         inks.sheet(centre.y, alpha)});
         out.hits.push_back({box.rect(), label.mark, 1, Aabb{label.at, label.at}, true});
     }
 
