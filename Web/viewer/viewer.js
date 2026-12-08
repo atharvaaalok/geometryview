@@ -15,7 +15,7 @@ import { LibraryStore } from "./library-store.js";
 import { Importers } from "./importers.js";
 import { Gallery } from "./gallery.js";
 import { Navigation } from "./navigation.js";
-import { BesideLayers } from "./beside-layers.js";
+import { BesideLayers, uniqueId } from "./beside-layers.js";
 import { Flags as ItemFlags, Kinds, Targets } from "./gallery-core.js";
 import { fileKind } from "./api/kinds.js";
 import { GalleryToolbar } from "./gallery-toolbar.js";
@@ -1833,10 +1833,20 @@ function bridgeHandlers() {
 
   // Shows a layer if one is given, then focuses an item of it in a context, once the item is
   // known to be there. Answers with the layer's report.
-  const showFocused = async ({ annotations, focus, context = "quiet", place = 0 }) => {
-    if (focus && annotations === undefined) throw new Error("A focus needs an annotation layer.");
+  // The layer is the AI app's, as a file's is: an id in a program's form, c1:…, shows as the
+  // file's own (uniqueId), so no program's layer replaces it.
+  const showFocused = async ({ annotations: given, focus, context = "quiet", place = 0 }) => {
+    if (focus && given === undefined) throw new Error("A focus needs an annotation layer.");
     if (!["quiet", "glass", "hidden"].includes(context)) {
       throw new Error("The context is quiet, glass or hidden.");
+    }
+    let annotations = given;
+    try {
+      const layer = JSON.parse(given);
+      const id = typeof layer?.id === "string" ? uniqueId(layer.id, new Set()) : null;
+      if (id !== null && id !== layer.id) annotations = JSON.stringify({ ...layer, id });
+    } catch {
+      // not a layer: the engine says why
     }
     const report = annotations === undefined ? undefined : await showLayer(annotations);
     if (focus) {

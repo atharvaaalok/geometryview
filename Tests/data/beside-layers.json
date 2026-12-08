@@ -1,5 +1,5 @@
 {
-  "about": "The layers beside a model, as the Mac app (AnnotationLayers.swift, --beside-check) and the web viewer (beside-layers.js) both find them, and the id a layer takes where another file shown has its own. `models` are the model files in the same folder, where a case needs them: a layer named for another model there is that model's own.",
+  "about": "The layers beside a model, as the Mac app (AnnotationLayers.swift, --beside-check) and the web viewer (beside-layers.js) both find them, and the id a layer takes where another file shown has its own. `models` are the model files in the same folder, where a case needs them: a layer named for another model there is that model's own. A layer file whose id is in the form a program's layers take on the viewer, `c1:…`, shows as `file-c1:…`, so neither replaces the other.",
   "beside": [
     {
       "name": "motor.annotations.json",
@@ -140,6 +140,39 @@
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       ],
       "is": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-2"
+    },
+    {
+      "id": "c1:findings",
+      "taken": [],
+      "is": "file-c1:findings"
+    },
+    {
+      "id": "c12:findings",
+      "taken": [
+        "c12:findings",
+        "file-c12:findings"
+      ],
+      "is": "file-c12:findings-2"
+    },
+    {
+      "id": "cx:findings",
+      "taken": [],
+      "is": "cx:findings"
+    },
+    {
+      "id": "c1-findings",
+      "taken": [],
+      "is": "c1-findings"
+    },
+    {
+      "id": "C1:findings",
+      "taken": [],
+      "is": "C1:findings"
+    },
+    {
+      "id": "c1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "taken": [],
+      "is": "file-c1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     }
   ]
 }

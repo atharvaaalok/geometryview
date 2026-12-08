@@ -155,3 +155,21 @@ test("the folder is looked at every so often while a model is open, and not afte
   await new Promise((done) => setTimeout(done, 50));
   assert.equal(folders.read.length, read);
 });
+
+test("a layer file whose id is in a program's form shows as the file's own: no program's layer replaces it", async () => {
+  const folders = fakeFolders({
+    "motor.step": { text: "", lastModified: 1 },
+    "motor.annotations.json": { text: layer("c1:findings"), lastModified: 1 },
+  });
+  const e = engine();
+  const layers = new BesideLayers({ folders, show: e.show, clear: e.clear, every: 1e9 });
+  await layers.follow([{ root: "r", path: "motor.step" }]);
+  try {
+    // Dropped, the same: and the two are each a layer of their own.
+    await layers.showFile({ name: "dropped.json", size: 10, lastModified: 1, text: async () => layer("c1:findings") });
+    assert.deepEqual([...e.shown.keys()].sort(), ["file-c1:findings", "file-c1:findings-2"]);
+    assert.deepEqual([...layers.shown.values()].sort(), ["file-c1:findings", "file-c1:findings-2"]);
+  } finally {
+    layers.reset();
+  }
+});

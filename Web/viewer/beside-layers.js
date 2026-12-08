@@ -3,8 +3,9 @@
 // motor.<name>.annotations.json, as a linter writes. The page isn't told when a file changes, so
 // while it shows, it looks every 2 seconds for layers new, changed or gone.
 //
-// Each file is a layer of its own: one whose id another file shown has takes -2, -3 … after it.
-// Layer files dropped or opened count in that too, though they aren't looked at again.
+// Each file is a layer of its own: one whose id another file shown has takes -2, -3 … after it,
+// and one whose id is a program's form, c1:…, file- before it. Layer files dropped or opened count
+// in that too, though they aren't looked at again.
 
 const kSuffix = ".annotations.json";
 const kLayerBytes = 16 << 20;
@@ -26,10 +27,15 @@ export function isBeside(name, stem, models = []) {
   return !models.some((model) => kModel.test(model) && model.replace(/\.[^.]*$/, "") === stem + between);
 }
 
-/** The id a layer shows under: its own, unless another file shown has it, then with -2, -3 … after it. */
+/**
+ * The id a layer file shows under: its own, unless another file shown has it, then with -2, -3 …
+ * after it. One in the form a program's layers take on the viewer, c1:…, is the file's: file-c1:…,
+ * so no program's layer replaces it, and it no program's.
+ */
 export function uniqueId(own, taken) {
-  let id = own;
-  for (let n = 2; taken.has(id); n += 1) id = `${own.slice(0, 60)}-${n}`;
+  const base = /^c\d+:/.test(own) ? `file-${own}`.slice(0, 64) : own;
+  let id = base;
+  for (let n = 2; taken.has(id); n += 1) id = `${base.slice(0, 60)}-${n}`;
   return id;
 }
 

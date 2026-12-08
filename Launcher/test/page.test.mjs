@@ -270,6 +270,10 @@ test("the page opens a STEP file, lists it and pictures it", { skip: !enabled },
   await assert.rejects(viewer.bridge.request("render", { annotations: layer, focus: "nope" }), /no item nope/);
   const focusedShow = await viewer.bridge.request("show", { annotations: layer, focus: "housing" });
   assert.equal(focusedShow.annotations.layer, "focus");
+  // One whose id is in the form a program's layers take shows as a file's own, and is focused so.
+  const asFile = layer.replace('"id":"focus"', '"id":"c1:focus"');
+  const focusedFile = await viewer.bridge.request("show", { annotations: asFile, focus: "housing" });
+  assert.equal(focusedFile.annotations.layer, "file-c1:focus");
 
   await assert.rejects(viewer.bridge.request("render", { isolate: ["no such part"] }),
                        /No part's name contains/);
