@@ -116,8 +116,9 @@ says.
   `USER`, `SHELL`, `LANG` and `LC_*`, `TZ`, `TMPDIR`, `TERM`, and Windows' own), and none of the
   person's other variables, their tokens and keys; one linked from the person's folder, all.
 - **Its command** is `node` (the launcher's own), a file in the package, which must be runnable,
-  or a name found on the person's `PATH` as it was added (above). One that can't be run or can't
-  start is `failed` at once, saying why, and isn't started again.
+  or a name found on the person's `PATH` as it was added (above). A file the package doesn't hold,
+  or doesn't mark runnable, is refused as the package is added or installed. One that can't be run
+  or can't start is `failed` at once, saying why, and isn't started again.
 - **The hub knows it by its token,** whatever name it says: its hooks, panels, storage and files
   are its package's. `welcome.package` says `{id, version}`.
 - **Its output** goes to `~/.geometryview/logs/<id>.log`, 4 MB at most a run.

@@ -241,7 +241,7 @@ export class Catalogues {
     }
     const installed = this.#packages.get(id);
     const checked = await checkPackage({
-      entry, pick, catalogue: url, version: this.#version, wanted: version, installed,
+      entry, pick, catalogue: url, version: this.#version, platform: this.#platform, wanted: version, installed,
       pin: this.#packages.pin(id),
       fetchBytes: (at, most) => fetchBytes(at, most, { fetch: this.#fetch, timeoutMs: 5 * 60_000 }),
       inflate,

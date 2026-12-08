@@ -130,7 +130,8 @@ Nothing is installed without the person's click on the install sheet, and nothin
    names, two names that differ only in case, encrypted or damaged entries, ZIP64 and archives in
    parts are refused, as are more than 20,000 files or 512 MB.
 3. **Its manifest is checked** ([packages.md](packages.md)), and must be the entry's id and version.
-   Each file it names must be in the package. Its `network` may name no address on this computer
+   Each file it names must be in the package, and the program it runs here a file it holds, marked
+   runnable. Its `network` may name no address on this computer
    or its network (`localhost`, `127.0.0.1`, `192.168.…`, `.local` and the like): only a package
    the person adds from a folder of their own may, to develop one.
 4. **The sheet:** the package's name, publisher and id; its catalogue, marked if not GeometryView's;

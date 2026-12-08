@@ -146,6 +146,16 @@ test("a package is added as a copy, or linked; links, gaps and other packages' p
   refused(writePackage(join(home, "gap"), base("com.example.gap", { inside: { module: "main.mjs" } })), /names main\.mjs, which it doesn't have/);
   refused(writePackage(join(home, "bad"), base("com.example.bad", { inside: { module: "main.mjs" }, version: "one" }),
                        { "main.mjs": "" }), /version is a semantic version/);
+  // Its program is a file it holds, marked runnable, copied or linked: else it is refused now, not
+  // only as it starts.
+  const program = writePackage(join(home, "program"), base("com.example.program", { outside: { any: { command: "bin/tool" } } }),
+                               { "bin/other": "#!/bin/sh\n" });
+  refused(program, /runs bin\/tool, which it doesn't have/);
+  assert.throws(() => packages.add(program, { link: true }), /runs bin\/tool, which it doesn't have/);
+  writeFileSync(join(program, "bin/tool"), "#!/bin/sh\n");
+  chmodSync(join(program, "bin/tool"), 0o644);
+  refused(program, /bin\/tool isn't marked as a program: chmod \+x it/);
+  assert.throws(() => packages.add(program, { link: true }), /bin\/tool isn't marked as a program: chmod \+x it/);
   assert.equal(packages.list().length, 2, "nothing refused was added");
 
   assert.equal(packages.enable("dev.me.tool", false), true);
@@ -349,9 +359,12 @@ test("a package's commands show before its program runs; pressed, it starts, and
       setInterval(() => {}, 1000);
     `,
   }));
-  packages.add(writePackage(join(home, "broken"), base("com.example.broken", {
+  // Its program, there as it was added, and gone since.
+  const broken = writePackage(join(home, "broken"), base("com.example.broken", {
     outside: { any: { command: "./bin/missing", start: "asked" } }, contributes: { commands: [{ id: "go", title: "Go" }] },
-  }), { "bin/.keep": "" }));
+  }), { "bin/missing": "#!/bin/sh\n" });
+  chmodSync(join(broken, "bin/missing"), 0o755);
+  rmSync(join(packages.add(broken).folder, "bin/missing"));
   const viewer = await startViewer({ home, runFile: true });
   let open = [];
   const page = answeringPage({ "api.describe": () => {
@@ -486,8 +499,11 @@ test("a program that keeps crashing is started again twice, then left stopped; o
                             { "crash.mjs": "console.error('falling over'); process.exit(3);" }));
   packages.add(writePackage(join(home, "done"), base("com.example.done", { outside: { any: { command: "node", args: ["done.mjs"] } } }),
                             { "done.mjs": "console.log('nothing to do');" }));
-  packages.add(writePackage(join(home, "missing"), base("com.example.missing", { outside: { any: { command: "./bin/tool" } } }),
-                            { "bin/.keep": "" }));
+  // Its program, there as it was added, and gone since.
+  const missing = writePackage(join(home, "missing"), base("com.example.missing", { outside: { any: { command: "./bin/tool" } } }),
+                               { "bin/tool": "#!/bin/sh\n" });
+  chmodSync(join(missing, "bin/tool"), 0o755);
+  rmSync(join(packages.add(missing).folder, "bin/tool"));
   let starts = 0;
   const runner = new Runner({ packages, home, port: 1, restartMs: 20,
                               spawn: (...args) => { starts += 1; return spawn(...args); } });
@@ -519,7 +535,11 @@ test("a program that can't be run, or can't start, fails once, saying why; one f
   const packages = new Packages(home, { version: kVersion, path: `relative:${tools}:/no/such/folder` });
   const program = (id, outside, files, options) => packages.add(writePackage(join(home, id), base(`com.example.${id}`, {
     outside: { any: { start: "asked", ...outside } } }), files), options);
-  program("plain", { command: "bin/tool" }, { "bin/tool": "#!/bin/sh\necho hi\n" });
+  // A program marked runnable as it was added, and not since.
+  const plain = writePackage(join(home, "plain"), base("com.example.plain", { outside: { any: { start: "asked", command: "bin/tool" } } }),
+                             { "bin/tool": "#!/bin/sh\necho hi\n" });
+  chmodSync(join(plain, "bin/tool"), 0o755);
+  chmodSync(join(packages.add(plain).folder, "bin/tool"), 0o600);
   // A command named alone is looked for on the PATH as it is added, once, and run from there.
   assert.throws(() => program("absent", { command: "geometryview-no-such-command-anywhere" }, {}),
                 /runs geometryview-no-such-command-anywhere, which isn't on your PATH/);

@@ -230,6 +230,18 @@ test("a program from a catalogue stays runnable; it never goes back, reaches no 
     offer("/default.json", "1.2.0", tool("1.2.0", { outside: { "darwin-arm64": { command: "bin/tool" }, "linux-x64": { command: "python3" } } }));
     await catalogues.list({ fresh: true });
     await assert.rejects(catalogues.prepare({ id: "com.example.tool" }), /runs python3 from the PATH: only a package you add from a folder/);
+    // Its program is a file it holds, marked runnable: else it is refused now, not only as it starts.
+    const program = (mode) => zip([
+      { path: "geometryview-extension.json", text: JSON.stringify(manifestOf("com.example.tool", "1.2.0", {
+        outside: { "darwin-arm64": { command: "./bin/tool" } } })) },
+      ...(mode ? [{ path: "bin/tool", text: "#!/bin/sh\n", mode }] : [{ path: "bin/other", text: "#!/bin/sh\n", mode: 0o100755 }]),
+    ]);
+    for (const [mode, refusal] of [[0, /runs \.\/bin\/tool, which its package doesn't have/],
+                                   [0o100644, /runs \.\/bin\/tool, which its package doesn't mark as a program/]]) {
+      offer("/default.json", "1.2.0", program(mode));
+      await catalogues.list({ fresh: true });
+      await assert.rejects(catalogues.prepare({ id: "com.example.tool" }), refusal);
+    }
 
     // Removed, then installed again from another catalogue: it starts again, and the sheet says so.
     const stored = join(home, "storage", "com.example.tool.json");

@@ -40,7 +40,8 @@ export const isUpdate = (version, installed) => Boolean(installed) && compareVer
 
 /// Downloads the version `pick` of `entry` from the catalogue at `catalogue`, and checks it.
 /// - `fetchBytes(url, most)` reads a URL whole; `inflate(bytes, size)` unpacks a deflated file.
-/// - `version` is GeometryView's, for the manifest's `engines`.
+/// - `version` is GeometryView's, for the manifest's `engines`; `platform` this computer's, as
+///   manifests name them, where a launcher runs its program, or null.
 /// - `installed` is the package installed now, `{ version, catalogue, publisherKey }`, or null;
 ///   `pin` what last installed it from a catalogue, `{ catalogue, key }`, kept after it is removed.
 /// - `wanted` is a version asked for by name, which may go back.
@@ -48,8 +49,8 @@ export const isUpdate = (version, installed) => Boolean(installed) && compareVer
 /// modes, `signed` as `{ key }` (the key's fingerprint) or null, `changes` what the sheet says has
 /// changed since it was installed before, and `fresh` whether what it kept is to be cleared.
 /// Throws with why.
-export async function checkPackage({ entry, pick, catalogue, fetchBytes, inflate, version, installed = null,
-                                     pin = null, wanted = null }) {
+export async function checkPackage({ entry, pick, catalogue, fetchBytes, inflate, version, platform = null,
+                                     installed = null, pin = null, wanted = null }) {
   if (installed && !wanted && compareVersions(pick.version, installed.version) < 0) {
     throw new Error(`${entry.name} ${installed.version} is installed: newer than ${pick.version}, the newest its ` +
                     `catalogue offers here. Ask for ${pick.version} by name to go back to it.`);
@@ -98,6 +99,17 @@ export async function checkPackage({ entry, pick, catalogue, fetchBytes, inflate
   if (named) {
     throw new Error(`${manifest.name} runs ${named.command} from the PATH: only a package you add from a folder of ` +
                     "your own may. One from a catalogue runs a file it holds, or node.");
+  }
+  // The program that runs here is a file it holds, marked as one, so it is refused now, not only
+  // as it starts. Windows marks no file so.
+  const program = platform ? outsideFor(manifest, platform) : null;
+  if (program && program.command !== "node") {
+    const file = byPath.get(program.command.split("/").filter((part) => part && part !== ".").join("/"));
+    if (!file) throw new Error(`${manifest.name} runs ${program.command}, which its package doesn't have.`);
+    if (!platform.startsWith("win32") && (file.mode & 0o111) === 0) {
+      throw new Error(`${manifest.name} runs ${program.command}, which its package doesn't mark as a program: its ` +
+                      "publisher marks it runnable (chmod +x) before packing.");
+    }
   }
   const local = manifest.permissions.network.filter(localOrigin);
   if (local.length > 0) {

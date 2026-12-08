@@ -214,6 +214,19 @@ export class Packages {
                       "of your own may.");
     }
     const here = outsideFor(manifest, this.#platform);
+    // Its program, a file it holds, marked as one, so it is refused now, not only as it starts.
+    if (here && here.command !== "node" && !namedOnPath(here.command)) {
+      const program = resolve(from, here.command);
+      const real = statSync(program, { throwIfNoEntry: false })?.isFile() ? realpathSync(program) : null;
+      if (!real || !real.startsWith(from + sep) || (files && !files.includes(relative(from, real).split(sep).join("/")))) {
+        throw new Error(`${from} can't be added: its manifest runs ${here.command}, which it doesn't have.`);
+      }
+      try {
+        accessSync(real, constants.X_OK);
+      } catch {
+        throw new Error(`${from} can't be added: ${here.command} isn't marked as a program: chmod +x it, and add it again.`);
+      }
+    }
     const paths = {};
     if (here && namedOnPath(here.command)) {
       const found = onPath(here.command, this.#path, { platform: this.#platform.split("-")[0] });
