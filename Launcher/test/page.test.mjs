@@ -7,7 +7,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -59,9 +59,38 @@ async function serveCatalogues() {
                                              sha256: createHash("sha256").update(bytes).digest("hex") } } }] };
   };
   const catalogue = (name, entries) => Buffer.from(JSON.stringify({ schema: "geometryview.catalogue/1", name, extensions: entries }));
+  // A linter, as glint ships: its program a file of its package, started when the person presses
+  // its Run, which shows while a STEP file is open; it reads the file and draws on the model.
+  const lint = zip([
+    { path: "geometryview-extension.json", text: JSON.stringify({
+      schema: "geometryview.extension/1", id: "com.example.lint", name: "Lint", publisher: "Someone", version: "1.0.0",
+      description: "Checks a design.", engines: { geometryview: ">=0.11.0", api: [2] },
+      outside: { any: { command: "bin/lint", start: "asked" } }, permissions: { files: ["open"] },
+      contributes: { commands: [{ id: "run", title: "Run the linter", toolbar: "alert", when: { files: ["step"] } }] } }) },
+    { path: "bin/lint", mode: 0o100755, text: `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/../lint.mjs"\n` },
+    { path: "lint.mjs", text: `
+      import { connect } from ${JSON.stringify(new URL("../client/index.mjs", import.meta.url).href)};
+      const viewer = await connect({ protocols: [2] });
+      viewer.on("command", async ({ command }) => {
+        if (command !== "run") return;
+        const read = await viewer.request("files.read", { document: 0, offset: 0, length: 12 });
+        const { min, max } = await viewer.request("describe");
+        const drawn = await viewer.request("draw.set", { id: "findings", items: [
+          { kind: "line", points: [min, max], colour: "#ff0000", width: 4 }] });
+        await viewer.request("storage.set", { values: { header: Buffer.from(read.bytes, "base64").toString(), drawn } });
+      });
+      await viewer.request("commands.set", { commands: [{ id: "run", title: "Run the linter", toolbar: "alert" }] });
+      setInterval(() => {}, 1000);
+    ` },
+  ]);
+  files["/com.example.lint.zip"] = Buffer.from(lint);
   files["/default.json"] = catalogue("GeometryView examples", [
     entryOf(join(examples, "styles"), zipFolder(join(examples, "styles"))),
     entryOf(join(examples, "simulation"), zipFolder(join(examples, "simulation"))),
+    { id: "com.example.lint", name: "Lint", publisher: "Someone", description: "Checks a design.",
+      versions: [{ version: "1.0.0", engines: { geometryview: ">=0.11.0" }, permissions: { network: [], files: ["open"] },
+                   packages: { any: { url: `${base}/com.example.lint.zip`, size: lint.length,
+                                      sha256: createHash("sha256").update(lint).digest("hex") } } }] },
   ]);
   const dusk = zip([
     { path: "geometryview-extension.json", text: JSON.stringify({
@@ -456,6 +485,8 @@ test("a program drives the page over the protocol, and hears what the person doe
     assert.equal(described.files[0].name, basename(model));
     assert.match(described.files[0].hash, /^[0-9a-f]{32}$/);
     assert.equal(described.files[0].path, model); // the launcher opened it, so the page has its path
+    assert.equal(described.files[0].document, 0);
+    assert.equal(described.files[0].kind, "step");
     const found = await client.request("structure", { filter: "housing" });
     const housing = found.rows.find((row) => row.name === "housing");
     assert.ok(housing.path.length >= 2 && housing.path.every((id) => /^#\d+$/.test(id)), JSON.stringify(housing));
@@ -602,7 +633,7 @@ test("protocol 2: a program draws on the model and the view, and hears of its it
     return check();
   };
   try {
-    assert.equal(client.welcome.protocol, "2.0");
+    assert.equal(client.welcome.protocol, "2.1");
     const { min, max } = await client.request("open", { path: model });
     const middle = min.map((v, k) => (v + max[k]) / 2);
     await page.key("f", "KeyF");
@@ -719,6 +750,18 @@ test("protocol 2: geometry queries measure the model as drawn, read on the page 
   try {
     const { min, max } = await client.request("open", { path: model });
     await assert.rejects(old.request("scene.box", { nodes: [0] }), (error) => error.code === -32601);
+
+    // The open file's bytes, in pieces, as the launcher serves the page them: as on disk.
+    const onDisk = readFileSync(model);
+    for (const [offset, length] of [[0, 64], [1000, 300], [onDisk.length - 10, 100]]) {
+      const read = await client.request("files.read", { document: 0, offset, length });
+      assert.equal(read.size, onDisk.length);
+      assert.deepEqual(Buffer.from(read.bytes, "base64"), onDisk.subarray(offset, offset + length), `${offset} ${length}`);
+    }
+    assert.equal((await client.request("files.read", { document: 0, offset: onDisk.length + 5, length: 10 })).bytes, "");
+    await assert.rejects(client.request("files.read", { document: 3 }), /no file 3 open/);
+    await assert.rejects(client.request("files.read", { length: 5 << 20 }), (error) => error.code === -32602);
+    await assert.rejects(old.request("files.read", {}), (error) => error.code === -32601);
 
     // The whole model's box, from its points: within the box describe gives, and near it.
     const { boxes } = await client.request("scene.box", { nodes: [0] });
@@ -1084,7 +1127,7 @@ test("an extension inside the viewer runs in a sandbox, through the launcher's h
   const network = await origins();
   try {
     const { values, pressed } = await insideChecks(page, network);
-    assert.equal(values.protocol, "2.0");
+    assert.equal(values.protocol, "2.1");
     assert.equal(values.inside, "dev.geometryview.checks");
     assert.equal(values.origin, "null", "an opaque origin");
     assert.equal(values.idb, "SecurityError", "none of the page's storage");
@@ -1144,7 +1187,7 @@ test("an extension inside a page with no launcher has the page's own hub", { ski
   try {
     await page.until(`typeof geometryViewExtensions === "object"`);
     const { values, pressed } = await insideChecks(page, network);
-    assert.equal(values.protocol, "2.0");
+    assert.equal(values.protocol, "2.1");
     assert.equal(values.origin, "null");
     assert.equal(values.idb, "SecurityError");
     assert.equal(values.other, "refused");
@@ -1479,6 +1522,66 @@ test("EXTENDING.md's first extension runs as the guide writes it: added linked, 
   }
 });
 
+test("EXTENDING.md's checker runs as the guide writes it: its Run, pressed, reads the open STEP file whole and draws",
+     { skip: !enabled }, async () => {
+  // The guide's manifest and program, as printed, with the client it carries and a check of ours
+  // that keeps what it was given.
+  const guide = readFileSync(new URL("../../Docs/EXTENDING.md", import.meta.url), "utf8");
+  const block = (heading, fence) => {
+    const at = guide.indexOf(heading);
+    assert.ok(at >= 0, heading);
+    const start = guide.indexOf(`\`\`\`${fence}\n`, at) + fence.length + 4;
+    return guide.slice(start, guide.indexOf("\n```", start) + 1);
+  };
+  const manifest = block("**The manifest** says what to run", "json");
+  const { id } = JSON.parse(manifest);
+  const folder = mkdtempSync(join(tmpdir(), "geometryview-guide-"));
+  writeFileSync(join(folder, "geometryview-extension.json"), manifest);
+  copyFileSync(new URL("../client/index.mjs", import.meta.url), join(folder, "geometryview-client.mjs"));
+  writeFileSync(join(folder, "check.mjs"), `${block("**The program** declares the same command", "js")}
+import { writeFileSync as keep } from "node:fs";
+function check(bytes) {
+  keep("checked.json", JSON.stringify({ size: bytes.length, head: bytes.subarray(0, 12).toString() }));
+  return [{ at: [0, 0, 0], text: "Checked" }];
+}
+`);
+  const checked = join(folder, "checked.json");
+  const page = await devtools();
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "reader" } });
+  try {
+    await client.request("open", { path: model });
+    viewer.packages.add(folder, { link: true });
+    assert.equal(viewer.runner.list().find((p) => p.id === id)?.state, "stopped", "nothing runs until Run is pressed");
+    const button = await page.until(`(() => {
+      const b = [...document.querySelectorAll(".toolbar .program")].find((e) => /Check the design/.test(e.title || e.getAttribute("aria-label")));
+      if (!b || b.classList.contains("folded")) return null;
+      const r = b.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    })()`);
+    assert.ok(button, "its Run shows");
+    const before = (await client.request("picture")).png;
+    await page.click(button.x, button.y);
+    for (const end = Date.now() + 15_000; !existsSync(checked) && Date.now() < end;) {
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    const logged = () => readFileSync(viewer.runner.list().find((p) => p.id === id).log, "utf8").slice(-1500);
+    assert.ok(existsSync(checked), logged());
+    // The file whole, read 4 MiB at a time.
+    assert.deepEqual(JSON.parse(readFileSync(checked, "utf8")), { size: (await stat(model)).size, head: "ISO-10303-21" });
+    let after = before;
+    for (const end = Date.now() + 5000; after === before && Date.now() < end;) {
+      await new Promise((done) => setTimeout(done, 100));
+      after = (await client.request("picture")).png;
+    }
+    assert.notEqual(after, before, "what it found is drawn");
+  } finally {
+    viewer.packages.remove(id);
+    rmSync(folder, { recursive: true, force: true });
+    client.close();
+    page.close();
+  }
+});
+
 test("a package's styles show in the look card; one chosen, the view is drawn in it", { skip: !enabled }, async () => {
   const page = await devtools();
   const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "watcher" } });
@@ -1673,6 +1776,73 @@ test("the Extensions page: a package found, installed through its sheet, disable
     }
     viewer.catalogues.remove(catalogues.theirs);
     await page.evaluate(`__ext.sheet() && (__ext.sheet().hidden = true)`).catch(() => {});
+    client.close();
+    page.close();
+  }
+});
+
+test("the Run button: a linter installed from a catalogue shows its Run with a STEP file open; pressed, its program " +
+     "starts, reads the file and draws; stopped from the Extensions page", { skip: !enabled }, async () => {
+  const page = await devtools();
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "ai" } });
+  const id = "com.example.lint";
+  const state = () => viewer.runner.list().find((p) => p.id === id)?.state;
+  const stored = join(launcherHome, "storage", `${id}.json`);
+  const kept = () => {
+    try {
+      return JSON.parse(readFileSync(stored, "utf8"));
+    } catch {
+      return null;
+    }
+  };
+  const waitFor = async (check, ms = 15_000) => {
+    for (const end = Date.now() + ms; Date.now() < end;) {
+      if (await check()) return true;
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    return check();
+  };
+  try {
+    await page.evaluate(extensionsUi);
+    // Installed as an AI app proposes it: the sheet says what it runs, and that it reads the files
+    // opened.
+    const answer = client.request("extensions.propose", { id });
+    const sheet = await page.until(`document.querySelector(".install-sheet .proposed") && __ext.sheetText()`);
+    assert.match(sheet, /Runs a program on this computer: bin\/lint/);
+    assert.match(sheet, /It is given the files you open in the viewer/);
+    assert.match(sheet, /It starts when you start it/);
+    await page.evaluate(`document.querySelector(".install-sheet .confirm").click()`);
+    assert.deepEqual(await answer, { installed: true, version: "1.0.0", name: "Lint" });
+    await page.evaluate(`document.querySelector(".sheet.extensions .close, .sheet.extensions button.pill[aria-label='Close']")?.click(); true`);
+    assert.equal(state(), "stopped", "nothing runs until the person presses Run");
+
+    // A STEP file opens: its Run shows in the toolbar, though nothing runs.
+    await client.request("open", { path: model });
+    const run = `[...document.querySelectorAll(".toolbar .program[data-tool]")].find((b) => b.dataset.tool.endsWith(":run"))`;
+    assert.ok(await page.until(`${run} !== undefined`), "the Run button shows");
+    assert.equal(state(), "stopped");
+
+    // Pressed, as the person would: it starts, is given the command, reads the file and draws.
+    const at = await page.evaluate(`(() => { const r = ${run}.getBoundingClientRect();
+                                            return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    await page.click(at.x, at.y);
+    assert.ok(await waitFor(() => kept()?.drawn), `${state()} ${JSON.stringify(kept())}`);
+    assert.equal(state(), "running");
+    assert.equal(kept().header, "ISO-10303-21");
+    assert.deepEqual(kept().drawn, { drawing: "findings", items: 1, drawn: 1 });
+
+    // Stopped from its page among the Extensions page's installed: its Run stays, to start it again.
+    await page.evaluate("__ext.open()");
+    await page.evaluate(`__ext.tab("Installed")`);
+    await page.until(`__ext.rows().some((r) => r.name === "Lint" && r.marks.includes("Running"))`);
+    await page.evaluate(`__ext.openRow("Lint")`);
+    await page.until(`document.querySelector(".extensions-page .entry")`);
+    await page.evaluate(`__ext.press("Stop")`);
+    assert.ok(await page.until(`__ext.status() === "Lint's program is stopped."`), await page.evaluate("__ext.status()"));
+    assert.equal(state(), "stopped");
+    assert.ok(await page.until(`${run} !== undefined`), "its Run shows again");
+  } finally {
+    viewer.packages.remove(id);
     client.close();
     page.close();
   }

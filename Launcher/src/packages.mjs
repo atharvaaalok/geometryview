@@ -6,12 +6,12 @@
 // enabled, beside the person's order of programs (order.mjs), which it keeps as it finds it.
 
 import { randomBytes } from "node:crypto";
-import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync,
-         renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { accessSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync,
+         realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { shared } from "./shared.mjs";
 
-const { checkManifest, kManifestFile } = await import(shared("api/manifest.js"));
+const { checkManifest, kManifestFile, namedOnPath, outsideFor, platformKey } = await import(shared("api/manifest.js"));
 export { kManifestFile };
 
 const kMostFiles = 20_000;
@@ -41,6 +41,28 @@ export function writeKept(home, kept) {
 
 // Each installed package, as extensions.json records it: { version, enabled, folder?, manifest? },
 // a linked one's folder, and its manifest's name there if it isn't geometryview-extension.json.
+/// Where a command named alone is on `path`, a PATH: the first runnable file by that name, as found
+/// there (a link stays one, so what it points to after an upgrade runs), or null.
+export function onPath(name, path, { platform = process.platform, extensions = process.env.PATHEXT } = {}) {
+  const names = platform === "win32"
+    ? [name, ...(extensions ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean).map((e) => name + e.toLowerCase())]
+    : [name];
+  for (const folder of String(path ?? "").split(delimiter)) {
+    if (!folder || !isAbsolute(folder)) continue; // "." and the like would mean wherever it starts
+    for (const each of names) {
+      const candidate = join(folder, each);
+      try {
+        if (!statSync(candidate).isFile()) continue;
+        if (platform !== "win32") accessSync(candidate, constants.X_OK);
+        return candidate;
+      } catch {
+        // not here
+      }
+    }
+  }
+  return null;
+}
+
 function installedOf(kept) {
   const installed = kept.installed && typeof kept.installed === "object" && !Array.isArray(kept.installed)
     ? kept.installed : {};
@@ -101,9 +123,16 @@ export class Packages {
 
   /// `home` is the launcher's folder (run-file.mjs); `version` the viewer's, which a package's
   /// manifest must allow.
-  constructor(home, { version }) {
+  #path;
+  #platform;
+
+  /// `path` is the PATH a program's command named alone is looked for on as it is added: the
+  /// person's, as the CLI has it.
+  constructor(home, { version, path = process.env.PATH ?? "", platform = platformKey(process.platform, process.arch) }) {
     this.#home = home;
     this.#version = version;
+    this.#path = path;
+    this.#platform = platform;
   }
 
   /// Where copied packages are kept.
@@ -134,10 +163,12 @@ export class Packages {
       : kManifestFile;
     const { manifest, problems } = readManifest(folder, this.#version, file);
     if (manifest && manifest.id !== id) problems.push(`Its manifest's id is now ${manifest.id}, not ${id}.`);
+    const paths = entry.paths && typeof entry.paths === "object" && !Array.isArray(entry.paths)
+      ? Object.fromEntries(Object.entries(entry.paths).filter(([, path]) => typeof path === "string" && isAbsolute(path))) : {};
     return { id, version: manifest?.version ?? entry.version, enabled: entry.enabled !== false,
              linked: typeof entry.folder === "string", folder, manifest: problems.length === 0 ? manifest : null,
              problems, catalogue: typeof entry.catalogue === "string" ? entry.catalogue : null,
-             publisherKey: typeof entry.publisherKey === "string" ? entry.publisherKey : null };
+             publisherKey: typeof entry.publisherKey === "string" ? entry.publisherKey : null, paths };
   }
 
   /// Adds the package in `source`, a folder with a manifest, enabled: a copy, or with `link`, the
@@ -173,13 +204,31 @@ export class Packages {
       const has = files ? files.includes(path) : statSync(join(from, path), { throwIfNoEntry: false })?.isFile();
       if (!has) throw new Error(`${from} can't be added: its manifest names ${path}, which it doesn't have.`);
     }
+    // Its program's command, named alone: looked for on the PATH now, once, and run from where it
+    // was found, whatever PATH the launcher has. A package from a catalogue runs what it holds.
+    const named = Object.values(manifest.outside ?? {}).find((outside) => namedOnPath(outside.command));
+    if (named && origin?.catalogue) {
+      throw new Error(`${manifest.name} runs ${named.command} from the PATH: only a package you add from a folder ` +
+                      "of your own may.");
+    }
+    const here = outsideFor(manifest, this.#platform);
+    const paths = {};
+    if (here && namedOnPath(here.command)) {
+      const found = onPath(here.command, this.#path, { platform: this.#platform.split("-")[0] });
+      if (!found) {
+        throw new Error(`${manifest.name} runs ${here.command}, which isn't on your PATH: install it, or put its ` +
+                        "folder on your PATH, and add it again.");
+      }
+      paths[here.command] = found;
+    }
     const kept = readKept(this.#home);
     const installed = installedOf(kept);
     const was = installed[manifest.id];
     let entry;
     if (link) {
       entry = { version: manifest.version, enabled: true, folder: from,
-                ...(file !== kManifestFile ? { manifest: file } : {}) };
+                ...(file !== kManifestFile ? { manifest: file } : {}),
+                ...(Object.keys(paths).length > 0 ? { paths } : {}) };
     } else {
       const target = join(this.folder, manifest.id, manifest.version);
       if (from === target || from.startsWith(join(this.folder, manifest.id) + sep)) {
@@ -198,7 +247,8 @@ export class Packages {
       }
       entry = { version: manifest.version, enabled: origin && was ? was.enabled !== false : true,
                 ...(origin?.catalogue ? { catalogue: origin.catalogue } : {}),
-                ...(origin?.publisherKey ? { publisherKey: origin.publisherKey } : {}) };
+                ...(origin?.publisherKey ? { publisherKey: origin.publisherKey } : {}),
+                ...(Object.keys(paths).length > 0 ? { paths } : {}) };
     }
     installed[manifest.id] = entry;
     // Where one from a catalogue came from, and its key, are kept after it is removed: installed

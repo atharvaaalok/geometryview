@@ -309,7 +309,8 @@ export function installedSummary(entry, { catalogues, runner = null, platform })
     signed: Boolean(entry.publisherKey), permissions: manifest?.permissions ?? { network: [] },
     runs: { inside: Boolean(manifest?.inside), outside: (() => {
       const outside = manifest && outsideFor(manifest, platform);
-      return outside ? { command: outside.command, args: outside.args ?? [], start: outside.start ?? "enabled" } : false;
+      return outside ? { command: entry.paths?.[outside.command] ?? outside.command, args: outside.args ?? [],
+                         start: outside.start ?? "enabled" } : false;
     })() },
     contributes: manifest ? { commands: manifest.contributes.commands.length, panels: manifest.contributes.panels.length,
                               styles: manifest.contributes.styles.length, hooks: manifest.contributes.hooks } : null,
@@ -347,6 +348,17 @@ export function extensionCalls({ packages, catalogues, runner = null, platform }
     "extensions.remove": (params) => {
       if (!packages.remove(id(params))) throw new Error(`There is no ${params.id} installed.`);
       return {};
+    },
+    // Its program, started or stopped as the person asks: answered once it has.
+    "extensions.start": async (params) => {
+      if (!runner) throw new Error("Programs run where the launcher does.");
+      await runner.start(id(params));
+      return { installed: summary(packages.get(params.id)) };
+    },
+    "extensions.stop": async (params) => {
+      if (!runner) throw new Error("Programs run where the launcher does.");
+      await runner.stop(id(params));
+      return { installed: summary(packages.get(params.id)) };
     },
   };
 }

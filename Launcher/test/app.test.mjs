@@ -45,6 +45,31 @@ const until = async (check, ms) => {
   return check();
 };
 
+// A linter, as glint ships: its program a file of its package, started when the person presses
+// its Run, which shows while a STEP file is open; it reads the file and draws on the model.
+const lint = Buffer.from(zip([
+  { path: "geometryview-extension.json", text: JSON.stringify({
+    schema: "geometryview.extension/1", id: "com.example.lint", name: "Lint", publisher: "Example", version: "1.0.0",
+    description: "Checks a design.", engines: { geometryview: ">=0.11.0", api: [2] },
+    outside: { any: { command: "bin/lint", start: "asked" } }, permissions: { files: ["open"] },
+    contributes: { commands: [{ id: "run", title: "Run the linter", toolbar: "alert", when: { files: ["step"] } }] } }) },
+  { path: "bin/lint", mode: 0o100755, text: `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/../lint.mjs"\n` },
+  { path: "lint.mjs", text: `
+    import { connect } from ${JSON.stringify(new URL("../client/index.mjs", import.meta.url).href)};
+    const viewer = await connect({ protocols: [2] });
+    viewer.on("command", async ({ command }) => {
+      if (command !== "run") return;
+      const read = await viewer.request("files.read", { document: 0, offset: 0, length: 12 });
+      const { min, max } = await viewer.request("describe");
+      const drawn = await viewer.request("draw.set", { id: "findings", items: [
+        { kind: "line", points: [min, max], colour: "#ff0000", width: 4 }] });
+      await viewer.request("storage.set", { values: { header: Buffer.from(read.bytes, "base64").toString(), drawn } });
+    });
+    await viewer.request("commands.set", { commands: [{ id: "run", title: "Run the linter", toolbar: "alert" }] });
+    setInterval(() => {}, 1000);
+  ` },
+]));
+
 const plist = (entries) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>${entries}</dict></plist>
@@ -84,15 +109,20 @@ before(async () => {
     { path: "dusk.json", text: JSON.stringify({ schema: "geometryview.style/1", name: "Dusk", base: "clay" }) },
   ]));
   catalogueServer = createServer((request, response) => {
-    const files = { "/dusk.zip": dusk, "/catalogue.json": Buffer.from(JSON.stringify({
+    const base = `http://127.0.0.1:${catalogueServer.address().port}`;
+    const files = { "/dusk.zip": dusk, "/lint.zip": lint, "/catalogue.json": Buffer.from(JSON.stringify({
       schema: "geometryview.catalogue/1", name: "Test catalogue", extensions: [{
         id: "com.example.dusk", name: "Dusk", publisher: "Example", description: "A dusky style.",
         versions: [{ version: "1.0.0", engines: { geometryview: ">=0.10.0" }, packages: { any: {
-          url: `http://127.0.0.1:${catalogueServer.address().port}/dusk.zip`, size: dusk.length,
-          sha256: createHash("sha256").update(dusk).digest("hex") } } }] }] })) };
+          url: `${base}/dusk.zip`, size: dusk.length, sha256: createHash("sha256").update(dusk).digest("hex") } } }] }, {
+        id: "com.example.lint", name: "Lint", publisher: "Example", description: "Checks a design.",
+        versions: [{ version: "1.0.0", engines: { geometryview: ">=0.11.0" }, permissions: { network: [], files: ["open"] },
+                     packages: { any: { url: `${base}/lint.zip`, size: lint.length,
+                                        sha256: createHash("sha256").update(lint).digest("hex") } } }] }] })) };
     const body = files[request.url];
     if (!body) return response.writeHead(404).end();
-    response.writeHead(200, { "content-length": body.length }).end(body);
+    // Read by the app's own store too, in WebKit, from the extensions' origin.
+    response.writeHead(200, { "content-length": body.length, "access-control-allow-origin": "*" }).end(body);
   });
   await new Promise((done) => catalogueServer.listen(0, "127.0.0.1", done));
   viewer = await startViewer({
@@ -172,7 +202,7 @@ test("extensions run inside the Mac app, sandboxed, on its own hub and then on t
               `the checks ran:\n${text()}`);
     const checks = JSON.parse(text().match(/^extensions checks: (.*)$/m)[1]);
     assert.deepEqual({ ...checks, parts: checks.parts > 0, trip: undefined }, {
-      protocol: "2.0", surface: "mac", origin: "null", idb: "SecurityError", opfs: "SecurityError",
+      protocol: "2.1", surface: "mac", origin: "null", idb: "SecurityError", opfs: "SecurityError",
       other: "refused", listed: "listed answered", open: -32005, wasm: "ran", eval: "EvalError",
       nested: "undefined/undefined", parts: true, paths: 0, trip: undefined,
     });
@@ -245,6 +275,8 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     assert.ok(described.parts > 0 && described.bodies > 0 && described.faces > 0 && described.triangles > 0);
     assert.match(described.files[0].hash, /^[0-9a-f]{32}$/);
     assert.equal(described.files[0].path, inTemp);
+    assert.equal(described.files[0].document, 0);
+    assert.equal(described.files[0].kind, "step");
     assert.ok(described.max[0] > described.min[0]);
     assert.ok(await until(() => said().includes("programs listed: e2e"), 5000), said());
 
@@ -346,7 +378,15 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     // this one; in its pictures of other views, which gcli draws, too; gone once cleared.
     const drawer = await connect({ home, client: { name: "drawer", version: "1.0.0" }, protocols: [2, 1] });
     try {
-      assert.equal(drawer.welcome.protocol, "2.0");
+      assert.equal(drawer.welcome.protocol, "2.1");
+      // The open file's bytes, as the app reads them from it.
+      const onDisk = readFileSync(inTemp);
+      for (const [offset, length] of [[0, 64], [onDisk.length - 10, 100]]) {
+        const read = await drawer.request("files.read", { document: 0, offset, length });
+        assert.equal(read.size, onDisk.length);
+        assert.deepEqual(Buffer.from(read.bytes, "base64"), onDisk.subarray(offset, offset + length));
+      }
+      await assert.rejects(drawer.request("files.read", { document: 4 }), /no file 4 open/);
       const report = await drawer.request("draw.set", { id: "probe", items: [
         { kind: "line", anchor: "view", points: [[x - 60, y], [x + 60, y]], colour: "#ff0000", width: 8 },
         { kind: "line", points: [described.min, described.max], colour: "#ff0000", width: 6, hidden: "over" }] });
@@ -570,4 +610,111 @@ test("a program drives the Mac app through the launcher, and hears what happens 
   assert.ok(await until(() => said().includes("programs pressed Disconnect: press-me"), 5000), said().slice(-400));
   await Promise.race([gone, new Promise((_, fail) => setTimeout(() => fail(new Error("not disconnected")), 5000))]);
   assert.ok(await until(() => said().trimEnd().endsWith("programs listed:"), 5000), said().slice(-400));
+});
+
+test("the Mac app joins a launcher by itself once a file is open, one that starts later too", { skip: !enabled }, async () => {
+  // No launcher at first: the app opens its file on its own hub, and says so quietly.
+  await viewer.close();
+  const said = join(folder, "join.log");
+  writeFileSync(said, "");
+  const text = () => readFileSync(said, "utf8");
+  const fresh = join(folder, "join.step");
+  copyFileSync(model, fresh);
+  try {
+    await run("open", ["-n", "-a", copy, "--env", `GEOMETRYVIEW_HOME=${home}`, "--stdout", said, "--stderr", said,
+                       fresh, "--args", "--join-check"]);
+    assert.ok(await until(() => /^programs could not join: GeometryView isn't running/m.test(text()), 60_000), text());
+    // A launcher starts: the app, told by its network service, joins it, and is its viewer.
+    viewer = await startViewer({ home, runFile: true });
+    assert.ok(await until(() => /^programs joined$/m.test(text()), 15_000), text());
+    assert.ok(await until(() => viewer.bridge.kind === "mac", 5000));
+    const program = await connect({ home, client: { name: "joined" } });
+    assert.deepEqual((await program.request("describe")).names, ["join.step"]);
+    program.close();
+  } finally {
+    await quit();
+  }
+});
+
+test("the Mac app keeps its own extensions where no launcher runs, and runs them again as it opens", { skip: !enabled }, async () => {
+  await viewer?.close();
+  viewer = null;
+  const said = join(folder, "store.log");
+  const text = () => readFileSync(said, "utf8");
+  const catalogue = `http://127.0.0.1:${catalogueServer.address().port}/catalogue.json`;
+  writeFileSync(said, "");
+  try {
+    // Its Extensions page, with no launcher, installs Dusk from a catalogue into the app's own store.
+    await run("open", ["-n", "-a", copy, "--env", `GEOMETRYVIEW_HOME=${home}`, "--stdout", said, "--stderr", said,
+                       "--args", "--store-check", catalogue]);
+    assert.ok(await until(() => /^store check: installed/m.test(text()), 90_000), text());
+    assert.match(text(), /^store check: emptied$/m);
+    assert.match(text(), /^store check: installed true$/m, text());
+    assert.match(text(), /^extensions sheet: .*Adds 1 style/m);
+    assert.ok(await until(() => /^styles listed: Dusk$/m.test(text()), 20_000), text());
+  } finally {
+    await quit();
+  }
+  // Opened again: the store kept it, and its style is listed again.
+  writeFileSync(said, "");
+  try {
+    await run("open", ["-n", "-a", copy, "--env", `GEOMETRYVIEW_HOME=${home}`, "--stdout", said, "--stderr", said,
+                       "--args", "--store-check"]);
+    assert.ok(await until(() => /^styles listed: Dusk$/m.test(text()), 60_000), text());
+  } finally {
+    await quit();
+  }
+});
+
+test("the Mac app's Run button: a package's program, from a catalogue, starts as the person presses its Run, " +
+     "on a launcher that starts after the app and on one already running", { skip: !enabled }, async () => {
+  await viewer?.close();
+  viewer = null;
+  const id = "com.example.lint";
+  const stored = join(home, "storage", `${id}.json`);
+  const kept = () => {
+    try {
+      return JSON.parse(readFileSync(stored, "utf8"));
+    } catch {
+      return null;
+    }
+  };
+  const said = join(folder, "run.log");
+  const text = () => readFileSync(said, "utf8");
+  // Installed from a catalogue, as the person's Install does: nothing runs yet.
+  viewer = await startViewer({ home, runFile: true,
+                               defaultCatalogue: `http://127.0.0.1:${catalogueServer.address().port}/catalogue.json` });
+  const { ticket } = await viewer.catalogues.prepare({ id });
+  await viewer.catalogues.install(ticket);
+  assert.equal(viewer.runner.list().find((p) => p.id === id).state, "stopped");
+  await viewer.close();
+  viewer = null;
+  for (const order of ["later", "running"]) {
+    writeFileSync(said, "");
+    rmSync(stored, { force: true });
+    const fresh = join(folder, `run-${order}.step`);
+    copyFileSync(model, fresh);
+    try {
+      if (order === "running") viewer = await startViewer({ home, runFile: true });
+      await run("open", ["-n", "-a", copy, "--env", `GEOMETRYVIEW_HOME=${home}`, "--stdout", said, "--stderr", said,
+                         fresh, "--args", "--join-check"]);
+      if (order === "later") {
+        assert.ok(await until(() => /^programs could not join/m.test(text()), 60_000), text());
+        viewer = await startViewer({ home, runFile: true });
+      }
+      // Joined, its Run shows with the STEP file open; the check presses it, as the person would.
+      assert.ok(await until(() => /^programs joined$/m.test(text()), 60_000), `${order}: ${text()}`);
+      assert.ok(await until(() => /^programs pressed the toolbar's Run the linter$/m.test(text()), 30_000), `${order}: ${text()}`);
+      // Its program starts, is given the command, reads the file the app holds, and draws.
+      assert.ok(await until(() => kept()?.drawn, 30_000), `${order}: ${JSON.stringify(viewer.runner.list())} ${text().slice(-600)}`);
+      assert.equal(kept().header, "ISO-10303-21");
+      assert.equal(kept().drawn.items, 1, JSON.stringify(kept()));
+      assert.equal(viewer.runner.list().find((p) => p.id === id).state, "running");
+      await viewer.runner.stop(id);
+    } finally {
+      await quit();
+      await viewer?.close();
+      viewer = null;
+    }
+  }
 });

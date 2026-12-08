@@ -3,7 +3,32 @@
 What each release changed, newest first. Releases before 0.11.2 are described in their notes on
 [GitHub](https://github.com/atharvaaalok/geometryview/releases).
 
-## 0.12.0 (unreleased)
+## 0.12.0 (2026-12-07)
+
+Programs from the viewer: a package's Run button, and the Mac app with or without a launcher.
+
+### Added
+
+- **The Run button:** a package's commands show in the viewer (its toolbar, keys and Programs
+  view) before its program runs, and pressing one starts the program and hands it the command.
+  A command with `when: {"files": ["step"]}` shows only while such a file is open. If the program
+  doesn't take the command within 15 seconds, the viewer says why, from its state and log. With
+  `start: "asked"`, nothing runs until the person presses it.
+- **Start and Stop** for each package's program, with its state and why it stopped: in the
+  Programs view, and on its page on the Extensions page.
+- **`files.read`** (protocol 2.1): an open file's bytes, wherever the person opened it from, for
+  their own programs and for packages that ask for `permissions.files: ["open"]`, which the install
+  sheet shows.
+- **Each file's `kind`,** `step` or `stl`, in `describe` and the `model` event (protocol 1.2).
+- **The Mac app joins a launcher by itself:** as a file opens, as its Extensions page opens, and
+  when one starts later. Without one, it keeps extensions that run inside it, and styles, itself,
+  as the browser and the iPhone do.
+- **A program named alone,** such as `python3`, is found on the person's `PATH` as they add a
+  package from a folder of their own, and where it was found is kept and shown. A package from a
+  catalogue may not run one.
+- **GeometryView's catalogue lists others' packages** from `catalogue/listed.json`, each package
+  downloaded and checked as an install would by `node Tools/catalogue.mjs --check`.
+- **EXTENDING.md's "A checker with a Run button"** walks through such a package.
 
 ### Changed
 
@@ -11,6 +36,11 @@ What each release changed, newest first. Releases before 0.11.2 are described in
   2026-12-07: what it keeps in the browser is no longer shared with other sites on
   atharvaaalok.github.io. The old address sends every page to the same page there. Models and
   extensions kept in the browser at the old address stay there: open or install them again.
+- **The protocol is 1.2 and 2.1;** panel ids beginning `geometryview.` are the viewer's own.
+- **The extensions' hook order** is kept in one place for each store: the launcher's, or the
+  browser's or Mac app's own. The page keeps no copy beside the launcher's, and the Mac app's
+  earlier one starts its own store's order, and is no longer written.
+- **`programs.start` and `programs.stop`** answer once the program has started or stopped.
 
 ## 0.11.2 (2026-12-07)
 

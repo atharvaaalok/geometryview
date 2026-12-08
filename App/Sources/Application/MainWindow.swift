@@ -166,8 +166,17 @@ final class MainWindow: NSWindow {
         }
         center()
         if let area = widest?.visibleFrame {
-            let size = NSSize(width: min(3000, area.width - 80), height: min(1200, area.height - 80))
-            setFrame(NSRect(origin: NSPoint(x: area.midX - size.width / 2, y: area.midY - size.height / 2), size: size), display: false)
+            let size = NSSize(
+                width: min(3000, area.width - 80),
+                height: min(1200, area.height - 80)
+            )
+            setFrame(
+                NSRect(
+                    origin: NSPoint(x: area.midX - size.width / 2, y: area.midY - size.height / 2),
+                    size: size
+                ),
+                display: false
+            )
         }
 
         contentView = makeLayout()
@@ -400,10 +409,12 @@ final class MainWindow: NSWindow {
     }
 
     private func connect() {
-        // The person's packages, run here while the launcher's requests come here.
+        // The person's packages, run here while the launcher's requests come here, or the app's
+        // own store's while none does.
         programs.onStyles = { [weak self] styles in
             self?.setExtensionStyles(ExtensionStyle.read(styles))
         }
+        extensions.startWithStore()
         programs.onPackages = { [weak self] packages in
             guard let self else {
                 return
@@ -674,6 +685,8 @@ final class MainWindow: NSWindow {
 
     private func add(_ url: URL, replacing: Bool) {
         opensStarted += 1
+        // A launcher on this computer, now or later, hears of it and serves its programs here.
+        programs.wantLauncher()
         // A part opened from anywhere shows, over the gallery if that was up: Back returns to it.
         if inGallery {
             keepGallery()
@@ -1209,9 +1222,13 @@ final class MainWindow: NSWindow {
         Task { await extensionsSheet.show() }
     }
 
-    /// A short notice over the view, such as what was just copied.
+    /// A short notice over the view, such as what was just copied; or a longer one, for `seconds`.
     func notice(_ text: String) {
         holdHint.notice(text)
+    }
+
+    func notice(_ text: String, seconds: Double) {
+        holdHint.notice(text, seconds: seconds)
     }
 
     private func run(_ command: KeyCommand) {

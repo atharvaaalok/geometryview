@@ -177,6 +177,8 @@ export class ExtensionsPage {
       const update = updating.get(entry.id);
       return this.#row(entry, [
         !entry.enabled ? mark("Disabled") : null,
+        entry.enabled && entry.program?.state === "running" ? mark("Running") : null,
+        entry.enabled && entry.program?.state === "failed" ? mark("Program failed", "bad") : null,
         entry.linked ? mark("Linked") : null,
         entry.problems.length > 0 ? mark("Can't run", "bad") : null,
         entry.catalogue && !entry.catalogue.checked ? mark(kUnchecked, "unchecked") : null,
@@ -249,6 +251,11 @@ export class ExtensionsPage {
         actions.push(pill({ title: `Update to ${entry.update.version}…`, onPress: () =>
           this.#install({ ...entry, catalogue: { url: entry.update.catalogue } }, { version: entry.update.version }) }));
       }
+      // Its program, where a launcher runs it.
+      if (entry.enabled && entry.program && entry.program.state !== "disabled") {
+        const running = entry.program.state === "running" || entry.program.state === "restarting";
+        actions.push(pill({ title: running ? "Stop" : "Start", onPress: () => this.#startOrStop(entry, running ? "stop" : "start") }));
+      }
       actions.push(pill({ title: entry.enabled ? "Disable" : "Enable", onPress: () => this.#change(
         "extensions.enable", { id: entry.id, enabled: !entry.enabled }, `${entry.name} is ${entry.enabled ? "disabled" : "enabled"}.`) }));
       actions.push(pill({ title: "Uninstall", onPress: () => this.#change(
@@ -262,6 +269,18 @@ export class ExtensionsPage {
       el("dl.facts", {}, facts),
       el("div.actions", {}, actions),
     ]);
+  }
+
+  // Starts or stops an installed package's program, and shows its page again as it is now.
+  async #startOrStop(entry, which) {
+    try {
+      const { installed } = await this.#call(`extensions.${which}`, { id: entry.id });
+      this.#shown = { ...installed, kind: "installed", update: entry.update };
+      await this.#render();
+      this.#say(which === "start" ? `${entry.name}'s program is running.` : `${entry.name}'s program is stopped.`);
+    } catch (error) {
+      this.#say(error.message, { error: true });
+    }
   }
 
   async #change(method, params, said) {

@@ -4,7 +4,7 @@
 // end, from a server on this computer, its size, SHA-256 and signature checked.
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -226,6 +226,10 @@ test("a program from a catalogue stays runnable; it never goes back, reaches no 
       await catalogues.list({ fresh: true });
       await assert.rejects(catalogues.prepare({ id: "com.example.tool" }), /on this computer or its network/, origin);
     }
+    // Nor run a name on the PATH, on any platform: only what it holds, or node.
+    offer("/default.json", "1.2.0", tool("1.2.0", { outside: { "darwin-arm64": { command: "bin/tool" }, "linux-x64": { command: "python3" } } }));
+    await catalogues.list({ fresh: true });
+    await assert.rejects(catalogues.prepare({ id: "com.example.tool" }), /runs python3 from the PATH: only a package you add from a folder/);
 
     // Removed, then installed again from another catalogue: it starts again, and the sheet says so.
     const stored = join(home, "storage", "com.example.tool.json");
@@ -584,5 +588,58 @@ test("GeometryView's own catalogue is in step with its examples, and installs ea
   } finally {
     catalogues.close();
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("others' extensions join GeometryView's catalogue from catalogue/listed.json, each package checked as an install would", async () => {
+  const repository = new URL("../../", import.meta.url);
+  const { build, checkListed } = await import(new URL("Tools/catalogue.mjs", repository));
+  // The repository's examples and their zips, with a listed.json beside them.
+  const at = mkdtempSync(join(tmpdir(), "geometryview-listed-"));
+  cpSync(new URL("Docs/api/examples/extensions", repository), join(at, "Docs/api/examples/extensions"), { recursive: true });
+  cpSync(new URL("catalogue", repository), join(at, "catalogue"), { recursive: true });
+  const manifestOf = (id, version, more = {}) => ({ schema: "geometryview.extension/1", id, name: "Glint", publisher: "Someone",
+    version, description: "Checks a design.", engines: { geometryview: ">=0.12.0", api: [2] }, ...more });
+  const good = Buffer.from(zip([
+    { path: "geometryview-extension.json", text: JSON.stringify(manifestOf("com.example.glint", "1.0.0", {
+      outside: { "darwin-arm64": { command: "bin/glint", start: "asked" } } })) },
+    { path: "bin/glint", text: "#!/bin/sh\n", mode: 0o100755 },
+  ]));
+  const named = Buffer.from(zip([{ path: "geometryview-extension.json", text: JSON.stringify(manifestOf("com.example.named", "1.0.0", {
+    outside: { any: { command: "glint" } } })) }]));
+  const server = await serve({ "/glint.zip": good, "/named.zip": named });
+  const entry = (id, file, bytes, sha256 = createHash("sha256").update(bytes).digest("hex")) => ({
+    id, name: "Glint", publisher: "Someone", description: "Checks a design.", keywords: ["lint"],
+    versions: [{ version: "1.0.0", engines: { geometryview: ">=0.12.0" }, permissions: { network: [] },
+                 packages: { "darwin-arm64": { url: `${server.url}/${file}`, size: bytes.length, sha256 } } }],
+  });
+  try {
+    // Listed after the examples, as written.
+    const listed = [entry("com.example.glint", "glint.zip", good)];
+    writeFileSync(join(at, "catalogue/listed.json"), JSON.stringify(listed));
+    const built = build(at);
+    assert.deepEqual(built.problems, []);
+    const catalogue = JSON.parse(built.json);
+    assert.deepEqual(catalogue.extensions.map((e) => e.id),
+                     ["com.aalok.geometryview.styles", "com.aalok.geometryview.simulation", "com.example.glint"]);
+    assert.deepEqual(catalogue.extensions.at(-1), listed[0]);
+    assert.deepEqual(await checkListed(built.listed), []);
+
+    // A package not as its entry says, or one that runs a name on the PATH, is refused.
+    const wrong = await checkListed([entry("com.example.glint", "glint.zip", good, "0".repeat(64)),
+                                     entry("com.example.named", "named.zip", named), entry("com.example.gone", "gone.zip", good)]);
+    assert.equal(wrong.length, 3, wrong.join("\n"));
+    assert.match(wrong[0], /^com\.example\.glint 1\.0\.0 \(darwin-arm64\): .*SHA-256 doesn't match/);
+    assert.match(wrong[1], /runs glint from the PATH/);
+    assert.match(wrong[2], /answered 404/);
+
+    // An entry the catalogue's checks refuse, or an example's id, is a problem, and nothing is listed.
+    writeFileSync(join(at, "catalogue/listed.json"), JSON.stringify([{ id: "com.example.bad", name: "Bad" }]));
+    assert.ok(build(at).problems.some((p) => p.startsWith("catalogue/listed.json: ")), build(at).problems.join("\n"));
+    writeFileSync(join(at, "catalogue/listed.json"), JSON.stringify([{ ...listed[0], id: "com.aalok.geometryview.styles" }]));
+    assert.match(build(at).problems.join("\n"), /lists com\.aalok\.geometryview\.styles twice, or an example's id/);
+  } finally {
+    await server.close();
+    rmSync(at, { recursive: true, force: true });
   }
 });

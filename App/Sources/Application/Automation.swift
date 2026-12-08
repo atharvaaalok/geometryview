@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import GeometryViewEngine
+import WebKit
 import XPC
 
 /// A run that checks or pictures the app (`--snapshot`, `--chrome-check` and the like) leaves the
@@ -17,6 +18,7 @@ enum Automation {
             "--snapshot", "--chrome-check", "--chrome-layout", "--exercise", "--gallery-check",
             "--gallery-layout", "--gallery-walk", "--gallery-settle", "--gallery-poster",
             "--gallery-watch", "--network-probe", "--programs-check", "--extensions-check",
+            "--join-check", "--store-check",
         ]
         return CommandLine.arguments.contains(where: flags.contains)
     }()
@@ -206,15 +208,16 @@ enum Automation {
         report("detail card: " + texts.joined(separator: "|"))
     }
 
-    /// With `--programs-check`, once a program's command has a toolbar button: presses it, with
-    /// the mouse events a click makes (Launcher/test/app.test.mjs).
+    /// With `--programs-check` or `--join-check`, once a program's command has a toolbar button
+    /// (a package's Run, before its program runs, in a join's): presses it, with the mouse events
+    /// a click makes (Launcher/test/app.test.mjs).
     private static var buttonPressed = false
     static func pressProgramButton(
         _ buttons: [Toolbar.ProgramButton],
         in window: NSWindow,
         toolbar: Toolbar
     ) {
-        guard checkingPrograms, !buttonPressed, let first = buttons.first else {
+        guard checkingPrograms || checkingJoin, !buttonPressed, let first = buttons.first else {
             return
         }
         buttonPressed = true
@@ -547,6 +550,12 @@ enum Automation {
 
     /// Whether this run is `--programs-check`'s.
     static var checkingPrograms: Bool { CommandLine.arguments.contains("--programs-check") }
+    /// With `--join-check`, the app joins a launcher by itself as the person's does, which other
+    /// checks' runs never do: the launcher they are pointed at starts after it.
+    static var checkingJoin: Bool { CommandLine.arguments.contains("--join-check") }
+    /// With `--store-check [catalogue]`, the app's own store, with no launcher: its packages run,
+    /// as a check's run otherwise runs none; given a catalogue, Dusk is installed from it there.
+    static var checkingStore: Bool { CommandLine.arguments.contains("--store-check") }
 
     /// With `--programs-check`, once a program answers hover and clicks: moves the pointer to the
     /// middle of the clear area and clicks there, as a person would, so the program is asked both
@@ -602,7 +611,7 @@ enum Automation {
     /// (Launcher/test/app.test.mjs). Its look is remembered only until the run puts the settings
     /// back.
     static func useExtensionStyles(_ card: LookCard) {
-        guard checkingPrograms else {
+        guard checkingPrograms || checkingStore else {
             return
         }
         report("styles listed: " + card.extensionStyles.map(\.name).joined(separator: "|"))
@@ -619,7 +628,7 @@ enum Automation {
     /// With `--programs-check`, as an AI app proposes a package: once the install sheet shows,
     /// reports what it says and presses Install, as a person would (Launcher/test/app.test.mjs).
     static func useProposal(_ sheet: ExtensionsSheet) {
-        guard checkingPrograms else {
+        guard checkingPrograms || checkingStore else {
             return
         }
         Task {
@@ -646,6 +655,44 @@ enum Automation {
                 return
             }
             report("extensions sheet: never shown")
+        }
+    }
+
+    /// With `--store-check <catalogue>`: the Extensions page, with no launcher, uses the app's own
+    /// store, whose default catalogue is the one given; Dusk is proposed from it, and Install
+    /// pressed (useProposal). The look card's styles are reported as they change.
+    static func checkStore(_ window: MainWindow) {
+        let arguments = CommandLine.arguments
+        guard checkingStore, let at = arguments.firstIndex(of: "--store-check"),
+            at + 1 < arguments.count, arguments[at + 1].hasPrefix("http"),
+            let quoted = try? JSONSerialization.data(withJSONObject: [arguments[at + 1]])
+        else {
+            return
+        }
+        let url = String(decoding: quoted, as: UTF8.self).dropFirst().dropLast()
+        // It starts from an empty store, which only a test's copy of the app may: never the
+        // person's own.
+        guard Bundle.main.bundleIdentifier != "com.aalok.geometryview" else {
+            report("store check: only a test's copy of the app runs it")
+            return
+        }
+        Task {
+            await Extensions.dataStore.removeData(
+                ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
+                modifiedSince: .distantPast
+            )
+            report("store check: emptied")
+            let sheet = window.extensionsSheet
+            await sheet.show(tab: "find")
+            _ = await sheet.evaluate("geometryViewExtensionsPage.useCatalogue(\(url))")
+            useProposal(sheet)
+            do {
+                let answer = try await sheet.propose(id: "com.example.dusk", catalogue: nil)
+                let why = (answer["why"] as? String).map { ": \($0)" } ?? ""
+                report("store check: installed \(answer["installed"] as? Bool == true)\(why)")
+            } catch {
+                report("store check: \(error.localizedDescription)")
+            }
         }
     }
 

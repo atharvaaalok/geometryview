@@ -11,7 +11,7 @@
 //   person adds from a folder of their own may.
 
 import { keyFingerprint, sha256Hex, verifySignature } from "./catalogue.js";
-import { checkManifest, compareVersions, kManifestFile, outsideFor } from "./manifest.js";
+import { checkManifest, compareVersions, kManifestFile, namedOnPath, outsideFor } from "./manifest.js";
 import { unzip } from "./zip.js";
 
 /// Whether `origin` is on this computer or a private network: loopback, link-local, the private
@@ -92,6 +92,13 @@ export async function checkPackage({ entry, pick, catalogue, fetchBytes, inflate
                       ...manifest.contributes.styles, manifest.icon, manifest.readme].filter(Boolean)) {
     if (!byPath.has(path)) throw new Error(`${manifest.name}'s manifest names ${path}, which its package doesn't have.`);
   }
+  // A name on the PATH is whatever the person's computer has by it: a package from a catalogue
+  // runs what it holds, or node.
+  const named = Object.values(manifest.outside ?? {}).find((outside) => namedOnPath(outside.command));
+  if (named) {
+    throw new Error(`${manifest.name} runs ${named.command} from the PATH: only a package you add from a folder of ` +
+                    "your own may. One from a catalogue runs a file it holds, or node.");
+  }
   const local = manifest.permissions.network.filter(localOrigin);
   if (local.length > 0) {
     throw new Error(`${manifest.name} asks to reach ${local.join(", ")}, on this computer or its network: only a ` +
@@ -139,8 +146,10 @@ export function sheetFacts(checked, { catalogue, platform = null, installed = nu
 export function sheetLines({ runs, permissions, contributes, changes = [] }) {
   const lines = [];
   const network = permissions?.network ?? [];
+  const reads = permissions?.files?.includes("open");
   if (runs?.inside) {
-    lines.push("Runs inside the viewer, sandboxed: it sees none of your files");
+    lines.push(reads ? "Runs inside the viewer, sandboxed: it reads the files you open in the viewer, and no others"
+                     : "Runs inside the viewer, sandboxed: it sees none of your files");
     lines.push(network.length > 0
       ? `Its code in the viewer may reach ${network.join(", ")}, and load more code from there`
       : "Its code in the viewer reaches nothing on the network");
@@ -149,6 +158,7 @@ export function sheetLines({ runs, permissions, contributes, changes = [] }) {
     const { command, args = [], start = "enabled" } = typeof runs.outside === "object" ? runs.outside : {};
     lines.push(command ? `Runs a program on this computer: ${[command, ...args].join(" ")}` : "Runs a program on this computer");
     lines.push("The program can read and change your files and reach the network, as your own programs can");
+    if (reads) lines.push("It is given the files you open in the viewer, wherever they came from");
     lines.push(start === "asked" ? "It starts when you start it" : start === "model" ? "It starts once a model is open"
                                                                      : "It starts while it is enabled");
   }

@@ -47,6 +47,9 @@ clients. They take layers as files.
 **On the Mac:** the Mac app is a viewer behind the launcher, as the page is. Clients see no
 difference, except where this section says.
 - **How it joins:**
+  - By itself (0.12): once the person opens a file in the app, or its Extensions page, it joins
+    the launcher running on this computer, and any that starts later: its network service watches
+    run.json. Without one it says nothing, and serves its own extensions.
   - When a client opens a file in the app and the app hasn't joined, the launcher opens
     `geometryview://connect` with it.
   - The app's network service then connects to `ws://127.0.0.1:<port>/viewer` with run.json's token,
@@ -107,7 +110,7 @@ A client uses only what the report lists. A viewer that speaks none of the versi
 | Method | Params | Result |
 |---|---|---|
 | `open` | `{path, add, where}` | The model's description, as `describe`. `where` is `app` or `browser`. Unless it is given, the file opens where the viewer connected is; with none connected, in the Mac app on a Mac that has one with its network service (0.8 or later), else in the browser, which is opened. `-32005` if the app was asked for and can't be driven. |
-| `describe` | `{}` | `{names, assemblies, parts, bodies, faces, triangles, min, max, files: [{name, bytes, hash, path?}]}`. `hash` is the cache's XXH3-128 of the file's contents, as layers' `model.hash` names it. `path` is the file's on this computer, where the viewer has one, as the `model` event's. |
+| `describe` | `{}` | `{names, assemblies, parts, bodies, faces, triangles, min, max, files: [{document, name, kind?, bytes, hash, path?}]}`. `document` is the file's place among those opened, as picks and the scene's queries name it; `kind`, `step` or `stl`, by its name. `hash` is the cache's XXH3-128 of the file's contents, as layers' `model.hash` names it. `path` is the file's on this computer, where the viewer has one, as the `model` event's. |
 | `structure` | `{filter, max, document}` | `{count, rows: [{document, node, parent, kind, name, path}]}`. Rows whose names contain `filter`, up to `max` (10,000 unless given). `count` is how many match. |
 | `layers.set` | A whole layer document (`geometryview.annotations/1`) | The resolution report (annotations-1.md, "The report") |
 | `layers.patch` | `{id, items: {set: [items], remove: [ids]}}` | The report. Items in `set` replace those with their id, or are added; the rest stay. |
@@ -152,7 +155,8 @@ in the viewer.
 - **The answer says which key each command was given,** or why it was refused (`"GeometryView uses
   this key"`, `"another command has this key"`).
 
-**Panels:** `{id, title, rows}`. Each row is one of:
+**Panels:** `{id, title, rows}`; ids beginning `geometryview.` are the viewer's own (0.12). Each
+row is one of:
 
 | Row | Fields | Used |
 |---|---|---|
@@ -189,7 +193,7 @@ toggle's or a choice's value itself sends its panel again.
 
 | Event | Params | When |
 |---|---|---|
-| `model` | `{files: [{name, path?}]}`; `[]` once everything closed | A file finished opening, or everything closed. `path`, where the viewer has one: the Mac app's files, and those the launcher opened in a page; not one dropped on a page or read from a folder it connected. |
+| `model` | `{files: [{document, name, kind?, path?}]}`; `[]` once everything closed | A file finished opening, or everything closed. `document` and `kind` as `describe` gives them. `path`, where the viewer has one: the Mac app's files, and those the launcher opened in a page; not one dropped on a page or read from a folder it connected. |
 | `selection` | `{count, selected: [{document, node, name, path, face}]}`. The first 1,000 entries: each wholly selected body, and each face selected on its own (with `face`). In triangle mode, `{count, selected: [], triangles: [{document, node, name, path, triangle}]}`, the first 1,000 triangles in the order clicked. | The selection changed |
 | `hover` | As `pick` for a part; `{layer, item}` for an annotation item (0.10), its pin, label, marks or meshes in the view, or its row in the Annotations list; or `{}`. In triangle mode, once the triangle under the pointer is known, `{document, node, name, path, triangle}` | It changed |
 | `pick` | As `pick`'s result | The person clicked in the view, before the click selected anything |
@@ -251,6 +255,9 @@ The JSON-RPC codes (`-32700`, `-32600`, `-32601`, `-32602`, `-32603`), plus Geom
 - **1.1** (GeometryView 0.10 to 0.11.2) added to 1.0 (0.9): `focus.step` and `focus.context`; the
   report's `annotations.features`; files' `path` in `describe` and the `model` event; the `iphone`
   surface; and a report of this session's methods alone.
+- **1.2** (GeometryView 0.12) added to 1.1: each file's `kind`, `step` or `stl`, in `describe` and
+  the `model` event; and panel ids beginning `geometryview.`, which are the viewer's own and
+  refused.
 - **A breaking change needs `api/2` and an ADR.** A viewer may then speak both, and the handshake
   picks.
 - **Version 2** ([protocol-2.md](protocol-2.md), ADR 0023) is version 1 and more: a client that

@@ -3,20 +3,21 @@ import WebKit
 
 /// The Extensions page in the Mac app (ADR 0023, decision 8): the page's own
 /// (Web/viewer/extensions-page.js) in a sheet of the window, from the bundle
-/// (Resources/extensions-page-host.html). On a Mac the launcher keeps the person's packages, as the
-/// CLI does, so the page's calls go to it, through the app's link to it (`Programs`), which joins it
-/// if need be. With no launcher running, the page says how to start one.
+/// (Resources/extensions-page-host.html). Where a launcher runs, it keeps the person's packages, as
+/// the CLI does, so the page's calls go to it, through the app's link to it (`Programs`), which
+/// joins it if need be. With none, the page keeps the app's own, as a browser keeps a page's
+/// (extensions-store.js), in the extensions' web store: those that run inside alone, and styles.
 @MainActor
 final class ExtensionsSheet: NSObject {
     private let programs: Programs
-    private weak var window: NSWindow?
+    private weak var window: MainWindow?
     private var sheet: NSWindow?
     private var web: WKWebView?
     private var loaded = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
     private let navigation = SheetNavigation()
 
-    init(programs: Programs, window: NSWindow) {
+    init(programs: Programs, window: MainWindow) {
         self.programs = programs
         self.window = window
     }
@@ -25,6 +26,7 @@ final class ExtensionsSheet: NSObject {
 
     /// Shows the page, on `tab`: "installed", "find" or "catalogues".
     func show(tab: String = "installed") async {
+        programs.wantLauncher()
         await present()
         _ = try? await web?.callAsyncJavaScript(
             "geometryViewExtensionsPage.open(tab)",
@@ -98,7 +100,7 @@ final class ExtensionsSheet: NSObject {
 
     private func make() {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
+        configuration.websiteDataStore = Extensions.dataStore
         configuration.setURLSchemeHandler(BundledFiles(), forURLScheme: Extensions.scheme)
         configuration.userContentController.addScriptMessageHandler(
             AppMessages { [weak self] body in await self?.answer(body) ?? "{}" },
@@ -138,6 +140,24 @@ final class ExtensionsSheet: NSObject {
         }
         if body["close"] as? Bool == true {
             close()
+            return "{}"
+        }
+        // Which store serves the page now: the launcher's, joined (one is tried first), or the
+        // app's own.
+        if body["where"] != nil {
+            let version =
+                Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+                ?? "0.0.0"
+            let launcher = await programs.launcherReady()
+            return Extensions.reply(result: [
+                "where": launcher ? "launcher" : "own", "version": version,
+            ])
+        }
+        // The app's own store changed: its packages run as it says, and how many it keeps is
+        // kept, for the host to start with the window next time.
+        if body["changed"] != nil {
+            Extensions.keptInStore = body["kept"] as? Int ?? 0
+            window?.extensions.storeChanged()
             return "{}"
         }
         guard let method = body["method"] as? String, method.hasPrefix("extensions.") else {

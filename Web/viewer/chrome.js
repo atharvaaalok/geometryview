@@ -835,12 +835,12 @@ export class HoldHint {
   #shown = 0; // what the hint has shown, so a notice hides only if nothing came after it
 
   /** A word of what just happened, such as "Picture copied", for a moment. */
-  notice(text) {
+  notice(text, ms = 1400) {
     const mine = ++this.#shown;
     this.element.classList.remove("hiding");
     this.element.replaceChildren(el("span", { text }));
     this.element.hidden = false;
-    setTimeout(() => { if (this.#shown === mine) this.element.hidden = true; }, 1400);
+    setTimeout(() => { if (this.#shown === mine) this.element.hidden = true; }, ms);
   }
 
   show(tool) {

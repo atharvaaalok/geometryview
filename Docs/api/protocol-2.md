@@ -24,8 +24,9 @@ Its groups land milestone by milestone. This page says what a viewer offers now,
 - **Extensions inside the viewer:** JavaScript the viewer runs in a sandbox of its own, speaking
   this protocol as a program does (below).
 - **Packages:** how the person adds an extension, and what its code may reach: `package.read`,
-  `storage.get` and `storage.set`, and the launcher's `programs.list`, `programs.start` and
-  `programs.stop`. [packages.md](packages.md) is their reference, and styles' as data.
+  `storage.get` and `storage.set`, `files.read` (the bytes of a file open in the viewer, 0.12), and
+  the launcher's `programs.list`, `programs.start` and `programs.stop`. [packages.md](packages.md)
+  is their reference, and styles' as data.
 - **Catalogues:** the launcher's `extensions.search`, `extensions.list`, `extensions.catalogues` and
   `extensions.propose`, which shows the person the install sheet in the viewer and answers what
   they chose. [catalogues.md](catalogues.md) is their reference, and the Extensions page's.
@@ -39,7 +40,7 @@ A client that speaks both says so, newest first:
   "params": { "token": "…", "protocols": [2, 1], "client": { "name": "sim", "version": "0.1.0" } } }
 ```
 
-**The viewer picks the newest it speaks.** Its capability report then says `"protocol": "2.0"`, and
+**The viewer picks the newest it speaks.** Its capability report then says `"protocol": "2.1"`, and
 adds:
 - `groups`: the groups it offers this session, of `scene`, `appearance`, `drawing`, `text`, `views`,
   `events`, `hooks`, `ui`, `pictures` and `storage` (`storage` to an extension or program known by
@@ -617,3 +618,6 @@ console runs an extension: `geometryViewExtensions.start({id, name, version, mod
 
 As version 1's: additions raise the minor version (`2.0`, `2.1`, …). A viewer speaks version 1
 beside version 2, and the handshake picks.
+- **2.1** (GeometryView 0.12) added to 2.0 (0.11): `files.read`, an open file's bytes, offered to
+  the person's own programs and to packages whose manifest asks for `permissions.files: ["open"]`;
+  and what version 1.2 added.

@@ -412,27 +412,8 @@ export async function pageHub({ request, version, events, kind = "browser", orde
   };
 }
 
-/// The person's order kept as `order` says, a list of names, told to `keep(order)` when it changes.
-export function keptOrder(order, keep) {
-  let kept = order.filter((name) => typeof name === "string");
-  return {
-    ranks(names) {
-      const missing = names.filter((name) => !kept.includes(name));
-      if (missing.length > 0) {
-        kept = [...kept, ...new Set(missing)];
-        keep(kept);
-      }
-      return new Map(kept.map((name, rank) => [name, rank]));
-    },
-    move(name, index) {
-      kept = kept.filter((n) => n !== name);
-      kept.splice(Math.max(0, Math.min(index, kept.length)), 0, name);
-      keep(kept);
-    },
-  };
-}
-
-// The person's order of extensions on a page with no launcher: kept in the page's storage.
+// The person's order of extensions where no launcher keeps it, as the page's own store and the Mac
+// app's do: kept in the page's storage.
 function storedOrder() {
   const kKey = "geometryview.extensions.order";
   const read = () => {

@@ -278,6 +278,8 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
                                   runner?.modelOpened();
                                 },
                                 home, packages, runner, methods });
+  // What the viewer shows of each program, its state, follows it.
+  if (runner) runner.onchange = () => clients.programsChanged();
   // Taken back as the launcher exits, as programs would otherwise find a launcher gone.
   const onExit = () => {
     removeRunFile();
@@ -331,6 +333,7 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
         changing = setTimeout(() => {
           runner.reconcile();
           clients.watchChanged();
+          clients.programsChanged();
           if (runs) tellViewer();
         }, 150);
       });

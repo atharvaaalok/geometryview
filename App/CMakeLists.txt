@@ -62,13 +62,16 @@ set(extension_files "${CMAKE_SOURCE_DIR}/Web/viewer/extensions.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/Resources/extension-panel-host.html"
     # The Extensions page (X8): the page's own, in a sheet, with what it draws with.
     "${CMAKE_SOURCE_DIR}/Web/viewer/extensions-page.js" "${CMAKE_SOURCE_DIR}/Web/viewer/ui.js"
+    # Its own store, where no launcher keeps the person's packages (0.12).
+    "${CMAKE_SOURCE_DIR}/Web/viewer/extensions-store.js"
     "${CMAKE_SOURCE_DIR}/Web/viewer/viewer.css"
     "${CMAKE_CURRENT_SOURCE_DIR}/Resources/extensions-page-host.html")
 set(extension_api_files "${CMAKE_SOURCE_DIR}/Web/viewer/api/inside.js"
     "${CMAKE_SOURCE_DIR}/Web/viewer/api/sessions.js" "${CMAKE_SOURCE_DIR}/Web/viewer/api/view.js"
     # The install sheet's words, and what they read (extensions-page.js).
     "${CMAKE_SOURCE_DIR}/Web/viewer/api/install.js" "${CMAKE_SOURCE_DIR}/Web/viewer/api/catalogue.js"
-    "${CMAKE_SOURCE_DIR}/Web/viewer/api/manifest.js" "${CMAKE_SOURCE_DIR}/Web/viewer/api/zip.js")
+    "${CMAKE_SOURCE_DIR}/Web/viewer/api/manifest.js" "${CMAKE_SOURCE_DIR}/Web/viewer/api/zip.js"
+    "${CMAKE_SOURCE_DIR}/Web/viewer/api/kinds.js")
 set_property(TARGET GeometryView APPEND PROPERTY LINK_DEPENDS ${extension_files} ${extension_api_files})
 set(bundle_resources "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/Resources")
 set(helper_folder "$<TARGET_BUNDLE_CONTENT_DIR:GeometryView>/XPCServices/GeometryViewHelpers.xpc/Contents/MacOS")

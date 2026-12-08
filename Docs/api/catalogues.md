@@ -92,6 +92,14 @@ SHA-256.
   looked at. `node Tools/catalogue.mjs` makes it from the examples, each zip in `catalogue/`,
   stored uncompressed so the same files make the same bytes; a version once packed is never packed
   again, so an example that changes takes a new version.
+- **Others' packages it has looked at** are listed after the examples, as `catalogue/listed.json`
+  gives them (0.12): a JSON array of catalogue entries, each package hosted by its publisher at an
+  https URL, with its size and SHA-256 (and a signature, if signed). To be listed, a publisher
+  proposes its entry there in a pull request. `node Tools/catalogue.mjs --check`, which CI runs,
+  checks each entry as a catalogue's are, and downloads every package it lists to check it as an
+  install would: its size and SHA-256, its signature, and its manifest, whose id and version must
+  be the entry's, and whose program must be a file it holds or `node`, never a name on the `PATH`.
+  A new version is a new entry in `versions`, newest first; one already listed never changes.
 - **The person adds others** by their URL, on the Extensions page or with the CLI, 32 at most.
   Each is marked **Not checked by GeometryView**, and so is each of its entries, in the list, on
   the entry's page and on the install sheet: what it lists is its owner's to answer for.
@@ -184,7 +192,7 @@ token), not to programs a package runs:
 | `extensions.catalogues` | `fresh?` | `{catalogues: [{url, name, checked, count, left, problems, error}]}` |
 | `extensions.propose` | `id`, `catalogue?` | `{installed, version?, name?}`, once the person chose |
 | `programs.list` | | `{programs: [{id, name, version, start, enabled, state, why, pid?, log}]}` |
-| `programs.start`, `programs.stop` | `id` | as `programs.list`; `programs.start` once it has started, or an error saying why |
+| `programs.start`, `programs.stop` | `id` | as `programs.list`, once it has started or ended; `programs.start` an error saying why it can't |
 | `programs.propose` | `id` | `{started, programs}`: an `asked` program, once the person chose; another, started |
 
 ## The viewer's calls on the launcher
@@ -194,6 +202,7 @@ The Extensions page, in a viewer the launcher serves, calls on it over the viewe
 above, they are the page's own, which no program is offered: `extensions.addCatalogue {url}`,
 `extensions.removeCatalogue {url}`, `extensions.prepare {id, catalogue?, version?}` (downloads and
 checks, and answers the sheet's facts and a ticket), `extensions.install {ticket}`,
-`extensions.cancel {ticket}`, `extensions.enable {id, enabled}` and `extensions.remove {id}`. A
-ticket waits 15 minutes. The page with no launcher answers the same calls itself
-(`Web/viewer/extensions-store.js`).
+`extensions.cancel {ticket}`, `extensions.enable {id, enabled}`, `extensions.remove {id}`, and
+`extensions.start {id}` and `extensions.stop {id}` (0.12), which start or stop its program and
+answer `{installed}` once it has. A ticket waits 15 minutes. The page with no launcher answers the
+same calls itself (`Web/viewer/extensions-store.js`), all but the last two: there no program runs.

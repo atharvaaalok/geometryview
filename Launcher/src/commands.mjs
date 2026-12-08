@@ -33,7 +33,8 @@ function described(entry, home) {
   if (manifest.description) lines.push(`  ${manifest.description}`);
   const outside = outsideFor(manifest, kHere);
   for (const line of sheetLines({
-    runs: { inside: Boolean(manifest.inside), outside: outside && { command: outside.command, args: outside.args, start: outside.start } },
+    runs: { inside: Boolean(manifest.inside),
+            outside: outside && { command: entry.paths?.[outside.command] ?? outside.command, args: outside.args, start: outside.start } },
     permissions: manifest.permissions,
     contributes: { commands: manifest.contributes.commands.length, panels: manifest.contributes.panels.length,
                    styles: manifest.contributes.styles.length, hooks: manifest.contributes.hooks },

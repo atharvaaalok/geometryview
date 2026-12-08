@@ -4,7 +4,7 @@
 // viewer here is a fake one, as in clients.test.mjs; page.test.mjs and app.test.mjs drive the real
 // ones.
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -66,9 +66,9 @@ test("a manifest is checked as its schema says, and a range as npm reads one", (
     description: "Checks a design.",
     inside: { module: "inside.mjs" },
     outside: { any: { command: "node", args: ["linter.mjs"], start: "model" } },
-    permissions: { network: ["https://api.example.com", "http://localhost:8080"] },
+    permissions: { network: ["https://api.example.com", "http://localhost:8080"], files: ["open"] },
     contributes: { hooks: ["hover"], panels: [{ id: "controls", title: "Controls", page: "panel.html" }],
-                   commands: [{ id: "next", title: "Next finding", key: "n", toolbar: "alert" }],
+                   commands: [{ id: "next", title: "Next finding", key: "n", toolbar: "alert", when: { files: ["step"] } }],
                    styles: ["styles/night.json"], settings: [{ id: "strict", label: "Strict", type: "toggle", default: false }] },
   });
   const { manifest, problems } = checkManifest(good, { version: kVersion });
@@ -76,6 +76,10 @@ test("a manifest is checked as its schema says, and a range as npm reads one", (
   assert.deepEqual(validate(manifestSchema, good), [], "the schema takes what the check takes");
   assert.equal(manifest.outside.any.start, "model");
   assert.deepEqual(manifest.contributes.panels, [{ id: "controls", title: "Controls", page: "panel.html", where: "side" }]);
+  assert.deepEqual(manifest.contributes.commands[0].when, { files: ["step"] });
+  assert.deepEqual(manifest.permissions.files, ["open"]);
+  assert.equal(checkManifest(base("com.example.plain", { inside: { module: "m.mjs" } })).manifest.permissions.files, undefined,
+               "no files, unless asked for");
 
   const said = (json) => checkManifest(json, { version: "0.10.1" }).problems.join(" | ");
   assert.match(said({ ...good, id: "Linter" }), /reverse-DNS/);
@@ -83,11 +87,19 @@ test("a manifest is checked as its schema says, and a range as npm reads one", (
   assert.match(said({ ...good, outside: { any: { command: "/bin/sh" } } }), /no absolute path/);
   assert.match(said({ ...good, permissions: { network: ["http://example.com"] } }), /not an origin/);
   assert.match(said({ ...good, permissions: { clipboard: true } }), /permissions has clipboard/);
+  for (const files of [["all"], "open", ["open", "open"], [3]]) {
+    assert.ok(said({ ...good, permissions: { files } }).length > 0, JSON.stringify(files));
+    assert.ok(validate(manifestSchema, { ...good, permissions: { files } }).length > 0, JSON.stringify(files));
+  }
   assert.match(said({ ...good, engines: { geometryview: ">=99.0.0" } }), /It needs GeometryView >=99\.0\.0; this is 0\.10\.1/);
   assert.match(said(base("com.example.nothing")), /It adds nothing/);
   assert.deepEqual(checkManifest(base("com.example.look", { contributes: { styles: ["night.json"] } })).problems, [],
                    "a package of styles alone runs nothing, and needs nothing to");
   assert.match(said({ ...good, contributes: { hooks: ["paint"] } }), /the points are hover, click, card/);
+  for (const when of [{ files: ["iges"] }, { files: [] }, { kinds: ["step"] }, "step"]) {
+    assert.match(said({ ...good, contributes: { commands: [{ id: "run", when }] } }), /when is \{ files \}: the kinds of file it is for, of step and stl/,
+                 JSON.stringify(when));
+  }
   assert.equal(checkManifest(null).problems.length, 1);
 
   for (const [version, range, holds] of [["0.11.0", ">=0.11.0", true], ["0.11.0-dev", ">=0.11.0", false],
@@ -207,7 +219,7 @@ test("the launcher starts a package's program with a token of its own; the hub k
       import { connect } from ${JSON.stringify(client)};
       const viewer = await connect({ protocols: [2] });
       const results = { package: viewer.welcome.package, argument: process.argv[2], program: process.env.GEOMETRYVIEW_PROGRAM,
-                        methods: viewer.welcome.methods.filter((m) => /^(storage|package|programs)/.test(m)),
+                        methods: viewer.welcome.methods.filter((m) => /^(storage|package|programs|files)/.test(m)),
                         groups: viewer.welcome.groups, open: viewer.welcome.methods.includes("open") };
       const attempt = async (name, f) => { try { results[name] = await f(); } catch (e) { results[name] = { error: e.message }; } };
       await attempt("shown", () => viewer.request("html.show", { id: "controls" }));
@@ -276,6 +288,152 @@ test("the launcher starts a package's program with a token of its own; the hub k
     await command("extensions", ["disable", "com.example.both"], { home, out: { write: (t) => { out += t; } } });
     assert.ok(await until(() => viewer.runner.list()[0]?.state === "disabled"), JSON.stringify(viewer.runner.list()));
     assert.ok(await until(() => page.runs().at(-1)?.length === 0));
+  } finally {
+    await viewer.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// A viewer as the bridge sees one, which answers as `handlers` say (an error thrown is one the
+// viewer gives) and sends events as the person's doings would.
+function answeringPage(handlers = {}) {
+  const asked = [];
+  const replies = new Map();
+  let calls = 0;
+  const connection = {
+    send(text) {
+      const { id, method, params, reply, result, error } = JSON.parse(text);
+      if (reply !== undefined) {
+        replies.get(reply)?.(error ? Promise.reject(new Error(error)) : result);
+        return;
+      }
+      asked.push({ method, params });
+      if (id === undefined) return;
+      setImmediate(async () => {
+        try {
+          connection.onmessage(JSON.stringify({ id, result: (await handlers[method]?.(params)) ?? {} }));
+        } catch (error) {
+          connection.onmessage(JSON.stringify({ id, error: error.message, code: -32004 }));
+        }
+      });
+    },
+    close() {},
+  };
+  return { connection, asked, emit: (event, params) => connection.onmessage(JSON.stringify({ event, params })),
+           // A call on the launcher, as the Extensions page makes.
+           call: (method, params) => new Promise((resolve) => {
+             const call = ++calls;
+             replies.set(call, resolve);
+             connection.onmessage(JSON.stringify({ call, method, params }));
+           }) };
+}
+
+test("a package's commands show before its program runs; pressed, it starts, and the command reaches it", async () => {
+  const home = mkdtempSync(join(tmpdir(), "geometryview-press-"));
+  const packages = new Packages(home, { version: kVersion });
+  const commands = [{ id: "run", title: "Run the linter", toolbar: "alert", when: { files: ["step"] } }, { id: "about", title: "About" }];
+  packages.add(writePackage(join(home, "lint"), base("com.example.lint", {
+    outside: { any: { command: "node", args: ["lint.mjs"], start: "asked" } }, contributes: { commands },
+    permissions: { files: ["open"] },
+  }), {
+    "lint.mjs": `
+      import { connect } from ${JSON.stringify(client)};
+      const viewer = await connect({ protocols: [2] });
+      // Its command reads the file open, as its manifest lets it.
+      viewer.on("command", async ({ command }) => {
+        const read = await viewer.request("files.read", { document: 0, offset: 2, length: 4 }).catch((e) => ({ error: e.message }));
+        const bad = await viewer.request("files.read", { document: 0, length: 0 }).catch((e) => e.message);
+        await viewer.request("storage.set", { values: { heard: command, read, bad, offered: viewer.welcome.methods.includes("files.read") } });
+      });
+      await viewer.request("commands.set", { commands: [{ id: "run", title: "Run the linter" }, { id: "about", title: "About" }] });
+      setInterval(() => {}, 1000);
+    `,
+  }));
+  packages.add(writePackage(join(home, "broken"), base("com.example.broken", {
+    outside: { any: { command: "./bin/missing", start: "asked" } }, contributes: { commands: [{ id: "go", title: "Go" }] },
+  }), { "bin/.keep": "" }));
+  const viewer = await startViewer({ home, runFile: true });
+  let open = [];
+  const page = answeringPage({ "api.describe": () => {
+    if (open.length === 0) throw new Error("No model is open.");
+    return { files: open };
+  }, "files.read": ({ offset, length }) => ({ size: 12, bytes: Buffer.from("ISO-10303-21".slice(offset, offset + length)).toString("base64") }) });
+  // What the viewer was last told the programs are, and their commands, by name.
+  const shown = () => {
+    const told = page.asked.filter((a) => a.method === "programs").at(-1)?.params.programs ?? [];
+    return Object.fromEntries(told.map((p) => {
+      const rows = p.panels.find((panel) => panel.id === "geometryview.program")?.rows ?? [];
+      return [p.name, { client: p.client, commands: p.commands.map((c) => c.id),
+                        state: rows.find((r) => r.kind === "value")?.value, button: rows.find((r) => r.kind === "button")?.id,
+                        why: rows.find((r) => r.kind === "text")?.text }];
+    }));
+  };
+  const notices = () => page.asked.filter((a) => a.method === "notice").map((a) => a.params.text);
+  try {
+    viewer.bridge.attach(page.connection);
+    // Nothing open: only the command that isn't for a kind of file, under a client no session has.
+    assert.ok(await until(() => shown()["Name of com.example.lint"]?.commands.join() === "about"), JSON.stringify(shown()));
+    const waiting = shown()["Name of com.example.lint"].client;
+    assert.ok(waiting >= 900_000_000);
+    assert.deepEqual(shown()["Name of com.example.broken"].commands, ["go"]);
+    assert.equal(viewer.runner.list().find((p) => p.id === "com.example.lint").state, "stopped");
+    // Each package's program has its state in the Programs view, and Start.
+    assert.deepEqual([shown()["Name of com.example.lint"].state, shown()["Name of com.example.lint"].button], ["Stopped", "start"]);
+
+    // A STEP file opens: its Run shows too, before anything runs.
+    open = [{ document: 0, name: "bracket.step" }];
+    page.emit("model", { files: open });
+    assert.ok(await until(() => shown()["Name of com.example.lint"]?.commands.join() === "run,about"), JSON.stringify(shown()));
+
+    // Pressed: the program starts, declares its commands, and is given the one pressed.
+    page.emit("command", { client: waiting, command: "run" });
+    const stored = join(home, "storage/com.example.lint.json");
+    const heard = () => {
+      try {
+        return JSON.parse(readFileSync(stored, "utf8")).heard;
+      } catch {
+        return null;
+      }
+    };
+    assert.ok(await until(() => heard() === "run", 10_000), "the command reached the program it started");
+    const kept = JSON.parse(readFileSync(stored, "utf8"));
+    assert.equal(kept.offered, true);
+    assert.deepEqual(kept.read, { document: 0, offset: 2, size: 12, bytes: Buffer.from("O-10").toString("base64") });
+    assert.match(kept.bad, /length 1 to 4194304/);
+    assert.match(notices()[0], /^Starting Name of com\.example\.lint/);
+    // Its own commands now, under its session's client.
+    const running = shown()["Name of com.example.lint"];
+    assert.ok(running.client < 900_000_000);
+    assert.deepEqual(running.commands, ["run", "about"]);
+    assert.deepEqual([running.state, running.button], ["Running", "stop"]);
+    // Closed, the program's Run goes with the STEP file, as its manifest says.
+    open = [];
+    page.emit("model", { files: [] });
+    assert.ok(await until(() => shown()["Name of com.example.lint"]?.commands.join() === "about"), JSON.stringify(shown()));
+
+    // Stop, in its panel: it ends, and its manifest's commands and Start show again.
+    page.emit("command", { client: running.client, command: "stop", panel: "geometryview.program" });
+    assert.ok(await until(() => shown()["Name of com.example.lint"]?.state === "Stopped"), JSON.stringify(shown()));
+    assert.ok(shown()["Name of com.example.lint"].client >= 900_000_000);
+    // Start there, then Stop from the Extensions page, which answers once it has.
+    page.emit("command", { client: shown()["Name of com.example.lint"].client, command: "start", panel: "geometryview.program" });
+    assert.ok(await until(() => shown()["Name of com.example.lint"]?.state === "Running"), JSON.stringify(shown()));
+    const { installed } = await page.call("extensions.stop", { id: "com.example.lint" });
+    assert.equal(installed.program.state, "stopped");
+    assert.equal((await page.call("extensions.start", { id: "com.example.lint" })).installed.program.state, "running");
+
+    // One whose program can't start says why, at once, and its panel says so.
+    page.emit("command", { client: shown()["Name of com.example.broken"].client, command: "go" });
+    assert.ok(await until(() => notices().some((t) => /Name of com\.example\.broken didn't start: .*not a file in the package/.test(t))),
+              JSON.stringify(notices()));
+    assert.ok(await until(() => shown()["Name of com.example.broken"]?.state === "Failed"));
+    assert.match(shown()["Name of com.example.broken"].why, /not a file in the package/);
+    assert.equal(shown()["Name of com.example.broken"].button, "start");
+    // A program's own panel can't take the viewer's id. The person's own programs read files.
+    const person = await connect({ home, protocols: [2] });
+    assert.ok(person.welcome.methods.includes("files.read"));
+    await assert.rejects(person.request("panels.set", { id: "geometryview.program", title: "Mine", rows: [] }), /viewer's own/);
+    person.close();
   } finally {
     await viewer.close();
     rmSync(home, { recursive: true, force: true });
@@ -351,11 +509,35 @@ test("a program that keeps crashing is started again twice, then left stopped; o
 
 test("a program that can't be run, or can't start, fails once, saying why; one from a catalogue sees no secrets", async () => {
   const home = mkdtempSync(join(tmpdir(), "geometryview-start-"));
-  const packages = new Packages(home, { version: kVersion });
-  const program = (id, outside, files) => packages.add(writePackage(join(home, id), base(`com.example.${id}`, {
-    outside: { any: { start: "asked", ...outside } } }), files));
+  // The person's PATH as they add packages, which the launcher's lacks.
+  const tools = join(home, "tools");
+  mkdirSync(tools);
+  for (const name of ["geometryview-test-tool", "geometryview-test-gone"]) {
+    writeFileSync(join(tools, name), "#!/bin/sh\necho ran from the PATH\n");
+    chmodSync(join(tools, name), 0o755);
+  }
+  const packages = new Packages(home, { version: kVersion, path: `relative:${tools}:/no/such/folder` });
+  const program = (id, outside, files, options) => packages.add(writePackage(join(home, id), base(`com.example.${id}`, {
+    outside: { any: { start: "asked", ...outside } } }), files), options);
   program("plain", { command: "bin/tool" }, { "bin/tool": "#!/bin/sh\necho hi\n" });
-  program("absent", { command: "geometryview-no-such-command-anywhere" }, {});
+  // A command named alone is looked for on the PATH as it is added, once, and run from there.
+  assert.throws(() => program("absent", { command: "geometryview-no-such-command-anywhere" }, {}),
+                /runs geometryview-no-such-command-anywhere, which isn't on your PATH/);
+  assert.equal(packages.get("com.example.absent"), null, "nothing is added");
+  program("named", { command: "geometryview-test-tool" }, {});
+  assert.deepEqual(packages.get("com.example.named").paths, { "geometryview-test-tool": join(tools, "geometryview-test-tool") });
+  program("gone", { command: "geometryview-test-gone" }, {});
+  rmSync(join(tools, "geometryview-test-gone"));
+  // One from a catalogue runs what it holds: never a name on the PATH.
+  assert.throws(() => program("listed", { command: "geometryview-test-tool" }, {}, { from: { catalogue: "https://example.com/c.json" } }),
+                /runs geometryview-test-tool from the PATH: only a package you add from a folder of your own may/);
+  // One kept before 0.12, named alone and not found then: spawned by its name, which fails.
+  const kept = readKept(home);
+  kept.installed["com.example.absent"] = { version: "1.0.0", enabled: true, folder: writePackage(join(home, "absent2"),
+    base("com.example.absent", { outside: { any: { start: "asked", command: "geometryview-no-such-command-anywhere" } } })) };
+  kept.installed["com.example.oldlisted"] = { version: "1.0.0", enabled: true, catalogue: "https://example.com/c.json",
+    folder: writePackage(join(home, "oldlisted"), base("com.example.oldlisted", { outside: { any: { start: "asked", command: "ls" } } })) };
+  writeFileSync(join(home, "extensions.json"), JSON.stringify(kept));
   program("env", { command: "node", args: ["env.mjs"] }, { "env.mjs": "console.log(Object.keys(process.env).sort().join(' '))" });
   const runnable = join(home, "linked");
   writePackage(runnable, base("com.example.linked", { outside: { any: { command: "node", args: ["env.mjs"], start: "asked" } } }),
@@ -370,11 +552,19 @@ test("a program that can't be run, or can't start, fails once, saying why; one f
     await assert.rejects(runner.start("com.example.plain"), /bin\/tool, can't be run: its package doesn't mark it as a program/);
     assert.equal(state("plain").state, "failed");
     assert.equal(starts, 0);
+    // A command found on the person's PATH runs from there, whatever the launcher's PATH; one gone
+    // since, or a name a catalogue's package gives, isn't run.
+    await runner.start("com.example.named");
+    assert.ok(await until(() => state("named").state === "exited"));
+    assert.match(readFileSync(join(home, "logs/com.example.named.log"), "utf8"), /ran from the PATH/);
+    await assert.rejects(runner.start("com.example.gone"), /geometryview-test-gone, is gone: add it again to look for/);
+    await assert.rejects(runner.start("com.example.oldlisted"), /a name on the PATH, which a package from a catalogue may not run/);
+    assert.equal(starts, 1);
     // One that can't start is left failed, not started again and again.
     await assert.rejects(runner.start("com.example.absent"), /could not start: .*ENOENT/);
     await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal(state("absent").state, "failed");
-    assert.equal(starts, 1);
+    assert.equal(starts, 2);
     // A program from a catalogue or a copy gets what programs need; one linked from the person's folder, all.
     await runner.start("com.example.env");
     await runner.start("com.example.linked");

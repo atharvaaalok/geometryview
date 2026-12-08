@@ -45,13 +45,20 @@ A folder with a manifest at its root, `geometryview-extension.json`
   ([protocol-2.md](protocol-2.md), "Extensions inside the viewer").
 - **`outside`:** a program per platform (`darwin-arm64`, `darwin-x64`, `linux-x64`,
   `linux-arm64`, `win32-x64`, or `any`), which the launcher starts (below). `command` is `node`,
-  the launcher's own Node; a path with a `/`, a file in the package; or a name, looked for on the
-  `PATH` the launcher was started with. `start` is `enabled` (the default: while the package is
-  enabled), `model` (once a model is open) or `asked` (when the person starts it).
+  the launcher's own Node; a path with a `/`, a file in the package; or, in a package the person
+  adds from a folder of their own, a name, looked for on their `PATH` as they add it (0.12): where
+  it is found is kept, and run whatever `PATH` the launcher has, as a login item's is short. A name
+  not found is refused then, saying so; one gone since fails, saying to add it again. A package
+  from a catalogue may not name a command on the `PATH`. `start` is `enabled` (the default: while
+  the package is enabled), `model` (once a model is open) or `asked` (when the person starts it).
 - **`permissions.network`:** the origins the extension may reach, https, or http on this
   computer. Nothing else is asked for: a program outside runs as the person's programs do.
+- **`permissions.files`:** `["open"]`, the files the person opens in the viewer, which
+  `files.read` gives its code (below; 0.12, so with `engines.geometryview` `>=0.12.0`).
 - **`contributes`:** what it adds.
-  - `commands`, as `commands.set` gives them (protocol 2);
+  - `commands`, as `commands.set` gives them (protocol 2), each with `when: {files: ["step",
+    "stl"]}` if it is only for files of those kinds (0.12, so with `engines.geometryview`
+    `>=0.12.0`): shown in the viewer before the program runs (below);
   - `hooks`, the points it may answer (`hover`, `click`, `card`): `hooks.set` asks for no others;
   - `panels`, its HTML pages, each shown by `html.show {id}` with no `html`;
   - `styles`, files of [style-1.schema.json](style-1.schema.json) (below).
@@ -109,8 +116,8 @@ says.
   `USER`, `SHELL`, `LANG` and `LC_*`, `TZ`, `TMPDIR`, `TERM`, and Windows' own), and none of the
   person's other variables, their tokens and keys; one linked from the person's folder, all.
 - **Its command** is `node` (the launcher's own), a file in the package, which must be runnable,
-  or a name on the `PATH`. One that can't be run or can't start is `failed` at once, saying why,
-  and isn't started again.
+  or a name found on the person's `PATH` as it was added (above). One that can't be run or can't
+  start is `failed` at once, saying why, and isn't started again.
 - **The hub knows it by its token,** whatever name it says: its hooks, panels, storage and files
   are its package's. `welcome.package` says `{id, version}`.
 - **Its output** goes to `~/.geometryview/logs/<id>.log`, 4 MB at most a run.
@@ -121,6 +128,22 @@ says.
   (SIGTERM), then made to after 3 seconds.
 - **States:** `running`, `restarting`, `stopped`, `exited`, `failed`, `waiting` (for a model to
   open) and `disabled`.
+
+**Its commands show before it runs** (0.12): each enabled package's manifest commands are in the
+viewer (its toolbar, keys and Programs view) from the start, as its program's would be, those with
+a `when` only while a file of its kinds is open. Pressing one starts the program, whatever its
+`start`, as the person's own asking; the command reaches it once it has declared that command with
+`commands.set`, right after its answer: so a program listens for `command` before it declares
+them. If it hasn't in 15 seconds, the viewer says why: the program's state, why it stopped, and
+its log. Once it has declared its commands, they are its own, and go with it; a
+manifest command's `when` holds for them too. So a program a person runs on a file now and then is
+best `start: "asked"`: nothing runs until they press it.
+
+**Its state shows beside them:** each enabled package's program has a Program panel in the
+Programs view, with its state, why it stopped, and Start or Stop; so does its page among the
+Extensions page's installed (0.12). The panel is the viewer's: it isn't in the program's own
+report, and isn't added to one that shows four panels of its own. Panel ids beginning
+`geometryview.` are the viewer's, and `panels.set` refuses them.
 
 **From a program:** `programs.list`, `programs.start {id}` and `programs.stop {id}` are the
 launcher's, for clients holding its own token (the CLI's); each answers with the list.
@@ -133,8 +156,10 @@ none. Every viewer is told the packages' styles: they are data, and run nothing.
 enabled or removed changes what each runs and lists at once. Its sandbox and limits are
 [protocol-2.md](protocol-2.md)'s.
 
-**Without a launcher**, as on the hosted site, packages come with X8's Extensions page, kept in the
-browser's own storage.
+**Without a launcher**, as on the hosted site and the iPhone, packages come with X8's Extensions
+page, kept in the browser's own storage: those that run inside alone, and styles. The Mac app does
+the same while no launcher runs (0.12), in its extensions' web store, and joins one by itself once
+one does: the launcher's packages then run, and the app's own wait until it goes.
 
 ## What a package's code may reach
 
@@ -145,6 +170,14 @@ browser's own storage.
   keys and keys of 128 characters at most; writes land in order. For a package's program and an
   extension inside, through the launcher.
 - **`html.show {id}`** with no `html`: the panel the manifest names, its page read from the package.
+- **`files.read {document, offset, length}`** (0.12), with `permissions.files: ["open"]` in its
+  manifest, which the install sheet shows: the bytes of a file the person opened in the viewer,
+  wherever it came from (dropped on the page, from a folder they connected, the iPhone's files, or
+  one the launcher opened), as `{document, offset, size, bytes}`, `bytes` base64. `document` as
+  `describe` numbers files, 0 unless given; `offset` 0 unless given; `length` 1 to 4 MiB, 4 MiB
+  unless given; past the file's end, fewer bytes or none. So a parser, in a program or in
+  WebAssembly inside the viewer, reads the exact file the person sees. The person's own programs
+  (the launcher's token) are offered it too; a package's code without the permission isn't.
 
 ## Styles
 

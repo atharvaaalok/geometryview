@@ -3,6 +3,8 @@
 // folders, and by the page, which keeps inside ones where there is no launcher. A manifest with a
 // problem is refused whole: nothing of it runs.
 
+import { kFileKinds } from "./kinds.js";
+
 export const kManifestFile = "geometryview-extension.json";
 export const kManifestSchema = "geometryview.extension/1";
 export const kStyleSchema = "geometryview.style/1";
@@ -221,9 +223,15 @@ export function checkManifest(json, { version = null } = {}) {
   const permissions = json.permissions;
   if (permissions !== undefined) {
     if (!permissions || typeof permissions !== "object" || Array.isArray(permissions)) {
-      say("permissions is an object: { network }.");
+      say("permissions is an object: { network, files }.");
     } else {
-      known(permissions, ["network"], "permissions");
+      known(permissions, ["network", "files"], "permissions");
+      // The files the person opens in the viewer, which files.read gives it (0.12).
+      if (permissions.files !== undefined) {
+        const files = list(permissions.files, "permissions.files", 1);
+        if (files.some((f) => f !== "open")) say("permissions.files is [\"open\"]: the files the person opens in the viewer.");
+        else if (files.length > 0) manifest.permissions.files = ["open"];
+      }
       const network = list(permissions.network, "permissions.network", 16);
       for (const origin of network) {
         if (typeof origin !== "string" || !kOrigin.test(origin)) {
@@ -262,15 +270,28 @@ export function checkManifest(json, { version = null } = {}) {
       for (const [i, command] of list(contributes.commands, "contributes.commands", 32).entries()) {
         const where = `contributes.commands[${i}]`;
         if (!command || typeof command !== "object" || typeof command.id !== "string" || !kItemId.test(command.id)) {
-          say(`${where} is { id, title, key, toolbar }, its id 1 to 64 letters, digits and . _ -.`);
+          say(`${where} is { id, title, key, toolbar, when }, its id 1 to 64 letters, digits and . _ -.`);
           continue;
         }
-        known(command, ["id", "title", "key", "toolbar"], where);
+        known(command, ["id", "title", "key", "toolbar", "when"], where);
         if (command.key !== undefined && (typeof command.key !== "string" || !kKey.test(command.key))) {
           say(`${where}.key is a letter, shift and a letter, or a digit.`);
         }
+        // Shown only while a file of these kinds is open (0.12).
+        let when;
+        if (command.when !== undefined) {
+          const kinds = command.when && typeof command.when === "object" && !Array.isArray(command.when)
+            ? (known(command.when, ["files"], `${where}.when`), list(command.when.files, `${where}.when.files`, kFileKinds.length))
+            : null;
+          if (!kinds || kinds.length === 0 || !kinds.every((kind) => kFileKinds.includes(kind))) {
+            say(`${where}.when is { files }: the kinds of file it is for, of ${kFileKinds.join(" and ")}.`);
+          } else {
+            when = { files: [...new Set(kinds)] };
+          }
+        }
         manifest.contributes.commands.push({ id: command.id, title: text(command.title, 120, `${where}.title`) ?? command.id,
-                                             key: command.key, toolbar: text(command.toolbar, 32, `${where}.toolbar`) });
+                                             key: command.key, toolbar: text(command.toolbar, 32, `${where}.toolbar`),
+                                             ...(when ? { when } : {}) });
       }
       const hooks = list(contributes.hooks, "contributes.hooks", kHookPoints.length);
       for (const point of hooks) if (!kHookPoints.includes(point)) say(`contributes.hooks: the points are ${kHookPoints.join(", ")}.`);
@@ -301,4 +322,10 @@ export function checkManifest(json, { version = null } = {}) {
 /// The outside program for a platform: its own entry, else `any`'s, else null.
 export function outsideFor(manifest, platform) {
   return manifest?.outside?.[platform] ?? manifest?.outside?.any ?? null;
+}
+
+/// Whether an outside program's command is a name looked for on the PATH: not `node`, the
+/// launcher's own, nor a path to a file in the package.
+export function namedOnPath(command) {
+  return typeof command === "string" && command !== "node" && !command.includes("/") && !command.includes("\\");
 }

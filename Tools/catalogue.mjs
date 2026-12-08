@@ -5,16 +5,26 @@
 // need).
 //
 //   node Tools/catalogue.mjs           packs any example whose version is new, and writes the list
-//   node Tools/catalogue.mjs --check   says whether both are in step with the examples; exits 1 if not
+//   node Tools/catalogue.mjs --check   says whether both are in step with the examples, and
+//                                      downloads each listed package to check it; exits 1 if not
 //
 // A version once packed is never packed again: an example changed under the same version is
 // refused, as its zip's SHA-256 is what viewers checked. Zips store their files uncompressed, with
 // no times, so the same files make the same bytes on any computer and any Node.
+//
+// Other publishers' extensions are listed after the examples, as catalogue/listed.json gives them:
+// a JSON array of catalogue entries (Docs/api/catalogue-1.schema.json's `extensions`), each
+// package hosted by its publisher. Each is checked as the catalogue's schema says; --check
+// downloads every version's package for every platform it lists, and checks it as an install
+// would: its size and SHA-256, its signature if it has one, and its manifest.
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { inflateRawSync } from "node:zlib";
+import { checkCatalogue } from "../Web/viewer/api/catalogue.js";
+import { checkPackage } from "../Web/viewer/api/install.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const kRaw = "https://raw.githubusercontent.com/atharvaaalok/geometryview/main";
@@ -126,11 +136,18 @@ export function build(at = root) {
       versions: versions.map((v) => ({
         version: v.manifest.version,
         engines: { geometryview: v.manifest.engines.geometryview },
-        permissions: { network: v.manifest.permissions?.network ?? [] },
+        permissions: { network: v.manifest.permissions?.network ?? [],
+                       ...(v.manifest.permissions?.files ? { files: v.manifest.permissions.files } : {}) },
         packages: { any: { url: `${kRaw}/catalogue/${v.file}`, size: v.bytes.length,
                            sha256: createHash("sha256").update(v.bytes).digest("hex") } },
       })),
     });
+  }
+  // Others' extensions, after the examples, as listed.json gives them.
+  const listed = listedEntries(at, problems);
+  for (const entry of listed) {
+    if (extensions.some((e) => e.id === entry.id)) problems.push(`catalogue/listed.json lists ${entry.id} twice, or an example's id.`);
+    else extensions.push(entry);
   }
   const json = {
     schema: "geometryview.catalogue/1",
@@ -139,7 +156,57 @@ export function build(at = root) {
     homepage: "https://github.com/atharvaaalok/geometryview",
     extensions,
   };
-  return { json: `${JSON.stringify(json, null, 2)}\n`, zips, problems };
+  return { json: `${JSON.stringify(json, null, 2)}\n`, zips, problems, listed };
+}
+
+// catalogue/listed.json's entries, as written, once the catalogue's checks take every one whole;
+// what is wrong with any goes on `problems`.
+function listedEntries(at, problems) {
+  const file = join(at, "catalogue", "listed.json");
+  if (!existsSync(file)) return [];
+  let entries;
+  try {
+    entries = JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    problems.push(`catalogue/listed.json can't be read: ${error.message}`);
+    return [];
+  }
+  if (!Array.isArray(entries)) {
+    problems.push("catalogue/listed.json is a list of catalogue entries.");
+    return [];
+  }
+  const { catalogue, problems: wrong, left } = checkCatalogue({ schema: "geometryview.catalogue/1", name: "Listed",
+                                                                 extensions: entries });
+  problems.push(...wrong.map((p) => `catalogue/listed.json: ${p}`));
+  if (!catalogue || left > 0) return [];
+  return entries;
+}
+
+/// Downloads each listed entry's every package and checks it as an install would: its size, its
+/// SHA-256, its signature if it has one, and its manifest. Resolves to what is wrong, if anything.
+export async function checkListed(entries, { fetch = globalThis.fetch } = {}) {
+  const problems = [];
+  const fetchBytes = async (url, most) => {
+    const response = await fetch(url, { redirect: "follow" });
+    if (!response.ok) throw new Error(`${url} answered ${response.status}.`);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.length > most) throw new Error(`${url} is larger than its entry says.`);
+    return bytes;
+  };
+  const inflate = async (bytes, size) => new Uint8Array(inflateRawSync(bytes, { maxOutputLength: Math.max(size, 1) }));
+  for (const entry of entries) {
+    for (const version of entry.versions) {
+      for (const [platform, zip] of Object.entries(version.packages)) {
+        try {
+          await checkPackage({ entry, pick: { ...version, zip, platform }, catalogue: "listed", fetchBytes, inflate,
+                               version: null });
+        } catch (error) {
+          problems.push(`${entry.id} ${version.version} (${platform}): ${error.message}`);
+        }
+      }
+    }
+  }
+  return problems;
 }
 
 // The manifest in one of our stored zips.
@@ -170,6 +237,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv.includes("--check")) {
     const stale = zips.filter((z) => z.fresh).map((z) => `catalogue/${z.file} isn't packed`);
     if (!existsSync(listed) || readFileSync(listed, "utf8") !== json) stale.push("geometryview-catalogue.json is out of step");
+    const wrong = await checkListed(build().listed);
+    if (wrong.length > 0) {
+      console.error(wrong.join("\n"));
+      process.exit(1);
+    }
     if (stale.length > 0) {
       console.error(`${stale.join("\n")}\nRun node Tools/catalogue.mjs.`);
       process.exit(1);

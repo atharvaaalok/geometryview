@@ -9,6 +9,9 @@
 /** Millimetres in the file's frame. */
 export type Point = [number, number, number];
 
+/** What kind of model a file is, by its name: .step and .stp files are "step". */
+export type FileKind = "step" | "stl";
+
 /** General levels of emphasis, never colours: GeometryView picks each style's. */
 export type Tone = "critical" | "caution" | "accent" | "note" | "partner" | "reference";
 
@@ -227,7 +230,7 @@ export interface Description {
   min: Point;
   max: Point;
   /** `path`, where the viewer has one: not for a file dropped on a page. */
-  files: Array<{ name: string; bytes: number; hash: string; path?: string }>;
+  files: Array<{ document: number; name: string; kind?: FileKind; bytes: number; hash: string; path?: string }>;
 }
 
 /** Where a click landed: on a part, on one of a layer's marks, or on nothing (`{}`). */
@@ -493,11 +496,16 @@ export interface Methods {
   ];
   /** (api/2) A pick, with the surface's normal at its point where it is on a part. */
   "scene.at": [{ x: number; y: number }, PickResult & { normal?: Point }];
+  /** (api/2, 0.12) An open file's bytes, base64: `length` (1 to 4 MiB) from `offset`, fewer or
+   *  none past its end. For the person's own programs, and packages whose manifest asks for
+   *  `permissions.files: ["open"]`. */
+  "files.read": [{ document?: number; offset?: number; length?: number },
+                 { document: number; offset: number; size: number; bytes: string }];
 }
 
 /** Each event's params. */
 export interface Events {
-  model: { files: Array<{ name: string; path?: string }> } | [];
+  model: { files: Array<{ document: number; name: string; kind?: FileKind; path?: string }> } | [];
   selection: { count: number; selected: Array<{ document: number; node: number; name: string; path: SourceId[]; face?: number }> };
   /** A part, an annotation item (0.10: `annotations.features` lists `hover`), or `{}`. */
   hover: PickResult | Record<string, never>;

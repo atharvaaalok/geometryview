@@ -172,13 +172,87 @@ version, module})`, with `module` the file's text.
 - **The network:** list the origins in `permissions.network`; `fetch` reaches those alone.
 - **A program beside it,** in any language: `outside` in the manifest, which the launcher starts
   and stops ([api/packages.md](api/packages.md), "Programs"). It connects as any program does, and
-  the hub knows it by its package.
+  the hub knows it by its package. One the person runs on a file now and then is a Run button:
+  see the next section.
 - **Its own settings:** `storage.get` and `storage.set`, kept by the viewer for it alone.
 
 **5. Share it** from a catalogue: a JSON file at an address, listing the package's zip with its
 SHA-256, and signed if you like ([api/catalogues.md](api/catalogues.md)). The person adds the
 catalogue on the Extensions page, or with `geometryview extensions catalogue add <url>`, and
 installs from it; the install sheet shows them what it asks for first.
+
+## A checker with a Run button
+
+A checker, a linter or an exporter is a program the person runs on the file open now. As a
+package, it shows a **Run button** in the viewer's toolbar while a STEP file is open, before its
+program runs; pressing it starts the program and hands it the command (0.12).
+
+**The manifest** says what to run and when to offer it:
+
+```json
+{
+  "schema": "geometryview.extension/1",
+  "id": "com.example.check",
+  "name": "Check",
+  "publisher": "Example",
+  "version": "1.0.0",
+  "description": "Checks a design and marks what it finds.",
+  "engines": { "geometryview": ">=0.12.0", "api": [2] },
+  "outside": { "any": { "command": "node", "args": ["check.mjs"], "start": "asked" } },
+  "permissions": { "files": ["open"] },
+  "contributes": { "commands": [{ "id": "check", "title": "Check the design", "toolbar": "alert",
+                                  "when": { "files": ["step"] } }] }
+}
+```
+
+- **`start: "asked"`:** nothing runs until the person presses Run, or Start beside it.
+- **`when`:** the button shows only while a file of those kinds, `step` or `stl`, is open.
+- **`permissions.files: ["open"]`:** the program may read the files the person opens, as the
+  install sheet tells them. A program of the person's own, added from a folder, may without it.
+- **The command** is a file of the package, or `node`. A package of your own, added from a
+  folder, may name a program on your `PATH` alone, such as `python3`: the launcher finds it as
+  you add the package, and keeps and shows where. One from a catalogue may not: it carries what
+  it runs.
+
+**The program** declares the same command, and answers it: it reads the open file through the
+viewer, wherever the person opened it from, and draws what it finds on the model. The package
+carries the client: [`client/index.mjs`](../Launcher/client/index.mjs) is one file with no
+dependencies, copied in beside `check.mjs`.
+
+```js
+import { connect } from "./geometryview-client.mjs"; // client/index.mjs, copied into the package
+
+const viewer = await connect({ protocols: [2, 1], client: { name: "check", version: "1.0.0" } });
+// Listening first: the press that started it arrives as soon as the command is declared, below.
+viewer.on("command", async ({ command }) => {
+  if (command !== "check") return;
+  const { files } = await viewer.request("describe");
+  const step = files.find((file) => file.kind === "step");
+  if (!step) return;
+  // The file's bytes, 4 MiB at a time at most.
+  const chunks = [];
+  for (let offset = 0, size = 1; offset < size;) {
+    const read = await viewer.request("files.read", { document: step.document, offset, length: 4 << 20 });
+    chunks.push(Buffer.from(read.bytes, "base64"));
+    offset += chunks.at(-1).length;
+    size = chunks.at(-1).length > 0 ? read.size : offset;
+  }
+  const findings = check(Buffer.concat(chunks)); // yours: [{ at: [x, y, z], text }]
+  await viewer.request("draw.set", { id: "findings", look: { tone: "caution" },
+    items: findings.map(({ at, text }) => ({ kind: "text", at, text, layout: "service" })) });
+});
+await viewer.request("commands.set", { commands: [{ id: "check", title: "Check the design", toolbar: "alert" }] });
+```
+
+**What the person sees:** the Run button and its key, before anything runs. Pressed, the program
+starts, and the command reaches it once it has declared it; if it hasn't in 15 seconds, the viewer
+says why, from the program's state and log. The Programs view shows the program's state, with
+Start or Stop, and so does its page on the Extensions page.
+
+**Where it runs:** programs need the launcher, `npx geometryview`. The Mac app joins one by
+itself, one that starts later too. Without one, the browser, the iPhone and the Mac app keep the
+packages that run inside the viewer, and styles, themselves; a package with a program waits for a
+launcher.
 
 ## The examples
 
@@ -216,7 +290,7 @@ carries it, signed and notarized, as `geometryview-native-mac.zip`. The launcher
 `~/.geometryview/native`, and uses it only if it is the launcher's own version:
 
 ```sh
-curl -fL https://github.com/atharvaaalok/geometryview/releases/download/v0.11.2/geometryview-native-mac.zip -o /tmp/geometryview-native.zip
+curl -fL https://github.com/atharvaaalok/geometryview/releases/download/v0.12.0/geometryview-native-mac.zip -o /tmp/geometryview-native.zip
 ditto -x -k /tmp/geometryview-native.zip ~/.geometryview
 ```
 

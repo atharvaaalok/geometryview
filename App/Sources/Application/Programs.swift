@@ -6,6 +6,8 @@ import GeometryViewEngine
 protocol ProgramsHost: AnyObject {
     /// The files open, in order.
     var openFiles: [URL] { get }
+    /// A line for the person over the view, for `seconds`.
+    func notice(_ text: String, seconds: Double)
     /// The look, as programs name it: the style and colours in lower case, and whether the sheet
     /// is dark.
     var lookForPrograms: (style: String, colour: String, dark: Bool, extensionKey: String) { get }
@@ -87,6 +89,9 @@ final class Programs {
     private var nextCall = 1
     /// Why the last try to join the launcher failed, until the next.
     private var joinFailure: String?
+    /// Whether the app joins a launcher whenever one runs: once a file opened, or the Extensions
+    /// page did (0.12). Until then, nothing of the network service starts for it.
+    private var wantsLauncher = false
     /// In a check's run: when each hook ask went, and how long its answers took, in milliseconds.
     private var hooksAsked: [Int: Double] = [:]
     var hookAnswerMs: [Double] = []
@@ -143,6 +148,32 @@ final class Programs {
         }
     }
 
+    /// The person opened a file, or the Extensions page: from now on the app joins the launcher
+    /// that runs on this computer, now and whenever one starts (its network service watches for
+    /// it). Without one, nothing is said: the app's own hub serves.
+    func wantLauncher() {
+        // A check's run joins as it is told to, never the person's launcher: only `--join-check`
+        // joins by itself, the launcher its GEOMETRYVIEW_HOME names.
+        let folder = ProcessInfo.processInfo.environment["GEOMETRYVIEW_HOME"]
+        if Automation.isRunning, !Automation.checkingJoin || folder == nil {
+            return
+        }
+        if !wantsLauncher {
+            wantsLauncher = true
+            ((connection ?? connect()).remoteObjectProxy as? NetworkService)?.watch(folder: folder)
+        }
+        if !joined {
+            join()
+        }
+    }
+
+    // The network service saw a launcher's run.json appear or change.
+    private func launcherStarted() {
+        if wantsLauncher, !joined {
+            join()
+        }
+    }
+
     private func connect() -> NSXPCConnection {
         let connection = NSXPCConnection(serviceName: NetworkLink.serviceName)
         connection.remoteObjectInterface = NetworkLink.interface()
@@ -152,7 +183,8 @@ final class Programs {
             left: { [weak self] reason in Task { @MainActor [self] in self?.left(reason) } },
             session: { [weak self] session, text in
                 Task { @MainActor [self] in self?.onSession?(session, text) }
-            }
+            },
+            started: { [weak self] in Task { @MainActor [self] in self?.launcherStarted() } }
         )
         connection.invalidationHandler = { [weak self] in
             Task { @MainActor [self] in
@@ -192,6 +224,8 @@ final class Programs {
         }
         hubChanged()
         Automation.report("programs left: \(reason)")
+        // Its packages' styles go with it; the app's own store's, if any, are said again.
+        onStyles?([])
         onHubChanged?(false)
     }
 
@@ -332,6 +366,23 @@ final class Programs {
         case "api.describe":
             return try await describe()
 
+        case "files.read":
+            // An open file's bytes (api/2's files.read), from the file on disk: `length` from
+            // `offset`, in base64, and the file's size.
+            let document = params["document"] as? Int ?? 0
+            let files = (await ask(GeoAskFiles))["files"] as? [[String: Any]] ?? []
+            guard
+                let path = files.first(where: { $0["document"] as? Int == document })?["path"]
+                    as? String
+            else {
+                throw Failure(code: -32004, message: "There is no file \(document) open.")
+            }
+            return try Self.read(
+                URL(fileURLWithPath: path),
+                offset: params["offset"] as? Int ?? 0,
+                length: params["length"] as? Int ?? 0
+            )
+
         case "api.structure":
             return try structureRows(
                 filter: params["filter"] as? String ?? "",
@@ -382,6 +433,13 @@ final class Programs {
                 id: id,
                 catalogue: params["catalogue"] as? String
             )
+        case "notice":
+            // A line for the person from the launcher, such as why a program they started didn't
+            // take a command.
+            let text = String((params["text"] as? String ?? "").prefix(400))
+            let seconds = min(30, max(1, params["seconds"] as? Double ?? 10))
+            host?.notice(text, seconds: seconds)
+            return [:]
         case "programs.propose":
             guard let host else {
                 throw Failure(code: -32004, message: "No window is open.")
@@ -625,6 +683,36 @@ final class Programs {
         return resolved
     }
 
+    /// What kind of model a file is, by its name, as Web/viewer/api/kinds.js says it: "step" or
+    /// "stl"; nil for anything else.
+    /// `length` bytes of a file from `offset`, in base64, and its size: none past its end.
+    static func read(_ url: URL, offset: Int, length: Int) throws -> [String: Any] {
+        do {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let size = try handle.seekToEnd()
+            var bytes = Data()
+            if offset >= 0, length > 0, UInt64(offset) < size {
+                try handle.seek(toOffset: UInt64(offset))
+                bytes = try handle.read(upToCount: length) ?? Data()
+            }
+            return ["size": Int(size), "bytes": bytes.base64EncodedString()]
+        } catch {
+            throw Failure(
+                code: -32004,
+                message: "\(url.lastPathComponent) can't be read: \(error.localizedDescription)"
+            )
+        }
+    }
+
+    static func fileKind(_ name: String) -> String? {
+        switch (name as NSString).pathExtension.lowercased() {
+        case "step", "stp": return "step"
+        case "stl": return "stl"
+        default: return nil
+        }
+    }
+
     private func describe() async throws -> [String: Any] {
         let names = (host?.openFiles ?? []).map(\.lastPathComponent)
         guard !names.isEmpty else {
@@ -650,7 +738,13 @@ final class Programs {
         }
         let scene = await ask(GeoAskScene)
         let files = ((await ask(GeoAskFiles))["files"] as? [[String: Any]] ?? []).map { file in
-            file.filter { ["name", "bytes", "hash", "path"].contains($0.key) }
+            var entry = file.filter {
+                ["document", "name", "bytes", "hash", "path"].contains($0.key)
+            }
+            if let kind = Self.fileKind(file["name"] as? String ?? "") {
+                entry["kind"] = kind
+            }
+            return entry
         }
         return [
             "names": names, "assemblies": assemblies, "parts": parts, "bodies": bodies,
@@ -1048,10 +1142,17 @@ final class Programs {
             emit(
                 "model",
                 [
-                    "files": (host?.openFiles ?? []).map { url in
-                        url.isFileURL
-                            ? ["name": url.lastPathComponent, "path": url.path]
-                            : ["name": url.lastPathComponent]
+                    "files": (host?.openFiles ?? []).enumerated().map { document, url in
+                        var file: [String: Any] = [
+                            "document": document, "name": url.lastPathComponent,
+                        ]
+                        if let kind = Self.fileKind(url.lastPathComponent) {
+                            file["kind"] = kind
+                        }
+                        if url.isFileURL {
+                            file["path"] = url.path
+                        }
+                        return file
                     }
                 ]
             )
@@ -1303,22 +1404,28 @@ final class Programs {
 
     // MARK: The launcher's calls, for the Extensions page
 
-    /// Calls `method` on the launcher, which keeps the person's packages on a Mac, for the
-    /// Extensions page (ExtensionsSheet.swift): its reply as JSON text, `{result}` or `{error}`.
-    /// Joins the launcher first, if one runs.
-    func callLauncher(_ method: String, _ params: [String: Any]) async -> String {
+    /// Whether a launcher is joined: if none is, one is tried, for up to 5 seconds. False where
+    /// none runs, and the app's own store serves the Extensions page (0.12).
+    func launcherReady() async -> Bool {
         if !joined {
             joinFailure = nil
             join()
             for _ in 0..<50 where !joined && joinFailure == nil {
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            guard joined else {
-                return Extensions.reply(
-                    error: (joinFailure ?? "GeometryView's launcher did not answer.")
-                        + " On a Mac, it keeps your extensions: geometryview service on keeps one running."
-                )
-            }
+        }
+        return joined
+    }
+
+    /// Calls `method` on the launcher, which keeps the person's packages on a Mac, for the
+    /// Extensions page (ExtensionsSheet.swift): its reply as JSON text, `{result}` or `{error}`.
+    /// Joins the launcher first, if one runs.
+    func callLauncher(_ method: String, _ params: [String: Any]) async -> String {
+        guard await launcherReady() else {
+            return Extensions.reply(
+                error: (joinFailure ?? "GeometryView's launcher did not answer.")
+                    + " On a Mac, it keeps your extensions: geometryview service on keeps one running."
+            )
         }
         let call = nextCall
         nextCall += 1
@@ -1412,15 +1519,22 @@ private final class ViewerEndpoint: NSObject, NetworkViewer, Sendable {
     private let onReceived: @Sendable (String) -> Void
     private let onLeft: @Sendable (String) -> Void
     private let onSession: @Sendable (Int, String?) -> Void
+    private let onStarted: @Sendable () -> Void
 
     init(
         received: @escaping @Sendable (String) -> Void,
         left: @escaping @Sendable (String) -> Void,
-        session: @escaping @Sendable (Int, String?) -> Void
+        session: @escaping @Sendable (Int, String?) -> Void,
+        started: @escaping @Sendable () -> Void
     ) {
         onReceived = received
         onLeft = left
         onSession = session
+        onStarted = started
+    }
+
+    func launcherStarted() {
+        onStarted()
     }
 
     func received(_ text: String) {
