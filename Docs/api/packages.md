@@ -133,8 +133,9 @@ says.
 viewer (its toolbar, keys and Programs view) from the start, as its program's would be, those with
 a `when` only while a file of its kinds is open. Pressing one starts the program, whatever its
 `start`, as the person's own asking; the command reaches it once it has declared that command with
-`commands.set`. If it hasn't in 15 seconds, the viewer says why: the program's state, why it
-stopped, and its log. Once it has declared its commands, they are its own, and go with it; a
+`commands.set`, right after its answer: so a program listens for `command` before it declares
+them. If it hasn't in 15 seconds, the viewer says why: the program's state, why it stopped, and
+its log. Once it has declared its commands, they are its own, and go with it; a
 manifest command's `when` holds for them too. So a program a person runs on a file now and then is
 best `start: "asked"`: nothing runs until they press it.
 

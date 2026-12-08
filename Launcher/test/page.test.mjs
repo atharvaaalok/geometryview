@@ -7,7 +7,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -633,7 +633,7 @@ test("protocol 2: a program draws on the model and the view, and hears of its it
     return check();
   };
   try {
-    assert.equal(client.welcome.protocol, "2.0");
+    assert.equal(client.welcome.protocol, "2.1");
     const { min, max } = await client.request("open", { path: model });
     const middle = min.map((v, k) => (v + max[k]) / 2);
     await page.key("f", "KeyF");
@@ -1127,7 +1127,7 @@ test("an extension inside the viewer runs in a sandbox, through the launcher's h
   const network = await origins();
   try {
     const { values, pressed } = await insideChecks(page, network);
-    assert.equal(values.protocol, "2.0");
+    assert.equal(values.protocol, "2.1");
     assert.equal(values.inside, "dev.geometryview.checks");
     assert.equal(values.origin, "null", "an opaque origin");
     assert.equal(values.idb, "SecurityError", "none of the page's storage");
@@ -1187,7 +1187,7 @@ test("an extension inside a page with no launcher has the page's own hub", { ski
   try {
     await page.until(`typeof geometryViewExtensions === "object"`);
     const { values, pressed } = await insideChecks(page, network);
-    assert.equal(values.protocol, "2.0");
+    assert.equal(values.protocol, "2.1");
     assert.equal(values.origin, "null");
     assert.equal(values.idb, "SecurityError");
     assert.equal(values.other, "refused");
@@ -1514,6 +1514,66 @@ test("EXTENDING.md's first extension runs as the guide writes it: added linked, 
       gone = (await client.request("picture")).png;
     }
     assert.equal(gone, before, "its drawing goes");
+  } finally {
+    viewer.packages.remove(id);
+    rmSync(folder, { recursive: true, force: true });
+    client.close();
+    page.close();
+  }
+});
+
+test("EXTENDING.md's checker runs as the guide writes it: its Run, pressed, reads the open STEP file whole and draws",
+     { skip: !enabled }, async () => {
+  // The guide's manifest and program, as printed, with the client it carries and a check of ours
+  // that keeps what it was given.
+  const guide = readFileSync(new URL("../../Docs/EXTENDING.md", import.meta.url), "utf8");
+  const block = (heading, fence) => {
+    const at = guide.indexOf(heading);
+    assert.ok(at >= 0, heading);
+    const start = guide.indexOf(`\`\`\`${fence}\n`, at) + fence.length + 4;
+    return guide.slice(start, guide.indexOf("\n```", start) + 1);
+  };
+  const manifest = block("**The manifest** says what to run", "json");
+  const { id } = JSON.parse(manifest);
+  const folder = mkdtempSync(join(tmpdir(), "geometryview-guide-"));
+  writeFileSync(join(folder, "geometryview-extension.json"), manifest);
+  copyFileSync(new URL("../client/index.mjs", import.meta.url), join(folder, "geometryview-client.mjs"));
+  writeFileSync(join(folder, "check.mjs"), `${block("**The program** declares the same command", "js")}
+import { writeFileSync as keep } from "node:fs";
+function check(bytes) {
+  keep("checked.json", JSON.stringify({ size: bytes.length, head: bytes.subarray(0, 12).toString() }));
+  return [{ at: [0, 0, 0], text: "Checked" }];
+}
+`);
+  const checked = join(folder, "checked.json");
+  const page = await devtools();
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "reader" } });
+  try {
+    await client.request("open", { path: model });
+    viewer.packages.add(folder, { link: true });
+    assert.equal(viewer.runner.list().find((p) => p.id === id)?.state, "stopped", "nothing runs until Run is pressed");
+    const button = await page.until(`(() => {
+      const b = [...document.querySelectorAll(".toolbar .program")].find((e) => /Check the design/.test(e.title || e.getAttribute("aria-label")));
+      if (!b || b.classList.contains("folded")) return null;
+      const r = b.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    })()`);
+    assert.ok(button, "its Run shows");
+    const before = (await client.request("picture")).png;
+    await page.click(button.x, button.y);
+    for (const end = Date.now() + 15_000; !existsSync(checked) && Date.now() < end;) {
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    const logged = () => readFileSync(viewer.runner.list().find((p) => p.id === id).log, "utf8").slice(-1500);
+    assert.ok(existsSync(checked), logged());
+    // The file whole, read 4 MiB at a time.
+    assert.deepEqual(JSON.parse(readFileSync(checked, "utf8")), { size: (await stat(model)).size, head: "ISO-10303-21" });
+    let after = before;
+    for (const end = Date.now() + 5000; after === before && Date.now() < end;) {
+      await new Promise((done) => setTimeout(done, 100));
+      after = (await client.request("picture")).png;
+    }
+    assert.notEqual(after, before, "what it found is drawn");
   } finally {
     viewer.packages.remove(id);
     rmSync(folder, { recursive: true, force: true });
