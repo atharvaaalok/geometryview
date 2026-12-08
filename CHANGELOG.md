@@ -3,7 +3,7 @@
 What each release changed, newest first. Releases before 0.11.2 are described in their notes on
 [GitHub](https://github.com/atharvaaalok/geometryview/releases).
 
-## 0.14.0 (unreleased)
+## 0.14.0 (2026-12-08)
 
 What the geometry linter's readiness review found, checked one by one and fixed where it held:
 dimensions that read well at any span and from any side, programs that run again cleanly, viewers
