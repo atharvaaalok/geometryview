@@ -9,9 +9,12 @@
   - while it has joined one, the launcher's, each session relayed through the app and its network
     service, which says the hello with the launcher's token.
   An extension's fetch goes to the app, and on to its network service, which checks its origin.
+  While it has joined none, the app's own store's packages run here (0.12): those its Extensions
+  page keeps, as a browser keeps a page's (extensions-store.js), in the extensions' web store. The
+  person's order of them is kept there too; a launcher keeps its own.
 
-  The app reaches this page as `geometryViewHost`: start, stop, list, moveTo, relayed, relayClosed,
-  event.
+  The app reaches this page as `geometryViewHost`: start, stop, list, run, moveTo, storeChanged,
+  relayed, relayClosed, event.
 -->
 <meta charset="utf-8">
 <title>GeometryView extensions</title>
@@ -22,7 +25,7 @@ addEventListener("error", (event) => told(`${event.message} (${event.filename}:$
 addEventListener("unhandledrejection", (event) => told(event.reason?.stack ?? event.reason));
 </script>
 <script type="module">
-import { ExtensionHost, keptOrder, pageHub } from "./extensions.js";
+import { ExtensionHost, pageHub } from "./extensions.js";
 
 const app = window.webkit.messageHandlers.app;
 
@@ -34,15 +37,29 @@ async function ask(message) {
 }
 
 let send = () => {};
-const { version, order, joined } = await ask({ hello: true });
+const { version, order, joined, store: runsStore } = await ask({ hello: true });
+
+// The person's order, as the app kept it before 0.12, is where the store's starts.
+const kOrderKey = "geometryview.extensions.order";
+if (order.length > 0 && localStorage.getItem(kOrderKey) === null) localStorage.setItem(kOrderKey, JSON.stringify(order));
+
+// The app's own store, read as it is first needed.
+const theStore = () => import("./extensions-store.js");
+const ownManifests = new Map(); // its packages, enabled, by id: their manifests
 
 // The app's own hub, while it has joined no launcher: made afresh each time, so nothing of an
-// earlier one's carries over.
+// earlier one's carries over. Its packages are the app's own store's.
 const ownHub = () => pageHub({
   request: (method, params) => ask({ request: { method, params } }),
   version, kind: "mac", events: (given) => { send = given; },
-  order: keptOrder(order, (kept) => app.postMessage({ order: kept })),
+  packages: {
+    of: (id) => (ownManifests.has(id) ? { id, manifest: ownManifests.get(id) } : null),
+    read: async (id, path) => (await theStore()).readFile(id, path),
+  },
+  storage: { read: async (id) => (await theStore()).storage.read(id),
+             write: async (id, values) => (await theStore()).storage.write(id, values) },
 });
+let onLauncher = joined;
 
 // The launcher's hub, while the app has joined it: each session through the app and its network
 // service, which gives the hello the launcher's token. The relay keeps their order.
@@ -83,6 +100,24 @@ const host = new ExtensionHost({
 });
 
 let moving = Promise.resolve();
+
+// The app's own store's packages, run and their styles shown, as they are now: while no launcher's
+// are. Not in a check's run, unless it checks them.
+const runOwn = async () => {
+  if (onLauncher || !runsStore) return;
+  const store = await theStore();
+  const now = await store.manifests();
+  ownManifests.clear();
+  for (const [id, manifest] of now) ownManifests.set(id, manifest);
+  const { packages, styles } = await store.running();
+  app.postMessage({ styles });
+  await host.run(packages);
+};
+const ownChanged = () => {
+  moving = moving.then(runOwn).catch((error) => told(`the app's own store: ${error?.message ?? error}`));
+  return moving;
+};
+
 window.geometryViewHost = {
   start: (extension) => host.start(extension),
   stop: (id) => host.stop(id),
@@ -96,10 +131,13 @@ window.geometryViewHost = {
   // The app's own hub keeps no packages, so the person's stay with the launcher, to run again
   // there.
   moveTo: (toLauncher) => {
+    onLauncher = toLauncher;
     moving = moving.then(async () => host.moveTo(toLauncher ? launcherHub : await ownHub(),
                                                  { packages: toLauncher }));
-    return moving;
+    return toLauncher ? moving : ownChanged();
   },
+  // The app's Extensions page changed its own store.
+  storeChanged: () => ownChanged(),
   relayed: (session, text) => relayed.get(session)?.onmessage?.(text),
   relayClosed: (session) => {
     const connection = relayed.get(session);
@@ -112,4 +150,5 @@ window.geometryViewHost = {
   },
 };
 app.postMessage({ ready: true });
+ownChanged();
 </script>

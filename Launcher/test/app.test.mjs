@@ -92,7 +92,8 @@ before(async () => {
           sha256: createHash("sha256").update(dusk).digest("hex") } } }] }] })) };
     const body = files[request.url];
     if (!body) return response.writeHead(404).end();
-    response.writeHead(200, { "content-length": body.length }).end(body);
+    // Read by the app's own store too, in WebKit, from the extensions' origin.
+    response.writeHead(200, { "content-length": body.length, "access-control-allow-origin": "*" }).end(body);
   });
   await new Promise((done) => catalogueServer.listen(0, "127.0.0.1", done));
   viewer = await startViewer({
@@ -601,6 +602,36 @@ test("the Mac app joins a launcher by itself once a file is open, one that start
     const program = await connect({ home, client: { name: "joined" } });
     assert.deepEqual((await program.request("describe")).names, ["join.step"]);
     program.close();
+  } finally {
+    await quit();
+  }
+});
+
+test("the Mac app keeps its own extensions where no launcher runs, and runs them again as it opens", { skip: !enabled }, async () => {
+  await viewer?.close();
+  viewer = null;
+  const said = join(folder, "store.log");
+  const text = () => readFileSync(said, "utf8");
+  const catalogue = `http://127.0.0.1:${catalogueServer.address().port}/catalogue.json`;
+  writeFileSync(said, "");
+  try {
+    // Its Extensions page, with no launcher, installs Dusk from a catalogue into the app's own store.
+    await run("open", ["-n", "-a", copy, "--env", `GEOMETRYVIEW_HOME=${home}`, "--stdout", said, "--stderr", said,
+                       "--args", "--store-check", catalogue]);
+    assert.ok(await until(() => /^store check: installed/m.test(text()), 90_000), text());
+    assert.match(text(), /^store check: emptied$/m);
+    assert.match(text(), /^store check: installed true$/m, text());
+    assert.match(text(), /^extensions sheet: .*Adds 1 style/m);
+    assert.ok(await until(() => /^styles listed: Dusk$/m.test(text()), 20_000), text());
+  } finally {
+    await quit();
+  }
+  // Opened again: the store kept it, and its style is listed again.
+  writeFileSync(said, "");
+  try {
+    await run("open", ["-n", "-a", copy, "--env", `GEOMETRYVIEW_HOME=${home}`, "--stdout", said, "--stderr", said,
+                       "--args", "--store-check"]);
+    assert.ok(await until(() => /^styles listed: Dusk$/m.test(text()), 60_000), text());
   } finally {
     await quit();
   }

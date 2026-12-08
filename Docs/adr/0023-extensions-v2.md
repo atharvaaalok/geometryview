@@ -753,11 +753,14 @@ viewer offers none of them, and its capability report lists none.
   kinds are open; pressing one starts the program and gives it the command once it has declared it
   (packages.md). Each program's state, and Start or Stop, show in the Programs view and on the
   Extensions page.
-- **The Mac app on its own (X5, X7):** it joins a running launcher by itself from 0.12, once a file
-  or the Extensions page opens, and one that starts later. Keeping inside-only extensions and styles
-  in its own store when there is none is planned for 0.12.
-- **The person's hook order (X3):** kept in the launcher's `extensions.json`, the page's storage
-  and the Mac app's settings; one store for each store of packages is planned for 0.12.
+- **The Mac app on its own (X5, X7):** built in 0.12. It joins a running launcher by itself, once a
+  file or the Extensions page opens, and one that starts later. With none, its Extensions page keeps
+  the app's own packages, those that run inside alone and styles, as a browser keeps a page's
+  (`extensions-store.js`, in the extensions' web store), and they run while no launcher's do.
+- **The person's hook order (X3):** built in 0.12: one store for each store of packages, the
+  launcher's `extensions.json` where one keeps them, else the web store's beside the packages (the
+  page's, the iPhone's, the Mac app's own). The Mac app's settings no longer keep one; the order
+  they kept is where its store's starts.
 - **Others' catalogue entries (X9):** `Tools/catalogue.mjs` writes the examples alone; entries of
   other publishers, each with its URL and SHA-256 checked, come when the first publishes.
 - **Memory budgets:** no browser measures a Worker's memory, so it is not limited (decision 9).

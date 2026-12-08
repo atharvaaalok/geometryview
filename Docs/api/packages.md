@@ -155,8 +155,10 @@ none. Every viewer is told the packages' styles: they are data, and run nothing.
 enabled or removed changes what each runs and lists at once. Its sandbox and limits are
 [protocol-2.md](protocol-2.md)'s.
 
-**Without a launcher**, as on the hosted site, packages come with X8's Extensions page, kept in the
-browser's own storage.
+**Without a launcher**, as on the hosted site and the iPhone, packages come with X8's Extensions
+page, kept in the browser's own storage: those that run inside alone, and styles. The Mac app does
+the same while no launcher runs (0.12), in its extensions' web store, and joins one by itself once
+one does: the launcher's packages then run, and the app's own wait until it goes.
 
 ## What a package's code may reach
 

@@ -23,6 +23,18 @@ final class Extensions: NSObject {
     }
 
     private let programs: Programs
+    /// Where the extensions' web views keep what the page keeps in a browser: the app's own
+    /// packages, their storage and the person's order, while no launcher keeps them (0.12). The
+    /// host's and the Extensions page's, apart from the panels' and anything else's.
+    static let dataStore = WKWebsiteDataStore(
+        forIdentifier: UUID(uuidString: "6B1C3D2E-8F47-4A1B-9C5D-0E2F7A3B4C61")!
+    )
+    /// How many packages the app's own store keeps, as its Extensions page last said: with some,
+    /// the host starts with the window, to run them.
+    static var keptInStore: Int {
+        get { UserDefaults.standard.integer(forKey: "extensionsKept") }
+        set { UserDefaults.standard.set(newValue, forKey: "extensionsKept") }
+    }
     /// The view the web view goes beneath everything in, so WebKit runs its processes at the
     /// app's priority while the window is seen, not as a page no one sees.
     private weak var container: NSView?
@@ -122,6 +134,31 @@ final class Extensions: NSObject {
         )
     }
 
+    /// The app's own store changed, from its Extensions page: what it runs is read again, unless
+    /// a launcher's packages run now.
+    func storeChanged() {
+        if webView == nil {
+            // A check's run puts the settings back as it ends, the count with them: its store's
+            // packages run whatever it says.
+            if Self.keptInStore > 0 || Automation.checkingStore, !Self.safeMode {
+                Task { await ready() }  // its packages run as the host starts
+            }
+            return
+        }
+        webView?.callAsyncJavaScript(
+            "geometryViewHost.storeChanged()",
+            arguments: [:],
+            in: nil,
+            in: .page,
+            completionHandler: nil
+        )
+    }
+
+    /// As the window opens: with packages in the app's own store, the host starts, to run them.
+    func startWithStore() {
+        storeChanged()
+    }
+
     // MARK: The web view
 
     private func ready() async {
@@ -137,7 +174,7 @@ final class Extensions: NSObject {
     private func makeView() {
         let started = ProcessInfo.processInfo.systemUptime
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
+        configuration.websiteDataStore = Self.dataStore
         // No one sees this web view, but its timers are the extensions' and their watchdog's.
         configuration.preferences.inactiveSchedulingPolicy = .none
         configuration.setURLSchemeHandler(BundledFiles(), forURLScheme: Self.scheme)
@@ -183,8 +220,13 @@ final class Extensions: NSObject {
             let version =
                 Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
                 ?? "0.0.0"
+            // The order the app kept before 0.12, for the page's store to start from; and whether
+            // its own store's packages run: not in a check's run, unless it checks them.
             return Self.reply(result: [
-                "version": version, "order": Self.order, "joined": programs.joined,
+                "version": version,
+                "order": UserDefaults.standard.stringArray(forKey: "extensionsOrder") ?? [],
+                "joined": programs.joined,
+                "store": !Automation.isRunning || Automation.checkingStore,
             ])
         }
         if body["ready"] != nil {
@@ -195,8 +237,9 @@ final class Extensions: NSObject {
             programs.onSession = { [weak self] session, text in self?.relayed(session, text) }
             return Self.reply(result: true)
         }
-        if let order = body["order"] as? [String] {
-            Self.order = order
+        // The app's own store's styles, while it serves: for the look card, as the launcher's are.
+        if let styles = body["styles"] as? [[String: Any]] {
+            programs.onStyles?(styles)
             return Self.reply(result: true)
         }
         if let failed = body["failed"] as? String {
@@ -264,12 +307,6 @@ final class Extensions: NSObject {
                 completionHandler: nil
             )
         }
-    }
-
-    /// The person's order of extensions, kept with the app's settings.
-    private static var order: [String] {
-        get { UserDefaults.standard.stringArray(forKey: "extensionsOrder") ?? [] }
-        set { UserDefaults.standard.set(newValue, forKey: "extensionsOrder") }
     }
 
     static func reply(result: Any) -> String {

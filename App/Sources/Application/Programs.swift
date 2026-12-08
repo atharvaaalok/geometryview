@@ -224,6 +224,8 @@ final class Programs {
         }
         hubChanged()
         Automation.report("programs left: \(reason)")
+        // Its packages' styles go with it; the app's own store's, if any, are said again.
+        onStyles?([])
         onHubChanged?(false)
     }
 
@@ -1402,22 +1404,28 @@ final class Programs {
 
     // MARK: The launcher's calls, for the Extensions page
 
-    /// Calls `method` on the launcher, which keeps the person's packages on a Mac, for the
-    /// Extensions page (ExtensionsSheet.swift): its reply as JSON text, `{result}` or `{error}`.
-    /// Joins the launcher first, if one runs.
-    func callLauncher(_ method: String, _ params: [String: Any]) async -> String {
+    /// Whether a launcher is joined: if none is, one is tried, for up to 5 seconds. False where
+    /// none runs, and the app's own store serves the Extensions page (0.12).
+    func launcherReady() async -> Bool {
         if !joined {
             joinFailure = nil
             join()
             for _ in 0..<50 where !joined && joinFailure == nil {
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            guard joined else {
-                return Extensions.reply(
-                    error: (joinFailure ?? "GeometryView's launcher did not answer.")
-                        + " On a Mac, it keeps your extensions: geometryview service on keeps one running."
-                )
-            }
+        }
+        return joined
+    }
+
+    /// Calls `method` on the launcher, which keeps the person's packages on a Mac, for the
+    /// Extensions page (ExtensionsSheet.swift): its reply as JSON text, `{result}` or `{error}`.
+    /// Joins the launcher first, if one runs.
+    func callLauncher(_ method: String, _ params: [String: Any]) async -> String {
+        guard await launcherReady() else {
+            return Extensions.reply(
+                error: (joinFailure ?? "GeometryView's launcher did not answer.")
+                    + " On a Mac, it keeps your extensions: geometryview service on keeps one running."
+            )
         }
         let call = nextCall
         nextCall += 1

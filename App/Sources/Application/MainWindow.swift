@@ -409,10 +409,12 @@ final class MainWindow: NSWindow {
     }
 
     private func connect() {
-        // The person's packages, run here while the launcher's requests come here.
+        // The person's packages, run here while the launcher's requests come here, or the app's
+        // own store's while none does.
         programs.onStyles = { [weak self] styles in
             self?.setExtensionStyles(ExtensionStyle.read(styles))
         }
+        extensions.startWithStore()
         programs.onPackages = { [weak self] packages in
             guard let self else {
                 return

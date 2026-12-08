@@ -3,11 +3,13 @@
   The Extensions page in the Mac app (ADR 0023, decision 8): the page's own
   (Web/viewer/extensions-page.js) in a sheet of the window (App/Sources/Application/ExtensionsSheet.swift).
   Its calls go to the app, which relays them to the launcher that keeps the person's packages on a
-  Mac, and answers with JSON text: {result} or {error}.
+  Mac, and answers with JSON text: {result} or {error}. With no launcher running, the page keeps the
+  app's own, as a browser keeps a page's (extensions-store.js), in the extensions' web store: the
+  app asks which serves, call by call, as a launcher may start or stop meanwhile.
 -->
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src geometryview-extensions: 'unsafe-inline'; style-src geometryview-extensions: 'unsafe-inline'; font-src geometryview-extensions:; img-src geometryview-extensions: data:">
+      content="default-src 'none'; script-src geometryview-extensions: 'unsafe-inline'; style-src geometryview-extensions: 'unsafe-inline'; font-src geometryview-extensions:; img-src geometryview-extensions: data:; connect-src https: http://localhost:* http://127.0.0.1:* http://[::1]:*">
 <title>Extensions</title>
 <link rel="stylesheet" href="viewer.css">
 <style>
@@ -21,11 +23,27 @@
   import { ExtensionsPage } from "./extensions-page.js";
 
   const app = window.webkit.messageHandlers.launcher;
+  const ask = async (message) => {
+    const answer = JSON.parse(await app.postMessage(message));
+    if (answer.error !== undefined) throw new Error(answer.error);
+    return answer.result;
+  };
+  // The app's own store, made as it is first needed; it tells the app as it changes, with how
+  // many packages it keeps.
+  let own = null;
+  const ownStore = async (version) => {
+    if (!own) {
+      const store = await import("./extensions-store.js");
+      const kept = () => Number(localStorage.getItem("geometryview.extensions.installed")) || 0;
+      own = await store.pageBackend({ version, onChange: () => app.postMessage({ changed: true, kept: kept() }) });
+    }
+    return own;
+  };
   const backend = {
     async call(method, params) {
-      const answer = JSON.parse(await app.postMessage({ method, params: params ?? {} }));
-      if (answer.error !== undefined) throw new Error(answer.error);
-      return answer.result;
+      const { where, version } = await ask({ where: true });
+      if (where === "own") return (await ownStore(version)).call(method, params ?? {});
+      return ask({ method, params: params ?? {} });
     },
   };
   const page = new ExtensionsPage({ backend, onClose: () => app.postMessage({ close: true }) });
@@ -37,6 +55,8 @@
     // An AI app asks to start a program the person starts themselves: the person's choice.
     proposeStart: (name, command) => page.proposeStart({ name, command }),
     shown: () => page.shown,
+    // For a check's run: the store's default catalogue, in place of GeometryView's.
+    useCatalogue: (url) => localStorage.setItem("geometryview.extensions.defaultCatalogue", url),
   };
   app.postMessage({ ready: true });
 </script>

@@ -62,6 +62,8 @@ set(extension_files "${CMAKE_SOURCE_DIR}/Web/viewer/extensions.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/Resources/extension-panel-host.html"
     # The Extensions page (X8): the page's own, in a sheet, with what it draws with.
     "${CMAKE_SOURCE_DIR}/Web/viewer/extensions-page.js" "${CMAKE_SOURCE_DIR}/Web/viewer/ui.js"
+    # Its own store, where no launcher keeps the person's packages (0.12).
+    "${CMAKE_SOURCE_DIR}/Web/viewer/extensions-store.js"
     "${CMAKE_SOURCE_DIR}/Web/viewer/viewer.css"
     "${CMAKE_CURRENT_SOURCE_DIR}/Resources/extensions-page-host.html")
 set(extension_api_files "${CMAKE_SOURCE_DIR}/Web/viewer/api/inside.js"
