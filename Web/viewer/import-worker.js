@@ -386,8 +386,11 @@ self.onmessage = async ({ data }) => {
     }
     const blob = step.HEAPU8.subarray(step._step_blob(), step._step_blob() + step._step_blob_size());
     const stats = new Float64Array(step.HEAPF64.buffer, step._step_stats(), 17);
+    // The hash of the file's contents its header was written with last, which the page's engine
+    // didn't see: its segments came before it (format::Header's sourceHash, 24 bytes in).
+    const sourceHash = [...blob.subarray(24, 40)].map((b) => b.toString(16).padStart(2, "0")).join("");
     const result = { triangles: stats[11], faces: stats[10], failedFaces: stats[12],
-                     coarserFaces: stats[16], slices,
+                     coarserFaces: stats[16], slices, sourceHash,
                      importMs: Math.round(performance.now() - started), cacheBytes: blob.length,
                      supervisorMB: Math.round(step.HEAPU8.length / 2 ** 20) };
     const note = { name: data.name, size: data.file.size, lastModified: data.file.lastModified,

@@ -1256,7 +1256,7 @@ async function reopenRecent(entry, add) {
   }
   sources.set(entry.name, { handle: entry.handle, root: entry.root, path: entry.path, where: entry.where });
   if (got.file) await openFiles([got.file], add);
-  else if (got.cache) openCache(got.cache, entry.name, add);
+  else if (got.cache) openCache(got.cache, entry.name, add, null, got.bytes ?? null);
 }
 
 // Puts what opened at the top of Recent. Kept imports of files that fall off are deleted, unless
@@ -1330,10 +1330,11 @@ function closeFiles() {
 
 // `original` is the STL file it was imported from, or a URL that serves it, for triangle mode to
 // read single triangles' corners from.
-function openCache(source, name, add, original = null) {
-  noteOpening(name, add, (again) => openCache(source, name, again, original));
+// `bytes` is the size of the file opened, where it isn't this cache file: describe gives it.
+function openCache(source, name, add, original = null, bytes = undefined) {
+  noteOpening(name, add, (again) => openCache(source, name, again, original, bytes));
   if (!add) forget();
-  engine.open(source, name, { add, original });
+  engine.open(source, name, { add, original, bytes });
 }
 
 // Models open, the first in place of what is shown unless adding; annotation layers, JSON
@@ -1454,7 +1455,7 @@ function importFile(file, add, original = file) {
     const cached = (await keptImport(key, engine.cacheVersion))?.blob ?? await cachedImport(file);
     const stl = /\.stl$/i.test(file.name);
     if (cached) {
-      openCache(cached, file.name, add, stl ? original : null);
+      openCache(cached, file.name, add, stl ? original : null, file.size);
       return { type: "cached" };
     }
     if (phone && /\.stl$/i.test(file.name) && stlImportBytes(file) > kPhoneImportBudget) {
@@ -1472,7 +1473,7 @@ function importFile(file, add, original = file) {
     let token = null, document = -1, shown = false;
     if (!stl) {
       if (!add) forget();
-      token = await engine.openImport(file.name, { add });
+      token = await engine.openImport(file.name, { add, bytes: file.size });
       document = names.length - 1;
     }
     status.showImporting(file.name, 0, 0);
@@ -1510,11 +1511,11 @@ function importFile(file, add, original = file) {
       return result;
     }
     if (token !== null) {
-      engine.finishImport(token);
+      engine.finishImport(token, null, result.sourceHash ?? null);
       // Read again for the faces an annotation layer names.
       engine.keepImported(token, async () => (await keptImport(key))?.blob ?? null);
     } else {
-      openCache((await keptImport(key))?.blob, file.name, add, original);
+      openCache((await keptImport(key))?.blob, file.name, add, original, file.size);
     }
     evictKept();
     return result;

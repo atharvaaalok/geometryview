@@ -505,6 +505,7 @@ test("a program drives the page over the protocol, and hears what the person doe
     const described = await client.request("describe");
     assert.equal(described.files[0].name, basename(model));
     assert.match(described.files[0].hash, /^[0-9a-f]{32}$/);
+    assert.equal(described.files[0].bytes, statSync(model).size);
     assert.equal(described.files[0].path, model); // the launcher opened it, so the page has its path
     assert.equal(described.files[0].document, 0);
     assert.equal(described.files[0].kind, "step");
@@ -635,6 +636,33 @@ test("a program drives the page over the protocol, and hears what the person doe
   } finally {
     page.close();
     client.close();
+  }
+});
+
+// describe's files give their size and hash on the page as everywhere (protocol-1.md): a file
+// imported for the first time, whose cache header the page's engine never read, as well as one
+// opened again from the cache it kept.
+test("describe gives a file's size and hash, imported first or opened again", { skip: !enabled }, async () => {
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "e2e" } });
+  const folder = mkdtempSync(join(tmpdir(), "gv-describe-"));
+  try {
+    // A file this browser never imported: a name and time of its own.
+    const fresh = join(folder, `groove-${Date.now()}.step`);
+    copyFileSync(fileURLToPath(new URL("../../Tests/data/groove_block.step", import.meta.url)), fresh);
+    const size = statSync(fresh).size;
+    await client.request("open", { path: fresh });
+    const first = (await client.request("describe")).files[0];
+    assert.equal(first.name, basename(fresh));
+    assert.equal(first.bytes, size);
+    assert.match(first.hash ?? "", /^[0-9a-f]{32}$/);
+    // Opened again: from the cache it kept, whose header the engine reads.
+    await client.request("open", { path: fresh });
+    const again = (await client.request("describe")).files[0];
+    assert.equal(again.bytes, size);
+    assert.equal(again.hash, first.hash);
+  } finally {
+    client.close();
+    rmSync(folder, { recursive: true, force: true });
   }
 });
 

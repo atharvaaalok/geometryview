@@ -11,6 +11,7 @@
 #include "format/gpu_records.h"
 
 #include <array>
+#include <cstddef>
 #include <span>
 #include <string>
 #include <string_view>
@@ -110,6 +111,8 @@ struct Header {
     std::array<SegmentEntry, kMaxSegments> segments;
 };
 static_assert(sizeof(Header) <= kAlignment);
+// The page reads the hash there from a cache file its importer wrote (Web/viewer/import-worker.js).
+static_assert(offsetof(Header, sourceHash) == 24);
 
 /// Offsets are from the start of the segment.
 struct SectionEntry {

@@ -120,6 +120,10 @@ struct Web {
     int refineTimer = 0;
     struct Stream {
         std::unique_ptr<scene::CacheStream> reader;
+        // What the page knows of the file opened (geo_web_source): its size, and the hash an
+        // import's cache file was written with, its header not read again here.
+        std::optional<u64> sourceBytes;
+        std::optional<std::array<u8, 16>> sourceHash;
     };
     std::unordered_map<u64, Stream> streams;
     // The refinement under way, one at a time: its segments join the document's.
@@ -974,6 +978,25 @@ EMSCRIPTEN_KEEPALIVE u8* geo_web_staging(u32 size) {
     return web.staging.data();
 }
 
+/// What the page knows of the file opened for `token`, before its stream or import ends: its size
+/// in bytes, or -1 if it doesn't know, and the 16 bytes of its contents' hash at `hash`, as the
+/// cache file's header keeps it, or null to take the header's. As the Mac's engine reads them
+/// (ImportResult), for describe's files.
+EMSCRIPTEN_KEEPALIVE void geo_web_source(double token, double bytes, const u8* hash) {
+    const auto found = web.streams.find(u64(token));
+    if (found == web.streams.end()) {
+        return;
+    }
+    if (bytes >= 0.0) {
+        found->second.sourceBytes = u64(bytes);
+    }
+    if (hash != nullptr) {
+        std::array<u8, 16> copy{};
+        std::memcpy(copy.data(), hash, copy.size());
+        found->second.sourceHash = copy;
+    }
+}
+
 /// The size of the file about to be streamed for `token`, where the page knows it.
 EMSCRIPTEN_KEEPALIVE void geo_web_stream_size(double token, double size) {
     if (const auto found = web.streams.find(u64(token)); found != web.streams.end()) {
@@ -1029,8 +1052,12 @@ EMSCRIPTEN_KEEPALIVE void geo_web_import_end(double token, const char* message) 
         return;
     }
     const std::string error = message != nullptr ? message : "";
+    engine::ImportResult result{error.empty(), false, error, ""};
+    // The header the importer wrote last isn't streamed again: the page gives its hash.
+    result.sourceBytes = found->second.sourceBytes;
+    result.sourceHash = found->second.sourceHash;
     web.streams.erase(found);
-    web.core->importFinished(u64(token), {error.empty(), false, error, ""});
+    web.core->importFinished(u64(token), result);
 }
 
 /// One whole segment of the refinement of `token`'s document. Returns 1 to go on, 0 if the
@@ -1068,7 +1095,11 @@ EMSCRIPTEN_KEEPALIVE void geo_web_stream_end(double token, const char* message) 
     std::string error = message != nullptr ? message : "";
     const bool ok = error.empty() && found->second.reader->finish(error);
     engine::ImportResult result{ok, true, error, ""};
+    result.sourceBytes = found->second.sourceBytes;
     result.sourceHash = found->second.reader->sourceHash();
+    if (!result.sourceHash) {
+        result.sourceHash = found->second.sourceHash;
+    }
     web.streams.erase(found);
     web.core->importFinished(u64(token), result);
 }
