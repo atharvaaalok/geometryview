@@ -288,7 +288,8 @@ The JSON-RPC codes (`-32700`, `-32600`, `-32601`, `-32602`, `-32603`), plus Geom
   the `model` event; and panel ids beginning `geometryview.`, which are the viewer's own and
   refused.
 - **1.3** (GeometryView 0.15) added to 1.2: `style`, `projection` and `focus` in `describe`; and
-  layers kept with no viewer connected, answered `shown: false`.
+  layers kept with no viewer connected, answered `shown: false`. A Mac app before 0.15 joined to a
+  newer launcher speaks 1.2.
 - **A breaking change needs `api/2` and an ADR.** A viewer may then speak both, and the handshake
   picks.
 - **Version 2** ([protocol-2.md](protocol-2.md), ADR 0023) is version 1 and more: a client that

@@ -652,6 +652,15 @@ test("the card is asked of a session scoped to its own only about its own focuse
   own.connection.close();
 });
 
+test("a viewer says the protocol it speaks: 2.4 and 1.3 from 0.15, 2.3 and 1.2 before", async () => {
+  const { welcome } = await import(shared("api/sessions.js"));
+  assert.deepEqual([welcome("0.15.0", "browser", 2).protocol, welcome("0.15.0", "browser", 1).protocol], ["2.4", "1.3"]);
+  assert.deepEqual([welcome("0.15.0", "mac", 2, "0.14.0").protocol, welcome("0.15.0", "mac", 1, "0.14.0").protocol],
+                   ["2.3", "1.2"]);
+  assert.deepEqual([welcome("0.15.0", "mac", 2, "0.13.1").protocol, welcome("0.15.0", "mac", 1, "0.11.2").protocol],
+                   ["2.2", "1.1"]);
+});
+
 test("the time a hook's answer has is the engine's, as the welcome says it", async () => {
   const { readFileSync } = await import("node:fs");
   const engine = readFileSync(new URL("../../Engine/core/core_hooks.cpp", import.meta.url), "utf8");

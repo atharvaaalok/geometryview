@@ -204,7 +204,7 @@ test("extensions run inside the Mac app, sandboxed, on its own hub and then on t
               `the checks ran:\n${text()}`);
     const checks = JSON.parse(text().match(/^extensions checks: (.*)$/m)[1]);
     assert.deepEqual({ ...checks, parts: checks.parts > 0, trip: undefined }, {
-      protocol: "2.3", surface: "mac", origin: "null", idb: "SecurityError", opfs: "SecurityError",
+      protocol: "2.4", surface: "mac", origin: "null", idb: "SecurityError", opfs: "SecurityError",
       other: "refused", listed: "listed answered", open: -32005, wasm: "ran", eval: "EvalError",
       nested: "undefined/undefined", parts: true, paths: 0, trip: undefined,
     });
@@ -401,7 +401,7 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     // this one; in its pictures of other views, which gcli draws, too; gone once cleared.
     const drawer = await connect({ home, client: { name: "drawer", version: "1.0.0" }, protocols: [2, 1] });
     try {
-      assert.equal(drawer.welcome.protocol, "2.3");
+      assert.equal(drawer.welcome.protocol, "2.4");
       // The open file's bytes, as the app reads them from it.
       const onDisk = readFileSync(inTemp);
       for (const [offset, length] of [[0, 64], [onDisk.length - 10, 100]]) {
