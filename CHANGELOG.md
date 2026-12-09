@@ -3,6 +3,16 @@
 What each release changed, newest first. Releases before 0.11.2 are described in their notes on
 [GitHub](https://github.com/atharvaaalok/geometryview/releases).
 
+## 0.15.0 (unreleased)
+
+### Fixed
+
+- **A second GeometryView** that finds the port taken, such as a second AI app's, says its viewer
+  runs no extensions, and why: another GeometryView, with its process and address, or another
+  program. The Extensions page shows it in place of its list, a page says it as it connects, and
+  the AI app's tools for extensions and programs answer with it, rather than finding nothing. To
+  use extensions there, quit the other and start this one again, or open the other's address.
+
 ## 0.14.0 (2026-12-08)
 
 What the geometry linter's readiness review found, checked one by one and fixed where it held:

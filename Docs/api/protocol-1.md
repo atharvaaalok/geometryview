@@ -30,6 +30,11 @@ model's file itself.
 - **The file** holds `{port, token, pid, version}`, and goes when that launcher stops.
 - **A launcher that finds the port taken** writes nothing. Clients reach the launcher on the
   preferred port.
+- **Its viewer, on a spare port, runs no extensions** (0.15): its Extensions page, each page as it
+  connects, and the AI app's tools for extensions and programs say so, and why: another
+  GeometryView, named by its process and address, or another program. The page's calls for its
+  Extensions page are answered `-32005` with that. To use extensions, quit the other and start
+  this one again, or open the other's address.
 - **The token** is random, made anew each run, and separate from the page's token.
 
 **The connection:**

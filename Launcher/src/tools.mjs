@@ -4,7 +4,8 @@ import { readFile, stat } from "node:fs/promises";
 import { basename, relative, resolve } from "node:path";
 import { contactSheet, importModel, listModels, measureBlob, nativeAvailable, openInViewer, readFacts,
          readStats, readTree, render, viewerApplication } from "./native.mjs";
-import { linkToPage, openInPage, pageMeasure, pageRender, pageTree, showInPage, viewerServer } from "./page.mjs";
+import { extensionsOff, linkToPage, openInPage, pageMeasure, pageRender, pageTree, showInPage,
+         viewerServer } from "./page.mjs";
 import { COLOURS, STYLES, VIEWS, viewOf } from "./view.mjs";
 import { connect } from "../client/index.mjs";
 import { Catalogues } from "./catalogues.mjs";
@@ -684,7 +685,7 @@ export const tools = [
     },
     async call({ command, program } = {}) {
       const viewer = await launcher();
-      if (!viewer) return [{ type: "text", text: "The viewer is not running here, so no program offers commands." }];
+      if (!viewer) return offHere() ?? [{ type: "text", text: "The viewer is not running here, so no program offers commands." }];
       try {
         const { commands } = await viewer.request("commands.list");
         const list = commands.length > 0
@@ -717,15 +718,25 @@ export const tools = [
 
 // ---- Extensions and their programs (ADR 0023, decision 8) ---------------------------------------
 
-// The launcher running here, or, with `start`, one started in this process; null with none.
+// The launcher running here, or, with `start`, one started in this process; null with none, or
+// while the viewer this process serves runs no extensions (offHere).
 async function launcher({ start = false } = {}) {
+  if (extensionsOff()) return null;
   try {
     return await connect({ protocols: [2], client: { name: "GeometryView MCP" } });
   } catch {
     if (!start) return null;
   }
   const viewer = await viewerServer();
+  if (viewer.extensionsOff) return null;
   return connect({ port: viewer.port, token: viewer.clientToken, protocols: [2], client: { name: "GeometryView MCP" } });
+}
+
+// What the tools for extensions and programs answer while the viewer this process serves runs
+// none, as another holds its port (page.mjs): why, and what to do. Null while it runs them.
+function offHere() {
+  const why = extensionsOff();
+  return why ? [{ type: "text", text: why }] : null;
 }
 
 // Asks the launcher `method`, closing the connection after.
@@ -768,6 +779,8 @@ const extensionTools = [
     },
     async call({ query = "" } = {}) {
       const viewer = await launcher();
+      const off = viewer ? null : offHere();
+      if (off) return off;
       let results;
       if (viewer) {
         results = (await ask(viewer, "extensions.search", { query })).results;
@@ -803,6 +816,7 @@ const extensionTools = [
     },
     async call({ id, catalogue }) {
       const viewer = await launcher({ start: true });
+      if (!viewer) return offHere();
       const answer = await ask(viewer, "extensions.propose", { id, ...(catalogue ? { catalogue } : {}) });
       if (answer.installed) return [{ type: "text", text: `The user installed ${id} ${answer.version}.` }];
       return [{ type: "text", text: answer.why ? `${id} was not installed: ${answer.why}` : `The user chose not to install ${id}.` }];
@@ -816,6 +830,8 @@ const extensionTools = [
     inputSchema: { type: "object", properties: {} },
     async call() {
       const viewer = await launcher();
+      const off = viewer ? null : offHere();
+      if (off) return off;
       if (viewer) {
         const { programs } = await ask(viewer, "programs.list");
         return [{ type: "text", text: programs.length > 0 ? ["Programs:", ...programs.map(programLine)].join("\n")
@@ -841,6 +857,7 @@ const extensionTools = [
     },
     async call({ id }) {
       const viewer = await launcher({ start: true });
+      if (!viewer) return offHere();
       const { started, programs } = await ask(viewer, "programs.propose", { id });
       const program = programs.find((p) => p.id === id);
       if (!program) throw new Error(`No extension the user installed runs a program called ${id}.`);

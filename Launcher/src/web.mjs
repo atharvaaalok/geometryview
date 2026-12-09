@@ -89,8 +89,10 @@ export const kVersion = JSON.parse(readFileSync(join(here, "../package.json"), "
 /// close() }. With `home` (run-file.mjs), the page's token is the one kept there, and, if
 /// `runFile`, run.json tells programs where to connect. `launch(url)` opens a page for a client
 /// when none is connected; `opened(path, add)` hears of each file a client opened.
+/// `extensionsOff`, for a viewer that runs no extensions, is why, and what to do: what a page's
+/// calls for its Extensions page answer, and a page is told as it connects.
 export async function startViewer({ port = 0, home = null, runFile = false, launch, launchApp = null,
-                                     renderNative = null, opened,
+                                     renderNative = null, opened, extensionsOff = null,
                                      defaultCatalogue = process.env.GEOMETRYVIEW_DEFAULT_CATALOGUE ?? kDefaultCatalogue }
                                    = {}) {
   const token = home ? pageToken(home) : randomBytes(16).toString("hex");
@@ -248,9 +250,21 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
   const catalogues = packages ? new Catalogues({ home, packages, version: kVersion, platform, defaultCatalogue }) : null;
   const calls = catalogues ? extensionCalls({ packages, catalogues, runner, platform }) : {};
   bridge.oncall = (method, params) => {
+    // Its packages are another launcher's: every call says why, as the page shows it.
+    if (extensionsOff) throw Object.assign(new Error(extensionsOff), { code: -32005 });
     if (!Object.hasOwn(calls, method)) throw Object.assign(new Error(`The launcher does not know ${method}.`), { code: -32601 });
     return calls[method](params);
   };
+  // And each page that connects is told so, once.
+  if (extensionsOff) {
+    const told = new WeakSet();
+    bridge.onchange = () => {
+      for (const page of bridge.pages.filter((p) => !told.has(p))) {
+        told.add(page);
+        bridge.tell(page, "notice", { text: extensionsOff, seconds: 30 });
+      }
+    };
+  }
   const methods = catalogues ? {
     "extensions.search": calls["extensions.search"],
     "extensions.list": calls["extensions.list"],
@@ -367,6 +381,7 @@ export async function startViewer({ port = 0, home = null, runFile = false, laun
     packages,
     runner,
     catalogues,
+    extensionsOff,
     /// Lets the page fetch `path`, and returns where: a URL on this server.
     grant,
     close() {
