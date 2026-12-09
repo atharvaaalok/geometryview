@@ -5,6 +5,16 @@ What each release changed, newest first. Releases before 0.11.2 are described in
 
 ## 0.15.0 (unreleased)
 
+### Added
+
+- **The `model` event** comes as the viewer changes too: what a viewer that joins has open, and
+  nothing as the last one leaves.
+
+### Changed
+
+- **The `host` event** comes each time the viewer a program reaches changes: a viewer joining,
+  another becoming the newest, the last one leaving. Its report says whether one is connected.
+
 ### Fixed
 
 - **A second GeometryView** that finds the port taken, such as a second AI app's, says its viewer
@@ -12,6 +22,10 @@ What each release changed, newest first. Releases before 0.11.2 are described in
   program. The Extensions page shows it in place of its list, a page says it as it connects, and
   the AI app's tools for extensions and programs answer with it, rather than finding nothing. To
   use extensions there, quit the other and start this one again, or open the other's address.
+- **With no viewer connected,** what a program shows is kept, in order, and shown when one joins:
+  layers, drawings, appearances, views, its section, focus and hover. Before, setting one was
+  refused and dropped, and clearing a layer was refused. The answer says it isn't shown yet; what
+  needs the viewer's own answer, such as `describe`, still says no viewer is connected.
 
 ## 0.14.0 (2026-12-08)
 

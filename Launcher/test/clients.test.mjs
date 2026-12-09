@@ -1074,7 +1074,7 @@ test("the Mac app joins at /viewer with the token; nothing else may", async () =
   try {
     const client = await connect({ home, protocols: [2, 1] });
     try {
-      assert.deepEqual(client.welcome.host, { version: "0.12.0", surface: "mac" });
+      assert.deepEqual(client.welcome.host, { version: "0.12.0", surface: "mac", connected: true });
       assert.equal(client.welcome.protocol, "2.1");
       assert.ok(!client.welcome.methods.includes("views.set"));
       await assert.rejects(client.request("draw.focus", {}), (error) => error.code === -32005);

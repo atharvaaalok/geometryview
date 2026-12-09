@@ -40,7 +40,7 @@ A client that speaks both says so, newest first:
   "params": { "token": "…", "protocols": [2, 1], "client": { "name": "sim", "version": "0.1.0" } } }
 ```
 
-**The viewer picks the newest it speaks.** Its capability report then says `"protocol": "2.3"`, and
+**The viewer picks the newest it speaks.** Its capability report then says `"protocol": "2.4"`, and
 adds:
 - `groups`: the groups it offers this session, of `scene`, `appearance`, `drawing`, `text`, `views`,
   `events`, `hooks`, `ui`, `pictures` and `storage` (`storage` to an extension or program known by
@@ -64,8 +64,8 @@ adds:
 A client that offers only `[1]` speaks version 1, and can't call version 2's methods (`-32601`).
 
 **The report is the viewer's** (2.3): `host` names the viewer requests go to, the page, the Mac
-app or the iPhone, and the GeometryView it is. A Mac app older than the launcher is offered only
-what it does:
+app or the iPhone, and the GeometryView it is, and (2.4) `connected`, whether one is: with none, the
+report is the hub's own. A Mac app older than the launcher is offered only what it does:
 - **0.12's speaks 2.1:** no `draw.focus`, `draw.hover`, `views.set`, `views.clear`, `camera.back`
   or `camera.frame`'s `turn`; no `scope`, `targets` or `faces` for `hooks.set`, nor
   `hooks.scopes`; no `pointer` or `key` events; no `dimension` items, nor the welcome's `views`,
@@ -74,9 +74,24 @@ what it does:
 - **Asked for anyway,** each is `-32005`, saying which GeometryView offers it. So is a method the
   viewer answers it doesn't know.
 
-**As the viewer changes** (2.3), a page reloaded or the Mac app joining or leaving, a session whose
-offer changed hears `host`, whether subscribed or not: its capability report, as `hello` would
-answer now. The JavaScript clients keep `welcome` to it.
+**As the viewer changes** (2.4), a page reloaded or the Mac app joining or leaving, a session hears:
+- **`host`,** whether subscribed or not, each time the viewer requests go to changes: as one joins,
+  as another becomes the newest, and as the last one leaves, with `connected: false`. It is its
+  capability report, as `hello` would answer now. The JavaScript clients keep `welcome` to it.
+- **`model`,** if subscribed to it: the files the viewer now has open, as `describe` gives them,
+  without paths to an extension inside; `{"files": []}` for none, and as the last one leaves.
+
+**With no viewer connected** (2.4), what a viewer that joins is shown, a session may set and clear,
+as version 1's layers ([protocol-1.md](protocol-1.md), "With no viewer connected"):
+- **Kept in order, and shown when one joins:** layers, drawings, appearances, views, a session's
+  section, `draw.focus` and `draw.hover`, and HTML panels.
+- **Answered as not shown yet:** `draw.set` with `{drawing, shown: false}`, `appearance.set` with
+  `{appearance, shown: false}`, `views.set`, `section`, `draw.focus` and `draw.hover` with
+  `{shown: false}`, `html.show` with `{shown: false}`; a clear with `{}`.
+- **Checked when shown:** a drawing or appearance the viewer then refuses whole is let go, and its
+  report isn't sent. A section's planes are checked as asked.
+- **Still `-32004`:** what needs the viewer's answer: `describe`, `structure`, `pick`, `picture`,
+  the camera, `focus` of a layer's item, the scene's queries and `files.read`.
 
 ## Scene
 
@@ -842,6 +857,9 @@ console runs an extension: `geometryViewExtensions.start({id, name, version, mod
 
 As version 1's: additions raise the minor version (`2.0`, `2.1`, …). A viewer speaks version 1
 beside version 2, and the handshake picks.
+- **2.4** (GeometryView 0.15) added to 2.3: `host` each time the viewer requests go to changes,
+  not only when what is offered did, the report's `host.connected`, and `model` as the viewer
+  changes; and what a viewer is shown kept, set and cleared, with no viewer connected.
 - **2.3** (GeometryView 0.14) added to 2.2: a dimension's `side`, its arrows outside when its
   span is short, and its value on the line's far side from its points; a line's `arrows`; an
   appearance's `quiet`, listed in the welcome's `appearance.parts`; hover's

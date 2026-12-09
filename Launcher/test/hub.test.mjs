@@ -107,8 +107,8 @@ function fakeViewer({ delay = {}, handlers = {} } = {}) {
 }
 
 // A program's socket to the hub: it says hello with `token`, asks, and answers hook questions
-// with `answerHook(message)`.
-function program(hub, token, name, { answerHook, protocols = [2, 1] } = {}) {
+// with `answerHook(message)`. `inside`, an extension's id: one inside the viewer, with no token.
+function program(hub, token, name, { answerHook, protocols = [2, 1], inside = null } = {}) {
   const heard = [];
   const waiting = new Map();
   let next = 1;
@@ -132,13 +132,14 @@ function program(hub, token, name, { answerHook, protocols = [2, 1] } = {}) {
       connection.onclose();
     },
   };
-  hub.attach(connection);
+  hub.attach(connection, { inside: Boolean(inside) });
   const request = (method, params = {}) => new Promise((resolve) => {
     const id = next++;
     waiting.set(id, resolve);
     connection.onmessage(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
   });
-  return { connection, heard, request, hello: () => request("hello", { token, protocols, client: { name } }) };
+  return { connection, heard, request,
+           hello: () => request("hello", { token, protocols, client: { name }, ...(inside ? { inside: { id: inside } } : {}) }) };
 }
 
 const order = { ranks: (names) => new Map(names.map((n, i) => [n, i])), move() {} };
@@ -341,7 +342,7 @@ test("the welcome is the viewer's: an older Mac app is offered what it does, and
   const { bridge, hub } = hubWith(page);
   const one = program(hub, "tok", "one");
   const first = (await one.hello()).result;
-  assert.deepEqual(first.host, { version: "0.13.1", surface: "browser" });
+  assert.deepEqual(first.host, { version: "0.13.1", surface: "browser", connected: true });
   assert.ok(first.methods.includes("views.set") && first.events.includes("pointer") && first.hooks.scopes);
   assert.ok(first.events.includes("host"));
 
@@ -350,7 +351,7 @@ test("the welcome is the viewer's: an older Mac app is offered what it does, and
   bridge.attach(app.connection, { kind: "mac", version: "0.12.0" });
   assert.ok(await until(() => one.heard.some((m) => m.method === "host")));
   const told = one.heard.find((m) => m.method === "host").params;
-  assert.deepEqual(told.host, { version: "0.12.0", surface: "mac" });
+  assert.deepEqual(told.host, { version: "0.12.0", surface: "mac", connected: true });
   assert.equal(told.protocol, "2.1");
   for (const method of ["draw.focus", "draw.hover", "views.set", "views.clear", "camera.back"]) {
     assert.ok(!told.methods.includes(method), method);
@@ -381,14 +382,157 @@ test("the welcome is the viewer's: an older Mac app is offered what it does, and
   app.connection.close();
   assert.ok(await until(() => one.heard.filter((m) => m.method === "host").length > heard));
   assert.deepEqual(one.heard.findLast((m) => m.method === "host").params, first);
-  // A viewer that changes and offers the same says nothing.
+  // A viewer that changes and offers the same is heard of too (2.4): requests go elsewhere.
   const again = one.heard.length;
   const other = fakeViewer();
   bridge.attach(other.connection);
-  await sleep(30);
-  assert.ok(!one.heard.slice(again).some((m) => m.method === "host"));
+  assert.ok(await until(() => one.heard.slice(again).some((m) => m.method === "host")));
+  assert.deepEqual(one.heard.findLast((m) => m.method === "host").params, first);
   one.connection.close();
   two.connection.close();
+});
+
+test("with no viewer, what programs show is kept, said not shown yet, and shown in order when one joins", async () => {
+  const { bridge, hub } = hubWith(null);
+  const one = program(hub, "tok", "one");
+  const two = program(hub, "tok", "two");
+  await one.hello();
+  await two.hello();
+  const items = [{ kind: "point", at: [0, 0, 0] }];
+  const plane = { point: [0, 0, 0], normal: [0, 0, 1] };
+  const answers = [
+    await one.request("layers.set", layer("findings", [{ id: "a", title: "A" }])),
+    await one.request("layers.patch", { id: "findings", items: { set: [{ id: "b", title: "B" }] } }),
+    await one.request("layers.set", layer("gone")),
+    await one.request("layers.clear", { id: "gone" }),
+    await one.request("draw.set", { id: "d", items }),
+    await one.request("draw.set", { id: "x", items }),
+    await one.request("draw.clear", { id: "x" }),
+    await two.request("appearance.set", { id: "a", items: [{ target: { part: "#1" }, colour: "#ff0000" }] }),
+    await one.request("appearance.set", { id: "a", items: [{ target: { part: "#1" }, colour: "#00ff00" }] }),
+    await one.request("appearance.set", { id: "c", items: [{ target: { part: "#2" }, colour: "#0000ff" }] }),
+    await one.request("appearance.clear", { id: "c" }),
+    await one.request("views.set", { id: "v", at: [0, 0, 0], size: 1 }),
+    await two.request("views.set", { id: "w", at: [0, 0, 0], size: 1 }),
+    await two.request("views.clear", { id: "w" }),
+    await one.request("section", { planes: [plane] }),
+    await one.request("draw.focus", { drawing: "d", item: 0 }),
+    await one.request("draw.hover", { drawing: "d", item: 0 }),
+  ];
+  assert.deepEqual(answers.map((a) => a.error?.message ?? a.result), [
+    { layer: "findings", title: "findings", shown: false }, { layer: "findings", title: "findings", shown: false },
+    { layer: "gone", title: "gone", shown: false }, {},
+    { drawing: "d", shown: false }, { drawing: "x", shown: false }, {},
+    { appearance: "a", shown: false }, { appearance: "a", shown: false }, { appearance: "c", shown: false }, {},
+    { shown: false }, { shown: false }, {},
+    { shown: false }, { shown: false }, { shown: false },
+  ]);
+  // A section the viewer would refuse is refused as it is asked, all the same.
+  assert.equal((await one.request("section", { planes: [{ point: [0, 0], normal: [0, 0, 1] }] })).error?.code,
+               Codes.InvalidParams);
+  // What needs the viewer's answer still does.
+  for (const [method, params] of [["describe", {}], ["camera.get", {}], ["pick", { x: 1, y: 1 }], ["structure", {}]]) {
+    assert.equal((await one.request(method, params)).error?.code, Codes.NoModel, method);
+  }
+  assert.deepEqual((await one.request("layers.list")).result.layers.map((l) => [l.id, l.shown]), [["findings", false]]);
+
+  // A viewer joins: shown it all, in the order it was set, every session's together.
+  const viewer = fakeViewer();
+  bridge.attach(viewer.connection);
+  assert.ok(await until(() => viewer.state.hover !== null));
+  await sleep(20);
+  assert.deepEqual([...viewer.state.layers.keys()], ["c1:findings"]);
+  assert.deepEqual(viewer.state.layers.get("c1:findings").items.map((item) => item.id), ["a", "b"]);
+  assert.deepEqual([...viewer.state.drawings.keys()], ["c1/d"]);
+  assert.deepEqual(viewer.state.appearances.map((a) => [a.owner, a.colour]), [["c2", "#ff0000"], ["c1", "#00ff00"]]);
+  assert.deepEqual(viewer.state.views, [{ owner: "c1", id: "v" }]);
+  assert.deepEqual([viewer.state.section?.owner, viewer.state.focus?.owner, viewer.state.hover?.owner], ["c1", "c1", "c1"]);
+  const shown = viewer.state.asked.map((a) => (a.method === "present" ? `present ${a.params.method}` : a.method))
+    .filter((m) => /^(annotations|drawing\.set|appearance\.set|present|section)/.test(m));
+  assert.deepEqual(shown, ["annotations", "drawing.set", "appearance.set", "appearance.set", "present views.set", "section",
+                           "present draw.focus", "present draw.hover"]);
+  assert.ok(!viewer.state.asked.some((a) => /clear$/.test(a.method)), "nothing to clear: what went was never shown");
+  one.connection.close();
+  two.connection.close();
+});
+
+test("a drawing the viewer refuses as it is shown, later, is let go", async () => {
+  const { bridge, hub } = hubWith(null);
+  const one = program(hub, "tok", "one");
+  await one.hello();
+  assert.deepEqual((await one.request("draw.set", { id: "bad", items: [{ kind: "point", at: [0, 0, 0] }] })).result,
+                   { drawing: "bad", shown: false });
+  const refusing = fakeViewer({ handlers: { "drawing.set": () => ({ error: "Not a drawing." }) } });
+  bridge.attach(refusing.connection);
+  assert.ok(await until(() => refusing.state.asked.some((a) => a.method === "drawing.set")));
+  await sleep(20);
+  const next = fakeViewer();
+  bridge.attach(next.connection);
+  await sleep(30);
+  assert.ok(!next.state.asked.some((a) => a.method === "drawing.set"));
+  one.connection.close();
+});
+
+test("a session hears host as viewers join, change and the last leaves, with connected", async () => {
+  const { bridge, hub } = hubWith(null);
+  const one = program(hub, "tok", "one");
+  const old = program(hub, "tok", "old", { protocols: [1] });
+  const first = (await one.hello()).result;
+  await old.hello();
+  assert.deepEqual(first.host, { version: "0.13.1", surface: "browser", connected: false });
+  const hosts = () => one.heard.filter((m) => m.method === "host").map((m) => m.params);
+  const page = fakeViewer();
+  bridge.attach(page.connection);
+  assert.ok(await until(() => hosts().length === 1));
+  assert.deepEqual(hosts()[0].host, { version: "0.13.1", surface: "browser", connected: true });
+  // Another joins, offering the same: requests go to it, and that is said.
+  const other = fakeViewer();
+  bridge.attach(other.connection);
+  assert.ok(await until(() => hosts().length === 2));
+  // It goes: the first is the newest again.
+  other.connection.close();
+  assert.ok(await until(() => hosts().length === 3));
+  assert.equal(hosts()[2].host.connected, true);
+  // The last goes: the report is the hub's own, with none connected.
+  page.connection.close();
+  assert.ok(await until(() => hosts().length === 4));
+  assert.deepEqual(hosts()[3], first);
+  // A session of version 1 hears none of it.
+  assert.ok(!old.heard.some((m) => m.method === "host"));
+  one.connection.close();
+  old.connection.close();
+});
+
+test("a session that hears model is told what a viewer that joins has open, and nothing as the last leaves", async () => {
+  const { bridge, hub } = hubWith(null);
+  const one = program(hub, "tok", "one");
+  const inside = program(hub, null, "inside", { inside: "com.example.inside" });
+  const quiet = program(hub, "tok", "quiet");
+  for (const session of [one, inside, quiet]) await session.hello();
+  await one.request("subscribe", { events: ["model"] });
+  await inside.request("subscribe", { events: ["model"] });
+  const file = { document: 0, name: "part.step", kind: "step", bytes: 10, hash: "h", path: "/models/part.step" };
+  const open = fakeViewer({ handlers: { "api.describe": () => ({ names: ["part.step"], files: [file] }) } });
+  const models = (session) => session.heard.filter((m) => m.method === "model").map((m) => m.params);
+  bridge.attach(open.connection);
+  assert.ok(await until(() => models(one).length === 1 && models(inside).length === 1));
+  assert.deepEqual(models(one)[0], { files: [file] });
+  const { path, ...named } = file;
+  assert.deepEqual(models(inside)[0], { files: [named] }, "an extension inside hears no paths");
+  // A viewer with nothing open joins.
+  const empty = fakeViewer({ handlers: { "api.describe": () => { throw Object.assign(new Error("No model is open."), { code: Codes.NoModel }); } } });
+  bridge.attach(empty.connection);
+  assert.ok(await until(() => models(one).length === 2));
+  assert.deepEqual(models(one)[1], { files: [] });
+  // It goes, and then the last.
+  empty.connection.close();
+  assert.ok(await until(() => models(one).length === 3));
+  assert.deepEqual(models(one)[2], { files: [file] });
+  open.connection.close();
+  assert.ok(await until(() => models(one).length === 4));
+  assert.deepEqual(models(one)[3], { files: [] });
+  assert.equal(models(quiet).length, 0, "only to those that asked for model");
+  for (const session of [one, inside, quiet]) session.connection.close();
 });
 
 // Programs that answer a hook point after `ms`, each with `answer`, in the person's order as made.

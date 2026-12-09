@@ -155,6 +155,9 @@ export interface LayerReport {
   missingGlyphs?: Array<{ item: string; label?: true; shape?: number; count: number }>;
   skipped?: string[];
   refused?: string;
+  /** (1.3, 0.15) False with no viewer connected: the layer is kept, and shown, and resolved, when
+   *  one joins. */
+  shown?: false;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -597,11 +600,11 @@ export interface Methods {
   "camera.back": [{ fly?: boolean }, Record<string, never>];
   /** (api/2, 0.13) A close view beside the main one, `size` millimetres across about `at`, its spot
    *  marked with `letter`; the last set shows, while the person focuses nothing with a view. */
-  "views.set": [{ id: string; at: Point; size: number; letter?: string }, Record<string, never>];
+  "views.set": [{ id: string; at: Point; size: number; letter?: string }, NotShown];
   "views.clear": [{ id?: string }, Record<string, never>];
   /** Up to six planes. (api/2, 2.3) The session's own: shown in place of the person's, kept,
    *  while it lives, until the person changes theirs; `[]` for the person's again. */
-  section: [{ planes: Plane[] }, Record<string, never>];
+  section: [{ planes: Plane[] }, NotShown];
   picture: [Record<string, unknown>, { png: string; width: number; height: number }];
   pick: [{ x: number; y: number }, PickResult];
   subscribe: [{ events: EventName[] }, { events: EventName[] }];
@@ -623,18 +626,18 @@ export interface Methods {
   "panels.set": [Panel, Declared];
   "panels.clear": [{ id?: string }, Record<string, never>];
   /** (api/2) This session's drawing, in place of the one with its id. */
-  "draw.set": [Drawing, DrawingReport];
+  "draw.set": [Drawing, DrawingReport | { drawing: string; shown: false }];
   "draw.clear": [{ id?: string }, Record<string, never>];
   /** (api/2, 0.13) One of this session's drawn items focused, every other item stepping back, the
    *  others' meshes as `meshes` says; `{}` leaves it. */
   "draw.focus": [
     { drawing?: string; item?: number; meshes?: "quiet" | "glass" | "hidden" },
-    Record<string, never>,
+    NotShown,
   ];
   /** (api/2, 0.13) One of this session's drawn items shown as hovered: its label laid out first and
    *  shown though the pointer isn't on it; `{}` for none. */
-  "draw.hover": [{ drawing?: string; item?: number }, Record<string, never>];
-  "appearance.set": [Appearance, AppearanceReport];
+  "draw.hover": [{ drawing?: string; item?: number }, NotShown];
+  "appearance.set": [Appearance, AppearanceReport | { appearance: string; shown: false }];
   "appearance.clear": [{ id?: string }, Record<string, never>];
   /** (api/2) The hook points this session answers, in place of those before; each is this
    *  session's (`owner`) or another's that comes first in the person's order (`waiting`). */
@@ -716,8 +719,14 @@ export interface Methods {
   ];
 }
 
+/** (2.4, GeometryView 0.15) What a method that shows something answers with no viewer connected:
+ *  it is kept, and shown when one joins; `{}` once shown, or for a clear. */
+export type NotShown = Record<string, never> | { shown: false };
+
 /** Each event's params. */
 export interface Events {
+  /** A file finished opening, or everything closed; (2.4) and as the viewer requests go to
+   *  changes, what it has open, as describe gives the files, none as the last leaves. */
   model: { files: Array<{ document: number; name: string; kind?: FileKind; path?: string }> } | [];
   selection: { count: number; selected: Array<{ document: number; node: number; name: string; path: SourceId[]; face?: number }> };
   /** A part, an annotation item (0.10: `annotations.features` lists `hover`), or `{}`. */
@@ -751,7 +760,8 @@ export interface Events {
   "html.closed": { id: string };
   /** (api/2.3) The viewer requests go to changed, and with it what this session is offered: the
    *  capability report, as hello answered it. `welcome` is it from then on. Sent whether
-   *  subscribed to or not. */
+   *  subscribed to or not. (2.4) Each time it changes, a viewer joining, another becoming the
+   *  newest or the last leaving; its `host.connected` says whether one is. */
   host: Record<string, unknown>;
 }
 

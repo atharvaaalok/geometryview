@@ -162,6 +162,14 @@ A client uses only what the report lists. A viewer that speaks none of the versi
 - **Or the launcher goes:** a viewer that joins another hub, a launcher started again or the Mac
   app's own, drops every session's layers the last one left, as nothing is left to clear them.
 
+**With no viewer connected** (1.3), as before a page opens or after the last one closes:
+- **Layers are kept,** set, patched and cleared in order, and shown when a viewer joins. A layer
+  set or patched then is answered `{layer, title, shown: false}`; `layers.clear` answers `{}`;
+  `layers.list` says `shown: false`. How a layer's targets resolve is said when it is shown, not
+  then.
+- **What needs the viewer's answer is `-32004`:** `describe`, `structure`, `focus`, `focus.step`,
+  `focus.context`, the camera, `section`, `picture` and `pick`.
+
 ### Commands and panels
 
 A program can give the person commands to use and panels to read, which GeometryView draws in its
@@ -266,7 +274,7 @@ The JSON-RPC codes (`-32700`, `-32600`, `-32601`, `-32602`, `-32603`), plus Geom
 | `-32001` | Not authorised: no hello, or the wrong token |
 | `-32002` | Over a limit; the message names it |
 | `-32003` | Not this session's layer or panel |
-| `-32004` | No model open, or no viewer connected |
+| `-32004` | No model open; or no viewer connected, for a method that needs the viewer's answer ("With no viewer connected") |
 | `-32005` | Not offered by this viewer (see the capability report); `data` lists what is |
 
 ## Versions
@@ -279,6 +287,8 @@ The JSON-RPC codes (`-32700`, `-32600`, `-32601`, `-32602`, `-32603`), plus Geom
 - **1.2** (GeometryView 0.12) added to 1.1: each file's `kind`, `step` or `stl`, in `describe` and
   the `model` event; and panel ids beginning `geometryview.`, which are the viewer's own and
   refused.
+- **1.3** (GeometryView 0.15) added to 1.2: layers kept with no viewer connected, answered
+  `shown: false`.
 - **A breaking change needs `api/2` and an ADR.** A viewer may then speak both, and the handshake
   picks.
 - **Version 2** ([protocol-2.md](protocol-2.md), ADR 0023) is version 1 and more: a client that
