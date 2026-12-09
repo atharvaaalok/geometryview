@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { importModel, joiningApplication, nativeAvailable, render } from "./native.mjs";
-import { runHome } from "./run-file.mjs";
+import { readRunFile, runHome } from "./run-file.mjs";
 import { kDefaultPort, startViewer } from "./web.mjs";
 
 let viewer = null;
@@ -19,9 +19,41 @@ export function preferredPort() {
   return Number(process.env.GEOMETRYVIEW_PORT ?? kDefaultPort);
 }
 
+// Whether process `pid` runs: one of someone else's, which can't be signalled, does too.
+function running(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+/// Why a viewer that couldn't have `port` runs no extensions, and what to do, as the person and an
+/// AI app are told: another GeometryView holds it, if run.json says so and that launcher still
+/// runs; else another program does.
+export function extensionsOffReason(port, home = runHome()) {
+  const run = readRunFile(home);
+  const address = `http://127.0.0.1:${port}/`;
+  if (run?.port === port && Number.isInteger(run.pid) && running(run.pid)) {
+    return `Extensions are off in this viewer: another GeometryView (process ${run.pid}) holds port ${port}, ` +
+           `and runs them at ${address}. Quit that GeometryView, or the AI app running it, and start this one ` +
+           `again; or open ${address} to use its extensions there.`;
+  }
+  return `Extensions are off in this viewer: another program holds port ${port}, where GeometryView runs them. ` +
+         "Quit that program and start this one again.";
+}
+
+/// Why the viewer this launcher serves runs no extensions, if it doesn't: it was started on a spare
+/// port (viewerServer). Null if it runs them, or hasn't started.
+export function extensionsOff() {
+  return viewer?.extensionsOff ?? null;
+}
+
 /// The viewer's server, started once per launcher, on the preferred port. If something else holds
-/// it, such as another launcher, on any free port: a page there has a library of its own, and
-/// programs that drive the viewer reach the launcher on the preferred port instead (run.json).
+/// it, such as another launcher, on any free port: a page there has a library of its own, and runs
+/// no extensions, saying why; programs that drive the viewer reach the launcher on the preferred
+/// port instead (run.json). Closed, it is started again when next asked for.
 export async function viewerServer() {
   if (!viewer) {
     const port = preferredPort();
@@ -38,14 +70,25 @@ export async function viewerServer() {
       // A file a program opened is what the page shows now.
       opened: (source, add) => { shownFor = add ? null : source; },
     };
+    let started;
     try {
-      viewer = await startViewer({ ...options, port, runFile: port !== 0 });
+      started = await startViewer({ ...options, port, runFile: port !== 0 });
     } catch (error) {
       if (error.code !== "EADDRINUSE" || port === 0) throw error;
-      viewer = await startViewer({ ...options, port: 0 });
-      process.stderr.write(`Port ${port} is in use, so the viewer is at ${viewer.address}, where ` +
-                           "the browser keeps a library of its own.\n");
+      const why = extensionsOffReason(port);
+      started = await startViewer({ ...options, port: 0, extensionsOff: why });
+      process.stderr.write(`Port ${port} is in use, so the viewer is at ${started.address}, where ` +
+                           `the browser keeps a library of its own. ${why}\n`);
     }
+    const close = started.close;
+    started.close = () => {
+      if (viewer === started) {
+        viewer = null;
+        shownFor = null;
+      }
+      return close();
+    };
+    viewer = started;
   }
   return viewer;
 }

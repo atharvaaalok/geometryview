@@ -18,8 +18,8 @@
 import { fileKind } from "./kinds.js";
 import { viewOf } from "./view.js";
 
-export const kProtocol = "1.2";
-export const kProtocol2 = "2.3";
+export const kProtocol = "1.3";
+export const kProtocol2 = "2.4";
 const kMessageBytes = 16 << 20;
 const kRequestsPerSecond = 1000;
 const kOutstanding = 64; // requests a session may have waiting at once
@@ -168,11 +168,13 @@ export class ProtocolError extends Error {
   }
 }
 
-// What a viewer does from each version on, as protocol 2.3 (0.14), 2.2 (0.13) and 2.1 (0.12) added
-// it: a viewer before one, a Mac app not yet updated that joins a newer launcher, is offered none of
-// it, and speaks the `protocol` before. Each hook's scope, a drawing's dimensions and mesh looks, and
-// camera.frame's turn came with 0.13 too; an appearance's quiet with 0.14 (welcome, #lacks).
+// What a viewer does from each version on, as protocol 2.4 (0.15), 2.3 (0.14), 2.2 (0.13) and 2.1
+// (0.12) added it: a viewer before one, a Mac app not yet updated that joins a newer launcher, is
+// offered none of it, and speaks the `protocol` before. Each hook's scope, a drawing's dimensions and
+// mesh looks, and camera.frame's turn came with 0.13 too; an appearance's quiet with 0.14 (welcome,
+// #lacks); describe's style, projection and focus with 0.15, which the viewer gives or doesn't.
 const kSince = [
+  { version: "0.15.0", protocol: "2.3", methods: [], events: [] },
   { version: "0.14.0", protocol: "2.2", methods: [], events: [] },
   { version: "0.13.0", protocol: "2.1", methods: ["draw.focus", "draw.hover", "views.set", "views.clear", "camera.back"],
     events: ["pointer", "key"] },
@@ -204,7 +206,8 @@ export function welcome(version, surface = "browser", protocol = 1, viewer = ver
   const latest = !before(viewer, "0.13.0"); // 0.13's, or later
   const quiet = !before(viewer, "0.14.0");
   return {
-    protocol: two ? (older.at(-1)?.protocol ?? kProtocol2) : before(viewer, "0.12.0") ? "1.1" : kProtocol,
+    protocol: two ? (older.at(-1)?.protocol ?? kProtocol2)
+      : before(viewer, "0.12.0") ? "1.1" : before(viewer, "0.15.0") ? "1.2" : kProtocol,
     ...(two ? { groups: kGroups.filter((group) => latest || group !== "views") } : {}),
     preview: true,
     host: { version: viewer, surface },
@@ -308,11 +311,13 @@ export class Sessions {
   // show now, of the one of each a viewer has.
   #stamp = 1;
   #holders = { focus: null, hover: null, section: null };
+  #modelAsks = 0; // counts the times what is open was asked as the viewer changed
 
   /// `bridge` reaches the viewer: `request(method, params, {waitMs, timeoutMs})`, `connected`,
   /// `kind` ("browser", "mac" or "iphone"), and `onevent` and `onattach`, which the hub sets; where there may
   /// be more than one viewer, `requestTo(viewer, method, params, {timeoutMs})` and `pages` too,
-  /// `onevent` is told which viewer sent it, and `onattach` which one requests went to before.
+  /// `onevent` is told which viewer sent it, `onattach` which one requests went to before, and
+  /// `ondetach`, which the hub sets too, that the last went.
   /// `order` keeps the person's order of programs: `ranks(names)` and `move(name, index)`.
   /// `authorise(token)` says whether a program outside may say hello with this token; none may
   /// without it. `open(params, page)` opens a file by path for a program outside; without it,
@@ -367,27 +372,33 @@ export class Sessions {
       // Programs' layers, drawings, appearances, views and HTML panels, as they were: a page
       // reloaded shows them again, and so does one that is the newest now. In the order they were
       // set, every session's together, so the same wins where two give the same; and what is still
-      // on its way to the viewer before, which is kept as it is asked for.
-      const show = (method, params) =>
-        this.#quietly(this.#bridge.request(method, params, { waitMs: 0, timeoutMs: 10_000 }), method);
+      // on its way to the viewer before, which is kept as it is asked for, or was kept while none
+      // was connected. A drawing or appearance set while none was, which this viewer refuses, is
+      // let go (#checked).
+      const show = (method, params, checked = null) =>
+        this.#quietly(this.#bridge.request(method, params, { waitMs: 0, timeoutMs: 10_000 }).then((answer) => {
+          checked?.(!answer?.error);
+        }), method);
       const shows = [];
       for (const session of this.#sessions) {
         const owner = this.#owner(session);
-        const add = (key, method, params) => shows.push({ at: session.stamps.get(key) ?? 0, method, params });
+        const add = (key, method, params, checked) => shows.push({ at: session.stamps.get(key) ?? 0, method, params, checked });
         for (const document of session.layers.values()) {
           add(`layer ${document.id}`, "annotations",
               { text: JSON.stringify({ ...document, id: this.#layerId(session, document.id) }) });
         }
-        for (const params of session.drawings.values()) add(`drawing ${params.id}`, "drawing.set", { owner, params });
+        for (const params of session.drawings.values()) {
+          add(`drawing ${params.id}`, "drawing.set", { owner, params }, (ok) => this.#checked(session, "drawing", params, ok));
+        }
         for (const params of session.appearances.values()) {
-          add(`appearance ${params.id}`, "appearance.set", { owner, params });
+          add(`appearance ${params.id}`, "appearance.set", { owner, params }, (ok) => this.#checked(session, "appearance", params, ok));
         }
         for (const params of session.views.values()) {
           add(`view ${params.id}`, "present", { owner, method: "views.set", params });
         }
         for (const shown of session.html.values()) add(`html ${shown.id}`, "html.show", shown);
       }
-      for (const { method, params } of shows.sort((a, b) => a.at - b.at)) show(method, params);
+      for (const { method, params, checked } of shows.sort((a, b) => a.at - b.at)) show(method, params, checked);
       // The one section, focus and hover a viewer has: their holders', once their drawings are there.
       const sectioned = this.#holders.section;
       if (sectioned?.section) show("section", { ...sectioned.section, owner: this.#owner(sectioned) });
@@ -395,16 +406,61 @@ export class Sessions {
         const holder = this.#holders[key];
         if (holder?.[key]) show("present", { owner: this.#owner(holder), method, params: holder[key] });
       }
-      // What each session is offered is this viewer's: told it, if that changed.
-      for (const session of this.#sessions) {
-        if (!session.client) continue;
-        const report = this.#offer(session);
-        const key = JSON.stringify(report);
-        if (key === session.offered) continue;
-        session.offered = key;
-        if (session.protocol === 2) this.#deliver(session, "host", { method: "host", params: report });
-      }
+      // What each session is offered is this viewer's, and what is open is its.
+      this.#hostChanged();
+      this.#modelChanged();
     };
+    // None is left: what sessions show is kept for the next, and they hear so.
+    bridge.ondetach = () => {
+      this.#hostChanged();
+      this.#modelChanged();
+    };
+  }
+
+  // The viewer requests go to changed, came or went (2.4): each session of version 2 hears what it
+  // is offered now, whether subscribed or not, as hello would answer.
+  #hostChanged() {
+    for (const session of this.#sessions) {
+      if (session.client && session.protocol === 2) this.#deliver(session, "host", { method: "host", params: this.#offer(session) });
+    }
+  }
+
+  // The viewer requests go to changed, came or went (2.4): each session that hears `model` is told
+  // what it has open, as describe gives the files; none with none connected. Only the latest is
+  // said, if the viewer changes again before it answers.
+  async #modelChanged() {
+    const hearing = () => [...this.#sessions].filter((s) => s.client && s.events.has("model"));
+    const asked = ++this.#modelAsks;
+    if (hearing().length === 0) return;
+    let files = [];
+    if (this.#bridge.connected) {
+      const answer = await this.#bridge.request("api.describe", {}, { waitMs: 0, timeoutMs: 10_000 })
+        .catch((error) => (error?.code === Codes.NoModel ? { files: [] } : null));
+      if (!answer) return; // it went, or couldn't say: the next change says
+      files = Array.isArray(answer.files) ? answer.files : [];
+    }
+    if (asked !== this.#modelAsks) return;
+    for (const session of hearing()) this.#deliver(session, "model", { method: "model", params: this.#forSession(session, { files }) });
+  }
+
+  // A viewer took a drawing or appearance as it was shown it, or refused it (`ok` false). One set
+  // while no viewer was connected, which the viewer is the first to check, is let go if refused,
+  // unless it was set again since, as one refused as it is set is never kept; a drawing's focus and
+  // hover go with it. Any other stays, for viewers that take it.
+  #checked(session, kind, params, ok) {
+    const key = `${kind} ${params.id}`;
+    const kept = kind === "drawing" ? session.drawings : session.appearances;
+    if (kept.get(params.id) !== params || !session.unchecked.has(key)) return;
+    session.unchecked.delete(key);
+    if (ok) return;
+    kept.delete(params.id);
+    session.stamps.delete(key);
+    if (kind !== "drawing") return;
+    for (const key of ["focus", "hover"]) {
+      if (session[key]?.drawing !== params.id) continue;
+      session[key] = null;
+      if (this.#holders[key] === session) this.#holders[key] = null;
+    }
   }
 
   // A viewer requests no longer go to: what programs showed there is cleared, and it is told to
@@ -455,6 +511,7 @@ export class Sessions {
                       focus: null, hover: null, // its drawn item focused and hovered, as sent
                       section: null, // its section's params, as sent (2.3)
                       stamps: new Map(), // "<kind> <id>" to when what it shows was set (#stamp)
+                      unchecked: new Set(), // "<kind> <id>" of those set with no viewer, none has taken yet
                       commands: [], panels: new Map(), declared: 0,
                       hooks: new Set(), late: new Map(), asks: new Map(), // hook points, late answers, asks out
                       hooksOff: new Set(), // taken from it for answering late
@@ -605,9 +662,7 @@ export class Sessions {
     const known = this.#identity(session);
     session.package = known && this.#packages ? this.#packages.of(known) : null;
     if (known) this.#clearLeft(known);
-    const report = this.#offer(session);
-    session.offered = JSON.stringify(report);
-    this.#answer(session, id, report);
+    this.#answer(session, id, this.#offer(session));
     this.#listSessions();
   }
 
@@ -630,6 +685,8 @@ export class Sessions {
                         ...(!session.inside && !session.program ? Object.keys(this.#methods) : [])];
       if (storage) report.groups = [...report.groups, "storage"];
       if (session.package) report.package = { id: session.package.id, version: session.package.manifest.version };
+      // Whether a viewer is connected (2.4): with none, the report is the hub's own.
+      report.host = { ...report.host, connected: Boolean(this.#bridge.connected) };
     }
     return session.inside && session.protocol === 2
       ? { ...report, inside: session.inside, hooks: { ...report.hooks, budgetMs: this.#budget(session) } } : report;
@@ -677,8 +734,9 @@ export class Sessions {
   // Keeps what a session asks a viewer to show as it asks, stamped, so a viewer that becomes the
   // newest before the answer comes is shown it too; `send()` asks. Refused, it is taken back, and
   // what was there before stays. One kept in place, as the viewer keeps layers and drawings set
-  // again, keeps its first stamp; the others go last, as the viewer has them.
-  async #keep(session, kept, kind, id, value, send, { last = true } = {}) {
+  // again, keeps its first stamp; the others go last, as the viewer has them. With no viewer
+  // connected, it is kept for the next, and `unshown` is the answer (2.4).
+  async #keep(session, kept, kind, id, value, send, { last = true, unshown = { shown: false } } = {}) {
     const key = `${kind} ${id}`;
     const before = { had: kept.has(id), value: kept.get(id), stamp: session.stamps.get(key),
                      at: [...kept.keys()].indexOf(id) };
@@ -686,8 +744,14 @@ export class Sessions {
     if (last) kept.delete(id);
     kept.set(id, value);
     session.stamps.set(key, stamp);
+    if (!this.#bridge.connected) {
+      session.unchecked.add(key);
+      return unshown;
+    }
     try {
-      return await send();
+      const answer = await send();
+      if (kept.get(id) === value) session.unchecked.delete(key);
+      return answer;
     } catch (error) {
       // Gone with the viewer it went to, it is still shown on the next, which was shown it.
       if (!error?.gone && kept.get(id) === value && session.stamps.get(key) === stamp) {
@@ -789,6 +853,14 @@ export class Sessions {
     }) };
   }
 
+  // What describe answers a session: the files as it may hear of them, and the focus (2.4) as its
+  // focus event would say it now.
+  #described(session, answer) {
+    const said = this.#forSession(session, answer);
+    if (!said || typeof said !== "object" || said.focus === undefined) return said;
+    return { ...said, focus: this.#ownIds(session, said.focus) ?? {} };
+  }
+
   #ownIds(session, value) {
     if (value && typeof value === "object" && typeof value.owner === "string") {
       const { owner, ...rest } = value;
@@ -807,7 +879,7 @@ export class Sessions {
     }
     const report = await this.#keep(session, session.layers, "layer", document.id, document,
                                     () => this.#page("annotations", { text: JSON.stringify({ ...document, id: viewerId }) }),
-                                    { last: false });
+                                    { last: false, unshown: { layer: document.id, title: document.title, shown: false } });
     return this.#ownIds(session, report);
   }
 
@@ -855,11 +927,12 @@ export class Sessions {
         }
         if (!this.#open) throw new ProtocolError(Codes.NotOffered, "This viewer opens no file by path.");
         await this.#open(params, (method, asked, options) => this.#page(method, asked, options));
-        return this.#page("api.describe", {}); // with the files' hashes, as describe gives them
+        // With the files' hashes, as describe gives them.
+        return this.#described(session, await this.#page("api.describe", {}));
       }
 
       case "describe":
-        return this.#forSession(session, await this.#page("api.describe", {}));
+        return this.#described(session, await this.#page("api.describe", {}));
 
       case "structure":
         return this.#page("api.structure", {
@@ -903,7 +976,8 @@ export class Sessions {
           if (!session.layers.has(id)) throw new ProtocolError(Codes.NotYours, `This session has no layer ${id}.`);
         }
         for (const id of ids) {
-          await this.#page("annotations.clear", { id: this.#layerId(session, id) });
+          // With no viewer, it was never shown: kept no longer, nothing is left to clear.
+          if (this.#bridge.connected) await this.#page("annotations.clear", { id: this.#layerId(session, id) });
           session.layers.delete(id);
         }
         return {};
@@ -986,12 +1060,17 @@ export class Sessions {
       case "section": {
         if (session.protocol < 2) return this.#page(method, params);
         // The viewer has one, the last set by any session, until its session clears it; kept as it
-        // is asked, so a viewer that comes later is shown it too.
+        // is asked, so a viewer that comes later is shown it too, or the first, with none connected.
         const planes = Array.isArray(params.planes) ? params.planes : [];
+        const three = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+        if (planes.length > 6 || !planes.every((p) => three(p?.point) && three(p?.normal))) {
+          throw invalid("A section is up to six planes, each { point, normal }.");
+        }
         const before = { section: session.section, holder: this.#holders.section };
         session.section = planes.length > 0 ? { planes } : null;
         if (session.section) this.#holders.section = session;
         else if (before.holder === session) this.#holders.section = null;
+        if (!this.#bridge.connected) return session.section ? { shown: false } : {};
         try {
           return await this.#page(method, { ...params, owner: this.#owner(session) });
         } catch (error) {
@@ -1031,9 +1110,10 @@ export class Sessions {
         }
         const view = { id: params.id, at: params.at, size: params.size, ...(params.letter ? { letter: params.letter } : {}) };
         // Set again, it goes last: the last set shows.
-        await this.#keep(session, session.views, "view", view.id, view,
-                         () => this.#page("present", { owner: this.#owner(session), method, params: view }));
-        return {};
+        return this.#keep(session, session.views, "view", view.id, view, async () => {
+          await this.#page("present", { owner: this.#owner(session), method, params: view });
+          return {};
+        });
       }
 
       case "views.clear": {
@@ -1240,7 +1320,7 @@ export class Sessions {
           const answer = await this.#page("drawing.set", { owner: this.#owner(session), params });
           if (answer?.error) throw new ProtocolError(Codes.InvalidParams, answer.error);
           return answer;
-        }, { last: false });
+        }, { last: false, unshown: { drawing: params.id, shown: false } });
         const { owner, ...rest } = report ?? {};
         return rest;
       }
@@ -1291,6 +1371,8 @@ export class Sessions {
         session[key] = item;
         if (item) this.#holders[key] = session;
         else if (before.holder === session) this.#holders[key] = null;
+        // With no viewer, kept for the next.
+        if (!this.#bridge.connected) return item ? { shown: false } : {};
         try {
           if (item || before.item) await this.#page("present", { owner: this.#owner(session), method, params: item ?? {} });
         } catch (error) {
@@ -1318,7 +1400,7 @@ export class Sessions {
           const answer = await this.#page("appearance.set", { owner: this.#owner(session), params });
           if (answer?.error) throw new ProtocolError(Codes.InvalidParams, answer.error);
           return answer;
-        });
+        }, { unshown: { appearance: params.id, shown: false } });
         const { owner, ...rest } = report ?? {};
         return rest;
       }

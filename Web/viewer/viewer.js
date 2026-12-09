@@ -2120,11 +2120,12 @@ function bridgeHandlers() {
     let wanted = new Set();
     const emit = (event, params) => { if (wanted.has(event)) sendProtocolEvent(event, params); };
     const kColourNames = ["material", "parts", "mono", "file"];
+    // The look, as the style event and describe say it.
+    const styleNow = () => ({ style: styleRow(look).title.toLowerCase(), ...(look.styleData ? { extension: look.custom } : {}),
+                              colour: kColourNames[look.colour] ?? "material", dark: styleRow(look).onDark });
     protocolHooks = {
       closed: () => emit("model", { files: [] }),
-      styled: () => emit("style", { style: styleRow(look).title.toLowerCase(), ...(look.styleData ? { extension: look.custom } : {}),
-                                    colour: kColourNames[look.colour] ?? "material",
-                                    dark: styleRow(look).onDark }),
+      styled: () => emit("style", styleNow()),
     };
     const pickWithPath = (answer) => (answer.node === undefined ? answer
                                       : { ...answer, ...placed(answer.document, answer.node),
@@ -2313,10 +2314,13 @@ function bridgeHandlers() {
     // What is open, and the layers, focus and stepping programs ask for.
     function modelCalls() {
       return {
+        // With the look, the projection and the focus as the style and focus events and camera.get
+        // give them (2.4), so a program learns the state it starts in.
         async "api.describe"() {
           if (names.filter(Boolean).length === 0) throw notOpen();
-          const { files } = await engine.ask(Questions.Files);
-          return { ...describe(), files: files.map(({ document, name, bytes, hash }) => ({ ...fileEntry(document, name), bytes, hash })) };
+          const [{ files }, camera] = await Promise.all([engine.ask(Questions.Files), engine.ask(Questions.Camera)]);
+          return { ...describe(), files: files.map(({ document, name, bytes, hash }) => ({ ...fileEntry(document, name), bytes, hash })),
+                   style: styleNow(), projection: camera.projection, focus: focusedItem ?? {} };
         },
 
         // Rows of the tree, each with its address; those whose names contain `filter`, up to `max`.

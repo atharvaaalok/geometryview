@@ -18,6 +18,8 @@ export class Bridge {
   /// closing: with the one they went to before, if it is still connected, to clear what was shown
   /// there, else null. The newest is to be told again what it should send and show.
   onattach = null;
+  /// Called when the last viewer connected went: requests have none to go to, until one connects.
+  ondetach = null;
   /// Called when the viewer requests go to may have changed: one connected, went, or was preferred.
   onchange = null;
   #pages = [];
@@ -77,13 +79,14 @@ export class Bridge {
     this.onchange?.();
   }
 
-  // Tells onattach if the viewer requests go to changed.
+  // Tells onattach if the viewer requests go to changed, or ondetach if there is none now.
   #newestChanged() {
     const newest = this.#pages.at(-1) ?? null;
     if (newest === this.#current) return;
     const previous = this.#pages.includes(this.#current) ? this.#current : null;
     this.#current = newest;
     if (newest) this.onattach?.(previous);
+    else this.ondetach?.();
   }
 
   async #answerCall(connection, { call, method, params }) {
