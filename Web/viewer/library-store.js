@@ -469,9 +469,10 @@ export class LibraryStore {
     }
     const permission = await entry.handle?.queryPermission?.({ mode: "read" }).catch(() => "denied");
     if (permission === "granted") return { file: await entry.handle.getFile() };
-    const cache = (entry.cacheKey ? (await keptImport(entry.cacheKey))?.blob : null) ??
-                  await keptFile(entry.name).catch(() => null);
-    if (cache) return { cache };
+    // With the size of the file it was imported from, where its note keeps it.
+    const kept = entry.cacheKey ? await keptImport(entry.cacheKey) : null;
+    const cache = kept?.blob ?? await keptFile(entry.name).catch(() => null);
+    if (cache) return { cache, bytes: kept?.blob ? (kept.note?.size ?? null) : null };
     if (entry.handle && (await entry.handle.requestPermission({ mode: "read" }).catch(() => "denied")) === "granted") {
       return { file: await entry.handle.getFile() };
     }

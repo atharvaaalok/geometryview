@@ -63,6 +63,7 @@ export class Engine {
   #handlers;
   #sources = new Map(); // what each open path streams from
   #originals = new Map(); // the file each open path was imported from, where it can be read again
+  #sourceBytes = new Map(); // the size of the file opened, where the page said, for each open path
   #imports = new Map(); // token to its stream's state
   #nextSource = 1;
   #stage = 0;
@@ -359,22 +360,36 @@ export class Engine {
   // Opens a cache file from a URL or a File, replacing what is open or added to it. `name` is
   // what the interface calls it. `original`, a File or a URL, is the file it was imported from,
   // for reading single triangles' corners from in triangle mode: one on disk, or one a URL serves
-  // in ranges, never bytes held in memory for it.
-  open(source, name, { add = false, original = null } = {}) {
+  // in ranges, never bytes held in memory for it. `bytes` is the size of the file the person
+  // opened, which describe gives: the cache file's own if it isn't given, null if not known.
+  open(source, name, { add = false, original = null, bytes } = {}) {
     const path = `${this.#nextSource++}/${name}`;
     this.#sources.set(path, source);
     if (original) this.#originals.set(path, original);
+    if (bytes !== undefined) this.#sourceBytes.set(path, bytes);
     this.#withString(path, (pointer) => this.#module._geo_web_open(pointer, add ? 1 : 0));
   }
 
   // Opens a document whose segments the page will hand over as an importer writes them, so the
-  // model shows while it imports. Resolves to the import's token.
-  openImport(name, { add = false } = {}) {
+  // model shows while it imports. `bytes` is the size of the file imported. Resolves to the
+  // import's token.
+  openImport(name, { add = false, bytes = null } = {}) {
     return new Promise((resolve) => {
       const path = `${this.#nextSource++}/${name}`;
-      this.#sources.set(path, { importing: resolve });
+      this.#sources.set(path, { importing: resolve, bytes });
       this.#withString(path, (pointer) => this.#module._geo_web_open(pointer, add ? 1 : 0));
     });
+  }
+
+  // Tells the engine what the page knows of the file opened for `token`: its size, or null, and
+  // its contents' hash as 32 hex digits, or null to take the cache file's header's.
+  #source(token, bytes, hash = null) {
+    const m = this.#module;
+    const digits = typeof hash === "string" && /^[0-9a-f]{32}$/.test(hash) ? hash : null;
+    const pointer = digits ? m._malloc(16) : 0;
+    if (digits) for (let i = 0; i < 16; i++) m.HEAPU8[pointer + i] = parseInt(digits.slice(2 * i, 2 * i + 2), 16);
+    m._geo_web_source(token, Number.isFinite(bytes) && bytes >= 0 ? bytes : -1, pointer);
+    if (pointer) m._free(pointer);
   }
 
   // Closes everything open, stopping its imports, and draws the empty view.
@@ -722,7 +737,9 @@ export class Engine {
   }
 
   // Ends the import of `token`: every segment handed over, or failed, as `message` says.
-  finishImport(token, message = null) {
+  finishImport(token, message = null, hash = null) {
+    const source = [...this.#sources.values()].find((each) => each?.importing && each.token === token);
+    if (message === null) this.#source(token, source?.bytes ?? null, hash);
     if (message === null) this.#module._geo_web_import_end(token, 0);
     else this.#withString(message, (pointer) => this.#module._geo_web_import_end(token, pointer));
   }
@@ -784,6 +801,8 @@ export class Engine {
       }
       // The file's real size bounds what its header may ask to be placed.
       if (size > 0) module._geo_web_stream_size(token, size);
+      // The file opened: this one, unless the page said it opened another, whose cache this is.
+      this.#source(token, this.#sourceBytes.has(path) ? this.#sourceBytes.get(path) : size > 0 ? size : null);
       reader = body.getReader();
       for (;;) {
         const { done, value } = await reader.read();

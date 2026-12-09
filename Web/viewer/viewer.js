@@ -1256,7 +1256,7 @@ async function reopenRecent(entry, add) {
   }
   sources.set(entry.name, { handle: entry.handle, root: entry.root, path: entry.path, where: entry.where });
   if (got.file) await openFiles([got.file], add);
-  else if (got.cache) openCache(got.cache, entry.name, add);
+  else if (got.cache) openCache(got.cache, entry.name, add, null, got.bytes ?? null);
 }
 
 // Puts what opened at the top of Recent. Kept imports of files that fall off are deleted, unless
@@ -1330,10 +1330,11 @@ function closeFiles() {
 
 // `original` is the STL file it was imported from, or a URL that serves it, for triangle mode to
 // read single triangles' corners from.
-function openCache(source, name, add, original = null) {
-  noteOpening(name, add, (again) => openCache(source, name, again, original));
+// `bytes` is the size of the file opened, where it isn't this cache file: describe gives it.
+function openCache(source, name, add, original = null, bytes = undefined) {
+  noteOpening(name, add, (again) => openCache(source, name, again, original, bytes));
   if (!add) forget();
-  engine.open(source, name, { add, original });
+  engine.open(source, name, { add, original, bytes });
 }
 
 // Models open, the first in place of what is shown unless adding; annotation layers, JSON
@@ -1454,7 +1455,7 @@ function importFile(file, add, original = file) {
     const cached = (await keptImport(key, engine.cacheVersion))?.blob ?? await cachedImport(file);
     const stl = /\.stl$/i.test(file.name);
     if (cached) {
-      openCache(cached, file.name, add, stl ? original : null);
+      openCache(cached, file.name, add, stl ? original : null, file.size);
       return { type: "cached" };
     }
     if (phone && /\.stl$/i.test(file.name) && stlImportBytes(file) > kPhoneImportBudget) {
@@ -1472,7 +1473,7 @@ function importFile(file, add, original = file) {
     let token = null, document = -1, shown = false;
     if (!stl) {
       if (!add) forget();
-      token = await engine.openImport(file.name, { add });
+      token = await engine.openImport(file.name, { add, bytes: file.size });
       document = names.length - 1;
     }
     status.showImporting(file.name, 0, 0);
@@ -1510,11 +1511,11 @@ function importFile(file, add, original = file) {
       return result;
     }
     if (token !== null) {
-      engine.finishImport(token);
+      engine.finishImport(token, null, result.sourceHash ?? null);
       // Read again for the faces an annotation layer names.
       engine.keepImported(token, async () => (await keptImport(key))?.blob ?? null);
     } else {
-      openCache((await keptImport(key))?.blob, file.name, add, original);
+      openCache((await keptImport(key))?.blob, file.name, add, original, file.size);
     }
     evictKept();
     return result;
@@ -2119,11 +2120,12 @@ function bridgeHandlers() {
     let wanted = new Set();
     const emit = (event, params) => { if (wanted.has(event)) sendProtocolEvent(event, params); };
     const kColourNames = ["material", "parts", "mono", "file"];
+    // The look, as the style event and describe say it.
+    const styleNow = () => ({ style: styleRow(look).title.toLowerCase(), ...(look.styleData ? { extension: look.custom } : {}),
+                              colour: kColourNames[look.colour] ?? "material", dark: styleRow(look).onDark });
     protocolHooks = {
       closed: () => emit("model", { files: [] }),
-      styled: () => emit("style", { style: styleRow(look).title.toLowerCase(), ...(look.styleData ? { extension: look.custom } : {}),
-                                    colour: kColourNames[look.colour] ?? "material",
-                                    dark: styleRow(look).onDark }),
+      styled: () => emit("style", styleNow()),
     };
     const pickWithPath = (answer) => (answer.node === undefined ? answer
                                       : { ...answer, ...placed(answer.document, answer.node),
@@ -2312,10 +2314,13 @@ function bridgeHandlers() {
     // What is open, and the layers, focus and stepping programs ask for.
     function modelCalls() {
       return {
+        // With the look, the projection and the focus as the style and focus events and camera.get
+        // give them (2.4), so a program learns the state it starts in.
         async "api.describe"() {
           if (names.filter(Boolean).length === 0) throw notOpen();
-          const { files } = await engine.ask(Questions.Files);
-          return { ...describe(), files: files.map(({ document, name, bytes, hash }) => ({ ...fileEntry(document, name), bytes, hash })) };
+          const [{ files }, camera] = await Promise.all([engine.ask(Questions.Files), engine.ask(Questions.Camera)]);
+          return { ...describe(), files: files.map(({ document, name, bytes, hash }) => ({ ...fileEntry(document, name), bytes, hash })),
+                   style: styleNow(), projection: camera.projection, focus: focusedItem ?? {} };
         },
 
         // Rows of the tree, each with its address; those whose names contain `filter`, up to `max`.

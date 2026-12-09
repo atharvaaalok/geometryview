@@ -15,12 +15,13 @@
     },
     "preview": { "type": "boolean" },
     "host": {
-      "description": "The viewer requests go to: the GeometryView it is, and where. Protocol 2.3: a Mac app older than the launcher says its own version, and is offered only what it does (protocol-2.md, \"The handshake\").",
+      "description": "The viewer requests go to: the GeometryView it is, and where. Protocol 2.3: a Mac app older than the launcher says its own version, and is offered only what it does (protocol-2.md, \"The handshake\"). Protocol 2.4: whether one is connected; with none, the report is the hub's own.",
       "type": "object",
       "required": ["version", "surface"],
       "properties": {
         "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
-        "surface": { "enum": ["browser", "mac", "iphone"] }
+        "surface": { "enum": ["browser", "mac", "iphone"] },
+        "connected": { "type": "boolean" }
       }
     },
     "schemas": {

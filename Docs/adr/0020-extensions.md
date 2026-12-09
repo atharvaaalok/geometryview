@@ -195,7 +195,9 @@ It also shows what goes wrong when the work lives in one front end:
   the quiet look, selection, the hide tint and one another. Hover draws over a tone, as over any
   look.
 - **While a layer tones anything, the parts it doesn't tone are quiet,** focused or not. The focus's
-  context (decision 8) then picks between quiet, glass and hidden.
+  context (decision 8) then picks between quiet, glass and hidden. From 0.15 the quiet look keeps
+  a quarter of each part's own colour, so the parts still tell apart; the tones are checked
+  against those traces too (`tone_test.cpp`).
 
 **6. Marks: the engine draws them, in the main pass.**
 - **Lines** (polyline, circle, axis, box, dimension):

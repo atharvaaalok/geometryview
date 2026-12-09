@@ -78,21 +78,47 @@ void LookState::apply(render::Backend& renderer, const scene::Scene& scene) {
                 }
                 palette.insert(palette.end(), table.quiet.begin(), table.quiet.end());
             }
+            const auto room = [&]() { return palette.size() / 3 < render::kMaxLooks; };
+            // A part made quiet takes the quiet look with a trace of its own colour: its scene
+            // look's quiet twin, made when first wanted while the palette has room, else the quiet
+            // look itself, as a drawing's mesh takes.
+            std::vector<u16> quietOf;
+            const auto quietFor = [&](u16 own) {
+                if (own >= toneLooks) {
+                    return lookOf(0);
+                }
+                if (quietOf.empty()) {
+                    quietOf.assign(toneLooks, 0xFFFF);
+                }
+                if (quietOf[own] == 0xFFFF) {
+                    quietOf[own] = lookOf(0);
+                    const std::array<u32, 3>& quiet = render::toneTable(settings_.style).quiet;
+                    const usize at = usize(own) * 3;
+                    const std::array<u32, 3> twin = render::quietTexels(
+                        style, quiet, {palette[at], palette[at + 1], palette[at + 2]});
+                    if (twin != quiet && room()) {
+                        quietOf[own] = u16(palette.size() / 3);
+                        palette.insert(palette.end(), twin.begin(), twin.end());
+                    }
+                }
+                return quietOf[own];
+            };
             if (toned) {
                 for (usize o = 0; o < count; ++o) {
-                    marked[o] = lookOf(tones_[o]);
+                    marked[o] =
+                        tones_[o] != 0 ? lookOf(tones_[o]) : quietFor(looks_.ofOccurrence[o]);
                 }
             }
             // An extension's paint, then its opacity, over the scene's looks and the kit's tones.
             // Each colour is a look of its own, and so is each look made fainter: its first texel
             // carries the opacity in its alpha, which the ghost pass reads, the part ghosted in the
             // state copy. Past the palette's room, a colour or a fainter look is left out.
-            const auto room = [&]() { return palette.size() / 3 < render::kMaxLooks; };
             std::unordered_map<u32, u16> ofColor;
             std::unordered_map<u32, u16> ofFaded;
-            const auto painted = [&](u32 paint, u16 otherwise) {
+            const auto painted = [&](u32 paint, u16 otherwise, u16 own) {
                 if ((paint & annotate::Applied::kPaintTone) != 0) {
-                    return lookOf(u8(paint & kFaceToneCodes));
+                    const u8 code = u8(paint & kFaceToneCodes);
+                    return code != 0 ? lookOf(code) : quietFor(own);
                 }
                 if ((paint & annotate::Applied::kPaintColor) == 0) {
                     return otherwise;
@@ -124,7 +150,7 @@ void LookState::apply(render::Backend& renderer, const scene::Scene& scene) {
             };
             if (paintsParts) {
                 for (usize o = 0; o < count; ++o) {
-                    marked[o] = painted(appliedPaint_[o], marked[o]);
+                    marked[o] = painted(appliedPaint_[o], marked[o], looks_.ofOccurrence[o]);
                 }
             }
             if (faded) {
@@ -167,7 +193,7 @@ void LookState::apply(render::Backend& renderer, const scene::Scene& scene) {
                         continue;
                     }
                 }
-                marked.push_back(fainter(painted(meshPaint_[m], lookOf(0)), alpha));
+                marked.push_back(fainter(painted(meshPaint_[m], lookOf(0), u16(toneLooks)), alpha));
             }
             // Past the looks: each map's colours once, then each field's values.
             std::vector<u32> rowOf(meshFields_.fields.size(), 0), baseOf(rowOf.size(), 0);

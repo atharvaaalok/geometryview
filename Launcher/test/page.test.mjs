@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { connect } from "../client/index.mjs";
+import { STYLES } from "../src/view.mjs";
 import { startViewer, viewerMounts } from "../src/web.mjs";
 import { boxMesh } from "./box-mesh.mjs";
 import { lintAsks } from "./linter-asks.mjs";
@@ -505,6 +506,7 @@ test("a program drives the page over the protocol, and hears what the person doe
     const described = await client.request("describe");
     assert.equal(described.files[0].name, basename(model));
     assert.match(described.files[0].hash, /^[0-9a-f]{32}$/);
+    assert.equal(described.files[0].bytes, statSync(model).size);
     assert.equal(described.files[0].path, model); // the launcher opened it, so the page has its path
     assert.equal(described.files[0].document, 0);
     assert.equal(described.files[0].kind, "step");
@@ -527,6 +529,25 @@ test("a program drives the page over the protocol, and hears what the person doe
     await client.request("focus", {});
     assert.ok(await waitFor(() => heard.focus.at(-1)?.params.layer === undefined));
     assert.deepEqual((await client.request("layers.list")).layers.map((l) => [l.id, l.shown]), [["e2e", true]]);
+
+    // The state it starts in (2.4): describe says the look, the projection and the focus, as the
+    // style and focus events and camera.get say them. A style chosen as an AI app's tool chooses one.
+    const styleBefore = described.style;
+    assert.equal(typeof styleBefore?.style, "string");
+    const chosen = STYLES.find((name) => name !== styleBefore.style && name !== "studio");
+    await viewer.bridge.request("show", { style: STYLES.indexOf(chosen) });
+    assert.ok(await waitFor(() => heard.style.at(-1)?.params.style === chosen), JSON.stringify(heard.style));
+    await client.request("focus", { layer: "e2e", item: "housing" });
+    assert.ok(await waitFor(() => heard.focus.at(-1)?.params.layer === "e2e"));
+    const startsIn = await client.request("describe");
+    assert.deepEqual(startsIn.style, heard.style.at(-1).params);
+    assert.deepEqual(startsIn.focus, heard.focus.at(-1).params);
+    assert.equal(startsIn.projection, (await client.request("camera.get")).projection);
+    await client.request("focus", {});
+    assert.ok(await waitFor(() => heard.focus.at(-1)?.params.layer === undefined));
+    assert.deepEqual((await client.request("describe")).focus, {});
+    await viewer.bridge.request("show", { style: STYLES.indexOf(styleBefore.style) });
+    assert.ok(await waitFor(() => heard.style.at(-1)?.params.style === styleBefore.style));
 
     // Its row in the list under the pointer: heard as the item hovered, and nothing once left.
     const itemRow = `[...document.querySelectorAll(".tree.notes .row")].find((r) => r.querySelector(".name")?.textContent === "Housing")`;
@@ -638,6 +659,82 @@ test("a program drives the page over the protocol, and hears what the person doe
   }
 });
 
+// Items whose pins crowd show as a count, "×3", never read as an item's label "3"; the pointer on
+// it lists their labels beside it, and a line lights its item and focuses it when chosen
+// (annotations-1.md, "Pins that crowd become a count").
+test("a count lists its items while the pointer is on it, and a line focuses its item", { skip: !enabled }, async () => {
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "e2e" } });
+  const page = await devtools();
+  const heard = { hover: [], focus: [] };
+  for (const event of Object.keys(heard)) client.on(event, (params) => heard[event].push(params));
+  const waitFor = async (check, ms = 5000) => {
+    for (const end = Date.now() + ms; Date.now() < end;) {
+      if (check()) return true;
+      await new Promise((done) => setTimeout(done, 20));
+    }
+    return check();
+  };
+  try {
+    await client.request("subscribe", { events: ["hover", "focus"] });
+    const { min, max } = await client.request("open", { path: model });
+    const middle = min.map((v, k) => (v + max[k]) / 2);
+    // Three items pinned on one spot: no nearer view parts them.
+    const item = (id, label, tone) => ({ id, title: label, label, tone, shapes: [{ kind: "point", at: middle }] });
+    await client.request("layers.set", { schema: "geometryview.annotations/1", id: "crowd", title: "Crowd",
+                                         items: [item("a", "Alpha", "note"), item("b", "Bravo", "critical"),
+                                                 item("c", "Charlie", "caution")] });
+    await page.key("f", "KeyF");
+    await new Promise((done) => setTimeout(done, 800));
+    const view = await client.request("camera.get");
+    const x = view.clear.left + (view.viewport.width - view.clear.left - view.clear.right) / 2;
+    const y = view.clear.top + (view.viewport.height - view.clear.top - view.clear.bottom) / 2;
+    // On the count, then right of it, along its list: three lines a little under 15 points apart,
+    // centred on it, strongest tone first. The middle one is Charlie's, caution.
+    await page.move(x, y);
+    await new Promise((done) => setTimeout(done, 300));
+    heard.hover.length = 0;
+    for (let along = 2; along <= 24; along += 2) await page.move(x + along, y); // never off the list
+    assert.ok(await waitFor(() => heard.hover.some((h) => h.layer === "crowd")), JSON.stringify(heard.hover));
+    assert.deepEqual(heard.hover.filter((h) => h.layer).at(-1), { layer: "crowd", item: "c" });
+    if (process.env.GEOMETRYVIEW_SHOTS) writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "count-list.png"), await page.screenshot());
+    // Chosen: its item is focused.
+    await page.click(x + 24, y);
+    assert.ok(await waitFor(() => heard.focus.some((f) => f.item === "c")), JSON.stringify(heard.focus));
+    await client.request("focus", {});
+    await client.request("layers.clear", {});
+  } finally {
+    page.close();
+    client.close();
+  }
+});
+
+// describe's files give their size and hash on the page as everywhere (protocol-1.md): a file
+// imported for the first time, whose cache header the page's engine never read, as well as one
+// opened again from the cache it kept.
+test("describe gives a file's size and hash, imported first or opened again", { skip: !enabled }, async () => {
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "e2e" } });
+  const folder = mkdtempSync(join(tmpdir(), "gv-describe-"));
+  try {
+    // A file this browser never imported: a name and time of its own.
+    const fresh = join(folder, `groove-${Date.now()}.step`);
+    copyFileSync(fileURLToPath(new URL("../../Tests/data/groove_block.step", import.meta.url)), fresh);
+    const size = statSync(fresh).size;
+    await client.request("open", { path: fresh });
+    const first = (await client.request("describe")).files[0];
+    assert.equal(first.name, basename(fresh));
+    assert.equal(first.bytes, size);
+    assert.match(first.hash ?? "", /^[0-9a-f]{32}$/);
+    // Opened again: from the cache it kept, whose header the engine reads.
+    await client.request("open", { path: fresh });
+    const again = (await client.request("describe")).files[0];
+    assert.equal(again.bytes, size);
+    assert.equal(again.hash, first.hash);
+  } finally {
+    client.close();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test("protocol 2: a program draws on the model and the view, and hears of its items alone", { skip: !enabled }, async () => {
   const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "drawer" },
                                  protocols: [2, 1] });
@@ -654,7 +751,7 @@ test("protocol 2: a program draws on the model and the view, and hears of its it
     return check();
   };
   try {
-    assert.equal(client.welcome.protocol, "2.3");
+    assert.equal(client.welcome.protocol, "2.4");
     const { min, max } = await client.request("open", { path: model });
     const middle = min.map((v, k) => (v + max[k]) / 2);
     await page.key("f", "KeyF");
@@ -1556,7 +1653,7 @@ test("an extension inside the viewer runs in a sandbox, through the launcher's h
   const network = await origins();
   try {
     const { values, pressed } = await insideChecks(page, network);
-    assert.equal(values.protocol, "2.3");
+    assert.equal(values.protocol, "2.4");
     assert.equal(values.inside, "dev.geometryview.checks");
     assert.equal(values.origin, "null", "an opaque origin");
     assert.equal(values.idb, "SecurityError", "none of the page's storage");
@@ -1616,7 +1713,7 @@ test("an extension inside a page with no launcher has the page's own hub", { ski
   try {
     await page.until(`typeof geometryViewExtensions === "object"`);
     const { values, pressed } = await insideChecks(page, network);
-    assert.equal(values.protocol, "2.3");
+    assert.equal(values.protocol, "2.4");
     assert.equal(values.origin, "null");
     assert.equal(values.idb, "SecurityError");
     assert.equal(values.other, "refused");
@@ -2100,6 +2197,25 @@ const extensionsUi = `
     },
   };
   true`;
+
+test("a viewer on a spare port, with no extensions, says why as a page connects, and in place of the Extensions " +
+     "page's list", { skip: !enabled }, async () => {
+  const why = "Extensions are off in this viewer: another program holds port 9, where GeometryView runs them. " +
+              "Quit that program and start this one again.";
+  const spare = await startViewer({ extensionsOff: why });
+  const page = await devtools({ open: spare.url });
+  try {
+    assert.equal(await page.until(`document.querySelector(".chip.hint:not([hidden])")?.textContent`), why);
+    await page.evaluate(extensionsUi);
+    await page.evaluate("__ext.open()");
+    assert.equal(await page.until(`__ext.status()`), why);
+    assert.equal(await page.evaluate(`document.querySelector(".extensions-page .status").classList.contains("error")`), true);
+    assert.equal(await page.evaluate(`document.querySelector(".extensions-page .body").childElementCount`), 0);
+  } finally {
+    page.close();
+    await spare.close();
+  }
+});
 
 test("the Extensions page: a package found, installed through its sheet, disabled, uninstalled; another's catalogue " +
      "marked; an AI app's proposal asks the person", { skip: !enabled }, async () => {

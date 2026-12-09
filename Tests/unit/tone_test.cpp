@@ -89,3 +89,37 @@ TEST_CASE("tone swatches are opaque and lit tones keep a dielectric finish") {
         }
     }
 }
+
+// A part made quiet keeps a trace of its own colour (0.15), so the parts still tell apart around a
+// focus: nearer the quiet look than its own, and as far from every tone as the quiet look must be.
+TEST_CASE("a part's quiet look keeps a trace of its colour, and the tones read apart from it") {
+    for (usize s = 0; s < kStyleCount; ++s) {
+        const Style& style = styleNamed(StyleName(s));
+        const ToneTable& table = toneTable(StyleName(s));
+        const Lab quiet = labOfTexel(table.quiet[0]);
+        bool traced = false;
+        for (u32 index = 0; index < 12; ++index) {
+            const std::array<u32, 3> own =
+                bodyTexels(style, Look{.kind = Look::Kind::Cycle, .index = index});
+            const std::array<u32, 3> twin = quietTexels(style, table.quiet, own);
+            const std::string who = std::format("{} part {}", style.label, index);
+            CHECK_MESSAGE(distance(labOfTexel(twin[0]), quiet) <=
+                              0.4 * distance(labOfTexel(own[0]), quiet) + 0.5,
+                          who);
+            traced = traced || twin != table.quiet;
+            if (style.physical) {
+                CHECK_MESSAGE(twin[1] == table.quiet[1], who, ": the quiet finish");
+            }
+            CHECK_MESSAGE((twin[0] >> 24) == (table.quiet[0] >> 24), who, ": the quiet alpha");
+            for (usize t = 0; t < kToneCount; ++t) {
+                CHECK_MESSAGE(distance(labOfTexel(table.tones[t][0]), labOfTexel(twin[0])) >= 15.0,
+                              who, " against ", kTones[t]);
+            }
+        }
+        // Styles that draw every body alike have no trace to keep.
+        CHECK_MESSAGE(
+            traced == (style.name != StyleName::Blueprint && style.name != StyleName::Technical),
+            style.label);
+        CHECK(quietTexels(style, table.quiet, table.quiet) == table.quiet);
+    }
+}

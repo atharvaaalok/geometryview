@@ -499,6 +499,7 @@ private:
     u32 cubePressed_ = 0; // the face a press began on, plus one
     u32 markPressed_ = 0; // the mark a press began on, plus one
     std::optional<annotate::LabelHit> labelPressed_; // the pin, label or count a press began on
+    u32 countHover_ = 0; // the mark plus one of the count whose list shows (LabelView.countHover)
     nav::OrbitPolicy orbit_;
     nav::PointerController pointer_;
     render::DepthDecoder depthDecoder_;
