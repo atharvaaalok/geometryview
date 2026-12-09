@@ -52,6 +52,7 @@ A design-review note on a gearbox: two parts toned, a point marked, and a view t
 |---|---|
 | The Mac app | The layers beside a model show with it where the app may read the model's folder, one connected in the Library: those written later too, each again whenever it changes, and one deleted goes. A layer file opened or dropped shows over what is open, and is followed too. |
 | The browser and the iPhone | A layer file opened (⌘O) or dropped shows over what is open. The layers beside a model opened from a folder connected in the Library show with it, as on the Mac. The page isn't told when a file changes, so while the model shows, it looks every 2 seconds for layers new, changed or gone. |
+| A link | (0.16) `?import=/examples/mount.step&layer=/examples/mount.annotations.json&focus=n1` opens the model with the layer over it and the item focused, from the viewer's own site alone; a page of that site can show it embedded, with `embed=1`. See [links.md](links.md). |
 | `gcli render` | `--annotations layer.json`, with `--focus ID` and `--context quiet\|glass\|hidden` to focus an item, `--place N` (0.10) to frame its place `N`, and `--report` to print how its targets resolved. |
 | AI apps (MCP) | `render_view` and `open_in_viewer` take the document whole as `annotations`, or its path as `annotations_file`, with `focus`, `context` and (0.10) `place`. Their answer gives the report. |
 | C API | `geo_engine_set_annotations` and `geo_engine_focus`; pictures take `annotations`, `focus` and `focus_context` in `GeoRenderOptions`. |
