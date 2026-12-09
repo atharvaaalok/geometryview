@@ -3,7 +3,7 @@
 What each release changed, newest first. Releases before 0.11.2 are described in their notes on
 [GitHub](https://github.com/atharvaaalok/geometryview/releases).
 
-## 0.15.0 (unreleased)
+## 0.15.0 (2026-12-08)
 
 ### Added
 
