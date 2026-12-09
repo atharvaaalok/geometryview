@@ -3,6 +3,7 @@
 
 #include "annotate/programs.h"
 #include "gallery.h"
+#include "gallery/panel.h"
 
 #include <doctest/doctest.h>
 
@@ -154,6 +155,54 @@ TEST_CASE("keys go to the first command that asks, never one of GeometryView's o
     // The command a key was granted to; none for a key no command has.
     CHECK(programKey(programs, "N") == R"({"client": 3, "command": "next"})");
     CHECK_FALSE(programKey(programs, "q").has_value());
+}
+
+TEST_CASE("a program's card folds to its name and title, and keeps its rows while open") {
+    // As the core declares a card a program answered: one program, one panel, its title and rows.
+    std::vector<Program> card;
+    std::string error;
+    REQUIRE(readPrograms(R"([{"client": 3, "name": "glint", "panels": [{"id": "card",
+        "title": "Floating part", "rows": [{"kind": "text", "text": "Touches nothing."},
+                                            {"kind": "value", "key": "Gap", "value": "5 mm"},
+                                            {"kind": "button", "id": "fix", "label": "Fix"}]}]}])",
+                         card, error));
+    const auto textsOf = [](const gallery::Display& display) {
+        std::vector<std::string> all;
+        for (const GeoGalleryItem& item : display.items()) {
+            if (item.kind == GeoItemText) {
+                all.push_back(display.textBuffer().substr(item.text, item.text_length));
+            }
+        }
+        return all;
+    };
+    const auto folds = [](const gallery::Display& display) {
+        return std::count_if(display.items().begin(), display.items().end(),
+                             [](const GeoGalleryItem& item) {
+                                 return item.target_kind == GeoTargetDetail &&
+                                        item.target == gallery::kPanelFoldTarget;
+                             });
+    };
+    gallery::Display open, folded, plain;
+    const float whole = layoutPrograms(card, kProgramsWidth, open, kCardPrograms, false);
+    const float head = layoutPrograms(card, kProgramsWidth, folded, kCardPrograms, true);
+    layoutPrograms(card, kProgramsWidth, plain, kCardPrograms);
+
+    CHECK(textsOf(folded) == std::vector<std::string>{"GLINT", "Floating part"});
+    CHECK(head < whole);
+    CHECK(targetsOf(folded).empty()); // its controls wait for it to open
+    CHECK(folds(folded) == 4);        // the head, the pill and its cross
+
+    const std::vector<std::string> all = textsOf(open);
+    CHECK(all == textsOf(plain)); // open, all of it, as without a fold control
+    CHECK(std::find(all.begin(), all.end(), "Touches nothing.") != all.end());
+    CHECK(targetsOf(open).size() == 1); // its button
+    CHECK(folds(open) == 3);            // the head, the pill and its bar
+    for (const GeoGalleryItem& item : open.items()) {
+        CHECK(item.x + item.width <= kProgramsWidth + 0.01f);
+        if (item.kind == GeoItemText && item.y < gallery::kPanelFold) {
+            CHECK(item.x + item.width <= kProgramsWidth - gallery::kPanelFoldRoom + 0.01f);
+        }
+    }
 }
 
 TEST_CASE("every control is laid out inside the width, as a target its use answers") {

@@ -91,18 +91,41 @@ void Panel::rule() {
     y_ += kPanelRule;
 }
 
-void Panel::kind(std::string_view text, std::string_view aside, float indent) {
+void Panel::kind(std::string_view text, std::string_view aside, float indent, float end) {
     const float baseline = y_ + ascentOf(kPanelKind);
-    float room = width_ - indent;
+    const float right = std::max(indent, width_ - end);
+    float room = right - indent;
     if (!aside.empty()) {
         // At most half the line, cut short with an ellipsis past it: an aside, such as a program's
         // version, never runs past the left edge, and leaves the text room.
-        const float used = std::min(textWidth(aside, kPanelKind), 0.5f * (width_ - indent));
-        out_.text(aside, kPanelKind, chrome::kMuted, width_ - used, baseline, used, 2);
+        const float used = std::min(textWidth(aside, kPanelKind), 0.5f * room);
+        out_.text(aside, kPanelKind, chrome::kMuted, right - used, baseline, used, 2);
         room = std::max(0.0f, room - used - 2.0f * kAdvance * kPanelKind.size);
     }
     out_.text(text, kPanelKind, chrome::kMuted, indent, baseline, room);
     y_ += lineHeightOf(kPanelKind);
+}
+
+float Panel::foldSpace() {
+    return std::max(0.0f, 0.5f * (kPanelFold - lineHeightOf(kPanelKind)));
+}
+
+void Panel::fold(bool folded, float line, float head) {
+    constexpr float kBar = 8.0f, kThick = 1.5f;
+    const float middle = line + 0.5f * lineHeightOf(kPanelKind);
+    out_.target(GeoTargetDetail, kPanelFoldTarget);
+    out_.rect(0.0f, 0.0f, width_, head, 0, 0, 0.0f); // the head, clear: it takes the click
+    const float left = width_ - kPanelFold;
+    out_.rect(left, middle - 0.5f * kPanelFold, kPanelFold, kPanelFold, chrome::kPaper,
+              chrome::kInk, kPanelRule, 0.5f * kPanelFold);
+    const float centre = left + 0.5f * kPanelFold;
+    out_.rect(centre - 0.5f * kBar, middle - 0.5f * kThick, kBar, kThick, chrome::kInk, 0, 0.0f,
+              0.5f * kThick);
+    if (folded) {
+        out_.rect(centre - 0.5f * kThick, middle - 0.5f * kBar, kThick, kBar, chrome::kInk, 0,
+                  0.0f, 0.5f * kThick);
+    }
+    out_.target(GeoTargetNone, 0);
 }
 
 usize Panel::text(std::string_view text, const TextStyle& style, u32 colour, usize lines,

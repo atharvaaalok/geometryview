@@ -162,8 +162,9 @@ public:
     virtual std::string describe(u32 mark) const = 0;
 
     // ---- The card
-    /// The card's content, laid out `width` points wide, and its height; null for no card.
-    virtual const gallery::Display* card(float width, float& height) = 0;
+    /// The card's content, laid out `width` points wide, folded to its head or whole, and its
+    /// height; null for no card.
+    virtual const gallery::Display* card(float width, bool folded, float& height) = 0;
     /// What the card's Copy puts on the clipboard.
     virtual std::string cardText() const = 0;
 };

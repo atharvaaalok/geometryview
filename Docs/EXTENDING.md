@@ -307,7 +307,7 @@ carries it, signed and notarized, as `geometryview-native-mac.zip`. The launcher
 `~/.geometryview/native`, and uses it only if it is the launcher's own version:
 
 ```sh
-curl -fL https://github.com/atharvaaalok/geometryview/releases/download/v0.16.0/geometryview-native-mac.zip -o /tmp/geometryview-native.zip
+curl -fL https://github.com/atharvaaalok/geometryview/releases/download/v0.17.0/geometryview-native-mac.zip -o /tmp/geometryview-native.zip
 ditto -x -k /tmp/geometryview-native.zip ~/.geometryview
 ```
 
@@ -415,4 +415,4 @@ picture's report.
 | The Python client | [Launcher/client/python](../Launcher/client/python) |
 | Example programs | [Launcher/client/examples](../Launcher/client/examples) |
 | The checker | `gcli annotate-check`, [Tools/gcli/annotate_check.mm](../Tools/gcli/annotate_check.mm) |
-| Why it is built this way | [ADR 0020](adr/0020-extensions.md), [ADR 0023](adr/0023-extensions-v2.md), [ADR 0024](adr/0024-links-and-embedding.md) |
+| Why it is built this way | [ADR 0020](adr/0020-extensions.md), [ADR 0023](adr/0023-extensions-v2.md), [ADR 0024](adr/0024-links-and-embedding.md), [ADR 0025](adr/0025-the-card-folds.md) |

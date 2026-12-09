@@ -63,6 +63,10 @@ public:
     /// width, the card is laid out and published whenever it changes (GeoEventDetailChanged); 0,
     /// as at first, lays nothing out.
     void setDetail(float width, const nav::Insets& points);
+    /// Whether the detail card is folded to its head, as the person left it: kept as the focus
+    /// moves from item to item, and published as setDetail's are. Pair it with what the folded
+    /// card covers, by setDetail.
+    void setDetailFolded(bool folded);
     /// Whether the view cube and scale bar are drawn. Left out, the cube takes no hover or click.
     void setOverlayShown(bool shown);
     void pointer(const GeoPointerEvent& event);
@@ -402,6 +406,7 @@ private:
     nav::Insets insetPoints_; // as the app gives them
     nav::Insets detailPoints_; // the detail card's, added while an item is focused
     float detailWidth_ = 0.0f;
+    bool detailFolded_ = false;
     std::vector<annotate::Program> programs_;
     std::vector<std::string> takenKeys_;
     float programsWidth_ = 0.0f;

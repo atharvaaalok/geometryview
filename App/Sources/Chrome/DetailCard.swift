@@ -157,6 +157,8 @@ final class PanelView: NSView {
 final class DetailCard: StickerCard {
     /// The content's width, as the engine lays it out: the card's 286 less its border and padding.
     static let contentWidth: CGFloat = 258
+    /// The fold control's target, of kind GeoTargetDetail (gallery/panel.h's kPanelFoldTarget).
+    static let foldTarget: UInt32 = 1
     private static let padding = NSEdgeInsets(top: 12, left: 14, bottom: 14, right: 14)
 
     private let panelView = PanelView()
@@ -164,6 +166,8 @@ final class DetailCard: StickerCard {
     private var height: NSLayoutConstraint!
     /// The facts' Copy (GeoTargetDetail 0); other clicks pass on to the view.
     var onCopy: (() -> Void)?
+    /// The fold control, or the card's head (GeoTargetDetail 1): fold the card, or open it.
+    var onFold: (() -> Void)?
     /// A control of a card a program answered (GeoTargetProgram), with its target.
     var onProgram: ((UInt32) -> Void)?
 
@@ -176,6 +180,10 @@ final class DetailCard: StickerCard {
             }
             if self.panelView.pressedKind == GeoTargetProgram.rawValue {
                 self.onProgram?(target)
+            } else if self.panelView.pressedKind != GeoTargetDetail.rawValue {
+                return
+            } else if target == DetailCard.foldTarget {
+                self.onFold?()
             } else {
                 self.onCopy?()
             }

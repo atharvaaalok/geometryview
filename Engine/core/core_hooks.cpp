@@ -558,14 +558,15 @@ bool Core::cardHeld() {
 
 const gallery::Display* Core::detail(float width, float& height) {
     if ((hooked_ & GeoHookCard) == 0 || !cardAnswered_) {
-        return hooks_->card(width, height);
+        return hooks_->card(width, detailFolded_, height);
     }
     height = 0.0f;
     cardDisplay_.clear();
     if (cardProgram_.empty()) {
         return nullptr; // answered with no card
     }
-    height = annotate::layoutPrograms(cardProgram_, width, cardDisplay_, annotate::kCardPrograms);
+    height = annotate::layoutPrograms(cardProgram_, width, cardDisplay_, annotate::kCardPrograms,
+                                      detailFolded_);
     return cardDisplay_.items().empty() ? nullptr : &cardDisplay_;
 }
 

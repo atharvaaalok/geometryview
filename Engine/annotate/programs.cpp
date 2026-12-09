@@ -408,7 +408,7 @@ std::string programsReport(std::span<const Program> programs) {
 }
 
 float layoutPrograms(std::span<const Program> programs, float width, gallery::Display& out,
-                     u32 first) {
+                     u32 first, std::optional<bool> fold) {
     using namespace gallery;
     constexpr float kControl = 26.0f; // a button's height, as the chrome's pills
     constexpr float kChip = 22.0f;
@@ -447,6 +447,17 @@ float layoutPrograms(std::span<const Program> programs, float width, gallery::Di
         return out;
     };
 
+    // A card's head: its first line, where the fold control stands, through its first panel's
+    // title. Folded, it is all the card lays out.
+    float headLine = -1.0f;
+    bool headed = false;
+    const auto headEnds = [&]() {
+        const float head = std::max(panel.height(), headLine + kPanelFold);
+        panel.fold(*fold, headLine, head);
+        headLine = -1.0f;
+        return head;
+    };
+
     for (u32 p = 0; p < programs.size(); ++p) {
         const Program& program = programs[p];
         if (program.commands.empty() && program.panels.empty() && program.hooks.empty() &&
@@ -457,7 +468,20 @@ float layoutPrograms(std::span<const Program> programs, float width, gallery::Di
             panel.rule();
         }
         panel.block();
-        panel.kind(program.name, program.version);
+        const bool head = fold.has_value() && !headed;
+        if (head) {
+            headed = true;
+            panel.space(gallery::Panel::foldSpace());
+            headLine = panel.height();
+        }
+        panel.kind(program.name, program.version, 0.0f, head ? kPanelFoldRoom : 0.0f);
+        if (head && *fold) {
+            if (!program.panels.empty() && !program.panels[0].title.empty()) {
+                panel.block();
+                panel.text(program.panels[0].title, kPanelTitle, chrome::kInk, 2);
+            }
+            return headEnds();
+        }
         // What it answers in the viewer's place, and where it stands in the person's order:
         // "Answers card, asked first; hover after sim".
         if (!program.hooks.empty()) {
@@ -511,6 +535,9 @@ float layoutPrograms(std::span<const Program> programs, float width, gallery::Di
             panel.block();
             if (!declared.title.empty()) {
                 panel.text(declared.title, kPanelTitle, chrome::kInk, 2);
+            }
+            if (headLine >= 0.0f) {
+                headEnds();
             }
             for (u32 r = 0; r < declared.rows.size(); ++r) {
                 const Row& row = declared.rows[r];
@@ -593,6 +620,9 @@ float layoutPrograms(std::span<const Program> programs, float width, gallery::Di
                 }
                 }
             }
+        }
+        if (headLine >= 0.0f) {
+            headEnds(); // no panel: the head is its first line
         }
     }
     return panel.height();

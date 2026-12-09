@@ -111,7 +111,7 @@ TEST_CASE("the kit shows, focuses and leaves an item through the capabilities al
     CHECK(core.events.back().first == GeoEventFocusChanged);
     CHECK(core.events.back().second == R"({"layer": "s", "item": "a"})");
     float height = 0.0f;
-    CHECK(kit.card(258.0f, height) != nullptr);
+    CHECK(kit.card(258.0f, false, height) != nullptr);
     CHECK(height > 0.0f);
     CHECK(kit.describe(0) == R"({"layer": "s", "item": "a"})");
     CHECK(kit.describe(1) == "{}");

@@ -3087,6 +3087,73 @@ TEST_CASE("the detail card follows the focus, and the focused item is framed cle
     unlink(blob.c_str());
 }
 
+TEST_CASE("the detail card folds to its head as the app asks, and stays folded from item to item") {
+    Rig rig;
+    int bolt = 0;
+    const std::string blob = test::importStepText(test::boltRowStep(bolt), GEO_TEST_WORKER_PATH);
+    openBlob(rig, blob, "/models/row.step");
+    rig.core.resize(800, 600, 2.0f);
+    rig.core.setAnnotations(std::format(R"({{"schema": "geometryview.annotations/1", "id": "row",
+        "title": "Row", "items": [
+          {{"id": "plate", "title": "Plate", "label": "Plate", "body": "Too thin.",
+            "emphasis": [{{"target": {{"names": ["row", "plate"]}}, "tone": "caution"}}]}},
+          {{"id": "bolts", "title": "Bolts", "label": "Bolts", "body": "Three of them.",
+            "emphasis": [{{"target": {{"part": "#{}"}}, "tone": "accent"}}]}}]}})",
+                                        bolt));
+    REQUIRE(rig.core.frame().has_value());
+    rig.core.setDetail(kit::kDetailWidth, {0, 0, 100, 0});
+    const auto has = [&](std::string_view text) {
+        return std::find(rig.host.detailTexts.begin(), rig.host.detailTexts.end(), text) !=
+               rig.host.detailTexts.end();
+    };
+
+    // Open, as at first; folded, its head alone, published again.
+    rig.core.focus("row", "plate");
+    REQUIRE(rig.host.detailShown);
+    CHECK(has("Too thin."));
+    const float whole = rig.host.detailHeight;
+    u32 published = rig.host.detailPublishes;
+    rig.core.setDetailFolded(true);
+    CHECK(rig.host.detailPublishes == published + 1);
+    CHECK(has("1 OF 2"));
+    CHECK(has("Plate"));
+    CHECK_FALSE(has("Too thin."));
+    CHECK_FALSE(has("plate"));
+    CHECK(rig.host.detailHeight < whole);
+
+    // Folded still at the next item, and once the focus leaves and comes back; asking again for
+    // what it is publishes nothing.
+    rig.core.focusStep(1);
+    CHECK(has("Bolts"));
+    CHECK_FALSE(has("Three of them."));
+    rig.core.focus("row", "");
+    CHECK_FALSE(rig.host.detailShown);
+    rig.core.focus("row", "plate");
+    CHECK(has("Plate"));
+    CHECK_FALSE(has("Too thin."));
+    published = rig.host.detailPublishes;
+    rig.core.setDetailFolded(true);
+    CHECK(rig.host.detailPublishes == published);
+
+    // What the app says the folded card covers frames the next item: none here, so the bolts'
+    // pin stands in the middle of the whole 800 pixels.
+    rig.core.setDetail(kit::kDetailWidth, {});
+    rig.core.focusStep(1);
+    rig.core.settleCamera();
+    rig.core.requestFrame();
+    REQUIRE(rig.core.frame().has_value());
+    const auto pin = std::find_if(rig.renderer.labels.begin(), rig.renderer.labels.end(),
+                                  [](const LabelGlyph& g) { return g.cell >= kLabelShapeBase; });
+    REQUIRE(pin != rig.renderer.labels.end());
+    CHECK(pin->origin.x == doctest::Approx(400.0).epsilon(0.08));
+
+    // Opened, all of it again.
+    rig.core.setDetailFolded(false);
+    CHECK(has("Three of them."));
+    CHECK(rig.host.detailHeight > 100.0f);
+    unlink(blob.c_str());
+}
+
 TEST_CASE("pins are laid out, a click on a pin or its label focuses, on a count comes nearer") {
     Rig rig;
     int bolt = 0;

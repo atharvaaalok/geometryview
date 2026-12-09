@@ -463,6 +463,12 @@ void geo_engine_set_focus_context(GeoEngine* engine, GeoFocusContext context);
 void geo_engine_set_detail(GeoEngine* engine, float width, float left, float top, float right,
                            float bottom);
 
+/// Folds the detail card to its head, or opens it whole (0.17): its tone, layer, place among the
+/// items and title, with its fold control (GeoTargetDetail 1) at its first line's end, which the
+/// app answers by calling this. Kept as the focus moves from item to item, a program's card
+/// included; open at first. Give what the folded card covers with geo_engine_set_detail.
+void geo_engine_set_detail_folded(GeoEngine* engine, bool folded);
+
 /// A panel's content as display-list items (gallery.h), in points from the panel's top left.
 typedef struct GeoPanel {
     const GeoGalleryItem* items;

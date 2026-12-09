@@ -371,6 +371,11 @@ final class EngineHandle {
         geo_engine_set_detail(engine, Float(width), 0, 0, Float(right), 0)
     }
 
+    /// Folds the detail card to its head, or opens it whole; kept from item to item.
+    func setDetailFolded(_ folded: Bool) {
+        geo_engine_set_detail_folded(engine, folded)
+    }
+
     /// The focused item's detail card as last laid out, or nil while nothing is focused.
     /// The focused item's facts as the detail card's Copy gives them: a line each, tab-separated.
     func detailFacts() -> String {

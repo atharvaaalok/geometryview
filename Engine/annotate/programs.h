@@ -102,9 +102,11 @@ inline constexpr float kProgramsWidth = 258.0f;
 /// Lays every program's commands and panels out from the top down, `width` points wide, onto
 /// `out`, each control a target (GeoTargetProgram) to hand back to `usePrograms`. Returns the
 /// height. `first` is added to each program's place in its targets: a card a program answers is
-/// laid out apart, as kCardPrograms.
+/// laid out apart, as kCardPrograms. A card has `fold`, whether it is folded: the fold control
+/// stands at its first line's end (gallery::Panel::fold), and folded, the head is all there is:
+/// the first program's name and its first panel's title.
 float layoutPrograms(std::span<const Program> programs, float width, gallery::Display& out,
-                     u32 first = 0);
+                     u32 first = 0, std::optional<bool> fold = std::nullopt);
 
 /// What "Ask first", beside a program asked after another for its hook points, tells: no
 /// program's command could be it, as ids begin with a letter or digit.

@@ -592,6 +592,11 @@ EMSCRIPTEN_KEEPALIVE void geo_web_set_detail(float width, float left, float top,
     web.core->setDetail(width, {left, top, right, bottom});
 }
 
+/// Folds the detail card to its head, or opens it, as geo_engine_set_detail_folded.
+EMSCRIPTEN_KEEPALIVE void geo_web_set_detail_folded(u32 folded) {
+    web.core->setDetailFolded(folded != 0);
+}
+
 /// The detail card as last laid out, as geo_engine_detail: its items, their count, its text and
 /// the text's length into `out`, its height into `height`. 0 while nothing is focused.
 EMSCRIPTEN_KEEPALIVE int geo_web_detail(u32* out, float* height) {

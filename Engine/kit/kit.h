@@ -61,7 +61,7 @@ public:
     std::string hovered() const override;
     void click(u32 mark) override;
     std::string describe(u32 mark) const override;
-    const gallery::Display* card(float width, float& height) override;
+    const gallery::Display* card(float width, bool folded, float& height) override;
     std::string cardText() const override;
 
 private:

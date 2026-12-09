@@ -3,7 +3,7 @@
 **See inside your CAD models, and a whole folder of them at once.** STEP and STL, in your browser,
 on a Mac, on your phone, and from your AI apps.
 
-<img src="https://raw.githubusercontent.com/atharvaaalok/geometryview/v0.16.0/Docs/media/fig1-light.webp" width="680" alt="A turbofan cut along its axis, six stages numbered, in a drafting frame">
+<img src="https://raw.githubusercontent.com/atharvaaalok/geometryview/v0.17.0/Docs/media/fig1-light.webp" width="680" alt="A turbofan cut along its axis, six stages numbered, in a drafting frame">
 
 ## View a model
 
@@ -20,7 +20,7 @@ own, with Vulkan on. Or use the hosted copy:
 Connect a folder and every part in it is drawn to scale, five ways: Plates, Sheet, Ladders, Atlas and
 Catalogue.
 
-<img src="https://raw.githubusercontent.com/atharvaaalok/geometryview/v0.16.0/Docs/media/plates-light.webp" width="680" alt="A folder of 124 parts as a poster, fifteen families each at its own scale">
+<img src="https://raw.githubusercontent.com/atharvaaalok/geometryview/v0.17.0/Docs/media/plates-light.webp" width="680" alt="A folder of 124 parts as a poster, fifteen families each at its own scale">
 
 ## Use it from your AI app
 
@@ -98,8 +98,9 @@ inside them:
         title="bracket.step, in 3D" style="width: 100%; height: 520px; border: 0"></iframe>
 ```
 
-Models and layers come from your own site alone, and only your own site's pages can frame it. See
-[Docs/api/links.md](https://github.com/atharvaaalok/geometryview/blob/main/Docs/api/links.md).
+Models and layers come from your own site alone, and only your own site's pages can frame it. In a
+small frame, add `card=folded`: the focused item's card shows its title alone until the person opens
+it. See [Docs/api/links.md](https://github.com/atharvaaalok/geometryview/blob/main/Docs/api/links.md).
 
 ## Drive it from your own programs
 

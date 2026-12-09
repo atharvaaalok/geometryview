@@ -38,6 +38,12 @@ inline constexpr float kPanelRule = 1.5f;
 /// A tone's dot, and the room it takes before its line's text.
 inline constexpr float kPanelDot = 10.0f;
 inline constexpr float kPanelDotRoom = 17.0f;
+/// A card's fold control (Panel::fold): its round pill, and the room it takes at the right of the
+/// card's first line, with the gap before it.
+inline constexpr float kPanelFold = 20.0f;
+inline constexpr float kPanelFoldRoom = kPanelFold + 8.0f;
+/// The fold control's target, of kind GeoTargetDetail; the detail card's Copy is 0.
+inline constexpr u32 kPanelFoldTarget = 1;
 
 /// Text broken into lines no wider than `width`: at its own line breaks, then between words, and
 /// within a word longer than a line. Spaces are kept but where a line breaks; tabs are spaces, and
@@ -57,8 +63,9 @@ public:
     void rule();
 
     /// The card's kind on the left, after `indent`, in capitals, and `aside` on the right, in the
-    /// same type.
-    void kind(std::string_view text, std::string_view aside = {}, float indent = 0.0f);
+    /// same type, short of `end`: room kept at the line's right end, as for the fold control.
+    void kind(std::string_view text, std::string_view aside = {}, float indent = 0.0f,
+              float end = 0.0f);
     /// Text wrapped to the width, after `indent`, `lines` lines at most, the last cut short with an
     /// ellipsis. Returns the lines it took.
     usize text(std::string_view text, const TextStyle& style, u32 colour, usize lines = 0,
@@ -68,6 +75,14 @@ public:
     /// A row of a key, muted, on the left, in half the width at most, and its value on the right,
     /// in the rest, each cut short with an ellipsis where it doesn't fit.
     void value(std::string_view key, std::string_view value);
+    /// A card's fold control, at the right end of the line that starts at `line`: a round pill
+    /// with a bar while the card is open, to fold it, and a cross while it is folded, to open it.
+    /// The card's head, from its top to `head`, takes the click as well. All of it a target of
+    /// kind GeoTargetDetail, kPanelFoldTarget. Leave the pill room above the line
+    /// (foldSpace) and at its end (kPanelFoldRoom).
+    void fold(bool folded, float line, float head);
+    /// The space to leave above a card's first line for its fold control, which stands taller.
+    static float foldSpace();
 
     float width() const { return width_; }
     /// How far down the panel's content reaches.

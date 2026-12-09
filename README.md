@@ -218,7 +218,8 @@ you: the page shows what an extension does and may reach first, and an AI app ca
 - **Links** open a model with its layers and an item in focus:
   `?import=/examples/bracket.step&layer=/examples/bracket.annotations.json&focus=n1`. Copy the npm
   package's `web/` folder to your own site, and its pages can show the viewer inside them, with
-  `embed=1`: [Docs/api/links.md](Docs/api/links.md).
+  `embed=1`, and the focused item's card folded to its title with `card=folded`:
+  [Docs/api/links.md](Docs/api/links.md).
 
 A layer looks the same on every surface, in every style, and in the pictures AI apps get.
 `geometryview annotate-check` checks one, or a program's drawings, in every view, style and size its
@@ -325,7 +326,7 @@ If you use GeometryView in your research, please cite it:
   title     = {{GeometryView: A STEP and STL viewer for people and AI agents}},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.16.0},
+  version   = {0.17.0},
   doi       = {10.5281/zenodo.24295273},
   url       = {https://github.com/atharvaaalok/geometryview}
 }

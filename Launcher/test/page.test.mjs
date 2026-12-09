@@ -2733,6 +2733,71 @@ test("a link opens a model with the annotation layers it names, an item of them 
   }
 });
 
+test("the detail card folds to its head and opens again, by its control, its head or the keyboard; card=folded " +
+     "asks for it folded, and it stays so from item to item", { skip: !enabled }, async () => {
+  const host = await serveStatic({
+    "/models/ple120_gearbox.step": readFileSync(model),
+    "/models/review.json": siteLayer({ items: [
+      { id: "flange", title: "The flange", tone: "caution", body: "Its bolts are loose.",
+        facts: [{ key: "Torque", value: "12 N m" }],
+        emphasis: [{ target: { names: ["planetary_neugart_ple_3stage", "housing", "output_flange"] }, tone: "caution" }] },
+      { id: "shaft", title: "The shaft", tone: "critical", body: "Too long by 2 mm.",
+        emphasis: [{ target: { names: ["planetary_neugart_ple_3stage", "output", "output_shaft"] }, tone: "critical" }] },
+    ] }),
+  });
+  // The card's lines, whether it is folded, and its fold control as a button says it.
+  const card = `(() => {
+    const d = document.querySelector(".card.detail:not([hidden])");
+    if (!d) return null;
+    const pill = d.querySelector("[data-fold]");
+    return { lines: [...d.querySelectorAll(".detail-content .g-text")].map((n) => n.textContent),
+             folded: d.classList.contains("folded"), role: pill?.getAttribute("role") ?? null,
+             expanded: pill?.getAttribute("aria-expanded") ?? null, help: pill?.title ?? null };
+  })()`;
+  const press = (which) => `(() => {
+    const controls = [...document.querySelectorAll('.detail-content [data-kind="8"][data-target="1"]')];
+    (${JSON.stringify(which)} === "head" ? controls[0] : document.querySelector(".detail-content [data-fold]")).click();
+  })()`;
+  const page = await devtools({ open: `${host.base}/?import=/models/ple120_gearbox.step&layer=/models/review.json&focus=shaft&card=folded` });
+  try {
+    // Asked folded: the head alone, the place, tone and layer, and the title, its control saying it opens.
+    assert.ok(await page.until(`${notesShown}.card === "The shaft"`), JSON.stringify(await page.evaluate(notesShown)));
+    assert.deepEqual(await page.evaluate(card), { lines: ["2 OF 2", "CRITICAL \u00b7 REVIEW", "The shaft"], folded: true,
+                                                  role: "button", expanded: "false", help: "Open the card" });
+
+    // Folded still at the next item, chosen in the list.
+    await page.evaluate(`[...document.querySelectorAll(".tree.notes .row")].find((r) => r.querySelector(".name")?.textContent === "The flange").click()`);
+    assert.ok(await page.until(`${notesShown}.card === "The flange"`));
+    assert.deepEqual((await page.evaluate(card)).lines, ["1 OF 2", "CAUTION \u00b7 REVIEW", "The flange"]);
+
+    // Its control opens it: the body and the facts, with Copy, under the head.
+    await page.evaluate(press("pill"));
+    assert.ok(await page.until(`${card}?.folded === false`));
+    let shown = await page.evaluate(card);
+    assert.deepEqual(shown.lines.slice(0, 4), ["1 OF 2", "CAUTION \u00b7 REVIEW", "The flange", "Its bolts are loose."]);
+    assert.ok(shown.lines.includes("Copy") && shown.lines.includes("12 N m"), JSON.stringify(shown.lines));
+    assert.equal(shown.expanded, "true");
+    assert.equal(shown.help, "Fold the card");
+
+    // Its head folds it; the keyboard, on its control, opens it again.
+    await page.evaluate(press("head"));
+    assert.ok(await page.until(`${card}?.folded === true`));
+    assert.deepEqual((await page.evaluate(card)).lines, ["1 OF 2", "CAUTION \u00b7 REVIEW", "The flange"]);
+    await page.evaluate(`(() => { const pill = document.querySelector(".detail-content [data-fold]"); pill.focus();
+      pill.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`);
+    assert.ok(await page.until(`${card}?.folded === false`));
+    assert.equal(await page.evaluate(`document.activeElement?.dataset.fold !== undefined`), true, "the control keeps the keyboard's focus");
+
+    // Open stays open at the next item, stepped to.
+    await page.evaluate(`window.geometryView.focusStep(1)`);
+    assert.ok(await page.until(`${notesShown}.card === "The shaft"`));
+    assert.ok((await page.evaluate(card)).lines.includes("Too long by 2 mm."));
+  } finally {
+    await leave(page);
+    await host.close();
+  }
+});
+
 test("a model a link opens is kept by its address and contents: changed on the site under the same name and " +
      "size, it is imported again", { skip: !enabled }, async () => {
   // A binary STL of one triangle, its third corner at `z`: the same size whatever `z` is.

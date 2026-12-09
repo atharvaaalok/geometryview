@@ -529,6 +529,12 @@ export class Engine {
     this.#module._geo_web_set_detail(width, left, top, right, bottom);
   }
 
+  // Folds the detail card to its head, or opens it whole: kept as the focus moves from item to
+  // item. A DetailChanged event follows, with the card laid out again.
+  setDetailFolded(folded) {
+    this.#module._geo_web_set_detail_folded(folded ? 1 : 0);
+  }
+
   // The focused item's detail card as last laid out: { items, height, text(item) }, the items a
   // display list's (display-list.js); null while nothing is focused.
   // The focused item's facts as the detail card's Copy gives them: a line each, tab-separated.

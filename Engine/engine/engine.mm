@@ -172,6 +172,7 @@ struct Command {
         SetFocusContext,
         ShowAnnotations,
         SetDetail,
+        SetDetailFolded, // `shown`: whether it is folded
         Ask,
         SetReports,
         SetPrograms,
@@ -737,6 +738,9 @@ struct GeoEngine final : engine::Host {
             case Command::Kind::SetDetail:
                 core->setDetail(command->detail.width, command->detail.insets);
                 break;
+            case Command::Kind::SetDetailFolded:
+                core->setDetailFolded(command->shown);
+                break;
             case Command::Kind::Ask:
                 core->ask(command->ask.ask, command->ask.question, command->ask.x, command->ask.y);
                 break;
@@ -1280,6 +1284,13 @@ void geo_engine_set_detail(GeoEngine* engine, float width, float left, float top
     Command command{};
     command.kind = Command::Kind::SetDetail;
     command.detail = {width, {left, top, right, bottom}};
+    engine->post(command);
+}
+
+void geo_engine_set_detail_folded(GeoEngine* engine, bool folded) {
+    Command command{};
+    command.kind = Command::Kind::SetDetailFolded;
+    command.shown = folded;
     engine->post(command);
 }
 

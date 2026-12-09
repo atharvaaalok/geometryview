@@ -862,6 +862,11 @@ void Core::setDetail(float width, const nav::Insets& points) {
     publishDetail();
 }
 
+void Core::setDetailFolded(bool folded) {
+    detailFolded_ = folded;
+    publishDetail();
+}
+
 // Lays out the focused item's card again and publishes it if it changed, or that there is none.
 void Core::publishDetail() {
     if (detailWidth_ <= 0.0f) {

@@ -15,6 +15,8 @@ final class MainWindow: NSWindow {
     private let structure: StructureCard
     private let selection = SelectionCard()
     private let detail = DetailCard()
+    /// Whether the detail card is folded to its head, for this window.
+    private var detailFolded = false
     // The selection card stands where it always has, or below the detail card while it shows.
     private var selectionAtTop: NSLayoutConstraint?
     private var selectionBelowDetail: NSLayoutConstraint?
@@ -479,6 +481,16 @@ final class MainWindow: NSWindow {
         structure.onHide = { [weak self] in self?.setSidebarHidden(true) }
         // A control of a card a program answered: its program is told.
         detail.onProgram = { [weak self] target in self?.engine.useProgram(target) }
+        // The detail card's fold control and head: it folds to its head, or opens, and stays so as
+        // the focus moves from item to item. Folded, it keeps to the right, the focused item framed
+        // beside it as when it is open.
+        detail.onFold = { [weak self] in
+            guard let self else {
+                return
+            }
+            self.detailFolded.toggle()
+            self.engine.setDetailFolded(self.detailFolded)
+        }
         // The detail card's Copy: the focused item's facts, a line each, tab-separated.
         detail.onCopy = { [weak self] in
             guard let facts = self?.engine.detailFacts(), !facts.isEmpty else {
@@ -2030,9 +2042,14 @@ final class MainWindow: NSWindow {
             // frame it.
             let isolating = environment["GEOMETRYVIEW_SNAPSHOT_ISOLATE"] != nil
             // GEOMETRYVIEW_SNAPSHOT_FOCUS="layer item" focuses an item of a layer shown, as glass
-            // with GEOMETRYVIEW_SNAPSHOT_GLASS set, and waits for the view to frame it.
+            // with GEOMETRYVIEW_SNAPSHOT_GLASS set, its card folded with
+            // GEOMETRYVIEW_SNAPSHOT_FOLDED set, and waits for the view to frame it.
             let focusing = environment["GEOMETRYVIEW_SNAPSHOT_FOCUS"].map {
                 $0.split(separator: " ").map(String.init)
+            }
+            if environment["GEOMETRYVIEW_SNAPSHOT_FOLDED"] != nil {
+                detailFolded = true
+                engine.setDetailFolded(true)
             }
             if let focusing, focusing.count == 2 {
                 if environment["GEOMETRYVIEW_SNAPSHOT_GLASS"] != nil {
