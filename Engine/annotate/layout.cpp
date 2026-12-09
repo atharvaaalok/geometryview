@@ -19,6 +19,7 @@ constexpr float kCrowdLeave = 1.3f;   // a pin in a count leaves it only this mu
 constexpr float kLeaderEms = 1.6f;    // a leader's length, beyond the label's gap
 constexpr float kLeaderPoints = 0.4f; // half a leader's width
 constexpr float kCountEms = 0.82f;    // a count's digits, to the labels' text
+constexpr u32 kTimesSign = 0x00D7;    // before a count's digits
 constexpr float kCapHeight = 0.698f;  // Plex Mono's, in ems: digits stand this high
 constexpr float kSteppedBack = 0.3f;  // the alpha of other items' labels while one is focused
 constexpr float kEdgeRoom = 0.15f;    // ems kept clear round text, for the halo
@@ -913,7 +914,7 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         if (members <= 1) {
             return s.pin;
         }
-        float digits = 1.0f;
+        float digits = 2.0f; // and the times sign before them
         for (u32 m = members; m >= 10; m /= 10) {
             digits += 1.0f;
         }
@@ -1225,6 +1226,113 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         out.labelInks.push_back(textInk(bestCentre, pin.label.size(), s.em));
         return true;
     };
+    std::vector<LabelGlyph> listShapes; // a count's list's tone shapes, over the pins
+    const auto listCount = [&](const Drawn& d) {
+        const Spot& head = spots[d.spot];
+        struct Line {
+            std::vector<u32> codes;
+            u32 mark; // its item's; ~0u for how many more
+            u32 spot; // one of its item's spots
+        };
+        std::vector<Line> lines;
+        std::vector<u32> listed; // the items' marks, each once
+        u32 more = 0;
+        for (u32 k = 0; k < spots.size(); ++k) {
+            const MarkPin& pin = marks.pins[spots[k].pin];
+            if (spots[k].head != d.spot ||
+                std::find(listed.begin(), listed.end(), pin.mark) != listed.end()) {
+                continue;
+            }
+            listed.push_back(pin.mark);
+            if (pin.label.empty() || lines.size() == kCountListLines) {
+                ++more;
+            } else {
+                lines.push_back({pin.label, pin.mark, k});
+            }
+        }
+        if (lines.empty()) {
+            return;
+        }
+        if (more > 0) {
+            if (lines.size() == kCountListLines) {
+                lines.pop_back();
+                ++more;
+            }
+            const std::string text = fmt("+{} more", more);
+            lines.push_back({std::vector<u32>(text.begin(), text.end()), ~0u, d.spot});
+        }
+        usize widest = 0;
+        for (const Line& line : lines) {
+            widest = std::max(widest, line.codes.size());
+        }
+        // Beside the disc, to its right where there is room, else to its left, centred on it,
+        // within the clear view: each item's tone's shape, as the disc shows the strongest
+        // only, then its label; how many more under the labels.
+        const float mark = 0.7f * s.pin, indent = 2.0f * mark + 0.5f * s.gap;
+        const float step = s.height() + s.halo, width = indent + s.width(widest); // a halo apart
+        const bool right = head.at.x + d.radius + s.gap + width <= clear.x1;
+        const float left =
+            right ? head.at.x + d.radius + s.gap : head.at.x - d.radius - s.gap - width;
+        const float tall = step * float(lines.size());
+        const float top =
+            std::clamp(head.at.y - 0.5f * tall, clear.y0, std::max(clear.y0, clear.y1 - tall));
+        const float above = s.capHalf + kEdgeRoom * s.em; // from a line's top to its digits' middle
+        const float alpha = alphaOf(marks.pins[head.pin].mark);
+        for (usize i = 0; i < lines.size(); ++i) {
+            const Line& line = lines[i];
+            const float y = top + float(i) * step + above;
+            const simd_float2 centre{left + indent + 0.5f * s.width(line.codes.size()), y};
+            const Rect box = s.text(centre, line.codes.size());
+            taken.add({left, box.y0, box.x1, box.y1});
+            const MarkPin& pin = marks.pins[spots[line.spot].pin];
+            const u32 ink = inkOf(pin.color, pin.tone, alpha * pin.opacity);
+            texts.push_back({line.codes, centre, s.em,
+                             line.mark != ~0u && pin.shape != 0 ? ink : inks.outline(alpha),
+                             inks.sheet(y, alpha)});
+            if (line.mark == ~0u) {
+                continue;
+            }
+            listShapes.push_back(
+                {.origin = simd_make_float2(left + mark, y),
+                 .end = simd_make_float2(0.0f, 0.0f),
+                 .scale = mark,
+                 .haloWidth = s.halo,
+                 .cell = pin.shape != 0 ? pin.shape : kLabelShapeBase + u32(pin.tone),
+                 .ink = ink,
+                 .halo = inks.sheet(y, alpha),
+                 .bounds = inks.outline(alpha)});
+            // The line the pointer is on, underlined in its item's tone.
+            if (view.countLit == line.mark + 1) {
+                const float under = y + s.capHalf + 0.5f * kDescent * s.em;
+                leaders.push_back({simd_make_float2(box.x0 + kEdgeRoom * s.em, under),
+                                   simd_make_float2(box.x1 - kEdgeRoom * s.em, under), ink,
+                                   inks.sheet(under, alpha)});
+            }
+            // Its hit reaches the disc's and the lines' either side, so the pointer passes from
+            // the count down its list with the list shown all the way.
+            const float reach = d.radius + s.halo; // the disc's hit, as `around` makes it
+            const simd_float4 rect =
+                right ? simd_make_float4(head.at.x + reach, top + float(i) * step, box.x1,
+                                         top + float(i + 1) * step)
+                      : simd_make_float4(left, top + float(i) * step, head.at.x - reach,
+                                         top + float(i + 1) * step);
+            LabelHit hit{rect, line.mark, 1, spots[line.spot].anchors, true};
+            hit.listOf = view.countHover;
+            labelHits.push_back(hit);
+        }
+    };
+    // The count under the pointer lists its items, before any label is laid out, so the labels
+    // keep clear of it: each labelled one's label on a line of its own beside its disc, in rank,
+    // then how many more. The pointer on a line lights its item, and a click there focuses it.
+    if (view.countHover != 0) {
+        const auto hovered = std::find_if(drawn.begin(), drawn.end(), [&](const Drawn& d) {
+            const Spot& spot = spots[d.spot];
+            return spot.members > 1 && marks.pins[spot.pin].mark + 1 == view.countHover;
+        });
+        if (hovered != drawn.end()) {
+            listCount(*hovered);
+        }
+    }
     std::vector<u8> tried(drawn.size(), 0);
     std::vector<u8> labelled(siblings ? marks.items.size() : 0, 0); // an item's label, once
     for (usize i = 0; i < drawn.size(); ++i) {
@@ -1301,11 +1409,15 @@ LabelLayout layoutLabels(const Marks& marks, const LabelView& view, LabelHistory
         out.hits.push_back({around(spot.at, d.radius + s.halo).rect(), pin.mark, spot.members,
                             spot.anchors, false, zoom, spot.pins});
         if (count) {
+            // "×3": how many, never read as an item's label "3", as a bare number would be.
             const std::string digits = std::to_string(spot.members);
-            texts.push_back({std::vector<u32>(digits.begin(), digits.end()), spot.at,
-                             kCountEms * s.em, inks.sheet(spot.at.y, alpha), 0});
+            std::vector<u32> codes{kTimesSign};
+            codes.insert(codes.end(), digits.begin(), digits.end());
+            texts.push_back(
+                {std::move(codes), spot.at, kCountEms * s.em, inks.sheet(spot.at.y, alpha), 0});
         }
     }
+    out.glyphs.insert(out.glyphs.end(), listShapes.begin(), listShapes.end());
     out.hits.insert(out.hits.end(), labelHits.begin(), labelHits.end());
     for (const Text& text : texts) {
         const float halfWidth = 0.5f * float(text.codes.size()) * render::kLabelAdvance * text.em;

@@ -70,6 +70,10 @@ struct LabelView {
     std::span<const simd_float4> sectionPlanes;
     u32 markFocus = 0; // FrameUniforms.markFocus: while an item is focused, others step back
     u32 markHover = 0; // the mark plus one of the pin or label under the pointer, laid out next
+    /// The mark plus one of a count's first item, the count under the pointer or the one whose
+    /// list a line under the pointer is in: its items' labels are listed beside it.
+    u32 countHover = 0;
+    u32 countLit = 0; // the mark plus one of the item whose line of that list is under the pointer
     // The item focused is a drawing's (draw.focus): the drawings' other items step back too.
     bool focusDrawn = false;
     render::StyleName style = render::StyleName::Illustration;
@@ -103,7 +107,13 @@ struct LabelHit {
     u32 pins = 1;
     /// A drawing's fixed text, put where it was given: pins under it are left out, as by the cube.
     bool fixed = false;
+    /// A line of the list a count under the pointer shows, naming one of its items (`mark`): the
+    /// count's first item's mark plus one, so the list stays while the pointer is on it.
+    u32 listOf = 0;
 };
+
+/// The most lines a count's list shows: its items' labels, then how many more there are.
+inline constexpr u32 kCountListLines = 6;
 
 /// The most a click on a count brings the view nearer.
 inline constexpr float kCountZoom = 8.0f;

@@ -639,6 +639,55 @@ test("a program drives the page over the protocol, and hears what the person doe
   }
 });
 
+// Items whose pins crowd show as a count, "×3", never read as an item's label "3"; the pointer on
+// it lists their labels beside it, and a line lights its item and focuses it when chosen
+// (annotations-1.md, "Pins that crowd become a count").
+test("a count lists its items while the pointer is on it, and a line focuses its item", { skip: !enabled }, async () => {
+  const client = await connect({ port: viewer.port, token: viewer.clientToken, client: { name: "e2e" } });
+  const page = await devtools();
+  const heard = { hover: [], focus: [] };
+  for (const event of Object.keys(heard)) client.on(event, (params) => heard[event].push(params));
+  const waitFor = async (check, ms = 5000) => {
+    for (const end = Date.now() + ms; Date.now() < end;) {
+      if (check()) return true;
+      await new Promise((done) => setTimeout(done, 20));
+    }
+    return check();
+  };
+  try {
+    await client.request("subscribe", { events: ["hover", "focus"] });
+    const { min, max } = await client.request("open", { path: model });
+    const middle = min.map((v, k) => (v + max[k]) / 2);
+    // Three items pinned on one spot: no nearer view parts them.
+    const item = (id, label, tone) => ({ id, title: label, label, tone, shapes: [{ kind: "point", at: middle }] });
+    await client.request("layers.set", { schema: "geometryview.annotations/1", id: "crowd", title: "Crowd",
+                                         items: [item("a", "Alpha", "note"), item("b", "Bravo", "critical"),
+                                                 item("c", "Charlie", "caution")] });
+    await page.key("f", "KeyF");
+    await new Promise((done) => setTimeout(done, 800));
+    const view = await client.request("camera.get");
+    const x = view.clear.left + (view.viewport.width - view.clear.left - view.clear.right) / 2;
+    const y = view.clear.top + (view.viewport.height - view.clear.top - view.clear.bottom) / 2;
+    // On the count, then right of it, along its list: three lines a little under 15 points apart,
+    // centred on it, strongest tone first. The middle one is Charlie's, caution.
+    await page.move(x, y);
+    await new Promise((done) => setTimeout(done, 300));
+    heard.hover.length = 0;
+    for (let along = 2; along <= 24; along += 2) await page.move(x + along, y); // never off the list
+    assert.ok(await waitFor(() => heard.hover.some((h) => h.layer === "crowd")), JSON.stringify(heard.hover));
+    assert.deepEqual(heard.hover.filter((h) => h.layer).at(-1), { layer: "crowd", item: "c" });
+    if (process.env.GEOMETRYVIEW_SHOTS) writeFileSync(join(process.env.GEOMETRYVIEW_SHOTS, "count-list.png"), await page.screenshot());
+    // Chosen: its item is focused.
+    await page.click(x + 24, y);
+    assert.ok(await waitFor(() => heard.focus.some((f) => f.item === "c")), JSON.stringify(heard.focus));
+    await client.request("focus", {});
+    await client.request("layers.clear", {});
+  } finally {
+    page.close();
+    client.close();
+  }
+});
+
 // describe's files give their size and hash on the page as everywhere (protocol-1.md): a file
 // imported for the first time, whose cache header the page's engine never read, as well as one
 // opened again from the cache it kept.

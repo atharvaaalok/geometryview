@@ -257,6 +257,7 @@ void Core::updateHover() {
     u32 id = 0;
     u32 cube = 0;
     u32 mark = 0; // an item's pin or label, marks or meshes
+    u32 count = 0; // a count's first item's mark plus one: the count, or a line of its list
     std::optional<nav::SurfaceHit> surface;
     if (cursorInside_) {
         const std::optional<render::PixelHit> pixel = pixelAt(cursorX_, cursorY_);
@@ -265,6 +266,7 @@ void Core::updateHover() {
         }
         if (const annotate::LabelHit* over = labels_.hitAt(float(cursorX_), float(cursorY_))) {
             mark = over->count == 1 ? over->mark + 1 : 0; // a label is no surface to light up
+            count = over->count > 1 ? over->mark + 1 : over->listOf;
         } else if (pixel) {
             mark = markOf(pixel->id);
             if (mark == 0 && (surface = surfaceOf(*pixel, cursorX_, cursorY_))) {
@@ -277,6 +279,10 @@ void Core::updateHover() {
     }
     if (cube != cubeHover_) {
         cubeHover_ = cube;
+        requestFrame();
+    }
+    if (count != countHover_) {
+        countHover_ = count; // its list shows, or goes
         requestFrame();
     }
     // Both before either is said, so passing from an item to a part is said once.
@@ -1216,10 +1222,18 @@ annotate::LabelView Core::labelView(const render::ViewState& view) const {
         .viewport = viewport_,
         .pixelsPerPoint = pixelsPerPoint_,
         .sectionPlanes = {view.uniforms.sectionPlanes, view.uniforms.sectionPlaneCount},
-        .markFocus = drawingFocus_.markFocus,
-        .markHover = markHover_ != 0    ? markHover_
+        // An item lit from a count's list is laid out where it was: previewed as a focus, its pin
+        // would leave the count and take the list from under the pointer; hovered, it would head
+        // the count, which would move. Its parts still show the preview.
+        .markFocus = countHover_ != 0 && markHover_ != 0 && drawingFocus_.markFocus == markHover_
+                         ? 0
+                         : drawingFocus_.markFocus,
+        .markHover = countHover_ != 0   ? 0
+                     : markHover_ != 0  ? markHover_
                      : labelHover_ != 0 ? labelHover_
                                         : ownerHoverMark_,
+        .countHover = countHover_,
+        .countLit = countHover_ != 0 ? markHover_ : 0,
         .focusDrawn = focusDrawn_,
         .style = look_.settings().style,
         .styleData = &look_.style(),

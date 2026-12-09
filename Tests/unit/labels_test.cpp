@@ -467,7 +467,7 @@ TEST_CASE("pins that crowd become a count of them, in the strongest tone among t
     LabelView view = flatView();
     view.viewport = {400, 200}; // a unit is 100 pixels
     const LabelLayout layout = layoutLabels(marks, view);
-    // The count's disc, in the critical tone, its "3"; the lone pin; its label.
+    // The count's disc, in the critical tone, its "×3"; the lone pin; its label.
     const auto count = std::find_if(layout.glyphs.begin(), layout.glyphs.end(),
                                     [](const LabelGlyph& g) { return g.cell == kLabelCircle; });
     REQUIRE(count != layout.glyphs.end());
@@ -507,6 +507,85 @@ TEST_CASE("pins that crowd become a count of them, in the strongest tone among t
     REQUIRE(lastShape != focused.glyphs.rend());
     CHECK(lastShape->cell == u32(kLabelTriangle));
     CHECK((lastShape->ink >> 24) == 255u);
+}
+
+TEST_CASE("a count reads as how many, and lists its items' labels while the pointer is on it") {
+    Marks marks;
+    pin(marks, at(0, 0, 0), "1", Tone::Note);
+    pin(marks, at(0.02, 0, 0), "4", Tone::Critical);
+    pin(marks, at(0, 0.03, 0), "", Tone::Reference); // a pin alone, unlabelled
+    LabelView view = flatView();
+    view.viewport = {400, 200};
+    const LabelLayout layout = layoutLabels(marks, view);
+    // "×3", never a "3" alone, which would read as an item's label.
+    const auto cells = [](const LabelLayout& l, u32 code) {
+        return std::count_if(l.glyphs.begin(), l.glyphs.end(), [&](const LabelGlyph& g) {
+            return g.cell == *render::labelCell(code);
+        });
+    };
+    CHECK(cells(layout, 0x00D7) == 1);
+    CHECK(cells(layout, '3') == 1);
+    const auto count = std::find_if(layout.hits.begin(), layout.hits.end(),
+                                    [](const LabelHit& h) { return h.count == 3; });
+    REQUIRE(count != layout.hits.end());
+    CHECK(std::none_of(layout.hits.begin(), layout.hits.end(),
+                       [](const LabelHit& h) { return h.listOf != 0; }));
+
+    // The pointer on it: its labelled items, a line each in rank, the strongest tone first, then
+    // how many more; each line names its item and the count it lists.
+    view.countHover = count->mark + 1;
+    const LabelLayout listed = layoutLabels(marks, view);
+    std::vector<LabelHit> lines;
+    std::copy_if(listed.hits.begin(), listed.hits.end(), std::back_inserter(lines),
+                 [](const LabelHit& h) { return h.listOf != 0; });
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[0].mark == 1); // "4", critical
+    CHECK(lines[1].mark == 0); // "1"
+    for (const LabelHit& line : lines) {
+        CHECK(line.listOf == count->mark + 1);
+        CHECK(line.label);
+        CHECK(line.count == 1);
+        CHECK(float(line.rect.y) < float(line.rect.w)); // a box: its top above its bottom
+    }
+    CHECK(float(lines[0].rect.y) < float(lines[1].rect.y)); // one under the other
+    CHECK(cells(listed, '+') == 1);                         // "+1 more": the unlabelled one
+    // Each line's item's tone, by its shape, as the disc shows the strongest only.
+    const auto shapes = [](const LabelLayout& l, u32 cell) {
+        return std::count_if(l.glyphs.begin(), l.glyphs.end(),
+                             [&](const LabelGlyph& g) { return g.cell == cell; });
+    };
+    CHECK(shapes(listed, kLabelShapeBase + u32(Tone::Critical)) ==
+          shapes(layout, kLabelShapeBase + u32(Tone::Critical)) + 1);
+    CHECK(shapes(listed, kLabelShapeBase + u32(Tone::Note)) ==
+          shapes(layout, kLabelShapeBase + u32(Tone::Note)) + 1);
+    // The line the pointer is on, underlined.
+    CHECK(shapes(listed, kLabelLine) == shapes(layout, kLabelLine));
+    view.countLit = lines[1].mark + 1;
+    CHECK(shapes(layoutLabels(marks, view), kLabelLine) == shapes(layout, kLabelLine) + 1);
+    view.countLit = 0;
+    // The count stays as it was; its lines' hits meet its own and one another's, so the pointer
+    // passes from it down the list with the list shown all the way.
+    const auto still = std::find_if(listed.hits.begin(), listed.hits.end(),
+                                    [](const LabelHit& h) { return h.count == 3; });
+    REQUIRE(still != listed.hits.end());
+    CHECK(float(still->rect.z) == float(lines[0].rect.x));
+    CHECK(float(lines[0].rect.w) == float(lines[1].rect.y));
+    checkClean(marks, view, listed);
+
+    // Many: five lines, then how many more.
+    Marks many;
+    for (u32 k = 0; k < 9; ++k) {
+        pin(many, at(0.004 * k, 0, 0), std::to_string(k + 1).c_str(), Tone::Note);
+    }
+    const LabelLayout crowd = layoutLabels(many, view);
+    const auto head = std::find_if(crowd.hits.begin(), crowd.hits.end(),
+                                   [](const LabelHit& h) { return h.count == 9; });
+    REQUIRE(head != crowd.hits.end());
+    view.countHover = head->mark + 1;
+    const LabelLayout opened = layoutLabels(many, view);
+    CHECK(std::count_if(opened.hits.begin(), opened.hits.end(),
+                        [](const LabelHit& h) { return h.listOf != 0; }) == kCountListLines - 1);
+    CHECK(cells(opened, '+') == 1); // "+4 more"
 }
 
 TEST_CASE("a count never lies over a pin or count it doesn't count, from any side") {
@@ -974,7 +1053,7 @@ TEST_CASE("a layout comes out the same, byte for byte, natively and in WebAssemb
     // Values crowded by pins step past one; those with nowhere at all are counted, not drawn.
     CHECK(layout.values + layout.crowded == 24);
     CHECK(layout.values > 0);
-    CHECK(hash == 0x329D4288BF709240ull);
+    CHECK(hash == 0x067A4B80E3414795ull);
 }
 
 TEST_CASE("the layout check finds what is wrong, and the turn measures steadiness") {

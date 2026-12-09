@@ -348,11 +348,13 @@ the cards leave clear, out of the view cube's and the scale bar's way:
 - **Longer than 40 characters,** a label is cut to 39 and ends in `…`.
 
 **Pins that crowd become a count:** pins of different items nearer one another than 2 points, edge
-to edge, are drawn as one disc in the strongest tone among them, with the number of items, and no
-labels. Choosing a count
-brings the view nearer, looking the same way, by as much as parts its pins, at most 8 times a
-click. Choosing a count of items on one spot, which no nearer view parts, focuses its first item,
-and `]` steps through the rest.
+to edge, are drawn as one disc in the strongest tone among them, with how many items it holds,
+`×3` (0.15; a bare number before, which read as an item's label), and no labels. With the pointer
+on it (0.15), it lists its items' labels beside it, a line each, strongest tone first, in six lines
+at most, the last saying how many more there are where they don't fit; the pointer on a line lights that item, and choosing the line focuses it.
+Choosing a count brings the view nearer, looking the same way, by as much as parts its pins, at
+most 8 times a click. Choosing a count of items on one spot, which no nearer view parts, focuses
+its first item, and `]` steps through the rest.
 
 **Choosing a pin or its label** focuses its item, as choosing it in the list does; choosing it again
 leaves it. While an item is focused its pin stands alone, out of any count, and is drawn over the
