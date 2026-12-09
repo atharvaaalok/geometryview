@@ -4,9 +4,9 @@ The viewer in a browser opens what its address names: a model, and annotation la
 an item in focus. A page of the viewer's own site can show it inside itself, embedded. Both since
 0.16; `import`, `model` and `sample` are older.
 
-Both work wherever the page is served: on [geometryview.github.io](https://geometryview.github.io/),
-from your own site (below), and from the launcher (`npx geometryview`). Why they are built so:
-[ADR 0024](../adr/0024-links-and-embedding.md).
+Both work wherever the viewer is served: from your own site (below), from the launcher
+(`npx geometryview`), and on [geometryview.github.io](https://geometryview.github.io/) for what
+that site holds. Why they are built so: [ADR 0024](../adr/0024-links-and-embedding.md).
 
 ## A link to a model and its layers
 

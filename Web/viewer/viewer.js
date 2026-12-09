@@ -1715,7 +1715,8 @@ function fixtureAt(path, what = "model") {
 }
 
 // A file a link names, at `at` on the page's own site, as a file named `name`, dated as the site
-// dates it. One the site sends on to another site isn't asked for there.
+// dates it. One the site sends on to another site isn't asked for there; a layer the site says is
+// past 16 MB isn't read.
 async function fetchLinked(at, name, what = "model") {
   let response;
   try {
@@ -1728,6 +1729,10 @@ async function fetchLinked(at, name, what = "model") {
                     "site alone.");
   }
   if (!response.ok) throw new Error(`${name} could not be read: the site answered ${response.status}.`);
+  if (what === "layer" && Number(response.headers.get("Content-Length")) > kLayerBytes) {
+    response.body?.cancel().catch(() => {});
+    throw new Error(`${name} is larger than a layer can be (16 MB).`);
+  }
   const modified = Date.parse(response.headers.get("Last-Modified") ?? "");
   return new File([await response.blob()], name, { lastModified: Number.isFinite(modified) ? modified : 1 });
 }
