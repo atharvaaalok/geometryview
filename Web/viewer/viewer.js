@@ -2,7 +2,10 @@
 // out as the Mac app lays out its window.
 //
 // viewer/?model=<fixture>        opens <fixtures>/<fixture>.geoblob (fixtures= moves the folder, on
-//                                the page's own origin)
+//                                the page's own origin); import=<file> imports a STEP or STL file
+// viewer/?import=…&layer=<file>&focus=<item>
+//                                shows annotation layers over it, an item focused (Links, below)
+// viewer/?embed=1&…              shown in a frame of a page of its own site (Docs/api/links.md)
 // viewer/?sample=<id>            opens a sample from samples/index.json, where the copy has them
 // viewer/?test=idle&label=...    runs a scripted check and posts its report (self-tests.js)
 
@@ -29,16 +32,38 @@ import { DetailCard, DropZone, HoldHint, HoverChip, HtmlPanels, Look, LookCard, 
 import { el, formatNumber } from "./ui.js";
 
 const params = new URLSearchParams(location.search);
-// The viewer runs on a page of its own, never inside another page's frame: framed, it says so,
-// with a link that opens it on its own, and starts nothing. Served by the launcher, or through its
-// service worker, its headers keep it from being framed at all.
-if (window.top !== window.self) {
+// The viewer runs on a page of its own, unless a page of its own site frames it and asks to
+// (?embed=1): framed otherwise, it says so, with a link that opens it on its own, and starts
+// nothing. Served by the launcher, or through its service worker, its headers say the same, so the
+// browser keeps any other page from framing it at all.
+const embed = params.get("embed") === "1";
+const framed = window.top !== window.self;
+// Whether every page around this one is of its own site: one of another site, or of none (a
+// sandboxed frame), can't be read, and isn't.
+function framedByOwnSite() {
+  try {
+    for (let page = window; page !== page.top; page = page.parent) {
+      if (page.parent.location.origin !== location.origin) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+if (framed && !(embed && framedByOwnSite())) {
   document.body.replaceChildren(el("p.framed", {}, [
     "GeometryView runs on a page of its own, not inside another. ",
     el("a", { href: location.href, target: "_blank", rel: "noopener", text: "Open GeometryView" }),
   ]));
   await new Promise(() => {});
 }
+// Embedded, the viewer shows the model and layers its link names, and the ways to look at them:
+// no Library, no files opened or dropped, no extensions, no launcher, and nothing in the browser's
+// history, which is the page's around it.
+document.body.classList.toggle("embed", embed);
+// The launcher's token, where it opened this page: an embedded viewer is its site's, not a
+// launcher's, so it never becomes the viewer programs drive.
+const launcherToken = embed ? null : params.get("token");
 // The scripted checks, fetched as the page starts, only when asked for (?test=): they import what
 // they read of the page from it, so they start in the same turn as the page finishes starting.
 const selfTests = params.has("test") ? import("./self-tests.js") : null;
@@ -50,11 +75,14 @@ addEventListener("unhandledrejection", (e) => errors.push(String(e.reason?.stack
 // the page's own adds them. The page reloads once, to be served through it, before starting.
 async function isolate() {
   if (self.crossOriginIsolated || !self.isSecureContext || !("serviceWorker" in navigator)) return;
-  if (params.has("token") || window.webkit?.messageHandlers?.shell) return;
+  if (launcherToken || window.webkit?.messageHandlers?.shell) return;
   try {
     await navigator.serviceWorker.register("isolation-worker.js");
     // Served through it already, but not isolated: this browser can't be, so go on without threads.
     if (navigator.serviceWorker.controller || sessionStorage.getItem("isolation-reload")) return;
+    // In a frame, the viewer is isolated only where the page around it is, which its headers
+    // can't make so: a reload would bring nothing. The worker serves it from the next visit on.
+    if (framed) return;
     sessionStorage.setItem("isolation-reload", "1");
     await navigator.serviceWorker.ready;
   } catch {
@@ -110,7 +138,7 @@ const waitForReport = (id) => new Promise((resolve) => {
 // Where the Library's folders and recent files come from.
 const libraryStore = new LibraryStore({ backend: params.get("backend") ?? undefined });
 const status = new StatusCard({ onOpen: () => chooseFile(false), onConnect: () => connectFolder(),
-                                canConnect: libraryStore.canConnect, phone });
+                                canConnect: libraryStore.canConnect, phone, embedded: embed });
 document.body.append(status.element);
 // Packs the meshes the engine asks for, an annotation layer's and the programs' drawings', in one
 // import worker kept for them while they keep coming, a request at a time: { done, a promise of
@@ -276,11 +304,12 @@ let sendProtocolEvent = () => {}; // to the launcher, once the bridge is connect
 // The tree and library card: a sheet opened when wanted on a phone; on a desktop open unless put
 // away, which the page remembers.
 const kSidebarHidden = "sidebar.hidden";
-let panelOpen = !phone && !(() => {
+// Embedded, it is open where there is room for the view beside it, and isn't remembered.
+let panelOpen = !phone && (embed ? innerWidth >= 1000 : !(() => {
   try { return localStorage.getItem(kSidebarHidden) === "1"; } catch { return false; }
-})();
+})());
 document.body.classList.toggle("sidebar-hidden", !phone && !panelOpen);
-let showingLibrary = true; // which card the sidebar shows when open
+let showingLibrary = !embed; // which card the sidebar shows when open
 // The gallery, made when a folder's is first shown (gallery.js).
 let gallery = null;
 let galleryShown = false;
@@ -307,6 +336,12 @@ const masthead = new Masthead();
 masthead.onClose = () => (galleryShown ? leaveGalleryForWhatIsOpen() : closeFiles());
 masthead.onBack = () => goBack();
 masthead.onForward = () => goForward();
+// Embedded: the same link, without embed=1, shows what this view shows on a page of its own.
+if (embed) {
+  const own = new URL(location.href);
+  own.searchParams.delete("embed");
+  masthead.embed(framed ? own.href : null);
+}
 // How the rest of the model shows while an annotation item is focused, as the card's footer last
 // set it: quiet, glass or hidden.
 const kFocusContexts = ["quiet", "glass", "hidden"];
@@ -328,6 +363,7 @@ const structure = new StructureCard(engine, {
 });
 structure.context = savedContext;
 engine.setFocusContext(kFocusContexts[savedContext]);
+if (embed) structure.embed();
 const library = new LibraryCard(libraryStore, {
   open: (row, add) => openFromFolder(row, add),
   reopen: (entry, add) => reopenRecent(entry, add),
@@ -381,6 +417,7 @@ const toolbar = new Toolbar({
   onParts: () => setPanelOpen(!panelOpen, phone ? names.length === 0 : showingLibrary),
   onCopyPicture: () => copyPicture(),
   onSavePicture: () => savePicture(),
+  embedded: embed,
 });
 const galleryToolbar = new GalleryToolbar({
   view: (view) => gallery?.setView(view),
@@ -472,7 +509,7 @@ addEventListener("keydown", (e) => {
 }, { capture: true });
 // ⌘O opens files, ⇧⌘O adds them to what is shown, ⌥⌘O connects a folder: the Mac's keys.
 addEventListener("keydown", (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.code === "KeyO") {
+  if (!embed && (e.metaKey || e.ctrlKey) && e.code === "KeyO") {
     e.preventDefault();
     if (e.altKey) connectFolder();
     else chooseFile(e.shiftKey);
@@ -1022,6 +1059,7 @@ function visited() {
 
 // The browser's history follows the page's: a new entry for a new step, or a move to the one beside.
 function moved(move) {
+  if (embed) return; // the history is the page's around it
   try {
     if (move === "new") {
       const step = navigation.current;
@@ -1138,7 +1176,11 @@ async function walkTo(index) {
 function setPanelOpen(open, library = showingLibrary) {
   panelOpen = open;
   if (!phone) {
-    try { localStorage.setItem(kSidebarHidden, open ? "0" : "1"); } catch { /* kept for this visit only */ }
+    try {
+      if (!embed) localStorage.setItem(kSidebarHidden, open ? "0" : "1");
+    } catch {
+      // kept for this visit only
+    }
     document.body.classList.toggle("sidebar-hidden", !open);
     fitToolbar();
     if (gallery && !gallery.poster) gallery.view.setInsets(galleryInsets());
@@ -1169,15 +1211,20 @@ function showEmpty() {
   library.element.hidden = true;
   // The Library once it is listed, unless a card shows by then; also when the page opened with
   // a file, as on the Mac.
-  libraryEntries().then((kept) => library.refresh(kept)).then(() => {
-    if (panelOpen && library.element.hidden && structure.element.hidden) showLibrary(true);
-  });
+  if (embed) {
+    if (panelOpen) showLibrary(false); // the structure card, which the model fills as it comes
+  } else {
+    libraryEntries().then((kept) => library.refresh(kept)).then(() => {
+      if (panelOpen && library.element.hidden && structure.element.hidden) showLibrary(true);
+    });
+  }
   updateInsets();
   toolbar.update({ hasSelection: false, hasModel: false });
 }
 
 // The Library card, or the structure card; the latter says so when nothing is open.
 function showLibrary(show) {
+  if (embed) show = false; // no Library: the structure card, with the model's parts and layers
   showingLibrary = show;
   library.element.hidden = !show || !panelOpen;
   structure.element.hidden = show || !panelOpen;
@@ -1262,8 +1309,9 @@ async function reopenRecent(entry, add) {
 // Puts what opened at the top of Recent. Kept imports of files that fall off are deleted, unless
 // they are open, so what this browser keeps stays as Recent names.
 async function rememberOpened(name) {
-  // A check of extensions on a person's own phone leaves their Recent as it was.
-  if (!name || params.get("test") === "extensions") return;
+  // A check of extensions on a person's own phone leaves their Recent as it was; an embedded
+  // viewer's model is its page's, not one the person opened.
+  if (!name || embed || params.get("test") === "extensions") return;
   const source = sources.get(name) ?? {};
   const entry = { key: name, name, where: source.where ?? "Kept in this browser", openedAt: Date.now() };
   if (keys.has(name)) entry.cacheKey = keys.get(name);
@@ -1442,14 +1490,14 @@ function stlImportBytes(file) {
 const kPhoneImportBudget = 1.2 * 1024 ** 3;
 
 // `original` is where the file can be read again: itself, on disk, or for one fetched into memory
-// the URL it came from, or nothing.
-function importFile(file, add, original = file) {
-  noteOpening(file.name, add, (again) => importFile(file, again, original));
+// the URL it came from, or nothing. `origin` is where it came from, for its kept import's key.
+function importFile(file, add, original = file, origin = originOf(file)) {
+  noteOpening(file.name, add, (again) => importFile(file, again, original, origin));
   if (!/\.stl$/i.test(file.name)) stepSources.set(file.name, file);
   if (!add) openSources.clear();
   if (original) openSources.set(file.name, original);
   importing = importers.live(`open-${nextJob++}`, async (signal) => {
-    const key = await keyFor(file);
+    const key = await keyFor(file, origin);
     keys.set(file.name, key);
     // Kept before by key, or by name before keys were kept.
     const cached = (await keptImport(key, engine.cacheVersion))?.blob ?? await cachedImport(file);
@@ -1606,13 +1654,17 @@ let importStarted = 0;
 
 // Dropping files: holding ⌘ adds them to what is shown.
 let dragDepth = 0;
+// Embedded, nothing opens from a drop, and the browser doesn't open the file in the view's place.
 addEventListener("dragenter", (e) => {
-  if (![...e.dataTransfer.types].includes("Files")) return;
+  if (embed || ![...e.dataTransfer.types].includes("Files")) return;
   e.preventDefault();
   dragDepth += 1;
   dropZone.element.hidden = false;
 });
-addEventListener("dragover", (e) => e.preventDefault());
+addEventListener("dragover", (e) => {
+  e.preventDefault();
+  if (embed) e.dataTransfer.dropEffect = "none";
+});
 addEventListener("dragleave", () => {
   dragDepth = Math.max(0, dragDepth - 1);
   if (dragDepth === 0) dropZone.element.hidden = true;
@@ -1620,6 +1672,7 @@ addEventListener("dragleave", () => {
 // Files open; folders connect. The drop's items are read at once, as browsers require.
 addEventListener("drop", async (e) => {
   e.preventDefault();
+  if (embed) return;
   dragDepth = 0;
   dropZone.element.hidden = true;
   const add = e.metaKey || e.ctrlKey;
@@ -1629,43 +1682,188 @@ addEventListener("drop", async (e) => {
   if (files.length > 0) await openFiles(files.map((f) => f.file), add);
 });
 
-// The fixtures are beside the page when served from the build, and in the spike's folder in the
-// iOS shell, which passes fixtures=/spike/fixtures/. A link opens them from the page's own origin
-// alone: one naming a fixture elsewhere opens nothing.
+// ---- Links -------------------------------------------------------------------------------------
+
+// A link opens a model, and annotation layers over it, from the page's own site alone:
+//   import=<path>   a STEP or STL file, imported as a file the person opened would be
+//   model=<path>    a cache file, <path>.geoblob
+//   layer=<path>    an annotation layer, shown over the model once it is in, as a layer file opened
+//                   with it shows; repeated for more than one
+//   focus=<id>      an item of those layers, focused as choosing it in their list focuses it
+// Each path is read as a link from the fixtures folder: relative to it, or from the site's root
+// with a leading /. The folder is fixtures/ beside the page, where the build serves its fixtures,
+// unless fixtures= names another, as the iOS shell's checks name /spike/fixtures/. A path that
+// leads to another site opens nothing, and nothing is asked of that site.
 const model = params.get("model") ?? params.get("import");
 const fixtures = params.get("fixtures") ?? "fixtures/";
+const linkLayers = params.getAll("layer");
+const linkFocus = params.get("focus");
 
-/// A fixture's address, on the page's own origin; throws for one elsewhere.
-function fixtureAt(path) {
+// Whether `url` is on the page's own site.
+const ownSite = (url) => url?.protocol === location.protocol && url?.host === location.host;
+
+/// The address of a file a link names, a model or (`what`) a layer, on the page's own site; throws
+/// for one elsewhere.
+function fixtureAt(path, what = "model") {
   let url = null;
-  try { url = new URL(`${fixtures}${path}`, location.href); } catch { /* refused below */ }
-  if (url?.protocol !== location.protocol || url?.host !== location.host) {
-    throw new Error("This link names a model on another site: GeometryView opens a link's models from its own " +
+  try { url = new URL(path, new URL(fixtures, location.href)); } catch { /* refused below */ }
+  if (!ownSite(url)) {
+    throw new Error(`This link names a ${what} on another site: GeometryView opens a link's ${what}s from its own ` +
                     "site alone.");
   }
   return url.href;
 }
 
-// Forgets what was kept of a fixture imported before, as `fresh` asks, so it imports again: its own
-// kept import, and an older one by its name only if that was the fixture's too. A file of the same
-// name the person opened keeps its own.
-async function forgetFixture(file) {
+// A file a link names, at `at` on the page's own site, as a file named `name`, dated as the site
+// dates it. One the site sends on to another site isn't asked for there.
+async function fetchLinked(at, name, what = "model") {
+  let response;
+  try {
+    response = await fetch(at, { mode: "same-origin" });
+  } catch {
+    throw new Error(`${name} could not be read from this site.`);
+  }
+  if (!ownSite(new URL(response.url || at))) {
+    throw new Error(`This link names a ${what} on another site: GeometryView opens a link's ${what}s from its own ` +
+                    "site alone.");
+  }
+  if (!response.ok) throw new Error(`${name} could not be read: the site answered ${response.status}.`);
+  const modified = Date.parse(response.headers.get("Last-Modified") ?? "");
+  return new File([await response.blob()], name, { lastModified: Number.isFinite(modified) ? modified : 1 });
+}
+
+// A file a link opened, by its address and its contents, for its kept import's key: one changed
+// on the site is imported again, though its name and size stay the same. Read 8 MB at a time, so a
+// large file isn't held twice.
+async function linkOrigin(at, file) {
+  const kPiece = 8 << 20;
+  const pieces = new Uint8Array(Math.ceil(file.size / kPiece) * 32);
+  for (let from = 0, n = 0; from < file.size; from += kPiece, n += 1) {
+    const piece = await file.slice(from, from + kPiece).arrayBuffer();
+    pieces.set(new Uint8Array(await crypto.subtle.digest("SHA-256", piece)), n * 32);
+  }
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", pieces));
+  const hex = [...digest.subarray(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return { source: "link", path: `${at}#${hex}` };
+}
+
+// The last part of a path, for a file's name.
+function lastPart(path) {
+  const last = new URL(path).pathname.split("/").pop() || "file";
+  try {
+    return decodeURIComponent(last);
+  } catch {
+    return last; // not percent-encoded text: as it is
+  }
+}
+
+// Forgets what was kept of a file a link imported before, as `fresh` asks, so it imports again:
+// its own kept import, one kept by name alone before links kept by contents, and an older one by
+// its name only if that was the link's too. A file of the same name the person opened keeps its own.
+async function forgetFixture(file, origin) {
+  await forgetKeptKey(await keyFor(file, origin));
   await forgetKeptKey(await keyFor(file, { source: "file", path: file.name }));
   if (await cachedImport(file)) await forgetKept(file.name);
 }
 
+// Opens a model with `start`, which gives its import's result, or null for a cache file; then, once
+// it is in, shows `layers` ([{ at, name }]) over it and focuses `focus`.
+async function openWithLayers(start, layers, focus) {
+  if (layers.length === 0 && !focus) return start();
+  const ready = waitFor(Events.SceneReady);
+  const result = await start();
+  if (result?.type === "failed") return result;
+  const event = await ready;
+  if (event.kind !== Events.Failed) await showLinkedLayers(layers, focus);
+  return result;
+}
+
+// Shows layers a link names, in order, each as a layer file opened with its model shows, or why
+// one isn't ({ refused }); then focuses the item `focus` names, in the first of them that has it,
+// once its report has come.
+async function showLinkedLayers(layers, focus) {
+  const reports = new Map(); // a layer's id to its report, as they come
+  const hear = (event) => {
+    if (event.kind !== Events.Annotations) return;
+    try {
+      const report = JSON.parse(event.message);
+      if (typeof report?.layer === "string") reports.set(report.layer, report);
+    } catch {
+      // not a report
+    }
+  };
+  listeners.add(hear);
+  try {
+    const shown = []; // { id, items }
+    for (const { at, name, refused } of layers) {
+      if (refused) {
+        status.showLayerFailure(refused);
+        continue;
+      }
+      let file;
+      try {
+        file = await fetchLinked(at, name, "layer");
+      } catch (error) {
+        status.showLayerFailure(error.message);
+        continue;
+      }
+      if (file.size > kLayerBytes) {
+        status.showLayerFailure(`${name} is larger than a layer can be (16 MB).`);
+        continue;
+      }
+      const id = await besideLayers.showFile(file, `\n${at}`);
+      let items = [];
+      try {
+        items = JSON.parse(await file.text())?.items ?? [];
+      } catch {
+        // the engine says what is wrong with it
+      }
+      if (id) shown.push({ id, items: Array.isArray(items) ? items : [] });
+    }
+    if (!focus) return;
+    const holder = shown.find(({ items }) => items.some((item) => item?.id === focus));
+    if (!holder) {
+      status.showLayerFailure(`No layer this link names has an item ${focus}.`);
+      return;
+    }
+    // Its targets resolve once the faces they name are read: up to 15 seconds for a large file.
+    for (let waited = 0; !reports.has(holder.id) && waited < 15_000; waited += 50) await sleep(50);
+    if (typeof reports.get(holder.id)?.refused === "string") return; // said already
+    const focusedNow = waitFor(Events.FocusChanged);
+    engine.focus(holder.id, focus);
+    const event = await Promise.race([focusedNow, sleep(2000).then(() => null)]);
+    if (!event?.message) status.showLayerFailure(`The item ${focus} could not be focused.`);
+  } finally {
+    listeners.delete(hear);
+  }
+}
+
+// The layers this link names, where they are, or why one isn't read: said once the model is in.
+const linkedLayers = linkLayers.map((path) => {
+  try {
+    const at = fixtureAt(path, "layer");
+    return { at, name: lastPart(at) };
+  } catch (error) {
+    return { refused: error.message };
+  }
+});
+// Layers and a focus with nothing to show them over: said, rather than nothing.
+if ((linkedLayers.length > 0 || linkFocus) && !model && !params.has("sample")) {
+  status.showLayerFailure("This link names a layer but no model: name the model too, with import=.");
+}
+
 try {
   if (params.has("import")) {
-    // A fixture imported as a dropped file would be: import=step/ple120.step.
-    const path = params.get("import");
-    const at = fixtureAt(path);
-    const response = await fetch(at);
-    const file = new File([await response.blob()], path.split("/").pop(), { lastModified: 1 });
-    if (params.has("fresh")) await forgetFixture(file);
+    // A file imported as a dropped file would be: import=step/ple120.step.
+    const at = fixtureAt(params.get("import"));
+    const file = await fetchLinked(at, lastPart(at));
+    const origin = await linkOrigin(at, file);
+    if (params.has("fresh")) await forgetFixture(file, origin);
     importStarted = performance.now();
-    importFile(file, false, at);
+    openWithLayers(() => importFile(file, false, at, origin), linkedLayers, linkFocus);
   } else if (model) {
-    openCache(fixtureAt(`${model}.geoblob`), `${model}.geoblob`, false);
+    const at = fixtureAt(`${model}.geoblob`);
+    openWithLayers(() => { openCache(at, `${model}.geoblob`, false); return null; }, linkedLayers, linkFocus);
   }
 } catch (error) {
   status.showFailure(error.message);
@@ -1680,10 +1878,23 @@ const samples = fetch("samples/index.json")
   .then((index) => index.samples ?? [], () => []);
 samples.then((list) => status.setSamples(list, (sample) => openSample(sample)));
 
-// Downloads a sample, saying how far it has got, then opens it as a file the person chose.
-async function openSample(sample) {
+// Downloads a sample, saying how far it has got, then opens it as a file the person chose, with
+// the layers its entry lists over it, and `layers` and `focus` a link adds.
+async function openSample(sample, { layers = [], focus = null } = {}) {
+  let own = [];
   try {
-    const response = await fetch(`samples/${sample.file}`);
+    const folder = new URL("samples/", location.href);
+    own = (Array.isArray(sample.layers) ? sample.layers : []).map((path) => {
+      const url = new URL(String(path), folder);
+      return ownSite(url) ? { at: url.href, name: lastPart(url.href) }
+                          : { refused: `The sample ${sample.name} names a layer on another site.` };
+    });
+  } catch {
+    own = [{ refused: `The sample ${sample.name} names a layer that isn't a path.` }];
+  }
+  try {
+    const at = new URL(`samples/${sample.file}`, location.href).href;
+    const response = await fetch(at);
     if (!response.ok) throw new Error(`the server answered ${response.status}`);
     // The index's size, since a compressed response's length is not the file's.
     const total = sample.size || Number(response.headers.get("Content-Length"));
@@ -1699,7 +1910,9 @@ async function openSample(sample) {
         shown = performance.now();
       }
     }
-    await importFile(new File(chunks, sample.file, { lastModified: 1 }), false, null);
+    const file = new File(chunks, sample.file, { lastModified: 1 });
+    const origin = await linkOrigin(at, file);
+    await openWithLayers(() => importFile(file, false, null, origin), [...own, ...layers], focus);
   } catch (error) {
     status.showFailure(`${sample.name} could not be downloaded: ${error.message}.`);
   }
@@ -1707,7 +1920,8 @@ async function openSample(sample) {
 
 if (params.has("sample")) {
   const sample = (await samples).find((each) => each.id === params.get("sample"));
-  if (sample) openSample(sample);
+  if (sample) openSample(sample, { layers: linkedLayers, focus: linkFocus });
+  else status.showFailure(`This site has no sample ${params.get("sample")}.`);
 }
 
 // In the iOS shell: documents the person opens from Files or the share sheet arrive here.
@@ -1731,10 +1945,10 @@ window.webkit?.messageHandlers?.shell?.postMessage({ ready: true });
 // Opened by the launcher: take the AI app's requests.
 let handlers = null;
 let launcherBridge = null;
-if (params.has("token")) {
+if (launcherToken) {
   const { connectBridge } = await import("./bridge.js");
   handlers = bridgeHandlers();
-  const bridge = connectBridge(params.get("token"), handlers, { left: programsLeft });
+  const bridge = connectBridge(launcherToken, handlers, { left: programsLeft });
   launcherBridge = bridge;
   sendProtocolEvent = (event, params) => bridge.emit(event, params);
 }
@@ -1782,8 +1996,8 @@ async function openExtensionsPage(tab) {
     if (host) return host;
     const { ExtensionHost, handlersRequest, launcherConnection, pageHub } = await import("./extensions.js");
     let connect;
-    if (params.has("token")) {
-      connect = launcherConnection(params.get("token"));
+    if (launcherToken) {
+      connect = launcherConnection(launcherToken);
     } else {
       handlers ??= bridgeHandlers();
       const store = () => import("./extensions-store.js");
@@ -1823,7 +2037,7 @@ async function openExtensionsPage(tab) {
     },
   };
   // Without a launcher, the packages this page keeps itself run, once there are some.
-  if (!params.has("token") && !params.has("safe") && !params.has("test")) {
+  if (!launcherToken && !embed && !params.has("safe") && !params.has("test")) {
     const { anyInstalled } = await import("./extensions-store.js");
     if (anyInstalled()) runPagePackages().catch((error) => console.warn("Extensions:", error.message));
   }
@@ -1841,8 +2055,9 @@ async function runPagePackages() {
 }
 
 // A link to an extension, `?extension=<id>`, as the hosted site's gallery gives one: the
-// Extensions page, on its entry in the person's catalogues, where they install it or don't.
-if (/^[a-z0-9-]+(\.[a-z0-9-]+){1,7}$/.test(params.get("extension") ?? "")) {
+// Extensions page, on its entry in the person's catalogues, where they install it or don't. Not
+// where the viewer is embedded, which has no Extensions page.
+if (!embed && /^[a-z0-9-]+(\.[a-z0-9-]+){1,7}$/.test(params.get("extension") ?? "")) {
   theExtensionsPage().then((page) => page.show(params.get("extension")))
     .catch((error) => console.warn("Extensions:", error.message));
 }

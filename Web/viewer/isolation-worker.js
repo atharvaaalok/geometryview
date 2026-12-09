@@ -3,7 +3,8 @@
 // the page's own origin. Served with the headers already, by the launcher, the page never
 // registers it. Everything the page loads is its own, so require-corp blocks nothing.
 //
-// A page it serves is never framed, as the launcher's are not: the frames extensions run and show
+// A page it serves is framed by no other page, as the launcher's are not, unless its address asks
+// to be embedded (embed=1): then by pages of its own site alone. The frames extensions run and show
 // panels in are the viewer's own, and no service worker sees their navigations anyway.
 const kFramed = new Set(["extension-frame.html", "extension-panel.html"]);
 
@@ -20,9 +21,11 @@ self.addEventListener("fetch", (event) => {
     headers.set("Cross-Origin-Opener-Policy", "same-origin");
     headers.set("Cross-Origin-Embedder-Policy", "require-corp");
     headers.set("Cross-Origin-Resource-Policy", "same-origin");
-    if (request.mode === "navigate" && !kFramed.has(new URL(request.url).pathname.split("/").pop())) {
-      headers.set("Content-Security-Policy", "frame-ancestors 'none'");
-      headers.set("X-Frame-Options", "DENY");
+    const url = new URL(request.url);
+    if (request.mode === "navigate" && !kFramed.has(url.pathname.split("/").pop())) {
+      const embed = url.searchParams.get("embed") === "1";
+      headers.set("Content-Security-Policy", embed ? "frame-ancestors 'self'" : "frame-ancestors 'none'");
+      headers.set("X-Frame-Options", embed ? "SAMEORIGIN" : "DENY");
     }
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   }));

@@ -31,6 +31,7 @@ export const iconMarkup = {
   file: `<path d="M4 1.75h5.25L12.5 5v9.25H4z"/><path d="M9.25 1.75V5h3.25"/>`,
   plus: `<path d="M8 3v10M3 8h10"/>`,
   close: `<path d="M4 4l8 8M12 4l-8 8"/>`,
+  external: `<path d="M9 2.5h4.5V7M13.5 2.5L7.5 8.5M11.5 9.5v4h-9v-9h4"/>`,
   parts: `<path d="M3 4h10M3 8h10M3 12h10"/>`,
   sidebar: `<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5"/><path d="M6.25 2.75v10.5"/>`,
   camera: `<path d="M2 5.25h2.75L6 3.5h4l1.25 1.75H14v7.5H2z"/><circle cx="8" cy="8.75" r="2.5"/>`,
