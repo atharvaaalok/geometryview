@@ -181,9 +181,12 @@ Six emphasis levels, from strongest to weakest:
 for its own sheet. The tables are checked for contrast against the sheet, the quiet look, selection,
 the hide tint, and one another. A pin shows its tone by its shape as well as its colour.
 
-**While a layer tones anything, what it doesn't tone is quiet:** the style's plain look, the same
-for every part, so the tones stand out. The person's own colour mode comes back when the layer is
-cleared. Selection shows over a tone; hover and the hide tint draw over both. A section's cut face
+**While a layer tones anything, what it doesn't tone is quiet:** the style's plain look, with a
+trace of each part's own colour in the person's colour mode, a quarter of the way to it, so the
+tones stand out and the parts still tell apart (0.15; before, the same plain look for every
+part). The style's finish stays the quiet one, and in styles that draw every part alike
+(blueprint, technical) it is the plain look alone. The person's own colour mode comes back when
+the layer is cleared. Selection shows over a tone; hover and the hide tint draw over both. A section's cut face
 takes its part's tone, never a toned face's.
 
 **Where two items or two layers tone the same part or face, the stronger tone wins,** whatever order
@@ -397,8 +400,8 @@ The `view` of an item says how to see it when it is focused:
 - tones only what the item names, so other items' and other layers' tones step back;
 - shows what it names that the person hid, unless `reveal` is `false`;
 - shows everything else in the viewer's context, which the person picks at the foot of the
-  Annotations list: quiet (the default, the style's plain look), glass (see-through, as ghosts), or
-  hidden.
+  Annotations list: quiet (the default, the style's plain look with a trace of each part's
+  colour), glass (see-through, as ghosts), or hidden.
 
 **Stepping** goes to the next or the previous item (`]` and `[`), through the shown layers in their
 order as one list, and wraps around. A hidden layer's items are passed over.

@@ -613,6 +613,22 @@ ToneTable makeToneTable(StyleName name) {
 
 } // namespace
 
+std::array<u32, 3> quietTexels(const Style& style, const std::array<u32, 3>& quiet,
+                               const std::array<u32, 3>& own) {
+    // In encoded sRGB, channel by channel, as colours composite; the quiet alpha, which carries
+    // an extension's opacity, kept.
+    const auto traced = [](u32 q, u32 o) {
+        u32 out = q & 0xFF000000u;
+        for (u32 shift = 0; shift < 24; shift += 8) {
+            const float a = float((q >> shift) & 0xFFu), b = float((o >> shift) & 0xFFu);
+            out |= u32(std::lround(a + (b - a) * kQuietTrace)) << shift;
+        }
+        return out;
+    };
+    return {traced(quiet[0], own[0]), style.physical ? quiet[1] : traced(quiet[1], own[1]),
+            traced(quiet[2], own[2])};
+}
+
 const ToneTable& toneTable(StyleName name) {
     static const std::array<ToneTable, kStyleCount> tables = [] {
         std::array<ToneTable, kStyleCount> made{};

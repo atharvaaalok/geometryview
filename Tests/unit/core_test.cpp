@@ -162,6 +162,12 @@ public:
     bool offscreenOverlay = false; // whether the last offscreen render had a visible overlay
 };
 
+// A part made quiet: the quiet look, or its quiet twin with a trace of its own colour (0.15),
+// both after the tones' looks.
+[[maybe_unused]] bool quiet(const FakeRenderer& renderer, u32 o) {
+    return (renderer.looks[o] & kLookIndex) >= renderer.toneLooks + u32(render::kToneCount);
+}
+
 class FakeHost final : public engine::Host {
 public:
     double now() const override { return time; }
@@ -1120,13 +1126,14 @@ TEST_CASE("a layer's tones reach the renderer over your state, and leave nothing
     CHECK(report["targets"]["ok"].asNumber() == 7);
     CHECK(rig.host.faceReads.empty()); // mapped, its face records are in memory
     REQUIRE(rig.core.frame().has_value());
-    // The palette gains the tones' looks and the quiet one, after the scene's own.
-    CHECK(rig.renderer.paletteTexels == plainTexels + 7 * 3);
+    // The palette gains the tones' looks and the quiet one, after the scene's own, then the
+    // housing's quiet twin, the quiet look with a trace of its own colour (0.15).
+    CHECK(rig.renderer.paletteTexels == plainTexels + 8 * 3);
     const u32 base = u32(plainTexels / 3);
     CHECK(rig.renderer.toneLooks == base);
     // Placed in order: the housing, quiet but for two faces, then a part in each tone.
     REQUIRE(rig.renderer.looks.size() == 6);
-    CHECK(rig.renderer.looks[0] == base + 6);
+    CHECK(rig.renderer.looks[0] == base + 7);
     for (u32 o = 1; o < 6; ++o) {
         CHECK(rig.renderer.looks[o] == base + o - 1);
     }
@@ -1209,7 +1216,7 @@ TEST_CASE("a focused item is framed from its side, cut, and shown over the rest 
     REQUIRE(frame.has_value());
     // Only what it names is toned: the gizmo goes quiet with the rest.
     for (u32 o = 0; o < 6; ++o) {
-        CHECK(rig.renderer.looks[o] == (o == 2 ? base + 1 : base + 6));
+        CHECK((o == 2 ? rig.renderer.looks[o] == base + 1 : quiet(rig.renderer, o)));
     }
     // Its section, removing what is above z = 0; seen from +x.
     REQUIRE(frame->view.uniforms.sectionPlaneCount == 1);
@@ -1254,7 +1261,7 @@ TEST_CASE("a focused item is framed from its side, cut, and shown over the rest 
     rig.core.focus("focus", "front");
     REQUIRE(rig.core.frame().has_value());
     for (u32 o = 0; o < 6; ++o) {
-        CHECK(rig.renderer.looks[o] == base + 6);
+        CHECK(quiet(rig.renderer, o));
         CHECK(((rig.renderer.words[o].flags & kStateGhost) != 0) == (o != 0));
     }
     CHECK(std::count_if(rig.renderer.faceBytes.begin(), rig.renderer.faceBytes.end(),
@@ -1715,7 +1722,7 @@ TEST_CASE("a picture focuses an item as the live view does") {
     REQUIRE_MESSAGE(focused->ok, focused->error);
     const u32 base = focused->renderer.toneLooks;
     for (u32 o = 0; o < 6; ++o) {
-        CHECK(focused->renderer.looks[o] == (o == 2 ? base + 1 : base + 6));
+        CHECK((o == 2 ? focused->renderer.looks[o] == base + 1 : quiet(focused->renderer, o)));
         CHECK(((focused->renderer.words[o].flags & kStateGhost) != 0) == (o != 2));
     }
     REQUIRE(focused->view.view.uniforms.sectionPlaneCount == 1);
@@ -2144,7 +2151,7 @@ TEST_CASE("an item hovered in the list shows as its focus would, where the view 
     frame = rig.core.frame();
     REQUIRE(frame.has_value());
     for (u32 o = 0; o < 6; ++o) {
-        CHECK(rig.renderer.looks[o] == (o == 2 ? base + 1 : base + 6));
+        CHECK((o == 2 ? rig.renderer.looks[o] == base + 1 : quiet(rig.renderer, o)));
     }
     // Nothing focused, nothing moved, and no section: it is only a look.
     CHECK(focusEvents(rig.host).empty());
@@ -2171,13 +2178,13 @@ TEST_CASE("an item hovered in the list shows as its focus would, where the view 
     rig.core.requestFrame();
     REQUIRE(rig.core.frame().has_value());
     for (u32 o = 0; o < 6; ++o) {
-        CHECK(rig.renderer.looks[o] == base + 6);
+        CHECK(quiet(rig.renderer, o));
     }
     rig.core.perform(GeoActionLeaveFocus);
     rig.core.requestFrame();
     REQUIRE(rig.core.frame().has_value());
     CHECK(rig.renderer.looks[2] == base + 1);
-    CHECK(rig.renderer.looks[5] == base + 6);
+    CHECK(quiet(rig.renderer, 5));
     unlink(blob.c_str());
 }
 
@@ -2206,8 +2213,7 @@ TEST_CASE("an item's marks or pin under the pointer show it as its focus would, 
     REQUIRE(frame.has_value());
     CHECK(hoverEvents(rig.host) == std::vector<std::string>{R"({"layer": "row", "item": "axes"})"});
     CHECK(frame->view.uniforms.markFocus == 1);
-    const u32 base = rig.renderer.toneLooks;
-    CHECK(rig.renderer.looks[0] == base + 6); // the plate's tone waits
+    CHECK(quiet(rig.renderer, 0)); // the plate's tone waits
 
     // From the mark to a part: said once, as the part.
     rig.renderer.pixel = render::PixelHit{1, 10.0};

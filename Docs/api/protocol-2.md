@@ -182,7 +182,7 @@ any of:
 | `opacity` | 0 to 1: fainter, in its own colour, as a ghost is drawn, but still found by the pointer, as a ghost isn't; on a part the person ghosts, the ghost's opacity times this; 0 hides it | ✓ | |
 | `hidden` | `true` hides it; `false` undoes an earlier item's hiding, never the person's | ✓ | ✓ |
 | `lit` | `true` lights it as hover lights a part; `"#rrggbb"`, in that colour rather than the style's (0.13) | ✓ | ✓ |
-| `quiet` | `true`: the style's quiet look, as the kit draws the parts beside a focus; `false`: the part's own look again, over an earlier item's; a colour or tone in the same item wins (2.3) | ✓ | |
+| `quiet` | `true`: the style's quiet look, with a trace of the part's own colour from 0.15, as the kit draws the parts beside a focus; `false`: the part's own look again, over an earlier item's; a colour or tone in the same item wins (2.3) | ✓ | |
 
 An item that gives a face a colour or an opacity is skipped, and said. **Lit colours:** seven
 can show at once; past them, parts are lit in the style's colour. A face lit in a colour takes it

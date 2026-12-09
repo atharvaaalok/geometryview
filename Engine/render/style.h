@@ -144,6 +144,15 @@ struct ToneTable {
 
 const ToneTable& toneTable(StyleName name);
 
+/// How much of a part's own colour its quiet look keeps (0.15): enough to tell the parts apart,
+/// too little to compete with a tone.
+inline constexpr float kQuietTrace = 0.25f;
+
+/// A part's quiet look: the style's quiet texels, `quiet`, with a trace of the part's own, `own`,
+/// in its colours only; a physical style keeps the quiet finish.
+std::array<u32, 3> quietTexels(const Style& style, const std::array<u32, 3>& quiet,
+                               const std::array<u32, 3>& own);
+
 /// The user's choices that, with a style, decide what a frame looks like.
 struct LookSettings {
     StyleName style = StyleName::Illustration;
