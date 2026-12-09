@@ -17,6 +17,12 @@ What each release changed, newest first. Releases before 0.11.2 are described in
 
 - **The `host` event** comes each time the viewer a program reaches changes: a viewer joining,
   another becoming the newest, the last one leaving. Its report says whether one is connected.
+- **A count of crowded pins says `×3`,** not `3`, which read as an item's label. With the pointer
+  on it, it lists its items beside it, each with its tone's shape and its label, strongest first;
+  the pointer on a line lights that item, and choosing the line focuses it.
+- **Parts made quiet keep a trace of their own colour,** around a focus and while a layer tones
+  anything: the quiet look a quarter of the way to each part's colour, so the parts still tell
+  apart and the tones still stand out. So does an extension's `quiet` appearance.
 
 ### Fixed
 
@@ -25,6 +31,8 @@ What each release changed, newest first. Releases before 0.11.2 are described in
   program. The Extensions page shows it in place of its list, a page says it as it connects, and
   the AI app's tools for extensions and programs answer with it, rather than finding nothing. To
   use extensions there, quit the other and start this one again, or open the other's address.
+- **`describe` in the browser** gives every file's size, and its hash after a first import too,
+  as the Mac app does; before, it gave no size, and no hash until the file was opened again.
 - **With no viewer connected,** what a program shows is kept, in order, and shown when one joins:
   layers, drawings, appearances, views, its section, focus and hover. Before, setting one was
   refused and dropped, and clearing a layer was refused. The answer says it isn't shown yet; what
