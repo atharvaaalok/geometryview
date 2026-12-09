@@ -297,8 +297,9 @@ test("the page opens a STEP file, lists it and pictures it", { skip: !enabled },
 });
 
 // The page itself, over the DevTools protocol, for what only a person does: clicks and keys.
-// The page the launcher opened, or, with `open`, a new tab at that URL.
-async function devtools({ open } = {}) {
+// The page the launcher opened, or, with `open`, a new tab at that URL; or, with `frame`, the frame
+// of another origin whose address starts so, which its page can't read.
+async function devtools({ open, frame } = {}) {
   let port;
   for (let i = 0; i < 50 && !port; ++i) {
     try {
@@ -307,10 +308,14 @@ async function devtools({ open } = {}) {
       await new Promise((done) => setTimeout(done, 100));
     }
   }
-  const target = open
+  let target = open
     ? await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(open)}`, { method: "PUT" }).then((r) => r.json())
-    : (await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json()))
-        .find((t) => t.type === "page" && t.url.startsWith(viewer.url));
+    : null;
+  for (let i = 0; i < 100 && !target; ++i) {
+    target = (await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json()))
+      .find((t) => (frame ? t.type === "iframe" && t.url.startsWith(frame) : t.type === "page" && t.url.startsWith(viewer.url)));
+    if (!target) await new Promise((done) => setTimeout(done, 100));
+  }
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail; });
   let next = 1;
@@ -2416,11 +2421,13 @@ test("the Run button: a linter installed from a catalogue shows its Run with a S
   }
 });
 
-// The viewer's files as a static host serves them, as GitHub Pages does: no headers of its own.
-// `more` answers other paths: text as a page, bytes as they are. What a scripted check posts to
-// /report comes to `report()`.
-async function serveStatic(more = {}) {
-  const mounts = [...viewerMounts()].sort((a, b) => b[0].length - a[0].length);
+// The viewer's files as a static host serves them, as GitHub Pages does: no headers of its own; at
+// the site's root, or in the folder `at`, as a site serves it beside pages of its own. `more`
+// answers other paths: text as a page, bytes as they are, or a function as it answers. What a
+// scripted check posts to /report comes to `report()`.
+async function serveStatic(more = {}, { at = "/" } = {}) {
+  const mounts = viewerMounts().map(([prefix, folder]) => [`${at}${prefix.slice(1)}`, folder])
+    .sort((a, b) => b[0].length - a[0].length);
   const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css",
                   ".wasm": "application/wasm", ".webmanifest": "application/manifest+json",
                   ".json": "application/json", ".ttf": "font/ttf", ".png": "image/png", ".svg": "image/svg+xml" };
@@ -2435,6 +2442,7 @@ async function serveStatic(more = {}) {
       request.on("end", () => { response.end(); reported(JSON.parse(body)); });
       return;
     }
+    if (typeof more[path] === "function") return more[path](request, response);
     if (Object.hasOwn(more, path)) {
       return response.writeHead(200, { "content-type": typeof more[path] === "string" ? "text/html" : "application/octet-stream" })
         .end(more[path]);
@@ -2464,8 +2472,11 @@ test("a link opens models from the viewer's own site alone", { skip: !enabled },
   await new Promise((done) => other.listen(0, "127.0.0.1", done));
   const elsewhere = `127.0.0.1:${other.address().port}`;
   try {
+    // A path is read as a link from the fixtures folder: one that leads to another site, whether
+    // by the folder, a whole address or one without its scheme, is refused.
     for (const query of [`model=box&fixtures=http://${elsewhere}/`, `import=box.stl&fixtures=http://${elsewhere}/`,
-                         `import=/${elsewhere}/box.stl&fixtures=/`, `model=/${elsewhere}/box&fixtures=/`]) {
+                         `import=//${elsewhere}/box.stl`, `model=//${elsewhere}/box&fixtures=/`,
+                         `import=http://${elsewhere}/box.stl&fixtures=/models/`]) {
       const page = await devtools({ open: `${viewer.address}/?${query}` });
       try {
         const said = await page.until(`(() => {
@@ -2622,6 +2633,235 @@ test("served as GitHub Pages serves it, the viewer runs on a page of its own: fr
     await leave(page);
     framing.close();
     await host.close();
+  }
+});
+
+// A layer over the gearbox as a site serves one beside its model: an item on the flange and one
+// on the shaft, each named by its path of names.
+const siteLayer = (more = {}) => JSON.stringify({
+  schema: "geometryview.annotations/1", id: "review", title: "Review", model: { name: "ple120_gearbox.step" },
+  items: [
+    { id: "flange", title: "The flange", tone: "caution",
+      emphasis: [{ target: { names: ["planetary_neugart_ple_3stage", "housing", "output_flange"] }, tone: "caution" }] },
+    { id: "shaft", title: "The shaft", tone: "critical",
+      emphasis: [{ target: { names: ["planetary_neugart_ple_3stage", "output", "output_shaft"] }, tone: "critical" }] },
+  ],
+  ...more,
+});
+// What a page shows of its annotations: the list's rows, the row chosen, and the detail card's heading.
+const notesShown = `(() => {
+  const rows = [...document.querySelectorAll(".tree.notes:not([hidden]) .row")].map((r) => r.querySelector(".name")?.textContent);
+  const chosen = document.querySelector(".tree.notes .row.selected .name")?.textContent ?? null;
+  const detail = document.querySelector(".card.detail:not([hidden])");
+  const card = detail ? [...detail.querySelectorAll(".detail-content .g-text")].map((n) => n.textContent)[2] ?? null : null;
+  return { rows, chosen, card };
+})()`;
+// What the status card says: its heading and its line.
+const statusShown = `(() => {
+  const c = document.querySelector("section.card.status");
+  return c && !c.hidden ? c.querySelector("h2").textContent + c.querySelector("p").textContent : null;
+})()`;
+
+test("a link opens a model with the annotation layers it names, an item of them focused, from the viewer's own " +
+     "site alone", { skip: !enabled }, async () => {
+  const asked = [];
+  const other = createServer((request, response) => { asked.push(request.url); response.end(siteLayer()); });
+  await new Promise((done) => other.listen(0, "127.0.0.1", done));
+  const elsewhere = `127.0.0.1:${other.address().port}`;
+  const host = await serveStatic({
+    "/models/ple120_gearbox.step": readFileSync(model),
+    "/models/review.json": siteLayer(),
+    "/models/second/review.json": siteLayer({ title: "Second", items: [{ id: "flange", title: "Again" }] }),
+    "/models/large.json": Buffer.alloc((16 << 20) + 1, 32),
+    "/models/moved.json": (request, response) => response.writeHead(302, { location: `http://${elsewhere}/review.json` }).end(),
+  });
+  const pages = [];
+  const open = async (query) => {
+    const page = await devtools({ open: `${host.base}/?${query}` });
+    pages.push(page);
+    return page;
+  };
+  try {
+    // The model, its layer listed, and the item the link names focused, its card shown, as a person
+    // choosing it in the list would see it.
+    let page = await open("import=/models/ple120_gearbox.step&layer=/models/review.json&focus=shaft");
+    assert.ok(await page.until(`${notesShown}.card === "The shaft"`), JSON.stringify(await page.evaluate(notesShown)));
+    assert.deepEqual(await page.evaluate(notesShown), { rows: ["Review", "The flange", "The shaft"], chosen: "The shaft",
+                                                       card: "The shaft" });
+    assert.equal(await page.evaluate(statusShown), null);
+
+    // Paths read from the fixtures folder; two layers of one name and id, each a layer of its own, and
+    // the focus in the first that has the item.
+    page = await open("fixtures=/models/&import=ple120_gearbox.step&layer=review.json&layer=second/review.json&focus=flange");
+    assert.ok(await page.until(`${notesShown}.card === "The flange"`), JSON.stringify(await page.evaluate(notesShown)));
+    assert.deepEqual(await page.evaluate(notesShown), {
+      rows: ["Review", "The flange", "The shaft", "Second", "Again"], chosen: "The flange", card: "The flange" });
+
+    // A layer on another site is refused, and nothing is asked of that site; the model opens all the
+    // same, and the refusal is said once it is in, where the import's progress doesn't take its place.
+    const modelIn = `document.querySelector(".masthead .title")?.textContent === "ple120_gearbox.step" &&
+                     !document.querySelector(".masthead .progress:not([hidden])")`;
+    for (const layer of [`//${elsewhere}/review.json`, `http://${elsewhere}/review.json`]) {
+      page = await open(`import=/models/ple120_gearbox.step&layer=${encodeURIComponent(layer)}`);
+      assert.ok(await page.until(modelIn));
+      await new Promise((done) => setTimeout(done, 500));
+      assert.match(String(await page.evaluate(statusShown)), /^That layer did not showThis link names a layer on another site: GeometryView opens a link's layers from its own site alone\.$/);
+    }
+
+    // A focus no layer has, a layer too large, one that isn't there, one the site sends elsewhere, and a
+    // layer with no model: each said.
+    const said = [
+      ["import=/models/ple120_gearbox.step&layer=/models/review.json&focus=nothing", "No layer this link names has an item nothing."],
+      ["import=/models/ple120_gearbox.step&layer=/models/large.json", "large.json is larger than a layer can be (16 MB)."],
+      ["import=/models/ple120_gearbox.step&layer=/models/gone.json", "gone.json could not be read: the site answered 404."],
+      ["import=/models/ple120_gearbox.step&layer=/models/moved.json", "moved.json could not be read from this site."],
+      ["layer=/models/review.json&focus=shaft", "This link names a layer but no model: name the model too, with import=."],
+    ];
+    for (const [query, message] of said) {
+      page = await open(query);
+      assert.equal(await page.until(`${statusShown}?.endsWith(${JSON.stringify(message)}) ? ${statusShown} : null`),
+                   `That layer did not show${message}`, query);
+      // Still said a moment later: nothing of the opening takes its place.
+      await new Promise((done) => setTimeout(done, 500));
+      assert.equal(await page.evaluate(statusShown), `That layer did not show${message}`, query);
+    }
+    assert.deepEqual(asked, [], "nothing was asked of the other site, even where this one sent the page there");
+  } finally {
+    for (const page of pages) await leave(page);
+    await host.close();
+    await new Promise((done) => other.close(done));
+  }
+});
+
+test("a model a link opens is kept by its address and contents: changed on the site under the same name and " +
+     "size, it is imported again", { skip: !enabled }, async () => {
+  // A binary STL of one triangle, its third corner at `z`: the same size whatever `z` is.
+  const triangle = (z) => {
+    const bytes = Buffer.alloc(84 + 50);
+    bytes.writeUInt32LE(1, 80);
+    [0, 0, 1, 0, 0, 0, 10, 0, 0, 0, 10, z].forEach((v, k) => bytes.writeFloatLE(v, 84 + 4 * k));
+    return bytes;
+  };
+  let served = triangle(0);
+  const host = await serveStatic({ "/models/one.stl": (request, response) =>
+    response.writeHead(200, { "content-type": "application/octet-stream" }).end(served) });
+  const pages = [];
+  try {
+    const opened = async () => {
+      const page = await devtools({ open: `${host.base}/?import=/models/one.stl` });
+      pages.push(page);
+      // Opened from what was kept, it is never imported, and the page has no import's result.
+      assert.ok(await page.until(`document.querySelector(".masthead .title")?.textContent === "one.stl" &&
+                                  !document.querySelector(".masthead .progress:not([hidden])")`));
+      await new Promise((done) => setTimeout(done, 300));
+      return page.evaluate(`import(new URL("viewer.js", location.href).href).then((v) => v.lastImport?.type ?? "kept")`);
+    };
+    assert.equal(await opened(), "done", "imported the first time");
+    assert.equal(await opened(), "kept", "kept, unchanged");
+    served = triangle(5);
+    assert.equal(await opened(), "done", "changed on the site: imported again");
+    assert.equal(await opened(), "kept");
+  } finally {
+    for (const page of pages) await leave(page);
+    await host.close();
+  }
+});
+
+test("a page of the viewer's own site embeds it (embed=1): the model, its layers and the item focused, with no " +
+     "Library, no files to open and nothing in the page's history; a page of another site can't", { skip: !enabled },
+     async () => {
+  const frame = (src) => `<!doctype html><title>Docs</title><iframe id="view" width="1100" height="640" src="${src}"></iframe>`;
+  // The viewer in a folder of its own, as a site serves it beside its pages: its service worker's
+  // reach is that folder.
+  const link = "viewer/?embed=1&import=/models/ple120_gearbox.step&layer=/models/review.json&focus=flange";
+  const host = await serveStatic({
+    "/models/ple120_gearbox.step": readFileSync(model),
+    "/models/review.json": siteLayer(),
+    "/docs/rule.html": frame(`/${link}`),
+    "/elsewhere.html": "<!doctype html><title>Elsewhere</title>",
+  }, { at: "/viewer/" });
+  const elsewhere = host.base.replace("127.0.0.1", "localhost");
+  const pages = [];
+  try {
+    const inner = `document.getElementById("view").contentWindow`;
+    const shown = `(() => {
+      const w = ${inner}, d = w.document, tool = (key) => d.querySelector(\`.toolbar [data-tool="\${key}"]\`);
+      const visible = (e) => !!e && !e.hidden && e.offsetParent !== null;
+      return { embed: d.body.classList.contains("embed"), title: d.querySelector(".masthead .title")?.textContent,
+               notes: (${notesShown.replaceAll("document", "d")}),
+               library: visible(d.querySelector(".card.library")), switcher: d.querySelector(".structure .header")?.textContent,
+               open: visible(tool("open")), connect: visible(tool("connect")), extensions: visible(tool("extensions")),
+               close: visible(d.querySelector('.masthead [aria-label="Close"]')),
+               own: visible(d.querySelector('.masthead [aria-label="Open on a page of its own"]')),
+               history: history.length, isolated: w.crossOriginIsolated };
+    })()`;
+    // Twice: first served as the host serves it, then through the page's service worker, which says
+    // a page of its own site may frame it.
+    for (const visit of ["first", "again"]) {
+      const page = await devtools({ open: `${host.base}/docs/rule.html` });
+      pages.push(page);
+      assert.ok(await page.until(`(() => { try { return ${shown}.notes.card === "The flange"; } catch { return false; } })()`),
+                visit);
+      assert.deepEqual(await page.evaluate(shown), {
+        embed: true, title: "ple120_gearbox.step", notes: { rows: ["Review", "The flange", "The shaft"], chosen: "The flange",
+                                                            card: "The flange" },
+        library: false, switcher: "PartsAnnotations", open: false, connect: false, extensions: false, close: false,
+        own: true, history: 1, isolated: false }, visit);
+      assert.equal(await page.evaluate(`${inner}.navigator.serviceWorker.controller !== null`), true, visit);
+      // Turning and focusing another item leave the page's history alone.
+      await page.evaluate(`${inner}.document.querySelectorAll(".tree.notes .row")[2].click()`);
+      assert.ok(await page.until(`${shown}.notes.card === "The shaft"`));
+      assert.equal(await page.evaluate("history.length"), 1);
+    }
+
+    // A page of another site framing it: refused, by the page itself where its service worker isn't
+    // the frame's (the browser keeps another site's frames apart), and nothing starts.
+    const theirs = await devtools({ open: `${elsewhere}/elsewhere.html` });
+    pages.push(theirs);
+    await theirs.evaluate(`document.body.innerHTML = '<iframe id="view" src="${host.base}/${link}"></iframe>'`);
+    const refused = await devtools({ frame: `${host.base}/${link}` });
+    try {
+      assert.equal(await refused.until(`document.querySelector(".framed")?.textContent ?? null`),
+                   "GeometryView runs on a page of its own, not inside another. Open GeometryView");
+      assert.equal(await refused.evaluate("window.geometryView === undefined && window.geometryViewExtensions === undefined"), true);
+    } finally {
+      refused.close();
+    }
+  } finally {
+    for (const page of pages) await leave(page);
+    await host.close();
+  }
+});
+
+test("under the launcher, a page of its own origin embeds the viewer, cross-origin isolated, and the launcher's " +
+     "programs keep the viewer they had; framed without embed=1, it is refused", { skip: !enabled }, async () => {
+  const page = await devtools();
+  const pagesBefore = viewer.bridge.pages.length;
+  try {
+    const framedAs = (src) => page.evaluate(`new Promise((done) => {
+      const frame = document.createElement("iframe");
+      frame.src = ${JSON.stringify(src)};
+      frame.onload = () => setTimeout(() => {
+        let seen = null;
+        try {
+          const w = frame.contentWindow;
+          seen = { embed: w.document.body?.classList.contains("embed") ?? false, isolated: w.crossOriginIsolated,
+                   note: w.document.querySelector("section.card.status:not([hidden]) p")?.textContent ?? null };
+        } catch {
+          seen = null;
+        }
+        frame.remove();
+        done(seen);
+      }, 1500);
+      document.body.append(frame);
+    })`);
+    // Its own token in the address too: embedded, the page never connects to the launcher.
+    assert.deepEqual(await framedAs(`/?embed=1&token=${viewer.token}`),
+                     { embed: true, isolated: true, note: "The link to this view names no model." });
+    assert.equal(viewer.bridge.pages.length, pagesBefore);
+    assert.equal(await framedAs("/?plain=1"), null, "refused before the page loaded in it");
+  } finally {
+    page.close();
   }
 });
 

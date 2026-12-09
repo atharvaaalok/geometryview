@@ -3,6 +3,31 @@
 What each release changed, newest first. Releases before 0.11.2 are described in their notes on
 [GitHub](https://github.com/atharvaaalok/geometryview/releases).
 
+## 0.16.0 (2026-12-09)
+
+### Added
+
+- **A link opens annotation layers over its model, and an item in focus:**
+  `?import=/examples/mount.step&layer=/examples/mount.annotations.json&focus=n1`. `layer=` repeats
+  for more, each a layer of its own; the focus is made as choosing the item in the list makes it.
+  Sample entries in `samples/index.json` take a `layers` list. Like a link's models, layers come
+  from the viewer's own site alone, and what a link can't show is said in the status card.
+- **A page of the viewer's own site can show it embedded,** with `embed=1`: the model, its layers
+  and the focus list, the item's card, and the style, section and other ways of looking, with no
+  Library, no files to open and nothing added to the page's history, and a button that opens the
+  same view on a page of its own. Only pages of the viewer's own origin may frame it, by its
+  headers where it is served with them and by its own check everywhere; without `embed=1`, none
+  may, as before.
+- **The npm package's `web/` folder serves from any static host** as it is, in a folder of its own,
+  for a site's pages to link to and embed. [Docs/api/links.md](Docs/api/links.md) says how.
+
+### Changed
+
+- **A link's paths are read as links from the fixtures folder,** so a path from the site's root,
+  `/examples/mount.step`, names that file; before, it was joined to the folder's name.
+- **A model a link opens is kept by its address and contents,** so one changed on the site under the
+  same name and size is imported again, rather than shown as it was.
+
 ## 0.15.0 (2026-12-08)
 
 ### Added

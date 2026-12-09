@@ -463,8 +463,9 @@ export class Toolbar {
   #more;
   #triangles;
 
+  // `embedded`, for a viewer framed by a page of its site, offers no files to open and no extensions.
   constructor({ onAction, onMode, onProjection, onShortcuts, onExtensions, onLook, onSection, onTriangles, onOpen, onConnect,
-                canConnect, onParts, onCopyPicture, onSavePicture }) {
+                canConnect, onParts, onCopyPicture, onSavePicture, embedded = false }) {
     this.pick = segmented(["Face", "Body", "Part", "Triangle"], {
       help: "What a click selects (1, 2, 3, or 4 for a mesh's triangles)",
       tips: ["Clicks select single faces (1)", "Clicks select whole bodies (2)", "Clicks select whole parts (3)",
@@ -504,6 +505,7 @@ export class Toolbar {
     parts.classList.add("pane-pill");
     const shortcuts = pill({ title: "?", style: "ghostly", help: "Shortcuts (?)", onPress: onShortcuts });
     const extensions = pill({ icon: icons.extensions, style: "ghostly", help: "Extensions", onPress: onExtensions });
+    if (embedded) for (const button of [open, connect, extensions]) button.hidden = true;
     // A phone has the selection card's own buttons for these, and no keyboard.
     for (const button of [hide, ghost, isolate, shortcuts]) button.classList.add("desktop-only");
     this.#needSelection = [hide, ghost, isolate];
@@ -608,7 +610,7 @@ export class Toolbar {
     const action = (key, icon, title, a) => row(icon, title, () => h.onAction(a), { disabled: tool(key).disabled });
     const rows = {
       open: () => [row("plus", "Open files", h.onOpen)],
-      connect: () => (tool("connect").hidden ? [] : [row("folderPlus", "Connect a folder", h.onConnect)]),
+      connect: () => [row("folderPlus", "Connect a folder", h.onConnect)],
       hide: () => [action("hide", "eyeSlash", "Hide the selection", Actions.HideSelection)],
       ghost: () => [action("ghost", "ghost", "Ghost the selection", Actions.GhostSelection)],
       isolate: () => [action("isolate", "scope", "Isolate", Actions.Isolate)],
@@ -635,7 +637,8 @@ export class Toolbar {
       shortcuts: () => [row(null, "Shortcuts", h.onShortcuts)],
       extensions: () => [row("extensions", "Extensions", h.onExtensions)],
     };
-    const items = this.#tools.filter((t) => this.#folded.has(t.key))
+    // A tool this viewer doesn't offer, hidden, isn't offered folded either.
+    const items = this.#tools.filter((t) => this.#folded.has(t.key) && !t.element.hidden)
       .flatMap((t) => (t.rank !== undefined ? [row(t.icon, t.title, t.onPress)] : rows[t.key]?.() ?? []));
     menu.replaceChildren(...items);
     menu.hidden = false;
@@ -704,7 +707,9 @@ export class Masthead {
   #arrows = el("div.arrows", { hidden: true }, [this.#back, this.#forward]);
   #subtitle = el("div.subtitle");
   #bar = el("div.progress", { hidden: true }, [el("div.fill")]);
-  #text = el("div.text", {}, [el("div.title-row", {}, [this.#title, this.#close]), this.#subtitle, this.#bar]);
+  // Embedded in a page of its site, the viewer offers itself on a page of its own in place of ×.
+  #own = pill({ icon: icons.external, help: "Open on a page of its own", style: "ghostly" });
+  #text = el("div.text", {}, [el("div.title-row", {}, [this.#title, this.#close, this.#own]), this.#subtitle, this.#bar]);
   // Programs that drive the viewer through the launcher, each with a way to disconnect it: beside
   // the title, as tall as its row, so the cards below keep their place; shown with no file open too.
   #programs = el("div.programs", { hidden: true });
@@ -714,6 +719,20 @@ export class Masthead {
   onClose = null;
   onBack = null;
   onForward = null;
+
+  constructor() {
+    this.#own.hidden = true;
+  }
+
+  /**
+   * Embedded: nothing to close, and, where a page frames it, `ownPage`, the address that shows the
+   * same on a page of its own, opened in another tab.
+   */
+  embed(ownPage) {
+    this.#close.hidden = true;
+    this.#own.hidden = !ownPage;
+    this.#own.addEventListener("click", () => window.open(ownPage, "_blank", "noopener"));
+  }
 
   show(title, subtitle) {
     this.#title.textContent = title;
@@ -779,7 +798,10 @@ export class StatusCard {
   element;
 
   // The two ways in: opening files and, where this browser can reach folders, connecting one.
-  constructor({ onOpen, onConnect, canConnect, phone }) {
+  // Embedded in a page of its site, the viewer offers neither: it shows what its link names.
+  #embedded = false;
+  constructor({ onOpen, onConnect, canConnect, phone, embedded = false }) {
+    this.#embedded = embedded;
     const open = pill({ icon: icons.plus, title: "Open files", help: "Open STEP, STL or cache files (⌘O)", onPress: onOpen });
     const connect = pill({ icon: icons.folderPlus, title: "Connect a folder", help: "Connect a folder (⌥⌘O)",
                            onPress: onConnect });
@@ -802,7 +824,8 @@ export class StatusCard {
   }
 
   showInvitation() {
-    this.#show("Nothing open yet", this.#invitation, true);
+    if (this.#embedded) this.#show("Nothing open yet", "The link to this view names no model.");
+    else this.#show("Nothing open yet", this.#invitation, true);
   }
   showLoading(name) { this.#show(`Opening ${name}`, "This only takes a moment."); }
   showDownloading(name, done, total) {
@@ -812,7 +835,7 @@ export class StatusCard {
     this.#show(`Importing ${name}`, total > 0 ? `${done} of ${total} pieces meshed.`
                                               : "Reading its structure…");
   }
-  showFailure(message) { this.#show("That did not open", message, true); }
+  showFailure(message) { this.#show("That did not open", message, !this.#embedded); }
   // An annotation layer that did not show, over a model that did.
   showLayerFailure(message) { this.#show("That layer did not show", message); }
   showExtensionStopped(name, why) { this.#show(`${name} was stopped`, why); }

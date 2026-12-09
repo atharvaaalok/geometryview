@@ -215,6 +215,11 @@ isn't. Anyone else's catalogue is marked "Not checked by GeometryView". Nothing 
 you: the page shows what an extension does and may reach first, and an AI app can only propose one.
 `geometryview extensions` does the same from a terminal, and adds a folder of your own.
 
+- **Links** open a model with its layers and an item in focus:
+  `?import=/examples/bracket.step&layer=/examples/bracket.annotations.json&focus=n1`. Copy the npm
+  package's `web/` folder to your own site, and its pages can show the viewer inside them, with
+  `embed=1`: [Docs/api/links.md](Docs/api/links.md).
+
 A layer looks the same on every surface, in every style, and in the pictures AI apps get.
 `geometryview annotate-check` checks one, or a program's drawings, in every view, style and size its
 users might see it in.
@@ -320,7 +325,7 @@ If you use GeometryView in your research, please cite it:
   title     = {{GeometryView: A STEP and STL viewer for people and AI agents}},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.15.0},
+  version   = {0.16.0},
   doi       = {10.5281/zenodo.24295273},
   url       = {https://github.com/atharvaaalok/geometryview}
 }

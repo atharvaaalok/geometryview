@@ -419,6 +419,8 @@ body.phone .tree .row { height: 30px; }
 /* The buttons at the right inset, as on the Mac: the switcher takes what room is left. */
 .structure .header { display: flex; align-items: center; gap: 8px; }
 .structure .header > :first-child { margin-right: auto; }
+/* Embedded, Parts and Annotations head the card, where they are offered, and the hide button keeps right. */
+body.embed .structure .header > .pill { margin-left: auto; }
 .library .row.heading .name { font-weight: 600; }
 .library .row.message { color: var(--muted); font-size: var(--text-s); }
 .library .row.missing .name { color: var(--faint); }

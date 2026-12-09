@@ -98,10 +98,14 @@ export class BesideLayers {
     this.#files.clear();
   }
 
-  /** Shows a layer file dropped or opened: not looked at again, but its id counts. */
-  async showFile(file) {
+  /**
+   * Shows a layer file dropped or opened: not looked at again, but its id counts. `key` tells it
+   * from other files, as a link's address does; a file shown again under the same key replaces it.
+   * Resolves with the id it shows under, or null for one that can't be read.
+   */
+  async showFile(file, key = `\n${file.name}`) {
     const text = await file.text();
-    this.#showAs(`\n${file.name}`, { name: file.name, lastModified: file.lastModified, size: file.size, text });
+    return this.#showAs(key, { name: file.name, lastModified: file.lastModified, size: file.size, text });
   }
 
   /**
@@ -165,8 +169,8 @@ export class BesideLayers {
     }
   }
 
-  // Shows a layer under an id no other file shown has. One that can't be read keeps the id it had,
-  // and the engine says what is wrong with it.
+  // Shows a layer under an id no other file shown has, and gives that id. One that can't be read
+  // keeps the id it had, and the engine says what is wrong with it.
   #showAs(key, record) {
     let layer = null;
     try {
@@ -183,5 +187,6 @@ export class BesideLayers {
     }
     this.#files.set(key, { ...record, id });
     this.#show(own !== null && id !== own ? JSON.stringify({ ...layer, id }) : record.text);
+    return id;
   }
 }

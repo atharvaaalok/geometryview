@@ -307,7 +307,7 @@ carries it, signed and notarized, as `geometryview-native-mac.zip`. The launcher
 `~/.geometryview/native`, and uses it only if it is the launcher's own version:
 
 ```sh
-curl -fL https://github.com/atharvaaalok/geometryview/releases/download/v0.15.0/geometryview-native-mac.zip -o /tmp/geometryview-native.zip
+curl -fL https://github.com/atharvaaalok/geometryview/releases/download/v0.16.0/geometryview-native-mac.zip -o /tmp/geometryview-native.zip
 ditto -x -k /tmp/geometryview-native.zip ~/.geometryview
 ```
 
@@ -408,10 +408,11 @@ picture's report.
 | Packages: the manifest, programs, storage | [api/packages.md](api/packages.md), [api/manifest-1.schema.json](api/manifest-1.schema.json) |
 | Catalogues, signing, the Extensions page | [api/catalogues.md](api/catalogues.md), [api/catalogue-1.schema.json](api/catalogue-1.schema.json) |
 | Every extension GeometryView lists, and listing yours | [geometryview.github.io/extensions](https://geometryview.github.io/extensions/), [geometryview/catalogue](https://github.com/geometryview/catalogue) |
+| Links to a model and its layers, the viewer embedded in your site's pages, and serving it | [api/links.md](api/links.md) |
 | Styles | [api/style-1.schema.json](api/style-1.schema.json) |
 | Example packages | [api/examples/extensions](api/examples/extensions) |
 | The Node client and its types | [Launcher/client](../Launcher/client) |
 | The Python client | [Launcher/client/python](../Launcher/client/python) |
 | Example programs | [Launcher/client/examples](../Launcher/client/examples) |
 | The checker | `gcli annotate-check`, [Tools/gcli/annotate_check.mm](../Tools/gcli/annotate_check.mm) |
-| Why it is built this way | [ADR 0020](adr/0020-extensions.md), [ADR 0023](adr/0023-extensions-v2.md) |
+| Why it is built this way | [ADR 0020](adr/0020-extensions.md), [ADR 0023](adr/0023-extensions-v2.md), [ADR 0024](adr/0024-links-and-embedding.md) |

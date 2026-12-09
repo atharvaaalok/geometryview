@@ -36,8 +36,8 @@ test("the page is served cross-origin isolated", async () => {
   assert.match(page.body.toString(), /viewer\.js/);
 });
 
-test("the viewer's pages are never framed by another page; the frames extensions run and show panels in are its own",
-     async () => {
+test("the viewer's pages are framed by no other page, unless asked to be embedded, and then by its own origin's " +
+     "alone; the frames extensions run and show panels in are its own", async () => {
   for (const path of ["/", "/index.html"]) {
     const page = await get(path);
     assert.equal(page.headers["content-security-policy"], "frame-ancestors 'none'", path);
@@ -48,6 +48,18 @@ test("the viewer's pages are never framed by another page; the frames extensions
     assert.equal(frame.status, 200, path);
     assert.equal(frame.headers["content-security-policy"], undefined, path);
     assert.equal(frame.headers["x-frame-options"], undefined, path);
+  }
+  // Asked to be embedded, the page may be framed by pages of its own origin alone; asked anything
+  // else, by none, as before.
+  for (const path of ["/?embed=1", "/index.html?embed=1&import=/models/a.step"]) {
+    const page = await get(path);
+    assert.equal(page.headers["content-security-policy"], "frame-ancestors 'self'", path);
+    assert.equal(page.headers["x-frame-options"], "SAMEORIGIN", path);
+  }
+  for (const path of ["/?embed=0", "/?embed=true", "/?embed", "/?embedded=1"]) {
+    const page = await get(path);
+    assert.equal(page.headers["content-security-policy"], "frame-ancestors 'none'", path);
+    assert.equal(page.headers["x-frame-options"], "DENY", path);
   }
   // A panel's pages ask for no names to be looked up ahead of them, its own page's included.
   const panel = await get("/extension-panel.html");

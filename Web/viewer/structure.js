@@ -452,6 +452,11 @@ export class StructureCard {
     else if (tree) this.#render();
   }
 
+  /** Embedded in a page of its site: no Library to switch to, so Parts and Annotations head the card. */
+  embed() {
+    this.switcher.element.replaceWith(this.#modes.element);
+  }
+
   #noteRow(index) {
     const row = this.annotations.rows[index];
     const layer = this.annotations.layers[row.layer];

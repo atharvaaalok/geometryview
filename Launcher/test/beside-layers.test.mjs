@@ -173,3 +173,21 @@ test("a layer file whose id is in a program's form shows as the file's own: no p
     layers.reset();
   }
 });
+
+test("a layer file shown gives the id it shows under: one shown again under the same key replaces it, and two of " +
+     "the same name under keys of their own, as a link's addresses are, are each a layer of their own", async () => {
+  const e = engine();
+  const layers = new BesideLayers({ folders: fakeFolders({}), show: e.show, clear: e.clear, every: 1e9 });
+  const file = (id, title = id) => ({ name: "review.json", size: 10, lastModified: 1, text: async () => layer(id, title) });
+  assert.equal(await layers.showFile(file("review"), "\nhttps://example.com/a/review.json"), "review");
+  assert.equal(await layers.showFile(file("review"), "\nhttps://example.com/b/review.json"), "review-2");
+  assert.deepEqual([...e.shown.keys()].sort(), ["review", "review-2"]);
+  // The first again, changed: it keeps its id, and the other keeps its own.
+  assert.equal(await layers.showFile(file("review", "Again"), "\nhttps://example.com/a/review.json"), "review");
+  assert.equal(e.shown.get("review").title, "Again");
+  assert.deepEqual([...e.shown.keys()].sort(), ["review", "review-2"]);
+  // By its name alone, as a dropped file is, it is a third.
+  assert.equal(await layers.showFile(file("review")), "review-3");
+  // One that can't be read has no id to give.
+  assert.equal(await layers.showFile({ name: "bad.json", size: 3, lastModified: 1, text: async () => "{x" }), null);
+});
