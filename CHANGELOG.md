@@ -3,6 +3,18 @@
 What each release changed, newest first. Releases before 0.11.2 are described in their notes on
 [GitHub](https://github.com/atharvaaalok/geometryview/releases).
 
+## 0.17.0 (unreleased)
+
+### Added
+
+- **The detail card folds to its head:** its tone, layer and place, and its title. The round button
+  at the right of its first line folds it and opens it again, and so does a click or tap on its
+  head. It stays folded or open as the focus moves from item to item. On a phone, the folded card
+  leaves the view below it to the model; in a window it keeps to the right, and opening it never
+  covers the focused item. A program's card folds the same way, to its name and title.
+- **A link asks for the card folded,** with `card=folded`: for a page that embeds the viewer in a
+  small frame, or a link meant for a phone. [Docs/api/links.md](Docs/api/links.md) says more.
+
 ## 0.16.0 (2026-12-09)
 
 ### Added

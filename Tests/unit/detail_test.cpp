@@ -121,21 +121,24 @@ TEST_CASE("an item's facts are rows of a key and its value, with Copy, and copy 
         return text.starts_with("A key long") && text.ends_with("\xE2\x80\xA6");
     });
     CHECK(cut != all.end());
-    // Copy is the one control, a pill of kind GeoTargetDetail, its text in it.
+    // Copy is a pill of kind GeoTargetDetail, 0, its text in it; the other control is the fold's.
     usize targets = 0;
     for (const GeoGalleryItem& i : out.items()) {
         if (i.target_kind != GeoTargetNone) {
-            ++targets;
             CHECK(i.target_kind == GeoTargetDetail);
-            CHECK(i.target == 0);
             CHECK(i.x + i.width <= kit::kDetailWidth + 0.01f);
+            targets += i.target == 0 ? 1 : 0;
+            CHECK((i.target == 0 || i.target == kPanelFoldTarget));
         }
     }
     CHECK(targets == 2);
     CHECK(item("Copy").target_kind == GeoTargetDetail);
-    // Without facts, no control.
-    CHECK(std::none_of(plain.items().begin(), plain.items().end(),
-                       [](const GeoGalleryItem& i) { return i.target_kind != GeoTargetNone; }));
+    CHECK(item("Copy").target == 0);
+    // Without facts, no Copy: the fold control alone.
+    CHECK(std::none_of(plain.items().begin(), plain.items().end(), [](const GeoGalleryItem& i) {
+        return i.target_kind != GeoTargetNone &&
+               !(i.target_kind == GeoTargetDetail && i.target == kPanelFoldTarget);
+    }));
 
     CHECK(kit::factsText(facts) ==
           "Max stress\t212 MPa\nSafety factor\t1.25\n"
@@ -161,10 +164,14 @@ TEST_CASE("a detail card sets its tone, place, title, body and what it tones, in
     CHECK(all.back() == "#21 \xE2\x80\xBA #45: not found");
 
     float bottom = 0.0f;
-    usize dots = 0, rules = 0;
+    usize dots = 0, rules = 0, fold = 0;
     for (const GeoGalleryItem& item : out.items()) {
         CHECK(item.x >= 0.0f);
         CHECK(item.x + item.width <= kit::kDetailWidth + 0.01f);
+        if (item.target_kind == GeoTargetDetail && item.target == kPanelFoldTarget) {
+            ++fold; // the head, the pill and its bar
+            continue;
+        }
         if (item.kind == GeoItemText) {
             CHECK(item.x + textWidth(textOf(out, item),
                                      {item.font_size, 400, item.tracking / item.font_size}) <=
@@ -179,10 +186,12 @@ TEST_CASE("a detail card sets its tone, place, title, body and what it tones, in
     }
     CHECK(dots == 3);
     CHECK(rules == 2);
+    CHECK(fold == 3);
     CHECK(height == doctest::Approx(bottom));
-    // The aside stands at the right edge, the kind after the tone's dot.
+    // The aside stands at the right edge, short of the fold control; the kind after the tone's dot.
     CHECK(out.items()[1].align == 2);
-    CHECK(out.items()[1].x + out.items()[1].width == doctest::Approx(kit::kDetailWidth));
+    CHECK(out.items()[1].x + out.items()[1].width ==
+          doctest::Approx(kit::kDetailWidth - kPanelFoldRoom));
     CHECK(out.items()[2].x == doctest::Approx(kPanelDotRoom));
     // A problem is set in the muted ink, a name in ink.
     const auto colourOf = [&](std::string_view text) {
@@ -195,6 +204,72 @@ TEST_CASE("a detail card sets its tone, place, title, body and what it tones, in
     };
     CHECK(colourOf("#21 \xE2\x80\xBA #45: not found") == chrome::kMuted);
     CHECK(colourOf("cover \xC3\x97 2 \xC2\xB7 face #41") == chrome::kInk);
+}
+
+TEST_CASE("a detail card folds to its head, and its fold control and head open it again") {
+    const std::vector<kit::Fact> facts = {{"Gap", "5.00 mm"}};
+    kit::Detail d = sample();
+    d.facts = facts;
+    d.placement = 1;
+    d.placements = 2;
+    Display open;
+    const float whole = kit::layoutDetail(d, render::StyleName::Illustration, kit::kDetailWidth,
+                                          open);
+    d.folded = true;
+    Display folded;
+    const float head = kit::layoutDetail(d, render::StyleName::Illustration, kit::kDetailWidth,
+                                         folded);
+
+    // Its head alone: place, tone and layer, title and placement; nothing below, and no Copy.
+    const std::vector<std::string> shown = texts(folded);
+    CHECK(shown == std::vector<std::string>{"2 OF 13", "CAUTION \xC2\xB7 REVIEW",
+                                            "End cover: draft missing on the", "inner wall",
+                                            "Placement 1 of 2"});
+    CHECK(head < 0.5f * whole);
+    const std::vector<std::string> all = texts(open);
+    REQUIRE(all.size() > shown.size());
+    CHECK(std::equal(shown.begin(), shown.end(), all.begin())); // as the open card begins
+
+    // Open, the head and the pill fold it, the pill with a bar; folded, they open it, with a
+    // cross. The head reaches from the top through the placement; the pill stands at the first
+    // line's end, inside the card.
+    const auto controls = [](const Display& out) {
+        std::vector<GeoGalleryItem> found;
+        for (const GeoGalleryItem& item : out.items()) {
+            if (item.target_kind == GeoTargetDetail && item.target == kPanelFoldTarget) {
+                found.push_back(item);
+            }
+        }
+        return found;
+    };
+    const std::vector<GeoGalleryItem> opened = controls(open), shut = controls(folded);
+    REQUIRE(opened.size() == 3);
+    REQUIRE(shut.size() == 4);
+    for (const std::vector<GeoGalleryItem>* set : {&opened, &shut}) {
+        const GeoGalleryItem& area = (*set)[0];
+        CHECK(area.kind == GeoItemRect);
+        CHECK(area.fill == 0);
+        CHECK(area.x == 0.0f);
+        CHECK(area.y == 0.0f);
+        CHECK(area.width == doctest::Approx(kit::kDetailWidth));
+        const GeoGalleryItem& pill = (*set)[1];
+        CHECK(pill.width == doctest::Approx(kPanelFold));
+        CHECK(pill.x + pill.width == doctest::Approx(kit::kDetailWidth));
+        CHECK(pill.y >= -0.01f);
+        CHECK(pill.y + pill.height <= area.height + 0.01f);
+    }
+    CHECK(shut[0].height == doctest::Approx(head));
+    CHECK(opened[0].height == doctest::Approx(head));
+    CHECK(opened[2].width > opened[2].height); // a bar
+    CHECK(shut[3].height > shut[3].width);     // and across it, a cross
+    // Copy is the facts' alone, and folded, there are none to copy.
+    const auto copies = [](const Display& out) {
+        return std::count_if(out.items().begin(), out.items().end(), [](const GeoGalleryItem& i) {
+            return i.target_kind == GeoTargetDetail && i.target == 0;
+        });
+    };
+    CHECK(copies(open) > 0);
+    CHECK(copies(folded) == 0);
 }
 
 TEST_CASE("a detail card cuts a long title at three lines, and counts names past eight") {
@@ -212,9 +287,9 @@ TEST_CASE("a detail card cuts a long title at three lines, and counts names past
     CHECK(all[2] == std::string(31, 'w'));
     CHECK(all[4] == std::string(30, 'w') + "\xE2\x80\xA6");
     CHECK(all[5] == "Placement 2 of 4");
-    // No body and nothing toned: no rules.
+    // No body and nothing toned: no rules, the fold control's clear head aside.
     CHECK(std::none_of(out.items().begin(), out.items().end(), [](const GeoGalleryItem& item) {
-        return item.kind == GeoItemRect && item.radius == 0.0f;
+        return item.kind == GeoItemRect && item.radius == 0.0f && item.target_kind == GeoTargetNone;
     }));
 
     // Places the item gives are places, with their titles, cut at two lines.
@@ -261,5 +336,5 @@ TEST_CASE("a detail card comes out the same, byte for byte, natively and in WebA
         out.items().size() * sizeof(GeoGalleryItem));
     mix(reinterpret_cast<const u8*>(out.textBuffer().data()), out.textBuffer().size());
     CAPTURE(height);
-    CHECK(hash == 0x2D831A5B92CF05E8ull);
+    CHECK(hash == 0x2B9FDC4CC773D985ull);
 }

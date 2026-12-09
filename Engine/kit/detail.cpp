@@ -3,6 +3,8 @@
 #include "base/fmt.h"
 #include "gallery/panel.h"
 
+#include <algorithm>
+
 namespace geo::kit {
 
 float layoutDetail(const Detail& detail, render::StyleName style, float width,
@@ -12,12 +14,15 @@ float layoutDetail(const Detail& detail, render::StyleName style, float width,
     const auto toneColour = [&](Tone tone) { return tones.swatches[u32(tone)]; };
     Panel panel(out, width);
 
-    // Its tone and layer, and where it stands among the items; its title; the placement framed.
+    // Its head: its tone and layer, and where it stands among the items, with the fold control at
+    // the line's end; its title; the placement framed.
     panel.block();
+    panel.space(Panel::foldSpace());
+    const float line = panel.height();
     panel.dot(toneColour(detail.tone), kPanelKind);
     const std::string kind = fmt("{} · {}", toneName(detail.tone), detail.layer);
     const std::string place = detail.count > 0 ? fmt("{} of {}", detail.index, detail.count) : "";
-    panel.kind(kind, place, kPanelDotRoom);
+    panel.kind(kind, place, kPanelDotRoom, kPanelFoldRoom);
     panel.space();
     panel.text(detail.title, kPanelTitle, chrome::kInk, 3);
     if (detail.placements > 0) {
@@ -28,6 +33,11 @@ float layoutDetail(const Detail& detail, render::StyleName style, float width,
                                         : fmt("Place {} of {} · {}", detail.placement,
                                               detail.placements, detail.placeTitle);
         panel.text(at, kPanelSmall, chrome::kMuted, 2);
+    }
+    const float head = std::max(panel.height(), line + kPanelFold);
+    panel.fold(detail.folded, line, head);
+    if (detail.folded) {
+        return head;
     }
 
     // What it says: line breaks kept, nothing else read into it.

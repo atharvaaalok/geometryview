@@ -54,7 +54,8 @@ typedef enum GeoGalleryTargetKind {
     GeoTargetProgram =
         7, // a command or a panel's control a program declared (geo_engine_use_program)
     GeoTargetDetail =
-        8, // the detail card's Copy (0): its facts, tab-separated (geo_engine_detail_facts)
+        8, // the detail card's Copy (0): its facts, tab-separated (geo_engine_detail_facts); its
+           // fold control and head (1): fold or open the card (geo_engine_set_detail_folded)
 } GeoGalleryTargetKind;
 
 typedef struct GeoGalleryItem {

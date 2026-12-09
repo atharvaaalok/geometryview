@@ -19,6 +19,7 @@ that site holds. Why they are built so: [ADR 0024](../adr/0024-links-and-embeddi
 | `sample` | A sample by its `id`, where `samples/index.json` beside the page lists some (below). |
 | `layer` | (0.16) An annotation layer ([annotations-1.md](annotations-1.md)), shown over the model once it is in, as a layer file opened with it shows. Repeat it for more: each is a layer of its own. |
 | `focus` | (0.16) An item's `id`, focused once its layer has shown, as choosing it in the Annotations list focuses it: framed, cut and carded as its `view` says. The first of the link's layers that has the item holds it. |
+| `card` | (0.17) `folded`: the focused item's card shows folded to its head, its tone, layer, place and title, as its fold button folds it ([annotations-1.md](annotations-1.md), The detail card). The person opens it with the same button, or by its head; it stays as they leave it from item to item. Anything else, or none, shows it open. |
 | `fixtures` | The folder the paths are read from: `fixtures/` beside the page, unless named. |
 | `embed` | (0.16) `1`: shown embedded, inside a page of the viewer's own site (below). |
 
@@ -100,6 +101,20 @@ never the one programs drive), and Recent. It adds nothing to the browser's hist
 back on the page around it. The Structure card opens where the frame is 1000 px wide or more, and
 otherwise from the toolbar's first button; that isn't remembered. A style or focus context the
 person picks is the site's, as on its own page.
+
+**A small frame.** The focused item's card covers the right of the view, or on a phone its top,
+and a few lines of body and some facts take a quarter of a small frame or more. Add `card=folded`
+to show it folded to its head, a line and the title, for the person to open when they want the
+rest:
+
+```html
+<iframe src="/viewer/?embed=1&card=folded&import=/examples/mount.step&layer=/examples/mount.annotations.json&focus=n1"
+        title="mount.step, in 3D" style="width: 100%; height: 520px; border: 0"></iframe>
+```
+
+Folded on a phone, the card leaves the view below its head to the model, and the next item is framed
+there. In a wider frame it keeps to the right, the item framed beside it, so opening it never covers
+the item. Its button opens the card; the page around it needn't do anything.
 
 **Threads.** In a frame, the viewer is cross-origin isolated only where the page around it is. STEP
 files import on a pool of workers either way; a large STL file imports more slowly.

@@ -473,6 +473,8 @@ body.phone .tree.notes .row.layer .actions ~ .count, body.phone .tree.notes .row
 .programs-view { flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 2px 0 8px; }
 .programs-view[hidden] { display: none; }
 .panel-content > [data-target], .detail-content > [data-target] { pointer-events: auto; cursor: pointer; }
+/* The card's fold control, a button to the keyboard: ringed as the chrome's pills are. */
+.detail-content > [data-fold]:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 /* ---- The toolbar and its cards ---------------------------------------------------------- */
 

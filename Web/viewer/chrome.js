@@ -383,29 +383,61 @@ const cssOf = (rgba) => `rgba(${rgba & 255}, ${(rgba >>> 8) & 255}, ${(rgba >>> 
 // the same lines in the same places. As tall as its content, unless the room is shorter: then it
 // scrolls.
 const kTargetProgram = 7; // engine.h's GeoTargetProgram
+const kTargetDetail = 8;  // engine.h's GeoTargetDetail: the card's Copy (0) and its fold (1)
+const kFoldTarget = 1;
 
 export class DetailCard {
   static contentWidth = 258; // the card's 286 less its border and padding
   #content = el("div.detail-content");
   #ascents = new Map();
+  #folded = false;
 
-  // `onCopy`: the facts' Copy (GeoTargetDetail 0), pressed; `onProgram`: a control of a card a
-  // program answered (GeoTargetProgram), with its target.
-  constructor({ onCopy, onProgram } = {}) {
+  // `onCopy`: the facts' Copy (GeoTargetDetail 0), pressed; `onFold`: the fold control or the
+  // card's head (GeoTargetDetail 1), pressed, to fold the card or open it; `onProgram`: a control
+  // of a card a program answered (GeoTargetProgram), with its target.
+  constructor({ onCopy, onFold, onProgram } = {}) {
     this.element = el("section.card.detail", { hidden: true, "aria-label": "Detail" }, [this.#content]);
     this.#content.addEventListener("click", (e) => {
       const control = e.target.closest?.("[data-target]");
       if (!control) return;
       if (control.dataset.kind === String(kTargetProgram)) onProgram?.(Number(control.dataset.target));
+      else if (control.dataset.kind !== String(kTargetDetail)) return;
+      else if (control.dataset.target === String(kFoldTarget)) onFold?.();
       else onCopy?.();
     });
+    // The fold control is a button to the keyboard and to a screen reader.
+    this.#content.addEventListener("keydown", (e) => {
+      if ((e.key === "Enter" || e.key === " ") && e.target.dataset?.fold !== undefined) {
+        e.preventDefault();
+        onFold?.();
+      }
+    });
   }
+
+  /** Whether the card is folded to its head, as the engine was last told. */
+  get folded() { return this.#folded; }
+  set folded(folded) { this.#folded = folded; }
 
   /** The panel to show, from its top, or none: the card hides. */
   show(panel) {
     this.element.hidden = !panel;
+    this.element.classList.toggle("folded", this.#folded);
     if (!panel) return;
+    const focused = this.#content.contains(document.activeElement) &&
+                    document.activeElement.dataset.fold !== undefined;
     paintPanel(this.#content, this.#ascents, panel);
+    // The pill: the fold control's round one, after the head it shares the target with.
+    const pill = [...this.#content.querySelectorAll(`[data-kind="${kTargetDetail}"][data-target="${kFoldTarget}"]`)]
+      .find((node) => node.style.borderRadius !== "0px");
+    if (pill) {
+      const help = this.#folded ? "Open the card" : "Fold the card";
+      Object.assign(pill, { tabIndex: 0, title: help });
+      pill.dataset.fold = "";
+      pill.setAttribute("role", "button");
+      pill.setAttribute("aria-label", help);
+      pill.setAttribute("aria-expanded", String(!this.#folded));
+      if (focused) pill.focus({ preventScroll: true });
+    }
     this.element.scrollTop = 0;
   }
 }

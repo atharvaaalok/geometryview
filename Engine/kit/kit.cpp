@@ -675,7 +675,7 @@ void Kit::setFocusContext(GeoFocusContext context) {
 
 // The focused item's card: its tone, layer and place among the items as `]` steps through them,
 // title, body, and what it tones.
-const gallery::Display* Kit::card(float width, float& height) {
+const gallery::Display* Kit::card(float width, bool folded, float& height) {
     const std::optional<Focus> at = findFocus();
     if (!at) {
         return nullptr;
@@ -697,6 +697,7 @@ const gallery::Display* Kit::card(float width, float& height) {
         .placeTitle = {},
         .names = {},
         .moreNames = 0,
+        .folded = folded,
     };
     for (usize l = 0; l < shown.size(); ++l) {
         if (!shown[l].report || shown[l].hidden) {

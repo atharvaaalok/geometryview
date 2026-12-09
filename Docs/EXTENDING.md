@@ -415,4 +415,4 @@ picture's report.
 | The Python client | [Launcher/client/python](../Launcher/client/python) |
 | Example programs | [Launcher/client/examples](../Launcher/client/examples) |
 | The checker | `gcli annotate-check`, [Tools/gcli/annotate_check.mm](../Tools/gcli/annotate_check.mm) |
-| Why it is built this way | [ADR 0020](adr/0020-extensions.md), [ADR 0023](adr/0023-extensions-v2.md), [ADR 0024](adr/0024-links-and-embedding.md) |
+| Why it is built this way | [ADR 0020](adr/0020-extensions.md), [ADR 0023](adr/0023-extensions-v2.md), [ADR 0024](adr/0024-links-and-embedding.md), [ADR 0025](adr/0025-the-card-folds.md) |

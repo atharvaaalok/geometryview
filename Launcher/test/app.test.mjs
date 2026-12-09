@@ -336,6 +336,12 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     assert.deepEqual(await program.request("focus", { layer: "review", item: "a", place: 1 }), atPlace(1, "Low corner"));
     // Its card's Copy, which the check presses: its facts, a line each, tab-separated.
     assert.ok(await until(() => said().includes("facts copied: Wall\\t2.5 mm\\nCount\\t3\\n"), 5000), said().slice(-400));
+    // Then its fold control, which the check presses: the card's head alone, no facts and no Copy; and
+    // pressed again, the card open, its Copy back.
+    assert.ok(await until(() => said().includes("card opened"), 5000), said().slice(-400));
+    const folded = said().match(/card folded: ([^\n]*)/)?.[1] ?? "";
+    assert.match(folded, /\|Housing\|/, folded);
+    assert.doesNotMatch(folded, /Wall|Copy|FACTS/, folded);
     assert.deepEqual(await program.request("focus.step", { by: "place" }), atPlace(2));
     assert.deepEqual(await program.request("focus.step", { by: "place", direction: -1 }), atPlace(1, "Low corner"));
     await assert.rejects(program.request("focus", { layer: "review", item: "a", place: 3 }),

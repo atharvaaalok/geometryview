@@ -487,6 +487,19 @@ From the top:
 A card taller than the window leaves room scrolls. The card is the viewer's own, as the selection
 card is: pictures (`gcli`, MCP) show the view without it.
 
+**The card folds to its head** (0.17): its tone and layer, its place, its title and which place is
+framed. The round button at the right of its first line folds it, with a bar, and opens it again,
+with a cross; a click or tap anywhere on the head does the same, and so do Enter and Space on the
+button in a browser.
+- **It stays folded or open** as the focus moves from item to item, a program's card included,
+  until the person changes it, for as long as the window or page is open. A link asks for it
+  folded with `card=folded` ([links.md](links.md)).
+- **On a phone,** the folded card covers its head alone, and the next item is framed in the view
+  below it. **On a wider view,** the folded card keeps to the right, and the item is framed beside
+  it as when the card is open, so opening the card never covers it.
+- **A program's card** ([protocol-2.md](protocol-2.md)) folds the same way, to its first line and
+  its title; its controls wait for it to open.
+
 ## Rules beyond the schema
 
 A viewer checks these too, and skips and reports what breaks them:

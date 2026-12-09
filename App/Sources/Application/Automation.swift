@@ -666,6 +666,8 @@ enum Automation {
     }
     private static var itemPassed = false
     private static var factsCopied = false
+    /// The card's fold, pressed once Copy was: 1 once folding, 2 once opening, 3 once open again.
+    private static var foldStep = 0
     private static var styleChosen = false
 
     /// With `--programs-check`, as the person's packages' styles change: reports those the look
@@ -771,19 +773,39 @@ enum Automation {
     }
 
     /// With `--programs-check`, once a focused item's card has facts: presses its Copy, and reports
-    /// what the pasteboard then holds, tabs and line ends written `\t` and `\n`.
+    /// what the pasteboard then holds, tabs and line ends written `\t` and `\n`. Then presses its
+    /// fold control, as a person would, and reports the folded card's lines, `|` between them; then
+    /// presses it again, and reports the card open, its Copy back.
     static func copyFacts(_ card: DetailCard, panel: DisplayPanel?) {
-        guard CommandLine.arguments.contains("--programs-check"), !factsCopied, let panel,
-            panel.items.contains(where: { $0.target_kind == GeoTargetDetail.rawValue })
-        else {
+        guard CommandLine.arguments.contains("--programs-check"), let panel else {
             return
         }
-        factsCopied = true
-        card.onCopy?()
-        let copied = pasteboard.string(forType: .string) ?? ""
-        let shown = copied.replacingOccurrences(of: "\t", with: "\\t")
-            .replacingOccurrences(of: "\n", with: "\\n")
-        report("facts copied: " + shown)
+        let copy = panel.items.contains(where: {
+            $0.target_kind == GeoTargetDetail.rawValue && $0.target == 0  // Copy
+        })
+        if !factsCopied {
+            guard copy else {
+                return
+            }
+            factsCopied = true
+            card.onCopy?()
+            let copied = pasteboard.string(forType: .string) ?? ""
+            let shown = copied.replacingOccurrences(of: "\t", with: "\\t")
+                .replacingOccurrences(of: "\n", with: "\\n")
+            report("facts copied: " + shown)
+            foldStep = 1
+            card.onFold?()
+        } else if foldStep == 1, !copy {
+            foldStep = 2
+            let lines = panel.items.filter { $0.kind == GeoItemText.rawValue }.map {
+                panel.text(of: $0)
+            }
+            report("card folded: " + lines.joined(separator: "|"))
+            card.onFold?()
+        } else if foldStep == 2, copy {
+            foldStep = 3
+            report("card opened")
+        }
     }
 
     /// With `--programs-check`, once a layer lists two items: the pointer passes over the second's

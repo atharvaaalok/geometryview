@@ -98,8 +98,9 @@ inside them:
         title="bracket.step, in 3D" style="width: 100%; height: 520px; border: 0"></iframe>
 ```
 
-Models and layers come from your own site alone, and only your own site's pages can frame it. See
-[Docs/api/links.md](https://github.com/atharvaaalok/geometryview/blob/main/Docs/api/links.md).
+Models and layers come from your own site alone, and only your own site's pages can frame it. In a
+small frame, add `card=folded`: the focused item's card shows its title alone until the person opens
+it. See [Docs/api/links.md](https://github.com/atharvaaalok/geometryview/blob/main/Docs/api/links.md).
 
 ## Drive it from your own programs
 

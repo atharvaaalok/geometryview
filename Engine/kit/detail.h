@@ -39,11 +39,13 @@ struct Detail {
     std::string_view placeTitle;       // the place's title, if it gives one
     std::vector<DetailName> names;     // kDetailNames at most
     u32 moreNames = 0;
+    bool folded = false; // its head alone: tone, layer, place, title and placement
 };
 
 /// Lays the card's content out `width` points wide onto `out`, in its own points from its top
 /// left; returns its height. Tones take their colours from `style`. Its facts' Copy is a target of
-/// kind GeoTargetDetail.
+/// kind GeoTargetDetail, 0; its fold control, on the first line, and its head are
+/// kPanelFoldTarget. Folded, the head is all it lays out.
 float layoutDetail(const Detail& detail, render::StyleName style, float width,
                    gallery::Display& out);
 

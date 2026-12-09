@@ -4,7 +4,8 @@
 // viewer/?model=<fixture>        opens <fixtures>/<fixture>.geoblob (fixtures= moves the folder, on
 //                                the page's own origin); import=<file> imports a STEP or STL file
 // viewer/?import=…&layer=<file>&focus=<item>
-//                                shows annotation layers over it, an item focused (Links, below)
+//                                shows annotation layers over it, an item focused (Links, below);
+//                                card=folded shows its card folded to its head
 // viewer/?embed=1&…              shown in a frame of a page of its own site (Docs/api/links.md)
 // viewer/?sample=<id>            opens a sample from samples/index.json, where the copy has them
 // viewer/?test=idle&label=...    runs a scripted check and posts its report (self-tests.js)
@@ -376,14 +377,24 @@ const library = new LibraryCard(libraryStore, {
   hide: () => setPanelOpen(false),
 });
 const selection = new SelectionCard((action) => engine.perform(action));
-// The detail card's Copy: the focused item's facts, a line each, tab-separated.
+// The detail card's Copy: the focused item's facts, a line each, tab-separated. Its fold control
+// and its head fold it to the head, or open it: kept as the focus moves from item to item, for
+// this visit; a link asks for it folded with card=folded.
 const detail = new DetailCard({
   onCopy: () => {
     const facts = engine.detailFacts();
     if (facts) navigator.clipboard?.writeText(facts).catch(() => status.showFailure("The facts could not be copied."));
   },
+  onFold: () => foldDetail(!detail.folded),
   onProgram: (target) => engine.useProgram(target),
 });
+function foldDetail(folded) {
+  detail.folded = folded;
+  engine.setDetailFolded(folded);
+  updateInsets();
+}
+detail.folded = params.get("card") === "folded";
+engine.setDetailFolded(detail.folded);
 // Programs' and extensions' own HTML panels: the selection and detail cards stand below them.
 const htmlPanels = new HtmlPanels({
   onMessage: (owner, id, message) => sendProtocolEvent("html.message", { owner, id, message }),
@@ -649,10 +660,12 @@ function selectedTriangles() {
   return all;
 }
 
-// The focused item's card, in the selection card's place; never over the gallery.
+// The focused item's card, in the selection card's place; never over the gallery. Folded on a
+// phone, what it covers follows its height.
 function showDetail() {
   detail.show(galleryShown ? null : engine.detail());
   placeRightCards();
+  if (phone && detail.folded && !detail.element.hidden) updateInsets();
 }
 
 // The selection card stands below the detail card while both show, and the detail card scrolls
@@ -1199,9 +1212,16 @@ function updateInsets() {
   const covered = !phone && (!structure.element.hidden || !library.element.hidden);
   insets = { left: covered ? kEdge + kCardWidth : 0, top: kCardTop - 16, right: 0, bottom: kCardBottom - 16 };
   engine.setInsets(insets.left, insets.top, insets.right, insets.bottom);
-  // While an item is focused its card covers the right; on a phone, the top third.
-  if (phone) engine.setDetail(innerWidth - 16 - 28, { top: 56 + innerHeight * 0.34 });
-  else engine.setDetail(DetailCard.contentWidth, { right: 286 + kEdge });
+  // While an item is focused its card covers the right; on a phone, the top third, or folded, its
+  // head. Folded on a wider view, it keeps to the right, the focused item framed beside it as
+  // when it is open, so opening it never covers the item.
+  if (phone) {
+    // Below the insets' own top, which the card starts at: folded, its height and a margin.
+    const head = (detail.element.hidden ? 80 : detail.element.offsetHeight) + 12;
+    engine.setDetail(innerWidth - 16 - 28, { top: detail.folded ? head : 56 + innerHeight * 0.34 });
+  } else {
+    engine.setDetail(DetailCard.contentWidth, { right: 286 + kEdge });
+  }
 }
 
 // Nothing open: the invitation, and on a desktop the Library beside it.
@@ -1690,6 +1710,7 @@ addEventListener("drop", async (e) => {
 //   layer=<path>    an annotation layer, shown over the model once it is in, as a layer file opened
 //                   with it shows; repeated for more than one
 //   focus=<id>      an item of those layers, focused as choosing it in their list focuses it
+//   card=folded     its card folded to its head, as its fold control folds it (above, any link)
 // Each path is read as a link from the fixtures folder: relative to it, or from the site's root
 // with a leading /. The folder is fixtures/ beside the page, where the build serves its fixtures,
 // unless fixtures= names another, as the iOS shell's checks name /spike/fixtures/. A path that

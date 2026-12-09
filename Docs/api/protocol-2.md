@@ -665,6 +665,8 @@ the viewer asks:
   click is done, and the answer is not used.
 - **Card:** the card shown stays while the answer is awaited. Past its time, the viewer's card
   shows, and the answer, when it comes, replaces it if the selection and focus are still the same.
+  The person may fold the card to its head (0.17): yours then shows your name and its `title`
+  alone, its rows and controls waiting for it to open. Put what matters most in the `title`.
 - **All at once:** each program that answers a point is asked together, and the first in the
   person's order to answer other than `default` in time is used. One still to answer as the time
   runs out is passed over for the next that has; with none in time, the first answer to come goes,
