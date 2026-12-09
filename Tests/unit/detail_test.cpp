@@ -213,12 +213,12 @@ TEST_CASE("a detail card folds to its head, and its fold control and head open i
     d.placement = 1;
     d.placements = 2;
     Display open;
-    const float whole = kit::layoutDetail(d, render::StyleName::Illustration, kit::kDetailWidth,
-                                          open);
+    const float whole =
+        kit::layoutDetail(d, render::StyleName::Illustration, kit::kDetailWidth, open);
     d.folded = true;
     Display folded;
-    const float head = kit::layoutDetail(d, render::StyleName::Illustration, kit::kDetailWidth,
-                                         folded);
+    const float head =
+        kit::layoutDetail(d, render::StyleName::Illustration, kit::kDetailWidth, folded);
 
     // Its head alone: place, tone and layer, title and placement; nothing below, and no Copy.
     const std::vector<std::string> shown = texts(folded);

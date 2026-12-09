@@ -122,8 +122,8 @@ void Panel::fold(bool folded, float line, float head) {
     out_.rect(centre - 0.5f * kBar, middle - 0.5f * kThick, kBar, kThick, chrome::kInk, 0, 0.0f,
               0.5f * kThick);
     if (folded) {
-        out_.rect(centre - 0.5f * kThick, middle - 0.5f * kBar, kThick, kBar, chrome::kInk, 0,
-                  0.0f, 0.5f * kThick);
+        out_.rect(centre - 0.5f * kThick, middle - 0.5f * kBar, kThick, kBar, chrome::kInk, 0, 0.0f,
+                  0.5f * kThick);
     }
     out_.target(GeoTargetNone, 0);
 }
