@@ -36,9 +36,11 @@ for (const [, at] of text.matchAll(pinned)) {
   if (at !== ref) problems.push(`a picture is pinned to ${at}, not ${ref}: run node Launcher/scripts/readme.mjs`);
 }
 if (/<picture[\s>]/i.test(text)) problems.push("npm ignores <picture>: use one <img>");
+// Code shows as text on npm, so a src="…" or [](…) in a code block or span isn't a link.
+const prose = text.replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, "").replace(/`[^`\n]*`/g, "");
 const urls = new Set();
-for (const [, url] of text.matchAll(/\]\(([^)\s]+)\)/g)) urls.add(url);
-for (const [, url] of text.matchAll(/(?:src|href)="([^"]+)"/g)) urls.add(url);
+for (const [, url] of prose.matchAll(/\]\(([^)\s]+)\)/g)) urls.add(url);
+for (const [, url] of prose.matchAll(/(?:src|href)="([^"]+)"/g)) urls.add(url);
 for (const url of urls) {
   if (!/^https?:\/\//.test(url)) {
     problems.push(`${url}: relative links and anchors don't work on npm`);
