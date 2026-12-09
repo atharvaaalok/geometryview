@@ -2101,6 +2101,25 @@ const extensionsUi = `
   };
   true`;
 
+test("a viewer on a spare port, with no extensions, says why as a page connects, and in place of the Extensions " +
+     "page's list", { skip: !enabled }, async () => {
+  const why = "Extensions are off in this viewer: another program holds port 9, where GeometryView runs them. " +
+              "Quit that program and start this one again.";
+  const spare = await startViewer({ extensionsOff: why });
+  const page = await devtools({ open: spare.url });
+  try {
+    assert.equal(await page.until(`document.querySelector(".chip.hint:not([hidden])")?.textContent`), why);
+    await page.evaluate(extensionsUi);
+    await page.evaluate("__ext.open()");
+    assert.equal(await page.until(`__ext.status()`), why);
+    assert.equal(await page.evaluate(`document.querySelector(".extensions-page .status").classList.contains("error")`), true);
+    assert.equal(await page.evaluate(`document.querySelector(".extensions-page .body").childElementCount`), 0);
+  } finally {
+    page.close();
+    await spare.close();
+  }
+});
+
 test("the Extensions page: a package found, installed through its sheet, disabled, uninstalled; another's catalogue " +
      "marked; an AI app's proposal asks the person", { skip: !enabled }, async () => {
   const page = await devtools();
