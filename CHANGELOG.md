@@ -7,6 +7,9 @@ What each release changed, newest first. Releases before 0.11.2 are described in
 
 ### Added
 
+- **`describe`** (protocol 2.4 and 1.3) says the state a program starts in: the look, the
+  projection and the focus, as the `style` and `focus` events and `camera.get` give them; so does
+  `open`'s answer. A viewer before 0.15 says none of them.
 - **The `model` event** comes as the viewer changes too: what a viewer that joins has open, and
   nothing as the last one leaves.
 

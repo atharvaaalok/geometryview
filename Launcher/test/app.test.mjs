@@ -313,7 +313,15 @@ test("a program drives the Mac app through the launcher, and hears what happens 
     await program.subscribe(["camera", "pick", "focus", "selection", "model", "style", "hover"]);
     assert.deepEqual(await program.request("focus", { layer: "review", item: "a" }), { layer: "review", item: "a" });
     assert.ok(await until(() => events.some((e) => e.event === "focus" && e.focus.item === "a"), 2000));
+    // The state it starts in (2.4): describe says the focus as the focus event did, the projection
+    // as camera.get does, and the look.
+    const startsIn = await program.request("describe");
+    assert.deepEqual(startsIn.focus, events.findLast((e) => e.event === "focus").focus);
+    assert.equal(startsIn.projection, (await program.request("camera.get")).projection);
+    assert.deepEqual(Object.keys(startsIn.style).filter((key) => key !== "extension").sort(), ["colour", "dark", "style"]);
     assert.deepEqual(await program.request("focus", {}), {});
+    assert.ok(await until(() => events.findLast((e) => e.event === "focus")?.focus.item === undefined, 2000));
+    assert.deepEqual((await program.request("describe")).focus, {});
 
     // Places the item gives: one at once, stepped through, and one it hasn't refused. Items stepped
     // through the program's own layer; the context set.
@@ -604,6 +612,7 @@ test("a program drives the Mac app through the launcher, and hears what happens 
               JSON.stringify(styles));
     assert.deepEqual(styles.at(-1), { style: "night studio", colour: styles.at(-1).colour, dark: true,
                                       extension: `${stylesId}/styles/night-studio.json` });
+    assert.deepEqual((await styler.request("describe")).style, styles.at(-1), "describe says the look as the event did");
     const night = (await styler.request("picture")).png;
     assert.notEqual(night, plain);
     if (process.env.GEOMETRYVIEW_SHOTS) {

@@ -234,6 +234,12 @@ export interface Description {
   max: Point;
   /** `path`, where the viewer has one: not for a file dropped on a page. */
   files: Array<{ document: number; name: string; kind?: FileKind; bytes: number; hash: string; path?: string }>;
+  /** (1.3 and 2.4, GeometryView 0.15) The state a program starts in: the look, as the `style` event
+   *  gives it; the projection, as camera.get gives it; and the focus, as the `focus` event would
+   *  give it now, or `{}`. A viewer before 0.15 gives none. */
+  style?: Events["style"];
+  projection?: Camera["projection"];
+  focus?: Focus;
 }
 
 /** Where a click landed: on a part, on one of a layer's marks, or on nothing (`{}`). */
@@ -733,7 +739,8 @@ export interface Events {
   hover: PickResult | Record<string, never>;
   pick: PickResult;
   camera: Camera;
-  style: { style: string; colour: string; dark: boolean };
+  /** `extension`: the style's package and file, for one a package adds. */
+  style: { style: string; colour: string; dark: boolean; extension?: string };
   focus: Focus;
   /** (api/2, 0.13) The person pressed, moved (at most once a frame) or released the pointer in the
    *  view: where, in points; the button pressed or released, those held, the modifiers; and what

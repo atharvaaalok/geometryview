@@ -66,6 +66,7 @@ A client that offers only `[1]` speaks version 1, and can't call version 2's met
 **The report is the viewer's** (2.3): `host` names the viewer requests go to, the page, the Mac
 app or the iPhone, and the GeometryView it is, and (2.4) `connected`, whether one is: with none, the
 report is the hub's own. A Mac app older than the launcher is offered only what it does:
+- **0.14's speaks 2.3:** its `describe` has no `style`, `projection` or `focus`.
 - **0.12's speaks 2.1:** no `draw.focus`, `draw.hover`, `views.set`, `views.clear`, `camera.back`
   or `camera.frame`'s `turn`; no `scope`, `targets` or `faces` for `hooks.set`, nor
   `hooks.scopes`; no `pointer` or `key` events; no `dimension` items, nor the welcome's `views`,
@@ -857,9 +858,10 @@ console runs an extension: `geometryViewExtensions.start({id, name, version, mod
 
 As version 1's: additions raise the minor version (`2.0`, `2.1`, …). A viewer speaks version 1
 beside version 2, and the handshake picks.
-- **2.4** (GeometryView 0.15) added to 2.3: `host` each time the viewer requests go to changes,
-  not only when what is offered did, the report's `host.connected`, and `model` as the viewer
-  changes; and what a viewer is shown kept, set and cleared, with no viewer connected.
+- **2.4** (GeometryView 0.15) added to 2.3: `style`, `projection` and `focus` in `describe` and
+  `open`'s answer, as version 1.3 has them; `host` each time the viewer requests go to changes, not
+  only when what is offered did, the report's `host.connected`, and `model` as the viewer changes;
+  and what a viewer is shown kept, set and cleared, with no viewer connected.
 - **2.3** (GeometryView 0.14) added to 2.2: a dimension's `side`, its arrows outside when its
   span is short, and its value on the line's far side from its points; a line's `arrows`; an
   appearance's `quiet`, listed in the welcome's `appearance.parts`; hover's

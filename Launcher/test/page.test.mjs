@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { connect } from "../client/index.mjs";
+import { STYLES } from "../src/view.mjs";
 import { startViewer, viewerMounts } from "../src/web.mjs";
 import { boxMesh } from "./box-mesh.mjs";
 import { lintAsks } from "./linter-asks.mjs";
@@ -527,6 +528,25 @@ test("a program drives the page over the protocol, and hears what the person doe
     await client.request("focus", {});
     assert.ok(await waitFor(() => heard.focus.at(-1)?.params.layer === undefined));
     assert.deepEqual((await client.request("layers.list")).layers.map((l) => [l.id, l.shown]), [["e2e", true]]);
+
+    // The state it starts in (2.4): describe says the look, the projection and the focus, as the
+    // style and focus events and camera.get say them. A style chosen as an AI app's tool chooses one.
+    const styleBefore = described.style;
+    assert.equal(typeof styleBefore?.style, "string");
+    const chosen = STYLES.find((name) => name !== styleBefore.style && name !== "studio");
+    await viewer.bridge.request("show", { style: STYLES.indexOf(chosen) });
+    assert.ok(await waitFor(() => heard.style.at(-1)?.params.style === chosen), JSON.stringify(heard.style));
+    await client.request("focus", { layer: "e2e", item: "housing" });
+    assert.ok(await waitFor(() => heard.focus.at(-1)?.params.layer === "e2e"));
+    const startsIn = await client.request("describe");
+    assert.deepEqual(startsIn.style, heard.style.at(-1).params);
+    assert.deepEqual(startsIn.focus, heard.focus.at(-1).params);
+    assert.equal(startsIn.projection, (await client.request("camera.get")).projection);
+    await client.request("focus", {});
+    assert.ok(await waitFor(() => heard.focus.at(-1)?.params.layer === undefined));
+    assert.deepEqual((await client.request("describe")).focus, {});
+    await viewer.bridge.request("show", { style: STYLES.indexOf(styleBefore.style) });
+    assert.ok(await waitFor(() => heard.style.at(-1)?.params.style === styleBefore.style));
 
     // Its row in the list under the pointer: heard as the item hovered, and nothing once left.
     const itemRow = `[...document.querySelectorAll(".tree.notes .row")].find((r) => r.querySelector(".name")?.textContent === "Housing")`;

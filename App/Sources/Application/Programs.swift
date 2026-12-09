@@ -816,10 +816,16 @@ final class Programs {
             }
             return entry
         }
+        // The look, the projection and the focus, as the style and focus events and camera.get
+        // give them (2.4), so a program learns the state it starts in.
+        let camera = await ask(GeoAskCamera)
         return [
             "names": names, "assemblies": assemblies, "parts": parts, "bodies": bodies,
             "faces": scene["faces"] ?? 0, "triangles": scene["triangles"] ?? 0,
             "min": scene["min"] ?? [0, 0, 0], "max": scene["max"] ?? [0, 0, 0], "files": files,
+            "style": styleNow() ?? [String: Any](),
+            "projection": camera["projection"] ?? "orthographic",
+            "focus": currentFocus.map(Self.json) ?? [String: Any](),
         ]
     }
 
@@ -1457,14 +1463,21 @@ final class Programs {
 
     /// The look changed.
     func styled() {
+        if let params = styleNow() {
+            emit("style", params)
+        }
+    }
+
+    /// The look, as the style event and describe say it.
+    private func styleNow() -> [String: Any]? {
         guard let look = host?.lookForPrograms else {
-            return
+            return nil
         }
         var params: [String: Any] = ["style": look.style, "colour": look.colour, "dark": look.dark]
         if !look.extensionKey.isEmpty {
             params["extension"] = look.extensionKey
         }
-        emit("style", params)
+        return params
     }
 
     /// Everything open closed.

@@ -535,6 +535,34 @@ test("a session that hears model is told what a viewer that joins has open, and 
   for (const session of [one, inside, quiet]) session.connection.close();
 });
 
+test("describe and open say the style, projection and focus, the focus as this session's focus event would", async () => {
+  let focus = { layer: "c1:findings", item: "a" };
+  const style = { style: "clay", colour: "material", dark: false };
+  const viewer = fakeViewer({ handlers: { "api.describe": () => ({ names: ["part.step"], files: [], style,
+                                                                   projection: "perspective", focus }) } });
+  const { hub } = hubWith(viewer, { open: async () => {} });
+  const one = program(hub, "tok", "one");
+  const two = program(hub, "tok", "two");
+  await one.hello();
+  await two.hello();
+  const said = async (session, method = "describe") => {
+    const { result } = await session.request(method, method === "open" ? { path: "/models/part.step" } : {});
+    return { style: result.style, projection: result.projection, focus: result.focus };
+  };
+  assert.deepEqual(await said(one), { style, projection: "perspective", focus: { layer: "findings", item: "a" } });
+  assert.deepEqual(await said(one, "open"), { style, projection: "perspective", focus: { layer: "findings", item: "a" } });
+  // Another's layer keeps the viewer's id, as the focus event names it.
+  assert.deepEqual((await said(two)).focus, { layer: "c1:findings", item: "a" });
+  // A drawing's item is its owner's to hear of.
+  focus = { owner: "c2", drawing: "d", item: 0 };
+  assert.deepEqual((await said(two)).focus, { drawing: "d", item: 0 });
+  assert.deepEqual((await said(one)).focus, {});
+  focus = {};
+  assert.deepEqual((await said(one)).focus, {});
+  one.connection.close();
+  two.connection.close();
+});
+
 // Programs that answer a hook point after `ms`, each with `answer`, in the person's order as made.
 async function hooked(hub, programs, point = "click") {
   const sessions = [];

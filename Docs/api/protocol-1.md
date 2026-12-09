@@ -125,7 +125,7 @@ A client uses only what the report lists. A viewer that speaks none of the versi
 | Method | Params | Result |
 |---|---|---|
 | `open` | `{path, add, where}` | The model's description, as `describe`. `where` is `app` or `browser`. Unless it is given, the file opens where the viewer connected is; with none connected, in the Mac app on a Mac that has one with its network service (0.8 or later), else in the browser, which is opened. `-32005` if the app was asked for and can't be driven. |
-| `describe` | `{}` | `{names, assemblies, parts, bodies, faces, triangles, min, max, files: [{document, name, kind?, bytes, hash, path?}]}`. `document` is the file's place among those opened, as picks and the scene's queries name it; `kind`, `step` or `stl`, by its name. `hash` is the cache's XXH3-128 of the file's contents, as layers' `model.hash` names it. `path` is the file's on this computer, where the viewer has one, as the `model` event's. |
+| `describe` | `{}` | `{names, assemblies, parts, bodies, faces, triangles, min, max, files: [{document, name, kind?, bytes, hash, path?}], style, projection, focus}`. `document` is the file's place among those opened, as picks and the scene's queries name it; `kind`, `step` or `stl`, by its name. `hash` is the cache's XXH3-128 of the file's contents, as layers' `model.hash` names it. `path` is the file's on this computer, where the viewer has one, as the `model` event's. `style`, `projection` and `focus` (1.3) are the state a program starts in: the look, as the `style` event gives it; `orthographic` or `perspective`, as `camera.get` gives it; and the focus, as the `focus` event would give it now, or `{}`. A viewer before 0.15 gives none of the three. |
 | `structure` | `{filter, max, document}` | `{count, rows: [{document, node, parent, kind, name, path}]}`. Rows whose names contain `filter`, up to `max` (10,000 unless given). `count` is how many match. |
 | `layers.set` | A whole layer document (`geometryview.annotations/1`) | The resolution report (annotations-1.md, "The report") |
 | `layers.patch` | `{id, items: {set: [items], remove: [ids]}}` | The report. Items in `set` replace those with their id, or are added; the rest stay. |
@@ -287,8 +287,8 @@ The JSON-RPC codes (`-32700`, `-32600`, `-32601`, `-32602`, `-32603`), plus Geom
 - **1.2** (GeometryView 0.12) added to 1.1: each file's `kind`, `step` or `stl`, in `describe` and
   the `model` event; and panel ids beginning `geometryview.`, which are the viewer's own and
   refused.
-- **1.3** (GeometryView 0.15) added to 1.2: layers kept with no viewer connected, answered
-  `shown: false`.
+- **1.3** (GeometryView 0.15) added to 1.2: `style`, `projection` and `focus` in `describe`; and
+  layers kept with no viewer connected, answered `shown: false`.
 - **A breaking change needs `api/2` and an ADR.** A viewer may then speak both, and the handshake
   picks.
 - **Version 2** ([protocol-2.md](protocol-2.md), ADR 0023) is version 1 and more: a client that

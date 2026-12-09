@@ -850,6 +850,14 @@ export class Sessions {
     }) };
   }
 
+  // What describe answers a session: the files as it may hear of them, and the focus (2.4) as its
+  // focus event would say it now.
+  #described(session, answer) {
+    const said = this.#forSession(session, answer);
+    if (!said || typeof said !== "object" || said.focus === undefined) return said;
+    return { ...said, focus: this.#ownIds(session, said.focus) ?? {} };
+  }
+
   #ownIds(session, value) {
     if (value && typeof value === "object" && typeof value.owner === "string") {
       const { owner, ...rest } = value;
@@ -916,11 +924,12 @@ export class Sessions {
         }
         if (!this.#open) throw new ProtocolError(Codes.NotOffered, "This viewer opens no file by path.");
         await this.#open(params, (method, asked, options) => this.#page(method, asked, options));
-        return this.#page("api.describe", {}); // with the files' hashes, as describe gives them
+        // With the files' hashes, as describe gives them.
+        return this.#described(session, await this.#page("api.describe", {}));
       }
 
       case "describe":
-        return this.#forSession(session, await this.#page("api.describe", {}));
+        return this.#described(session, await this.#page("api.describe", {}));
 
       case "structure":
         return this.#page("api.structure", {
