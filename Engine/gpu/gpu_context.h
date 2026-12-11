@@ -14,7 +14,9 @@ namespace geo::gpu {
 struct GpuContext {
     id<MTLDevice> device;
     id<MTL4CommandQueue> queue;
-    id<MTLResidencySet> residency; // shared by everything not mapped from a cache file
+    // Shared by the renderer's own buffers, and by mapped geometry once its arrival's set has made
+    // it resident (SceneTables). A queue takes 32 sets at most.
+    id<MTLResidencySet> residency;
     id<MTLSharedEvent> frameFinished;
     u64 frameCount = 0; // the frame being encoded, or the last one
 
@@ -64,7 +66,7 @@ private:
     struct Entry {
         u64 frame = 0;
         std::vector<id<MTLBuffer>> buffers;    // in the shared residency set
-        std::vector<id<MTLResidencySet>> sets; // a segment's own set
+        std::vector<id<MTLResidencySet>> sets; // segments' sets, as they arrived
     };
     std::vector<Entry> entries_;
 };
