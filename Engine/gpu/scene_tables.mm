@@ -11,6 +11,10 @@ namespace {
 // Definitions with fewer meshlets than this share packed batches with others.
 constexpr u32 kPackedMeshletLimit = kBatchMeshlets / 2;
 
+// Arrivals still being made resident, at most. With the sets that retire within the frames in
+// flight, the context's own and the layer's, it keeps the queue well inside its 32.
+constexpr usize kMaxArrivals = 8;
+
 // Batches for one kind of draw. Small definitions' meshlets wait in `refs` until a whole packed
 // batch of them is ready.
 struct BatchList {
@@ -47,6 +51,7 @@ void SceneTables::sync(GpuContext& context, Retirement& retirement, const scene:
     // Geometry stays in the mapped file: each buffer wraps its segment without copying. See ADR
     // 0002. The deallocator holds the mapping for as long as Metal holds the buffer.
     std::unordered_map<const scene::Segment*, SegmentResidency> segments;
+    Arrival arrival;
     for (u32 d = 0; d < scene.documentCount(); ++d) {
         for (const std::shared_ptr<scene::Segment>& segment : scene.document(d).segments()) {
             if (const auto it = segments_.find(segment.get()); it != segments_.end()) {
@@ -63,22 +68,36 @@ void SceneTables::sync(GpuContext& context, Retirement& retirement, const scene:
                                                  (void)owner;
                                              }];
             GEO_ASSERT(buffer != nil);
-            NSError* error = nil;
-            id<MTLResidencySet> set =
-                [context.device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new]
-                                                        error:&error];
-            GEO_ASSERT(set != nil);
-            [set addAllocation:buffer];
-            [set commit];
-            [context.queue addResidencySet:set];
-            // Wiring takes tens of milliseconds for a large segment, and must not stall the engine
-            // thread. A frame arriving first simply waits for the pages it needs.
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                [set requestResidency];
-            });
-            segments.emplace(segment.get(), SegmentResidency{buffer, set});
+            arrival.buffers.emplace_back(segment.get(), buffer);
+            segments.emplace(segment.get(), SegmentResidency{buffer, false});
         }
     }
+    if (!arrival.buffers.empty()) {
+        NSError* error = nil;
+        id<MTLResidencySet> set =
+            [context.device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new]
+                                                    error:&error];
+        GEO_ASSERT(set != nil);
+        for (const auto& [segment, buffer] : arrival.buffers) {
+            [set addAllocation:buffer];
+        }
+        [set commit];
+        [context.queue addResidencySet:set];
+        // Wiring takes tens of milliseconds for a large segment, and must not stall the engine
+        // thread. A frame arriving first simply waits for the pages it needs.
+        auto resident = std::make_shared<std::atomic<bool>>(false);
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            [set requestResidency];
+            resident->store(true, std::memory_order_release);
+        });
+        arrival.set = set;
+        arrival.resident = std::move(resident);
+        arrivals_.push_back(std::move(arrival));
+    }
+    // Segments that left go with the last frame that may read them, as the old tables do.
+    std::vector<id<MTLBuffer>> oldBuffers;
+    std::vector<id<MTLResidencySet>> oldSets;
+    settleArrivals(context, segments, oldBuffers, oldSets);
 
     usize definitionCount = 0, occurrenceCount = 0;
     for (u32 d = 0; d < scene.documentCount(); ++d) {
@@ -189,17 +208,10 @@ void SceneTables::sync(GpuContext& context, Retirement& retirement, const scene:
     std::copy(edgeRefs.begin(), edgeRefs.end(), static_cast<MeshletRef*>(edgeChunkRefs.contents));
 
     // The last frame may still read the old tables, so they go when it finishes.
-    std::vector<id<MTLBuffer>> oldBuffers;
     for (id<MTLBuffer> old :
          {definitions_, occurrences_, batches_, meshletRefs_, edgeBatches_, edgeRefs_}) {
         if (old != nil) {
             oldBuffers.push_back(old);
-        }
-    }
-    std::vector<id<MTLResidencySet>> oldSets;
-    for (const auto& [segment, residency] : segments_) {
-        if (!segments.contains(segment)) {
-            oldSets.push_back(residency.set);
         }
     }
     retirement.retire(context.frameCount, std::move(oldBuffers), std::move(oldSets));
@@ -225,6 +237,45 @@ void SceneTables::sync(GpuContext& context, Retirement& retirement, const scene:
     openedParts_.assign(1, ~u32(0)); // differs from any set, so the empty one is made next
     syncOpened(context, retirement, {});
     [context.residency commit];
+}
+
+void SceneTables::settleArrivals(
+    GpuContext& context, std::unordered_map<const scene::Segment*, SegmentResidency>& segments,
+    std::vector<id<MTLBuffer>>& oldBuffers, std::vector<id<MTLResidencySet>>& oldSets) {
+    for (const auto& [segment, residency] : segments_) {
+        if (residency.shared && !segments.contains(segment)) {
+            oldBuffers.push_back(residency.buffer);
+        }
+    }
+    // A segment that left while still in its arrival is held by the arrival's set until it goes.
+    const auto live = [&](const scene::Segment* segment, id<MTLBuffer> buffer) {
+        const auto it = segments.find(segment);
+        return it != segments.end() && it->second.buffer == buffer ? &it->second : nullptr;
+    };
+    std::vector<Arrival> waiting;
+    for (usize i = 0; i < arrivals_.size(); ++i) {
+        Arrival& arrival = arrivals_[i];
+        const bool anyLive =
+            std::any_of(arrival.buffers.begin(), arrival.buffers.end(), [&](const auto& entry) {
+                return live(entry.first, entry.second) != nullptr;
+            });
+        const bool settle = !anyLive || arrival.resident->load(std::memory_order_acquire) ||
+                            arrivals_.size() - i > kMaxArrivals;
+        if (!settle) {
+            waiting.push_back(std::move(arrival));
+            continue;
+        }
+        for (const auto& [segment, buffer] : arrival.buffers) {
+            if (SegmentResidency* residency = live(segment, buffer)) {
+                [context.residency addAllocation:buffer];
+                residency->shared = true;
+            }
+        }
+        // The shared set holds what stays before this one leaves the queue, which it does once
+        // the frames that may read the rest have finished.
+        oldSets.push_back(arrival.set);
+    }
+    arrivals_ = std::move(waiting);
 }
 
 void SceneTables::syncOpened(GpuContext& context, Retirement& retirement,

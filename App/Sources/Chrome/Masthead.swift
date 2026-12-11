@@ -48,6 +48,9 @@ final class Masthead: NSView {
         subtitle.textColor = Palette.muted
         for label in [title, subtitle] {
             label.lineBreakMode = .byTruncatingTail
+            // Below the window's own size (500), so many files' names truncate rather than widen
+            // the window.
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             label.wantsLayer = true
             label.layer?.shadowColor = Palette.paper.cgColor
             label.layer?.shadowOpacity = 1

@@ -3,6 +3,19 @@
 What each release changed, newest first. Releases before 0.11.2 are described in their notes on
 [GitHub](https://github.com/atharvaaalok/geometryview/releases).
 
+## 0.17.1 (2026-12-11)
+
+### Fixed
+
+- **The Mac app no longer quits on large models.** Metal lets a window keep 32 sets of memory
+  resident on the GPU, and each piece of geometry took a set of its own as it arrived. A large file
+  looked at for a while, as its parts were drawn finer, or twenty files opened together, ran out,
+  and the app quit. Geometry now joins one shared set once it is resident. Pictures that AI apps
+  draw with the Mac's engine had the same limit. The viewer in a browser and on iPhone was never
+  affected.
+- **Many files opened together no longer widen the Mac window** past the screen: their names,
+  under the title, are cut short instead.
+
 ## 0.17.0 (2026-12-09)
 
 ### Added

@@ -58,6 +58,27 @@ std::vector<float> box(std::array<float, 3> lo, std::array<float, 3> hi) {
 // A closed box from (-1, -1, -1) to (1, 1, 1).
 std::vector<float> box() { return box({-1, -1, -1}, {1, 1, 1}); }
 
+// A document of `corners`, imported as the app imports an STL file and read back from its cache.
+std::shared_ptr<scene::Document> importedDocument(const std::vector<float>& corners) {
+    char path[] = "/tmp/georenderXXXXXX";
+    const int fd = mkstemp(path);
+    REQUIRE(fd >= 0);
+    std::string error;
+    const std::string stl = binaryStl(corners);
+    import::ImportResult result;
+    REQUIRE(import::importMesh({reinterpret_cast<const u8*>(stl.data()), stl.size()}, fd, nullptr,
+                               result, error));
+    std::vector<std::shared_ptr<scene::Segment>> segments;
+    REQUIRE_MESSAGE(scene::openCacheFile(fd, segments, error), error);
+    close(fd);
+    unlink(path);
+    auto document = std::make_shared<scene::Document>();
+    for (std::shared_ptr<scene::Segment>& segment : segments) {
+        REQUIRE_MESSAGE(document->add(std::move(segment), error), error);
+    }
+    return document;
+}
+
 struct Stage {
     std::unique_ptr<gpu::Renderer> renderer;
     nav::Viewport viewport{double(kWidth), double(kHeight)};
@@ -78,22 +99,7 @@ struct Stage {
         REQUIRE(renderer != nullptr);
 
         for (const std::vector<float>& corners : parts) {
-            char path[] = "/tmp/georenderXXXXXX";
-            const int fd = mkstemp(path);
-            REQUIRE(fd >= 0);
-            std::string error;
-            const std::string stl = binaryStl(corners);
-            import::ImportResult result;
-            REQUIRE(import::importMesh({reinterpret_cast<const u8*>(stl.data()), stl.size()}, fd,
-                                       nullptr, result, error));
-            std::vector<std::shared_ptr<scene::Segment>> segments;
-            REQUIRE_MESSAGE(scene::openCacheFile(fd, segments, error), error);
-            close(fd);
-            unlink(path);
-            scene::Document& document = scene.document(scene.addDocument());
-            for (std::shared_ptr<scene::Segment>& segment : segments) {
-                REQUIRE_MESSAGE(document.add(std::move(segment), error), error);
-            }
+            scene.addShared(importedDocument(corners));
         }
         renderer->syncScene(scene);
         state.resize(scene.faceCounts());
@@ -863,5 +869,69 @@ TEST_CASE("the see-through shell blends once, even where its faces coincide") {
         }
         CHECK(covered > 100);
         CHECK(differing == 0);
+    }
+}
+
+TEST_CASE("a scene of more segments than a queue takes residency sets draws every part, however "
+          "they arrive and leave") {
+    @autoreleasepool {
+        // A Metal queue takes 32 residency sets at most, and a large file arrives as many segments:
+        // all at once from the cache, or one at a time as an import writes them. Each box here is
+        // a document of its own segments, in a row along x.
+        constexpr u32 kParts = 48;
+        std::vector<std::shared_ptr<scene::Document>> documents;
+        for (u32 i = 0; i < kParts; ++i) {
+            const float x = 3.0f * float(i);
+            documents.push_back(importedDocument(box({x - 1, -1, -1}, {x + 1, 1, 1})));
+        }
+        const auto sceneOf = [&](u32 first, u32 last) {
+            scene::Scene scene;
+            for (u32 i = first; i < last; ++i) {
+                scene.addShared(documents[i]);
+            }
+            return scene;
+        };
+        // Every part of `scene` draws, and nothing else: seen from above, each box is a square of
+        // its own on a row across the view.
+        const auto partsDrawn = [&](Stage& stage) {
+            stage.state.resize(stage.scene.faceCounts());
+            stage.renderer->syncState(stage.state);
+            stage.bounds = stage.scene.bounds().value();
+            stage.camera.lookAt(simd_make_double3(stage.bounds.center().x, 50, 0),
+                                stage.bounds.center(), simd_make_double3(0, 0, -1));
+            nav::fit(stage.camera, stage.bounds, stage.viewport, 1.05);
+            const render::ViewState view = stage.view();
+            stage.renderer->renderOffscreen(view);
+            std::set<u32> occurrences;
+            for (u32 x = 0; x < kWidth; ++x) {
+                if (const auto hit = stage.renderer->readPixel(int(x), kHeight / 2, view.depth)) {
+                    if (const auto target = stage.scene.resolve(hit->id)) {
+                        occurrences.insert(target->globalOccurrence);
+                    }
+                }
+            }
+            return occurrences.size();
+        };
+
+        Stage stage(box()); // a renderer, which then draws the scenes below
+        SUBCASE("all at once, as from the cache") {
+            stage.scene = sceneOf(0, kParts);
+            stage.renderer->syncScene(stage.scene);
+            CHECK(partsDrawn(stage) == kParts);
+        }
+        SUBCASE("one at a time, as an import writes them, and then half of them leave") {
+            for (u32 count = 1; count <= kParts; ++count) {
+                stage.scene = sceneOf(0, count);
+                stage.renderer->syncScene(stage.scene);
+                REQUIRE(partsDrawn(stage) == count);
+            }
+            stage.scene = sceneOf(kParts / 2, kParts);
+            stage.renderer->syncScene(stage.scene);
+            CHECK(partsDrawn(stage) == kParts / 2);
+            // And they come back, as a file closed and opened again does.
+            stage.scene = sceneOf(0, kParts);
+            stage.renderer->syncScene(stage.scene);
+            CHECK(partsDrawn(stage) == kParts);
+        }
     }
 }

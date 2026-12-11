@@ -307,7 +307,7 @@ carries it, signed and notarized, as `geometryview-native-mac.zip`. The launcher
 `~/.geometryview/native`, and uses it only if it is the launcher's own version:
 
 ```sh
-curl -fL https://github.com/atharvaaalok/geometryview/releases/download/v0.17.0/geometryview-native-mac.zip -o /tmp/geometryview-native.zip
+curl -fL https://github.com/atharvaaalok/geometryview/releases/download/v0.17.1/geometryview-native-mac.zip -o /tmp/geometryview-native.zip
 ditto -x -k /tmp/geometryview-native.zip ~/.geometryview
 ```
 

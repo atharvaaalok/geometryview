@@ -7,8 +7,11 @@
 #include "gpu/gpu_context.h"
 #include "scene/scene.h"
 
+#include <atomic>
+#include <memory>
 #include <span>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace geo::gpu {
@@ -54,11 +57,28 @@ public:
     void syncOpened(GpuContext& context, Retirement& retirement, std::span<const u32> candidates);
 
 private:
+    /// Segments that arrived in one sync. Their buffers share a residency set of their own, made
+    /// resident off the engine thread; once it is, they join the context's shared set and this one
+    /// retires. A queue takes 32 residency sets at most, and a large file is hundreds of segments.
+    struct Arrival {
+        id<MTLResidencySet> set;
+        std::vector<std::pair<const scene::Segment*, id<MTLBuffer>>> buffers;
+        std::shared_ptr<std::atomic<bool>> resident;
+    };
     struct SegmentResidency {
         id<MTLBuffer> buffer;
-        id<MTLResidencySet> set;
+        bool shared = false; // in the context's set, rather than still in its arrival's
     };
+    /// Moves arrivals made resident into the shared set, with the oldest beyond a few, and lets
+    /// those whose segments have all left go. Their sets, and the buffers of segments that left
+    /// the shared set, are added to `oldSets` and `oldBuffers`.
+    void settleArrivals(GpuContext& context,
+                        std::unordered_map<const scene::Segment*, SegmentResidency>& segments,
+                        std::vector<id<MTLBuffer>>& oldBuffers,
+                        std::vector<id<MTLResidencySet>>& oldSets);
+
     std::unordered_map<const scene::Segment*, SegmentResidency> segments_;
+    std::vector<Arrival> arrivals_; // oldest first
     id<MTLBuffer> definitions_, occurrences_, batches_, meshletRefs_;
     id<MTLBuffer> edgeBatches_, edgeRefs_;
     id<MTLBuffer> openedBatches_, openedRefs_, opened_;

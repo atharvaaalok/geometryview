@@ -33,6 +33,17 @@ under 16 meshlets now share batches of 32 meshlets drawn from many occurrences.
 written again, so it can be wired on a background thread. The previous single set was being wired
 in the background while the engine thread added to it, which Metal's validation layer caught.
 
+**Amended (0.17.1): one set per arrival, until it is resident.** A Metal queue takes 32 residency
+sets at most, and a document keeps every segment it is given: an import writes one each time a
+quarter of its time so far has passed, each refinement writes more, and files opened together each
+bring theirs. A large file looked at for half a minute, or twenty files opened together, aborted in
+`addResidencySet`. The segments that arrive in one sync now share a set, filled and committed once
+and wired in the background as before. Once it is wired, its buffers join the renderer's shared
+set, which no background thread wires, and it retires with the last frame that may read through
+it. At most 8 arrivals wait to be wired; past that the oldest joins the shared set anyway, and the
+next frame's commit wires what is left of it. `renderer_test.mm` draws 48 documents arriving at
+once, and one at a time.
+
 ## Results
 
 Generated assemblies of one 4 × 4 × 8 mm box (`Tools/make_big_assembly.py`):
