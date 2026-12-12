@@ -461,6 +461,54 @@ test("a package's commands show before its program runs; pressed, it starts, and
   }
 });
 
+test("a program that sends more than a message holds is disconnected, and the person, its log and it hear why", async () => {
+  const home = mkdtempSync(join(tmpdir(), "geometryview-large-"));
+  const packages = new Packages(home, { version: kVersion });
+  packages.add(writePackage(join(home, "big"), base("com.example.big", {
+    outside: { any: { command: "node", args: ["big.mjs"], start: "asked" } },
+  }), {
+    // A layer of 17 MB, in one message, as a check with many large meshes might send: over the
+    // 16 MB a message holds (protocol-1.md). What it hears back goes to its log.
+    "big.mjs": `
+      import { connect } from ${JSON.stringify(client)};
+      const viewer = await connect({ protocols: [2] });
+      const meshes = "1,".repeat((17 << 19) - 4096);
+      await viewer.request("layers.set", { id: "findings", items: [], meshes }).then(
+        () => console.log("taken"),
+        (error) => console.log("refused:", viewer.closeCode, error.message));
+    `,
+  }));
+  const viewer = await startViewer({ home, runFile: true });
+  const page = answeringPage();
+  const notices = () => page.asked.filter((a) => a.method === "notice").map((a) => a.params);
+  const log = () => {
+    try {
+      return readFileSync(join(home, "logs/com.example.big.log"), "utf8");
+    } catch {
+      return "";
+    }
+  };
+  try {
+    viewer.bridge.attach(page.connection);
+    await viewer.runner.start("com.example.big");
+    const said = "it sent 17 MB at once, and a message can be 16 MB at most";
+    assert.ok(await until(() => notices().length > 0, 20_000), "the person is told");
+    assert.equal(notices()[0].text, `Name of com.example.big was disconnected: ${said}.`);
+    assert.equal(notices()[0].seconds, 30);
+    // The program heard the close's code and why; its log says what the person was told.
+    assert.ok(await until(() => /ended: code 0/.test(log()), 20_000), log());
+    assert.match(log(), new RegExp(`refused: 1009 The connection to the viewer closed: ${said}`));
+    assert.match(log(), new RegExp(`GeometryView: Name of com\\.example\\.big was disconnected: ${said}\\.`));
+    // Its program's why, in the Programs view and the CLI, says so too.
+    const program = viewer.runner.list().find((p) => p.id === "com.example.big");
+    assert.equal(program.state, "exited");
+    assert.match(program.why, /was disconnected: it sent 17 MB at once/);
+  } finally {
+    await viewer.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("an AI app runs a package's command before its program runs: the person agrees to start it first", async () => {
   const home = mkdtempSync(join(tmpdir(), "geometryview-run-"));
   const packages = new Packages(home, { version: kVersion });

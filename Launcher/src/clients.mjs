@@ -84,6 +84,7 @@ export class Clients extends hub.Sessions {
         list: () => runner.list(),
         start: (id) => runner.start(id),
         stop: (id) => runner.stop(id),
+        note: (id, text) => runner.note(id, text),
       },
       // Programs that start once a model is open hear of one.
       watch: runner && {

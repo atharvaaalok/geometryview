@@ -333,8 +333,9 @@ export class Sessions {
   /// `heard(event, params)`. `warn(text)` hears of what failed with nothing waiting on it: a
   /// request to a viewer that went (`error.gone`) is not said.
   /// `programs`, where the owner runs packages' programs (a launcher): `list()`, each installed
-  /// package's program as `{ id, name, version, enabled, state, why, log }`, and `start(id)`,
-  /// which resolves once it has started or rejects saying why. Each enabled one's manifest commands
+  /// package's program as `{ id, name, version, enabled, state, why, log }`, `start(id)`,
+  /// which resolves once it has started or rejects saying why, and `note(id, text)`, a line for
+  /// its log and its why. Each enabled one's manifest commands
   /// show in the viewer before it runs; pressing one starts it, and the command reaches it once it
   /// has declared it (0.12).
   constructor({ bridge, version, order, authorise = () => false, open = null, launch = async () => {},
@@ -523,6 +524,14 @@ export class Sessions {
     connection.ondrain = () => this.#flush(session);
     connection.onclose = () => {
       this.#sessions.delete(session);
+      // Closed for breaking a limit (a message too large): the person hears which program and
+      // why, rather than waiting on it, and so does its log.
+      if (connection.closedFor) {
+        const text = `${session.client?.name ?? "A program"} was disconnected: ${connection.closedFor}.`;
+        this.#notice(text, 30);
+        if (session.program) this.#programs?.note?.(session.program.id, text);
+        this.#warn(text);
+      }
       // Its layers stay, until the program or extension it was runs again (#hello).
       const known = session.client ? this.#identity(session) : null;
       if (known) for (const id of session.layers.keys()) this.#leftLayers.set(this.#layerId(session, id), known);

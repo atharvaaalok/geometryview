@@ -13,6 +13,16 @@ What each release changed, newest first. Releases before 0.11.2 are described in
   what it shows. Isolating parts, a style, a colour, triangles or an annotation layer still need a
   model, and asking for them without one says so.
 
+### Fixed
+
+- **A program that sends more than a message holds is no longer dropped in silence.** A message
+  can be 16 MB at most; past that the viewer still disconnects the program, but now says so, for
+  example "glint was disconnected: it sent 85 MB at once, and a message can be 16 MB at most", for
+  30 seconds. The program's log and its line in the Programs view say the same. The close frame
+  carries the reason, and the JavaScript and Python clients put it in the error a request
+  rejects with (`closeCode` and `closeReason` in JavaScript). Before, a check that sent too much
+  looked as if it never finished.
+
 ## 0.17.1 (2026-12-11)
 
 ### Fixed

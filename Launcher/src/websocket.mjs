@@ -8,9 +8,13 @@ import { createHash } from "node:crypto";
 const kGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const kMaxMessage = 64 << 20; // a rendered picture, base64, with room to spare
 
+// Bytes as whole megabytes, rounded up, as a limit is said.
+const megabytes = (bytes) => Math.ceil(bytes / (1 << 20));
+
 /// Completes an upgrade request and returns the connection: { send(text), close(), onmessage,
 /// onclose, ondrain, buffered }. Answers 400 and returns null if the request is not a WebSocket
-/// handshake. A message longer than `maxMessage` bytes closes the connection (1009).
+/// handshake. A message longer than `maxMessage` bytes closes the connection (1009), the close
+/// frame saying why; so does `closedFor`, for the hub to tell the person.
 export function acceptWebSocket(request, socket, { maxMessage = kMaxMessage } = {}) {
   const key = request.headers["sec-websocket-key"];
   if (request.headers.upgrade?.toLowerCase() !== "websocket" || !key) {
@@ -52,9 +56,11 @@ export function acceptWebSocket(request, socket, { maxMessage = kMaxMessage } = 
   connection.send = (text) => {
     if (connection.open) frame(0x1, Buffer.from(text, "utf8"));
   };
-  connection.close = (code) => {
+  // A close frame's reason is at most 123 bytes.
+  connection.close = (code, reason = "") => {
     if (connection.open) {
-      frame(0x8, code ? Buffer.from([code >> 8, code & 255]) : Buffer.alloc(0));
+      const why = Buffer.from(reason, "utf8").subarray(0, 123);
+      frame(0x8, code ? Buffer.concat([Buffer.from([code >> 8, code & 255]), why]) : Buffer.alloc(0));
     }
     socket.end();
     finish();
@@ -96,8 +102,12 @@ export function acceptWebSocket(request, socket, { maxMessage = kMaxMessage } = 
         connection.close(1002); // a client must mask
         return;
       }
-      if (length > maxMessage || fragments.reduce((n, f) => n + f.length, 0) + length > maxMessage) {
-        connection.close(1009); // nothing this large is expected
+      const total = fragments.reduce((n, f) => n + f.length, 0) + length;
+      if (total > maxMessage) {
+        // Nothing this large is expected: the sender hears why, and so does the hub.
+        connection.closedFor = `it sent ${megabytes(total)} MB at once, and a message can be ` +
+                               `${megabytes(maxMessage)} MB at most`;
+        connection.close(1009, connection.closedFor);
         buffered = Buffer.alloc(0);
         return;
       }

@@ -811,6 +811,10 @@ export class Viewer {
   welcome: Record<string, unknown>;
   /** Called once the connection closes: the viewer stopped, or the person disconnected this. */
   onclose?: () => void;
+  /** The close frame's code once the viewer closed the connection: 1009 for a message too large. */
+  closeCode: number | null;
+  /** Its reason, as "it sent 85 MB at once, and a message can be 16 MB at most"; or "". */
+  closeReason: string;
   request<M extends keyof Methods>(method: M, params?: Methods[M][0]): Promise<Methods[M][1]>;
   on<E extends EventName>(event: E, listener: (params: Events[E]) => void): this;
   off<E extends EventName>(event: E, listener: (params: Events[E]) => void): this;

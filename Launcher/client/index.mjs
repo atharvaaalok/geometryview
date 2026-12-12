@@ -96,6 +96,10 @@ export class Viewer {
   welcome = null;
   /// Called once the connection closes, with nothing.
   onclose = null;
+  /// The close frame's code and reason, once the viewer has closed the connection: 1009 and why,
+  /// for a message larger than it takes.
+  closeCode = null;
+  closeReason = "";
   #socket;
   #pending = new Map();
   #listeners = new Map();
@@ -135,6 +139,10 @@ export class Viewer {
         const payload = buffered.subarray(at, at + length);
         buffered = buffered.subarray(at + length);
         if (opcode === 0x8) {
+          if (payload.length >= 2) {
+            this.closeCode = payload.readUInt16BE(0);
+            this.closeReason = payload.subarray(2).toString("utf8");
+          }
           this.close();
           return;
         }
@@ -209,7 +217,8 @@ export class Viewer {
   #closed() {
     if (!this.#open) return;
     this.#open = false;
-    for (const { reject } of this.#pending.values()) reject(new Error("The connection to the viewer closed."));
+    const why = this.closeReason ? `: ${this.closeReason}` : ".";
+    for (const { reject } of this.#pending.values()) reject(new Error(`The connection to the viewer closed${why}`));
     this.#pending.clear();
     this.onclose?.();
   }
