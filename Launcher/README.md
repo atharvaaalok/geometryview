@@ -41,7 +41,8 @@ installs it in one click from the `.mcpb` in the
   and the triangles a model is tessellated into. With an
   [annotation layer](https://github.com/atharvaaalok/geometryview/blob/main/Docs/api/annotations-1.md) it tones the parts and faces the layer names,
   and can focus one of its items.
-- `open_in_viewer` shows it to you, live.
+- `open_in_viewer` shows it to you, live. Without a model it opens the viewer empty, for you to
+  open a file or connect a folder.
 - `view_folder` pictures a whole folder on one contact sheet. It needs the native engine: the Claude
   Desktop extension for Mac, or a build from source.
 - `run_command` lists the commands that programs connected to the viewer offer you, and runs one

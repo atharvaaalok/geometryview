@@ -3,6 +3,16 @@
 What each release changed, newest first. Releases before 0.11.2 are described in their notes on
 [GitHub](https://github.com/atharvaaalok/geometryview/releases).
 
+## 0.17.2 (unreleased)
+
+### Added
+
+- **An AI app can open the viewer empty:** `open_in_viewer` without a path opens the GeometryView
+  app, the viewer in the browser, or a link for the chat app's own browser, with nothing in it, as
+  starting it yourself does: you open a file or connect a folder there. A viewer already open keeps
+  what it shows. Isolating parts, a style, a colour, triangles or an annotation layer still need a
+  model, and asking for them without one says so.
+
 ## 0.17.1 (2026-12-11)
 
 ### Fixed

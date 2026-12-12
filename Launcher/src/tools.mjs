@@ -2,10 +2,10 @@
 
 import { readFile, stat } from "node:fs/promises";
 import { basename, relative, resolve } from "node:path";
-import { contactSheet, importModel, listModels, measureBlob, nativeAvailable, openInViewer, readFacts,
-         readStats, readTree, render, viewerApplication } from "./native.mjs";
-import { extensionsOff, linkToPage, openInPage, pageMeasure, pageRender, pageTree, showInPage,
-         viewerServer } from "./page.mjs";
+import { contactSheet, importModel, listModels, measureBlob, nativeAvailable, openApplication,
+         openInViewer, readFacts, readStats, readTree, render, viewerApplication } from "./native.mjs";
+import { emptyPage, extensionsOff, linkToPage, openInPage, pageMeasure, pageRender, pageTree,
+         showInPage, viewerServer } from "./page.mjs";
 import { COLOURS, STYLES, VIEWS, viewOf } from "./view.mjs";
 import { connect } from "../client/index.mjs";
 import { Catalogues } from "./catalogues.mjs";
@@ -29,7 +29,8 @@ export const instructions =
   "face's area and kind of surface, and how far apart two parts are. open_in_viewer shows the " +
   "model to the user, live: in the GeometryView app, " +
   "in their browser, or, when they want to see it inside this chat app, as a link to open in " +
-  "the app's own browser (where: link). view_folder pictures a whole folder of models on one " +
+  "the app's own browser (where: link). Without a path it opens the viewer empty, for the user " +
+  "to open a file or connect a folder there. view_folder pictures a whole folder of models on one " +
 "contact sheet with a numbered index, to survey a library or find a part by eye. " +
   "run_command lists the commands that programs connected to the viewer offer the user, such as " +
   "a checker's or a measuring tool's, and runs one as the user would. search_extensions finds " +
@@ -68,6 +69,33 @@ const layerProperties = {
                         "list gives, else each placement of a part it names. 0 or none frames " +
                         "it whole." },
 };
+
+// open_in_viewer without a model: the viewer with nothing in it, where the person opens files or
+// connects a folder, as when they start it themselves.
+async function openEmpty(args, application) {
+  const none = (value) => value === undefined || value === 0 || value?.length === 0;
+  const asked = ["isolate", "style", "colour", "triangles", "annotations", "annotations_file", "focus",
+                 "place"].filter((key) => !none(args[key]));
+  if (asked.length > 0) throw new Error(`${asked.join(", ")} need a model: give its path too.`);
+  const where = args.where ?? (application ? "app" : "browser");
+  const empty = "with nothing in it, where the user opens a file or connects a folder";
+  if (where === "app") {
+    if (!application) throw new Error("The GeometryView app is not installed here: use where browser or link.");
+    await openApplication();
+    return [{ type: "text", text: "Opened GeometryView: it shows what it had open, or nothing, where " +
+                                  "the user opens a file or connects a folder." }];
+  }
+  if (where === "link") {
+    const { url, connected } = await emptyPage({ launch: false });
+    return [{ type: "text", text: connected
+      ? `The viewer is open already, at ${url}, and keeps what it shows.`
+      : `Open ${url} in this app's browser to show the viewer ${empty}.` }];
+  }
+  const { address, connected } = await emptyPage();
+  return [{ type: "text", text: connected
+    ? `The viewer is open already in the browser (${address}), and keeps what it shows.`
+    : `Opened the viewer in the browser (${address}), ${empty}.` }];
+}
 
 // The focus's place, checked, as `${focus}, place ${n}` says it; 0 for none.
 function placeOf(args) {
@@ -612,11 +640,12 @@ export const tools = [
                  "open in its own browser (where: link; open the returned address there, and the " +
                  "model appears once the page loads). It can show only some parts, in a chosen " +
                  "style and colours, and with its triangles, and an annotation layer with one " +
-                 "of its items focused.",
+                 "of its items focused. Without a path it opens the viewer with nothing in it, " +
+                 "where the user opens files or connects a folder themselves.",
     inputSchema: {
       type: "object",
       properties: {
-        path,
+        path: { ...path, description: `${path.description} Leave it out to open the viewer empty.` },
         where: { type: "string", enum: ["app", "browser", "link"],
                  description: "Where to show it. By default the app where it is installed, else " +
                               "the browser." },
@@ -629,12 +658,12 @@ export const tools = [
                                   "model is tessellated." },
         ...layerProperties,
       },
-      required: ["path"],
     },
     async call(args) {
       const { path: file, isolate = [], style, colour, triangles, focus, context = "quiet" } = args;
-      const place = placeOf(args);
       const application = process.platform === "darwin" ? viewerApplication() : null;
+      if (file === undefined) return openEmpty(args, application);
+      const place = placeOf(args);
       const where = args.where ?? (application ? "app" : "browser");
       const name = basename(file);
       const annotations = await layerText(args);

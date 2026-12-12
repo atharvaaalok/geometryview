@@ -11,6 +11,8 @@ process.env.GEOMETRYVIEW_PORT = "0"; // any free port, beside a viewer the perso
 const folder = await mkdtemp(join(tmpdir(), "geometryview-link-"));
 process.env.GEOMETRYVIEW_HOME = join(folder, "home"); // never the person's own ~/.geometryview
 const { linkToPage, viewerServer } = await import("../src/page.mjs");
+const { tools } = await import("../src/tools.mjs");
+const openInViewer = tools.find((tool) => tool.name === "open_in_viewer");
 
 const model = join(folder, "rotor.stl");
 await writeFile(model, "solid s\nendsolid s\n");
@@ -62,4 +64,32 @@ test("a link to a file that isn't a model fails at once", async () => {
   const text = join(folder, "notes.txt");
   await writeFile(text, "");
   await assert.rejects(linkToPage(text), /Only STEP/);
+});
+
+test("without a model, open_in_viewer offers the viewer empty, as starting it does", async () => {
+  // A viewer no page has connected to yet, as the tests above leave theirs connected.
+  (await viewerServer()).close();
+  // Nothing about a model is asked of the page: it shows what it shows, the start card if nothing.
+  const [{ text }] = await openInViewer.call({ where: "link" });
+  const { url } = await viewerServer();
+  assert.ok(text.includes(url), text);
+  assert.match(text, /nothing in it, where the user opens a file or connects a folder/);
+  const page = await fetch(url);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("content-type"), /text\/html/);
+
+  const connected = fakePage();
+  (await viewerServer()).bridge.attach(connected.connection);
+  const [{ text: again }] = await openInViewer.call({ where: "link" });
+  assert.match(again, /open already/);
+  assert.deepEqual(connected.asked, []);
+});
+
+test("without a model, what shows a model is refused, saying what to give", async () => {
+  await assert.rejects(openInViewer.call({ where: "link", style: "clay", isolate: ["rotor"] }),
+                       /isolate, style need a model: give its path too/);
+  await assert.rejects(openInViewer.call({ where: "link", focus: "n1" }), /focus need a model/);
+  // None of them given, or given empty, is no model asked for.
+  const [{ text }] = await openInViewer.call({ where: "link", isolate: [], place: 0 });
+  assert.match(text, /viewer/);
 });

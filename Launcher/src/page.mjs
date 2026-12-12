@@ -135,6 +135,15 @@ async function page({ launch = true } = {}) {
   return server;
 }
 
+/// The viewer with nothing asked of it, where the person opens files or connects a folder: the
+/// browser is opened at it unless `launch` is false, or a page is connected already. Returns its
+/// address, and whether a page was connected.
+export async function emptyPage({ launch = true } = {}) {
+  const connected = (await viewerServer()).bridge.connected;
+  const server = await page({ launch });
+  return { url: server.url, address: server.address, connected };
+}
+
 /// The model file at `path`, checked: its full path and modification time.
 async function modelFile(path) {
   const source = resolve(path);

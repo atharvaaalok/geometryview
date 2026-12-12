@@ -86,6 +86,18 @@ test("render_view and open_in_viewer can show the triangles", async () => {
   }
 });
 
+test("open_in_viewer needs no model, to open the viewer empty", async () => {
+  const { result } = await call("tools/list", {});
+  const tool = result.tools.find((t) => t.name === "open_in_viewer");
+  assert.ok(!(tool.inputSchema.required ?? []).includes("path"));
+  assert.match(tool.description, /Without a path it opens the viewer with nothing in it/);
+  assert.match(tool.inputSchema.properties.path.description, /Leave it out/);
+  // What shows a model needs one, said before anything opens.
+  const refused = await call("tools/call", { name: "open_in_viewer", arguments: { style: "clay" } });
+  assert.equal(refused.result.isError, true);
+  assert.match(refused.result.content[0].text, /style need a model/);
+});
+
 test("a missing file is a tool error the model can read", async () => {
   const { result } = await call("tools/call", {
     name: "open_model",
