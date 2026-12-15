@@ -418,6 +418,16 @@ export async function openInViewer(path, { isolate = [], style, colour, triangle
   return application;
 }
 
+/// The app, showing what it shows, or nothing, where the person opens files or connects a folder.
+export async function openApplication() {
+  const application = viewerApplication();
+  if (!application) {
+    throw new Error("The GeometryView app was not found on this Mac.");
+  }
+  await run("open", ["-a", application]);
+  return application;
+}
+
 /// A layer's text in a file the app can be handed, named by what it holds.
 async function keepLayer(text) {
   const folder = join(tmpdir(), "geometryview-layers");

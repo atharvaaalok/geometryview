@@ -148,6 +148,16 @@ export class Runner {
     return join(this.#home, "logs", `${id}.log`);
   }
 
+  /// A line about program `id` from the launcher, such as why its connection closed: in its log,
+  /// and its why, which the Programs view shows.
+  note(id, text) {
+    const program = this.#programs.get(id);
+    if (!program) return;
+    program.why = text;
+    program.note?.(`\n${new Date().toISOString()} GeometryView: ${text}\n`);
+    this.#changed();
+  }
+
   // Tells the owner, once for a burst of changes.
   #changed() {
     if (this.#telling || this.#closed) return;
@@ -253,6 +263,7 @@ export class Runner {
     this.#tokens.set(token, entry.id);
     child.stdout?.on("data", write);
     child.stderr?.on("data", write);
+    program.note = write;
     let ended = false;
     const end = (code, signal, failure) => {
       if (ended) return;

@@ -5,6 +5,7 @@
 #import <Metal/Metal.h>
 
 #include "gpu/gpu_context.h"
+#include "render/ties.h"
 #include "scene/scene.h"
 
 #include <atomic>
@@ -79,6 +80,7 @@ private:
 
     std::unordered_map<const scene::Segment*, SegmentResidency> segments_;
     std::vector<Arrival> arrivals_; // oldest first
+    render::SceneTies ties_;
     id<MTLBuffer> definitions_, occurrences_, batches_, meshletRefs_;
     id<MTLBuffer> edgeBatches_, edgeRefs_;
     id<MTLBuffer> openedBatches_, openedRefs_, opened_;

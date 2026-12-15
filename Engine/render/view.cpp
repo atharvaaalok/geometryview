@@ -217,6 +217,17 @@ ViewState makeView(const nav::Camera& camera, const nav::Viewport& viewport,
     const double t = std::clamp((downward - 0.02) / (0.25 - 0.02), 0.0, 1.0);
     u.shadowVisibility = float(t * t * (3.0 - 2.0 * t));
     u.edgeFloor = kEdgeFloorPoints;
+    // Positions are placed in single precision about the origin, then taken from the eye: so many
+    // of its units at the largest of them, and of the depth they come to.
+    constexpr double kTieUnits = 4.0, kUnit = 1.0 / (1 << 24);
+    const double reach = simd_length(sceneBounds.center()) + radius;
+    // Surfaces nearer than this are few, and what is enough for them would be too much for others.
+    const double nearest = std::max(view.depth.nearPlane, radius / 16.0);
+    u.steepAt = float(nearest);
+    u.tieStep =
+        float(kTieUnits * kUnit *
+              (camera.perspective ? 1.0 + (reach + std::abs(centerDepth)) / nearest
+                                  : 1.0 + reach / (view.depth.farPlane - view.depth.nearPlane)));
     u.depthNear = float(view.depth.nearPlane);
     u.depthFar = float(view.depth.farPlane);
     return view;

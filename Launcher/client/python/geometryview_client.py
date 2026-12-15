@@ -111,7 +111,10 @@ class Viewer:
             payload = self._take(length)
             opcode = first & 0x0F
             if opcode == 0x8:
-                raise ConnectionError("The viewer closed the connection.")
+                # Its code and reason: 1009 and why, for a message larger than the viewer takes.
+                why = payload[2:].decode("utf-8", "replace") if len(payload) > 2 else ""
+                raise ConnectionError(f"The viewer closed the connection: {why}" if why
+                                      else "The viewer closed the connection.")
             if opcode == 0x9:
                 self._send(0xA, payload)
             elif opcode in (0x0, 0x1):

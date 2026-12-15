@@ -258,7 +258,7 @@ toggle's or a choice's value itself sends its panel again.
 
 | What | Limit | Past it |
 |---|---|---|
-| A message | 16 MB | The connection closes (1009) |
+| A message | 16 MB | The connection closes (1009); its close frame says why, the person is told which program sent how much, and so is its log (0.17.2) |
 | Requests | 1,000 a second | `-32002` |
 | Requests waiting at once | 64 | `-32002` |
 | A layer | annotations-1.md's limits | Refused in its report |

@@ -54,6 +54,16 @@ inline std::vector<CutBox> restingBoxes() {
     return {{{0, 0, 0}, {6, 6, 2}}, {{1.5, 1.5, 2}, {4.5, 4.5, 4}}};
 }
 
+/// Boards in one place, each reaching into the next, their tops and sides in one plane; another end
+/// to end with the last; and a thin label on it.
+inline std::vector<CutBox> flushBoxes() {
+    return {{{0, 0, 0}, {110, 60, 8}},
+            {{32, 0, 0}, {143, 60, 8}},
+            {{63, 0, 0}, {180, 60, 8}},
+            {{180, 0, 0}, {215, 60, 8}},
+            {{150, 18, 8}, {172, 42, 8.2}}};
+}
+
 /// A flat box whose top is two faces meeting smoothly along its middle.
 inline std::vector<CutBox> splitTopBox() {
     return {{{0, 0, 0}, {4, 4, 2}, false, true}};

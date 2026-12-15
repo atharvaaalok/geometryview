@@ -3,6 +3,36 @@
 What each release changed, newest first. Releases before 0.11.2 are described in their notes on
 [GitHub](https://github.com/atharvaaalok/geometryview/releases).
 
+## 0.17.2 (2026-12-15)
+
+### Added
+
+- **An AI app can open the viewer empty:** `open_in_viewer` without a path opens the GeometryView
+  app, the viewer in the browser, or a link for the chat app's own browser, with nothing in it, as
+  starting it yourself does: you open a file or connect a folder there. A viewer already open keeps
+  what it shows. Isolating parts, a style, a colour, triangles or an annotation layer still need a
+  model, and asking for them without one says so.
+
+### Fixed
+
+- **Parts whose faces lie in one plane no longer show a jagged seam.** Where copies of a part, two
+  revisions, or boards laid over each other share a face, the picture split the shared area along a
+  triangle's diagonal and inked a line there. The part that comes first in the file, or in the first
+  file opened, now shows over all of it, in every view and style, whole or cut, and it is the one
+  you pick. A mesh that an annotation layer or an extension draws on a part's own surface shows over
+  the part. The same in the Mac app, the browser, the iPhone and pictures for AI apps. Two cases
+  remain: curved faces divided into different triangles, and a small part set flush into a much
+  larger one when both are turned off the axes.
+- **Lines along a part's back edges in a cut** are no longer drawn thicker than the rest, or as
+  specks where a back face meets the cut.
+- **A program that sends more than a message holds is no longer dropped in silence.** A message
+  can be 16 MB at most; past that the viewer still disconnects the program, but now says so, for
+  example "glint was disconnected: it sent 85 MB at once, and a message can be 16 MB at most", for
+  30 seconds. The program's log and its line in the Programs view say the same. The close frame
+  carries the reason, and the JavaScript and Python clients put it in the error a request
+  rejects with (`closeCode` and `closeReason` in JavaScript). Before, a check that sent too much
+  looked as if it never finished.
+
 ## 0.17.1 (2026-12-11)
 
 ### Fixed

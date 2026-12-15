@@ -114,6 +114,7 @@ void SceneTables::sync(GpuContext& context, Retirement& retirement, const scene:
     BatchList closed, open, edges;
     std::vector<MeshletRef> allRefs, edgeRefs;
     std::vector<u32> closedMeshlets(occurrenceCount, 0);
+    const std::span<const u32> ties = ties_.update(scene);
 
     u32 definitionBase = 0, occurrenceBase = 0, idBase = 0;
     u64 triangles = 0, edgeSegments = 0;
@@ -171,7 +172,7 @@ void SceneTables::sync(GpuContext& context, Retirement& retirement, const scene:
             out.definition = definitionBase + record.definition;
             out.idBase = idBase + document.idBase(i);
             out.shellGroup = 0;
-            out.flags = document.annotation() ? kOccurrenceAnnotation : 0;
+            out.flags = (document.annotation() ? kOccurrenceAnnotation : 0) | ties[global];
 
             const format::DefinitionRecord* geometry = document.geometry(record.definition);
             if (geometry == nullptr) {
