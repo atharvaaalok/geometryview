@@ -135,7 +135,7 @@ struct GpuOccurrence {
     uint32_t definition;
     uint32_t idBase;     // pick ids of this occurrence start here
     uint32_t shellGroup; // which separate assembly see-through classifies it with, 0 for none
-    uint32_t flags;      // kOccurrenceAnnotation
+    uint32_t flags;      // OccurrenceFlags, and above them the occurrence's tie
 };
 
 // Set by the renderer in each definition's flags, above those a cache file gives (gpu_records.h),
@@ -148,6 +148,13 @@ enum RendererDefinitionFlags : uint32_t {
 enum OccurrenceFlags : uint32_t {
     // An annotation layer's mesh, drawn as a part is, but never classified for see-through.
     kOccurrenceAnnotation = 1u << 0,
+};
+
+// An occurrence's tie (render/ties.h), in the high bits of its flags: its rank in the byte from
+// here, and how far it gives way along its normals, in world units, as a half float in the top two.
+enum OccurrenceTie : uint32_t {
+    kOccurrenceTieShift = 8,
+    kMaxTieRank = 0xFF,
 };
 
 // Flags shared by occurrences and faces. A face shows its own flags combined with its occurrence's.
@@ -617,4 +624,11 @@ struct FrameUniforms {
     // The colours extensions light parts in (kStateLitColorMask), RGBA8 with red in the low byte,
     // four to a vector: the first unused, a part lit without one taking the style's hover colour.
     simd_uint4 litColors[2];
+    // How far behind a body of one rank the next is drawn (render/ties.h): in stored depth in an
+    // orthographic view, or as a share of the distance in perspective. A little more than depths
+    // of one plane differ by, worked out from different triangles.
+    float tieStep;
+    // In perspective, the distance at which a face is held back as steeply as any may be: nearer
+    // ones by less, in proportion, so that the limit, too, is one for all of a plane.
+    float steepAt;
 };

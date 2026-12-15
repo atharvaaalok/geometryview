@@ -45,6 +45,8 @@ struct Frame {
     markFocus: u32,
     markFocusDrawn: u32,
     litColors: array<vec4u, 2>,
+    tieStep: f32,
+    steepAt: f32,
 }
 
 // StyleUniforms.
@@ -133,11 +135,14 @@ struct Occurrence {
     definition: u32,
     idBase: u32,
     shellGroup: u32,
-    flags: u32, // kOccurrenceAnnotation
+    flags: u32, // kOccurrenceAnnotation, and above it the occurrence's tie
 }
 
 // An annotation layer's mesh, never classified for see-through.
 const kOccurrenceAnnotation = 1u;
+// Its tie: the rank in the byte from here, and the give as a half float in the top two.
+const kOccurrenceTieShift = 8u;
+const kMaxTieRank = 0xFFu;
 
 // An occurrence's OccurrenceState with its look: flags, where its face bytes start, the look.
 struct State {

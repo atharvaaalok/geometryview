@@ -40,6 +40,11 @@ override kHoldsForLines: bool = false;
 override kCorners: bool = false;
 // How steep a face is reckoned at most, in depth across a pixel, when it is held back for lines.
 const kSteepest = 8.0;
+// How much more of that each rank of a tie is held back (heldBack): more than two faces of one
+// plane differ by, whose normals are rounded apart where their parts are turned differently.
+const kTieHold = 1.0 / 1024.0;
+// How much steeper the far side of a part cut open is reckoned than it is (pullVertex).
+const kFarSteeper = 2.0;
 
 // Set in a vertex's flags when its definition is not closed, so a cut through it has no cap, and
 // when the occurrence is part of the see-through shell.
@@ -94,6 +99,34 @@ fn linedVertex(@builtin(vertex_index) index: u32) -> LinedVertex {
     return LinedVertex(v.position, v.normal, v.id, v.flags, v.world, v.depth, corner, v.field);
 }
 
+// A vertex's clip depth, held back for the lines on its face by the face's change in depth across
+// `reach` pixels, as if it were `steeper` by that much more, and for the bodies that go before its own where their faces lie together, by its
+// tie (render/ties.h).
+//
+// Two faces in one plane must come out at one depth however each is cut into triangles, so what is
+// taken is the same all over a plane, or goes as the depth itself does: stored depth is then still
+// linear across the screen, and every triangle of the plane agrees. In perspective that is stored
+// depth's own slope, from the plane's distance to the eye. Sliding each vertex along its view ray
+// instead was off by 250 to 1,900 times depth's precision from one triangle to another.
+fn heldBack(clip: vec4f, fromEye: vec3f, normal: vec3f, reach: f32, steeper: f32,
+            occurrenceFlags: u32) -> f32 {
+    let rank = f32((occurrenceFlags >> kOccurrenceTieShift) & kMaxTieRank);
+    let give = unpack2x16float(occurrenceFlags).y;
+    let along = abs(dot(normal, frame.forward));
+    let across = sqrt(max(1.0 - along * along, 0.0));
+    let pixels = reach * (1.0 + kTieHold * rank) * frame.worldPerPixel;
+    if (frame.perspective != 0u) {
+        let plane = max(abs(dot(normal, fromEye)), 1e-6 * frame.steepAt);
+        let most = kSteepest / frame.steepAt;
+        let share = pixels * (clip.w * min(across / plane, most) + steeper) +
+                    give * min(1.0 / plane, most) + rank * frame.tieStep;
+        return clip.z * (1.0 - share);
+    }
+    let steep = min(across / max(along, 1e-4), kSteepest) + steeper;
+    let back = pixels * steep + give / max(along, 1.0 / kSteepest);
+    return clip.z - back / (frame.depthFar - frame.depthNear) - rank * frame.tieStep;
+}
+
 // The vertex at index slot << kSlotShift | vertex within the meshlet.
 fn pullVertex(index: u32) -> SurfaceVertex {
     let slot = slots[index >> kSlotShift];
@@ -135,12 +168,18 @@ fn pullVertex(index: u32) -> SurfaceVertex {
     // the reach. From the normal rather than the facet, so where two parts' faces lie together,
     // as a sleeve on a shaft, both are held back nearly alike; an opened part's inside, held back
     // half as far again, still lies behind the face it touches, as the sink above has it.
-    if (kHoldsForLines) {
-        let facing = abs(dot(normal, away));
-        let steep = min(sqrt(max(1.0 - facing * facing, 0.0)) / max(facing, 1e-4), kSteepest);
-        let reach = lineReach() * select(1.0, 1.5, sink > 0.0);
-        let hold = reach * steep * pixelWorldOf(world);
-        out.position = frame.viewProjection * vec4f(world + away * (sink + hold), 1.0);
+    //
+    // A cut shows the far side of a closed part until its cap covers it. Where it meets a near face
+    // at an edge, as that of a part let into another does, at about the same slope, a pixel of it
+    // would show here and there along the line: it goes further behind.
+    //
+    // Ghosts and the see-through shell are not held back, but their ties are broken as well.
+    if (kHoldsForLines || kGhostPass || kShellLayer != 0u) {
+        let reach = select(0.0, lineReach() * select(1.0, 1.5, sink > 0.0), kHoldsForLines);
+        let far = kSection && (d.flags & kDefinitionOpen) == 0u && !opened &&
+                  dot(normal, away) > 0.0;
+        out.position.z = heldBack(out.position, world - frame.eye, normal, reach,
+                                  select(0.0, kFarSteeper, far), o.flags);
     }
     out.normal = frame.viewRotation * normal;
     out.id = o.idBase + face + 1u;

@@ -4,6 +4,7 @@
 #include "base/for_size.h"
 #include "render/labels.h"
 #include "render/style.h"
+#include "render/ties.h"
 #include "render/view.h"
 #include "scene/scene.h"
 #include "shaders/shared/gpu_types.h"
@@ -480,6 +481,7 @@ struct Renderer::State {
     wgpu::Texture color, ids, depthCopy, ink, tags, depth, shadowMask, occlusionTexture, accum;
     wgpu::Texture parityLow, parityHigh, parityMesh;
     std::vector<u32> shellGroups; // as last written into the occurrence table
+    render::SceneTies ties;
     wgpu::Texture offscreen;
     wgpu::BindGroup sceneGroup, cullGroup, surfaceGroup, edgeGroup, sheetGroup, resolveGroup;
     wgpu::BindGroup capGroup; // the surface group's slots, with the section's counts
@@ -1109,7 +1111,8 @@ struct Renderer::State {
                                constant("kShadowPass", key.kind == Kind::Shadow),
                                constant("kOccurrenceIds", key.kind == Kind::Classify),
                                constant("kShellLayer", layer),
-                               constant("kHoldsForLines", key.kind == Kind::Solid)};
+                               constant("kHoldsForLines", key.kind == Kind::Solid),
+                               constant("kSection", key.section)};
             if (!key.lines) {
                 vertexConstants.push_back(constant("kCorners", key.corners));
             }
@@ -1404,6 +1407,7 @@ struct Renderer::State {
         std::vector<GpuDefinitionW> gpuDefinitions;
         std::vector<GpuOccurrence> gpuOccurrences;
         std::vector<std::array<u32, 2>> surfaceList, edgeList;
+        const std::span<const u32> tied = ties.update(scene);
         occurrenceInfo.clear();
         u32 definitionBase = 0, idBase = 0;
         triangles = 0;
@@ -1466,7 +1470,7 @@ struct Renderer::State {
                 out.rows[2] = simd_make_float4(t[2], t[5], t[8], t[11]);
                 out.definition = definitionBase + record.definition;
                 out.idBase = idBase + document.idBase(i);
-                out.flags = document.annotation() ? kOccurrenceAnnotation : 0;
+                out.flags = (document.annotation() ? kOccurrenceAnnotation : 0) | tied[global];
                 annotationMeshes |= document.annotation();
                 gpuOccurrences.push_back(out);
                 OccurrenceInfo info;

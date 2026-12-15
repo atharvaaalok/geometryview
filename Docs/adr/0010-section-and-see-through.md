@@ -64,7 +64,10 @@ back to its own depth, so it lies over the cap of the part it is in.
 
 **Known limits:**
 - Where two closed parts overlap at the plane, as in an interference fit, both counts are odd and
-  no part's code results. There the opaque pass's own caps stay, as before.
+  no part's code results. There the opaque pass's own caps stay, as before. Where their far faces lie in
+  one plane, the first part's is drawn, not a mix of the two (ADR 0009, "Ties"). That order is no
+  depth bias of the kind refused above: each step of it is a few units of depth precision, so it
+  decides ties, and leaves what a facet's sag or a thin wall sets apart as it was.
 - Two parts whose tags are equal, that is whose indices differ by a multiple of 127, cannot be told
   apart by the code; nor two meshes whose tags' low three bits are, nor 256 mesh surfaces behind a
   pixel on WebGPU. Two meshes overlapping at the plane are as two parts are: neither has a cap.

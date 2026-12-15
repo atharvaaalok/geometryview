@@ -21,6 +21,7 @@
 #include "render/style.h"
 #include "scene/segment.h"
 #include "tangent_fixture.h"
+#include "ties_fixture.h"
 #include "triangle_fixture.h"
 #include "triangles_fixture.h"
 #include "webgpu/renderer.h"
@@ -356,7 +357,7 @@ TEST_CASE("the WebGPU renderer draws a detail view as Metal does") {
 TEST_CASE("the WGSL uniforms are laid out as the C++ ones") {
     Dawn dawn = makeDawn();
     const std::string code = std::string(webgpu::wgsl::kCommon) + R"wgsl(
-@group(1) @binding(0) var<storage, read_write> fields: array<f32, 25>;
+@group(1) @binding(0) var<storage, read_write> fields: array<f32, 27>;
 @compute @workgroup_size(1)
 fn readFields() {
     fields[0] = frame.halfWidth;
@@ -384,6 +385,8 @@ fn readFields() {
     fields[22] = f32(style.toneLooks);
     fields[23] = style.tangent;
     fields[24] = style.tangentInk;
+    fields[25] = frame.tieStep;
+    fields[26] = frame.steepAt;
 }
 )wgsl";
     FrameUniforms frame{};
@@ -399,6 +402,8 @@ fn readFields() {
     frame.sampleOffset = simd_make_float2(-0.125f, 0.375f);
     frame.forward = simd_make_float3(0.0f, 0.6f, -0.8f);
     frame.viewRotation.columns[2] = simd_make_float3(0.0f, 0.0f, 0.5f);
+    frame.tieStep = 0.03125f;
+    frame.steepAt = 5.5f;
     StyleUniforms style{};
     style.selection = simd_make_uint4(1, 2, 3, 9);
     style.strips = simd_make_float2(0.3f, 0.4f);
@@ -413,9 +418,10 @@ fn readFields() {
     style.toneLooks = 42;
     style.tangent = 1.75f;
     style.tangentInk = 0.4375f;
-    const float expected[25] = {1.5f,   7,    20,     12,    -0.9f, -3.25f, 0.75f,  4.5f,   1,
-                                0.6f,   0.5f, 9,      0.4f,  0.25f, 0.125f, 1,      0.375f, 0.375f,
-                                0.625f, 2.5f, 0.875f, 1.25f, 42,    1.75f,  0.4375f};
+    const float expected[27] = {1.5f,   7,  20,     12,      -0.9f,    -3.25f, 0.75f,
+                                4.5f,   1,  0.6f,   0.5f,    9,        0.4f,   0.25f,
+                                0.125f, 1,  0.375f, 0.375f,  0.625f,   2.5f,   0.875f,
+                                1.25f,  42, 1.75f,  0.4375f, 0.03125f, 5.5f};
 
     const wgpu::Device& device = dawn.device;
     const auto makeBuffer = [&](u64 size, wgpu::BufferUsage usage) {
@@ -982,6 +988,50 @@ TEST_CASE("the WebGPU renderer draws states as Metal does") {
             CHECK(d.changed < 0.005);
         }
         unlink(blob.c_str());
+    }
+}
+
+// Where bodies' faces lie in one plane, the two renderers agree on whose shows, pixel by pixel
+// (render/ties.h): held to far fewer than a seam across the shared area would change.
+TEST_CASE(
+    "the WebGPU renderer shows one body where faces of several lie in one plane, as Metal does") {
+    @autoreleasepool {
+        Dawn dawn = makeDawn();
+        std::string error;
+        std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
+            dawn.instance, dawn.device, wgpu::TextureFormat::BGRA8Unorm, error);
+        REQUIRE_MESSAGE(web != nullptr, error);
+        std::unique_ptr<gpu::Renderer> metal =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(metal != nullptr);
+        const std::vector<test::TiedBox> boxes = test::tiedBoards();
+        const nav::Viewport viewport{double(kWidth), double(kHeight)};
+        for (const test::TiedFrame& frame : {test::TiedFrame{}, test::turnedFrame()}) {
+            const scene::Scene scene = test::tiedScene(boxes, frame);
+            const Aabb bounds = scene.bounds().value();
+            model::FaceState state;
+            state.resize(scene.faceCounts());
+            for (render::Backend* backend : {static_cast<render::Backend*>(metal.get()),
+                                             static_cast<render::Backend*>(web.get())}) {
+                backend->syncScene(scene);
+                backend->syncState(state);
+                backend->resize(kWidth, kHeight);
+                test::drawInkOnly(*backend, u32(boxes.size()));
+            }
+            test::TiedCount count;
+            for (const nav::Camera& camera : test::tiedViews(bounds, frame, viewport, 36)) {
+                const render::ViewState view = render::makeView(camera, viewport, bounds);
+                const std::vector<u8> expected = metal->renderOffscreen(view);
+                const std::vector<u8> image = web->renderOffscreen(view);
+                CHECK(compare(image, expected).changed < 0.002);
+                test::countTied(count, boxes, frame, camera, viewport, 1,
+                                [&](int x, int y, const test::TiedHit&) {
+                                    return !test::isInk(image, kWidth, x, y);
+                                });
+            }
+            CHECK(count.tied > 200000);
+            CHECK(count.wrong == 0);
+        }
     }
 }
 

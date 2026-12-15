@@ -69,6 +69,11 @@ static inline bool sectionClips(uint k, constant FrameUniforms& frame) {
 }
 // How steep a face is reckoned at most, in depth across a pixel, when it is held back for lines.
 constant float kSteepest = 8.0;
+// How much more of that each rank of a tie is held back (heldBack): more than two faces of one
+// plane differ by, whose normals are rounded apart where their parts are turned differently.
+constant float kTieHold = 1.0 / 1024.0;
+// How much steeper the far side of a part cut open is reckoned than it is (decodeVertex).
+constant float kFarSteeper = 2.0;
 
 // Set in a vertex's flags when its definition is not closed, or its closed part is opened by a
 // hidden or ghosted face, so its back faces are its inside and a cut through it has no cap.
@@ -252,6 +257,34 @@ void surfaceObject(object_data Payload& payload [[payload]], mesh_grid_propertie
 using SurfaceMesh = metal::mesh<SurfaceVertex, void, kMeshletMaxVertices, kMeshletMaxTriangles,
                                 metal::topology::triangle>;
 
+// A vertex's clip depth, held back for the lines on its face by the face's change in depth across
+// `reach` pixels, as if it were `steeper` by that much more, and for the bodies that go before its own where their faces lie together, by its
+// tie (render/ties.h).
+//
+// Two faces in one plane must come out at one depth however each is cut into triangles, so what is
+// taken is the same all over a plane, or goes as the depth itself does: stored depth is then still
+// linear across the screen, and every triangle of the plane agrees. In perspective that is stored
+// depth's own slope, from the plane's distance to the eye. Sliding each vertex along its view ray
+// instead was off by 250 to 1,900 times depth's precision from one triangle to another.
+static inline float heldBack(float4 clip, float3 fromEye, float3 normal, float reach, float steeper,
+                             uint occurrenceFlags, constant FrameUniforms& frame) {
+    const float rank = float((occurrenceFlags >> kOccurrenceTieShift) & kMaxTieRank);
+    const float give = as_type<half2>(occurrenceFlags).y;
+    const float along = abs(dot(normal, frame.forward));
+    const float across = sqrt(max(1.0 - along * along, 0.0));
+    const float pixels = reach * (1.0 + kTieHold * rank) * frame.worldPerPixel;
+    if (frame.perspective != 0) {
+        const float plane = max(abs(dot(normal, fromEye)), 1e-6 * frame.steepAt);
+        const float most = kSteepest / frame.steepAt;
+        const float share = pixels * (clip.w * min(across / plane, most) + steeper) +
+                            give * min(1.0 / plane, most) + rank * frame.tieStep;
+        return clip.z * (1.0 - share);
+    }
+    const float steep = min(across / max(along, 1e-4), kSteepest) + steeper;
+    const float back = pixels * steep + give / max(along, 1.0 / kSteepest);
+    return clip.z - back / (frame.depthFar - frame.depthNear) - rank * frame.tieStep;
+}
+
 static inline SurfaceVertex
 decodeVertex(const device Meshlet& m, const device GpuDefinition& definition,
              const device GpuOccurrence& occurrence, OccurrenceState state,
@@ -289,13 +322,18 @@ decodeVertex(const device Meshlet& m, const device GpuDefinition& definition,
     // the reach. From the normal rather than the facet, so where two parts' faces lie together,
     // as a sleeve on a shaft, both are held back nearly alike; an opened part's inside, held back
     // half as far again, still lies behind the face it touches, as the sink above has it.
-    if (kHoldsForLines) {
-        const float facing = abs(dot(normal, away));
-        const float steep =
-            min(sqrt(max(1.0 - facing * facing, 0.0)) / max(facing, 1e-4), kSteepest);
-        const float reach = lineReach(style) * (sink > 0.0 ? 1.5 : 1.0);
-        const float hold = reach * steep * pixelWorldAt(world, frame);
-        out.position = frame.viewProjection * float4(world + away * (sink + hold), 1.0);
+    //
+    // A cut shows the far side of a closed part until its cap covers it. Where it meets a near face
+    // at an edge, as that of a part let into another does, at about the same slope, a pixel of it
+    // would show here and there along the line: it goes further behind.
+    //
+    // Ghosts and the see-through shell are not held back, but their ties are broken as well.
+    if (kHoldsForLines || kGhostPass || kShellLayer != kShellNone) {
+        const float reach = kHoldsForLines ? lineReach(style) * (sink > 0.0 ? 1.5 : 1.0) : 0.0;
+        const bool far = kSection && (definition.flags & kDefinitionOpen) == 0 && !opened &&
+                         dot(normal, away) > 0.0;
+        out.position.z = heldBack(out.position, world - frame.eye, normal, reach,
+                                  far ? kFarSteeper : 0.0, occurrence.flags, frame);
     }
     out.normal = frame.viewRotation * normal;
     out.id = occurrence.idBase + face + 1;

@@ -5,6 +5,7 @@
 // Also the gallery's pictures: small, with light lines, on a clear background.
 #include "base/json.h"
 #include "core/offscreen_view.h"
+#include "cut_fixture.h"
 #include "drive_fixture.h"
 #include "engine.h"
 #include "engine/png.h"
@@ -216,6 +217,30 @@ TEST_CASE("a section through the assembly matches its golden image") {
                                     style == GeoStyleIllustration ? "illustration" : "metal"),
                         options);
         }
+        unlink(blob.c_str());
+    }
+}
+
+// Bodies whose faces lie in one plane: each shared area whole, the first body's, with no line
+// inside but where another body ends; a line where two meet end to end; a thin label over the body
+// it is on. Whole, in perspective, and cut (render/ties.h; ties_gpu_test.mm checks every pixel).
+TEST_CASE("bodies with faces in one plane match their golden images") {
+    @autoreleasepool {
+        const std::string blob = test::importBoxes(test::flushBoxes(), GEO_TEST_WORKER_PATH);
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = kWidth;
+        options.height = kHeight;
+        options.overlay = false;
+        options.azimuth_degrees = 45.0;
+        options.elevation_degrees = 35.0;
+        options.look.color_mode = GeoColorParts;
+        checkGolden(blob, "flush.png", options);
+        options.perspective = true;
+        checkGolden(blob, "flush-perspective.png", options);
+        options.perspective = false;
+        options.section.enabled[1] = true;
+        options.section.position[1] = 0.5f;
+        checkGolden(blob, "flush-section.png", options);
         unlink(blob.c_str());
     }
 }

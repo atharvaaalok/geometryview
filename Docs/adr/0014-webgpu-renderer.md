@@ -129,3 +129,10 @@ The renderer carries alpha through the sheet and the composite, as Metal does, a
 offscreen pictures without waiting (`renderOffscreenAsync`), since the browser cannot wait. The
 gallery's pictures are drawn by a module of their own, `geometryview-thumbs-web`, in a worker
 with its own device.
+
+## Addendum: ties (2026-12-15, ADR 0009)
+
+Where faces of several bodies lie in one plane, both renderers show the same body: the order is
+worked out on the CPU, once for both (`render/ties.h`), and packed into the occurrence's flags, and
+the two surface shaders take it from depth by the same formula. WebGPU's depth is Metal's, 32-bit
+float and reversed, so the step is the same too.
