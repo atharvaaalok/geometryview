@@ -3,7 +3,7 @@
 What each release changed, newest first. Releases before 0.11.2 are described in their notes on
 [GitHub](https://github.com/atharvaaalok/geometryview/releases).
 
-## 0.17.2 (unreleased)
+## 0.17.2 (2026-12-15)
 
 ### Added
 
@@ -20,7 +20,11 @@ What each release changed, newest first. Releases before 0.11.2 are described in
   triangle's diagonal and inked a line there. The part that comes first in the file, or in the first
   file opened, now shows over all of it, in every view and style, whole or cut, and it is the one
   you pick. A mesh that an annotation layer or an extension draws on a part's own surface shows over
-  the part. The same in the Mac app, the browser, the iPhone and pictures for AI apps.
+  the part. The same in the Mac app, the browser, the iPhone and pictures for AI apps. Two cases
+  remain: curved faces divided into different triangles, and a small part set flush into a much
+  larger one when both are turned off the axes.
+- **Lines along a part's back edges in a cut** are no longer drawn thicker than the rest, or as
+  specks where a back face meets the cut.
 - **A program that sends more than a message holds is no longer dropped in silence.** A message
   can be 16 MB at most; past that the viewer still disconnects the program, but now says so, for
   example "glint was disconnected: it sent 85 MB at once, and a message can be 16 MB at most", for
