@@ -258,8 +258,8 @@ using SurfaceMesh = metal::mesh<SurfaceVertex, void, kMeshletMaxVertices, kMeshl
                                 metal::topology::triangle>;
 
 // A vertex's clip depth, held back for the lines on its face by the face's change in depth across
-// `reach` pixels, as if it were `steeper` by that much more, and for the bodies that go before its own where their faces lie together, by its
-// tie (render/ties.h).
+// `reach` pixels, as if it were `steeper` by that much more, and for the bodies that go before its
+// own where their faces lie together, by its tie (render/ties.h).
 //
 // Two faces in one plane must come out at one depth however each is cut into triangles, so what is
 // taken is the same all over a plane, or goes as the depth itself does: stored depth is then still
