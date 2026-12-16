@@ -65,6 +65,28 @@ static inline float pixelWorldAt(float3 p, constant FrameUniforms& frame) {
                : frame.worldPerPixel;
 }
 
+// Whether the view enters the kept region through `plane`, rather than leaving through it: the same
+// for every pixel, since from the kept side of a plane a ray can only leave through it.
+static inline bool sectionEnters(float4 plane, constant FrameUniforms& frame) {
+    return frame.perspective != 0 ? metal::dot(plane.xyz, frame.eye) + plane.w > 0.0
+                                  : metal::dot(plane.xyz, frame.forward) < 0.0;
+}
+
+// The stored depth of the cut at a pixel: of the plane its ray enters the kept region through last.
+// Where it enters through none, nearer than anything is.
+static inline float cutDepthAt(float2 pixel, constant FrameUniforms& frame) {
+    const float3 at =
+        float3(pixel.x / frame.viewport.x * 2.0 - 1.0, 1.0 - pixel.y / frame.viewport.y * 2.0, 1.0);
+    float depth = 2.0;
+    for (uint k = 0; k < frame.sectionPlaneCount; ++k) {
+        // One seen edge on has no depth to speak of.
+        if (frame.sectionDepths[k].w != 0.0 && sectionEnters(frame.sectionPlanes[k], frame)) {
+            depth = metal::min(depth, metal::dot(frame.sectionDepths[k].xyz, at));
+        }
+    }
+    return depth;
+}
+
 // The least an opened part's inside is drawn behind where it is, in pixels at its depth: enough
 // for depth precision where it lies flat on another part's face.
 constant float kInsideSinkPixels = 0.5;

@@ -1082,6 +1082,71 @@ TEST_CASE("the WebGPU renderer cuts parts that reach into each other as Metal do
     }
 }
 
+// Cuts through bodies that hold the same points: in each scene, at each pixel a body holds, the two
+// renderers show the same one, which ties_gpu_test.mm checks is the right one, and no line of
+// another shows through it. The scenes take from one to all of the targets WebGPU counts the
+// surfaces behind a cut in.
+TEST_CASE("the WebGPU renderer cuts parts that overlap as Metal does") {
+    @autoreleasepool {
+        Dawn dawn = makeDawn();
+        std::string error;
+        std::unique_ptr<webgpu::Renderer> web = webgpu::Renderer::create(
+            dawn.instance, dawn.device, wgpu::TextureFormat::BGRA8Unorm, error);
+        REQUIRE_MESSAGE(web != nullptr, error);
+        std::unique_ptr<gpu::Renderer> metal =
+            gpu::Renderer::create(MTLCreateSystemDefaultDevice(), GEO_TEST_SHADER_LIBRARY);
+        REQUIRE(metal != nullptr);
+        const nav::Viewport viewport{double(kWidth), double(kHeight)};
+        for (const test::TiedCut& cut : test::tiedCuts()) {
+            for (const test::TiedFrame& frame : {test::TiedFrame{}, test::turnedFrame()}) {
+                CAPTURE(std::string(cut.name));
+                CAPTURE(frame.origin.x);
+                const scene::Scene scene = test::tiedScene(cut, frame);
+                const Aabb bounds = scene.bounds().value();
+                model::FaceState state;
+                state.resize(scene.faceCounts());
+                for (render::Backend* backend : {static_cast<render::Backend*>(metal.get()),
+                                                 static_cast<render::Backend*>(web.get())}) {
+                    backend->syncScene(scene);
+                    backend->syncState(state);
+                    backend->resize(kWidth, kHeight);
+                    test::drawInColours(*backend, u32(cut.boxes.size()));
+                }
+                test::TiedCount count, inked;
+                std::mt19937 random(11);
+                for (const nav::Camera& camera : test::tiedViews(bounds, frame, viewport, 16)) {
+                    const std::vector<test::TiedPlane> planes =
+                        test::tiedPlanes(cut, frame, camera, random);
+                    render::Section section;
+                    for (const test::TiedPlane& plane : planes) {
+                        REQUIRE(section.addPlane(plane.point, plane.normal));
+                    }
+                    render::ViewState view = render::makeView(camera, viewport, bounds);
+                    render::applySection(section, bounds, view.uniforms);
+                    const std::vector<u8> expected = metal->renderOffscreen(view);
+                    const std::vector<u8> image = web->renderOffscreen(view);
+                    test::countCut(count, cut, frame, planes, camera, viewport, 2,
+                                   [&](int x, int y, int, Vec3) {
+                                       return test::sameColour(image, expected, kWidth, x, y);
+                                   });
+                    test::drawInkOnly(*web, u32(cut.boxes.size()));
+                    const std::vector<u8> lines = web->renderOffscreen(view);
+                    test::drawInColours(*web, u32(cut.boxes.size()));
+                    test::countCut(inked, cut, frame, planes, camera, viewport, 1,
+                                   [&](int x, int y, int, Vec3) {
+                                       return !test::isInk(lines, kWidth, x, y, 160);
+                                   });
+                }
+                CAPTURE(count.shown);
+                CHECK(count.tied > 5000);
+                CHECK(count.wrong == 0);
+                CHECK(inked.tied > 5000);
+                CHECK(inked.wrong == 0);
+            }
+        }
+    }
+}
+
 // A smooth edge beside a hidden or ghosted face is inked in both renderers: each face of a box
 // whose top is two faces meeting smoothly hidden alone, ghosted alone, and hidden in a part ghosted
 // whole as dashed lines.

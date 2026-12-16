@@ -48,6 +48,30 @@ struct InkOutput {
     float4 ink [[color(kAttachmentInk)]];
 };
 
+// Whether a sphere comes within its radius of a plane the view enters through.
+static inline bool comesToCut(float3 center, float radius, constant FrameUniforms& frame) {
+    for (uint k = 0; k < frame.sectionPlaneCount; ++k) {
+        const float4 plane = frame.sectionPlanes[k];
+        if (abs(dot(plane.xyz, center) + plane.w) < radius && sectionEnters(plane, frame)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether a line from `a` to `b` lies on a plane the view enters through, to within a small part of
+// its `lift`.
+static inline bool liesOnCut(float3 a, float3 b, float lift, constant FrameUniforms& frame) {
+    for (uint k = 0; k < frame.sectionPlaneCount; ++k) {
+        const float4 plane = frame.sectionPlanes[k];
+        const float off = max(abs(dot(plane.xyz, a) + plane.w), abs(dot(plane.xyz, b) + plane.w));
+        if (off < lift / 16.0 && sectionEnters(plane, frame)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // The wobble the composite applies to everything it samples, so lines follow it. See noise.h.
 static inline float2 wobbleOffset(float2 pixel, constant StyleUniforms& style) {
     if (style.wobble <= 0.0) {
@@ -124,11 +148,13 @@ void edgeObject(object_data EdgePayload& payload [[payload]], mesh_grid_properti
     grid.set_threadgroups_per_grid(uint3(count, 1, 1));
 }
 
-using EdgeMesh = metal::mesh<EdgeVertex, void, kEdgeChunkSegments * 4, kEdgeChunkSegments * 2,
+// A segment is a quad, or two in a chunk that comes to a cut, so that it can bend where it nears
+// it.
+using EdgeMesh = metal::mesh<EdgeVertex, void, kEdgeChunkSegments * 6, kEdgeChunkSegments * 4,
                              metal::topology::triangle>;
 
-// One thread per segment. A segment that draws nothing still emits its two triangles, collapsed
-// outside the view.
+// One thread per segment. A segment that draws nothing still emits its triangles, collapsed outside
+// the view.
 [[mesh, max_total_threads_per_threadgroup(kEdgeChunkSegments)]]
 void edgeMesh(EdgeMesh out, object_data const EdgePayload& payload [[payload]],
               constant FrameUniforms& frame [[buffer(kBufferFrame)]],
@@ -147,19 +173,43 @@ void edgeMesh(EdgeMesh out, object_data const EdgePayload& payload [[payload]],
     const device GpuDefinition& definition = definitions[occurrence.definition];
     const device EdgeChunk& chunk = definition.edgeChunks[ref.meshlet];
     const uint segments = min(chunk.segmentCount, uint(kEdgeChunkSegments));
+    // Toward the eye by the floor, or by the definition's chord error where that is more and the
+    // segment has a face on one side only. A segment between two faces lies on both faces'
+    // triangles exactly, and needs only the floor: a line has width, which a concave crease's
+    // faces would cut into. Where only one face meets it, the facets beside it on a curved face
+    // can sit a hair in front, and the line would show in dashes. No more than that, or the
+    // edges of what is just behind show through: the far side of a part thinner than the lift,
+    // such as a fan blade at its edges.
+    const float chordError = definition.edgeLift * metal::length(occurrence.rows[0].xyz);
+    const auto liftOf = [&](float3 p, float chordLift) {
+        return max(chordLift, frame.edgeFloor * style.pixelsPerPoint * pixelWorldAt(p, frame));
+    };
+    // A line is held short of a cut from twice its lift behind it.
+    bool nearCut = false;
+    if (kSection) {
+        const float3 center = boundsCenter(definition, occurrence,
+                                           ushort3(chunk.centerX, chunk.centerY, chunk.centerZ));
+        nearCut = comesToCut(
+            center, float(chunk.radius) * definition.boundsStep + 4.0 * liftOf(center, chordError),
+            frame);
+    }
+    const uint joints = nearCut ? 3 : 2; // each two vertices, one to either side of the line
     if (index == 0) {
-        out.set_primitive_count(segments * 2);
+        out.set_primitive_count(segments * (joints - 1) * 2);
     }
     if (index >= segments) {
         return;
     }
-    const uint first = index * 4;
-    out.set_index(index * 6 + 0, first);
-    out.set_index(index * 6 + 1, first + 1);
-    out.set_index(index * 6 + 2, first + 2);
-    out.set_index(index * 6 + 3, first + 2);
-    out.set_index(index * 6 + 4, first + 1);
-    out.set_index(index * 6 + 5, first + 3);
+    const uint first = index * joints * 2;
+    for (uint quad = 0; quad < joints - 1; ++quad) {
+        const uint corner = first + quad * 2, at = (index * (joints - 1) + quad) * 6;
+        out.set_index(at + 0, corner);
+        out.set_index(at + 1, corner + 1);
+        out.set_index(at + 2, corner + 2);
+        out.set_index(at + 3, corner + 2);
+        out.set_index(at + 4, corner + 1);
+        out.set_index(at + 5, corner + 3);
+    }
 
     // A cache file is untrusted, so what it says is clamped rather than read out of bounds.
     const EdgeSegment segment = definition.edgeSegments[chunk.firstSegment + index];
@@ -236,26 +286,42 @@ void edgeMesh(EdgeMesh out, object_data const EdgePayload& payload [[payload]],
             b = mix(a, b, (near - wa) / (wb - wa));
         }
     }
-    const float alongB = alongA + distance(a, b);
-    // Toward the eye by the floor, or by the definition's chord error where that is more and the
-    // segment has a face on one side only. A segment between two faces lies on both faces'
-    // triangles exactly, and needs only the floor: a line has width, which a concave crease's
-    // faces would cut into. Where only one face meets it, the facets beside it on a curved face
-    // can sit a hair in front, and the line would show in dashes. No more than that, or the
-    // edges of what is just behind show through: the far side of a part thinner than the lift,
-    // such as a fan blade at its edges.
-    const float chordLift =
-        rawB == kEdgeNoFace ? definition.edgeLift * metal::length(occurrence.rows[0].xyz) : 0.0;
+    const float chordLift = rawB == kEdgeNoFace ? chordError : 0.0;
     const auto lift = [&](float3 p) {
-        const float offset =
-            max(chordLift, frame.edgeFloor * style.pixelsPerPoint * pixelWorldAt(p, frame));
         const float3 toward = frame.perspective != 0 ? normalize(frame.eye - p) : -frame.forward;
-        return p + toward * offset;
+        return p + toward * liftOf(p, chordLift);
     };
+
+    // A line lifted toward the eye must not come through a cut it lies behind. There a body may
+    // hold the cut, whose cap is drawn on it, and the line would show through its solid: a dot
+    // where an edge of another body runs away from the cut, or all of one that runs along close
+    // behind. So the line ends at the cut, and goes half way to it at most, which still lifts it
+    // off its own faces where no cap hides them. Elsewhere it keeps its lift, as does one on the
+    // cut itself, such as the rim of a face cut along.
+    const bool held =
+        nearCut && !liesOnCut(a, b, min(liftOf(a, chordLift), liftOf(b, chordLift)), frame);
+    bool2 ends = bool2(false); // at the cut, so not drawn on past it
+    for (uint k = 0; held && k < frame.sectionPlaneCount; ++k) {
+        const float4 plane = frame.sectionPlanes[k];
+        const float overA = dot(plane.xyz, a) + plane.w, overB = dot(plane.xyz, b) + plane.w;
+        if (!sectionEnters(plane, frame) || (overA > 0.0) == (overB > 0.0)) {
+            continue; // one wholly cut away is clipped below
+        }
+        const float3 cut = mix(a, b, overA / (overA - overB));
+        if (overA > 0.0) {
+            alongA += distance(a, cut);
+            a = cut;
+            ends.x = true;
+        } else {
+            b = cut;
+            ends.y = true;
+        }
+    }
+    const float alongB = alongA + distance(a, b);
     const float4 clipA = frame.viewProjection * float4(lift(a), 1.0);
     const float4 clipB = frame.viewProjection * float4(lift(b), 1.0);
     if (kind == 0 || clipA.w <= 1e-6 || clipB.w <= 1e-6) {
-        for (uint k = 0; k < 4; ++k) {
+        for (uint k = 0; k < joints * 2; ++k) {
             out.set_vertex(first + k, v);
         }
         return;
@@ -273,21 +339,52 @@ void edgeMesh(EdgeMesh out, object_data const EdgePayload& payload [[payload]],
     const float width = max(lined, (kind & kHighlighted) != 0 ? style.highlight : 0.0);
     const float halfWidth = 0.5 * width + 1.0; // a pixel more, for the soft edge
 
+    // How near the cut a point of the line may be drawn, told at its middle, since a tilted cut
+    // falls away across its width.
+    const auto pixelAt = [&](float2 s) {
+        return float2(s.x + halfViewport.x, halfViewport.y - s.y);
+    };
+    const auto shortOf = [&](float2 s, float unlifted) {
+        return 0.5 * max(cutDepthAt(pixelAt(s), frame) - unlifted, 0.0);
+    };
+    // The middle joint: where the line, going on from its lifted end, comes to what the cut allows.
+    float bend = 1.0;              // along the segment, in the world
+    float2 unlifted = float2(0.0); // the ends' stored depths
+    if (held) {
+        const float4 atA = frame.viewProjection * float4(a, 1.0);
+        const float4 atB = frame.viewProjection * float4(b, 1.0);
+        unlifted = float2(atA.z / atA.w, atB.z / atB.w);
+        const float overA = clipA.z / clipA.w - unlifted.x - shortOf(screenA, unlifted.x);
+        const float overB = clipB.z / clipB.w - unlifted.y - shortOf(screenB, unlifted.y);
+        if ((overA > 0.0) != (overB > 0.0)) {
+            const float t = overA / (overA - overB); // along it on the screen
+            bend = t * clipA.w / mix(clipB.w, clipA.w, t);
+        }
+    }
+
     v.kind = kind;
-    for (uint k = 0; k < 4; ++k) {
-        const float t = float(k >> 1);
+    for (uint k = 0; k < joints * 2; ++k) {
+        const uint joint = k >> 1;
+        const float t = joint == 0 ? 0.0 : joint == joints - 1 ? 1.0 : bend;
         const float side = (k & 1) != 0 ? 1.0 : -1.0;
-        float2 s = mix(screenA, screenB, t) + direction * (t * 2.0 - 1.0) * halfWidth * 0.5 +
-                   normal * side * halfWidth;
+        float4 clip = mix(clipA, clipB, t);
+        const float along = t * clipB.w / clip.w; // on the screen
+        const float2 middle = mix(screenA, screenB, along);
+        // An end reaches past its corner, to join the next segment's.
+        const float past = t == 0.0 ? (ends.x ? 0.0 : -0.5) : t == 1.0 ? (ends.y ? 0.0 : 0.5) : 0.0;
+        float2 s = middle + direction * past * halfWidth + normal * side * halfWidth;
         // The composite samples at pixel + wobble, so a boundary appears shifted by minus the
         // wobble there; lines move with it.
-        const float2 pixel = float2(s.x + halfViewport.x, halfViewport.y - s.y);
-        const float2 wobble = wobbleOffset(pixel, style);
+        const float2 wobble = wobbleOffset(pixelAt(s), style);
         s -= float2(wobble.x, -wobble.y);
-        const float4 clip = mix(clipA, clipB, t);
+        if (held) {
+            const float most =
+                cutDepthAt(pixelAt(s), frame) - shortOf(middle, mix(unlifted.x, unlifted.y, along));
+            clip.z = min(clip.z, most * clip.w);
+        }
         v.position = float4(s / halfViewport * clip.w, clip.z, clip.w);
         v.across = side * halfWidth;
-        v.along = mix(alongA / pixelWorldAt(a, frame), alongB / pixelWorldAt(b, frame), t);
+        v.along = mix(alongA / pixelWorldAt(a, frame), alongB / pixelWorldAt(b, frame), along);
         if (kSection) {
             const float3 at = mix(a, b, t);
             for (uint p = 0; p < kMaxSectionPlanes; ++p) {

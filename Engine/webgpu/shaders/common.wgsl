@@ -135,11 +135,14 @@ struct Occurrence {
     definition: u32,
     idBase: u32,
     shellGroup: u32,
-    flags: u32, // kOccurrenceAnnotation, and above it the occurrence's tie
+    flags: u32, // kOccurrenceAnnotation, and above it its place in a cut and its tie
 }
 
 // An annotation layer's mesh, never classified for see-through.
 const kOccurrenceAnnotation = 1u;
+// Its place in a cut, kCapPlaces in all: the surfaces behind the cut are counted by it.
+const kOccurrencePlaceShift = 3u;
+const kCapPlaces = 32u;
 // Its tie: the rank in the byte from here, and the give as a half float in the top two.
 const kOccurrenceTieShift = 8u;
 const kMaxTieRank = 0xFFu;
@@ -218,6 +221,12 @@ const kEdgeCrease = 0u;
 const kEdgeSmooth = 1u;
 const kEdgeBoundary = 2u;
 const kEdgeChunkSegments = 32u;
+// An edge chunk as the cull lists it: its index, whether it comes to a section's cut, so that its
+// segments are held short of it, and whether this is its second time, for the part of each segment
+// past where it bends.
+const kChunkIndex = 0x3FFFFFFFu;
+const kChunkNearCut = 0x40000000u;
+const kChunkBent = 0x80000000u;
 const kEdgeNoFace = 0x3FFFFFFFu;
 const kEdgeClassShift = 30u;
 
@@ -356,6 +365,21 @@ fn sectionEnters(plane: vec4f) -> bool {
     return dot(plane.xyz, frame.forward) < 0.0;
 }
 
+// The stored depth of the cut at a pixel, in this sample's view: of the plane its ray enters the
+// kept region through last. Where it enters through none, nearer than anything is.
+fn cutDepthAt(pixel: vec2f) -> f32 {
+    let at = vec3f(pixel.x / frame.viewport.x * 2.0 - 1.0, 1.0 - pixel.y / frame.viewport.y * 2.0,
+                   1.0);
+    var depth = 2.0;
+    for (var k = 0u; k < frame.sectionPlaneCount; k++) {
+        // One seen edge on has no depth to speak of.
+        if (frame.sectionDepths[k].w != 0.0 && sectionEnters(frame.sectionPlanes[k])) {
+            depth = min(depth, dot(frame.sectionDepths[k].xyz, at));
+        }
+    }
+    return depth;
+}
+
 // Whether the view enters any section plane: only then can a cap show (render::sectionCapsShow).
 fn sectionEntered() -> bool {
     for (var k = 0u; k < frame.sectionPlaneCount; k++) {
@@ -489,4 +513,10 @@ fn sheetColor(px: vec2f) -> vec3f {
     let paper = 0.55 * fine + 0.45 * valueNoise(px / (4.0 * style.pixelsPerPoint));
     color = mix(color, style.grainTint, 0.11 * style.grain * paper);
     return color;
+}
+
+// How far toward the eye a line is drawn (edges.wgsl): the floor, or its definition's chord error
+// where that is more, in world units.
+fn liftOf(p: vec3f, chordLift: f32) -> f32 {
+    return max(chordLift, frame.edgeFloor * style.pixelsPerPoint * pixelWorldOf(p));
 }

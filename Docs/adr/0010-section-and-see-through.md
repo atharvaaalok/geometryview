@@ -36,41 +36,85 @@ A depth bias cannot fix the round case without breaking thin walls. Drawing ever
 plane is wrong too: a far wall behind its own near wall is no cut.
 
 So, after the opaque surfaces, two more draws of the closed parts:
-- **Count.** Every closed surface behind the cut, whatever its depth, toggles its body's 7-bit
-  tag into a per-sample code, and the top bit counts them all. The plane at a pixel lies inside a
-  part exactly when that part is crossed an odd number of times, and every other part an even
-  number. So where the top bit ends set, the code is that part's tag. Counting doesn't care which
-  of two touching surfaces comes first. Closed definitions are watertight by construction: every
-  edge is used by two triangles, and shared positions decode alike (ADR 0004).
-- **Caps.** Back faces only, drawn where the count is odd and the code is their own part's tag.
-  Each writes its depth on the plane the ray entered through, less 1/1024 of the way back to its
-  own depth, so the nearest of a part's back faces wins and nothing behind the cut can. The planes'
+- **Count.** Every closed surface behind the cut, whatever its depth, toggles its body's bit in a
+  per-sample code. The plane at a pixel lies inside a part exactly when that part is crossed an odd
+  number of times. Counting doesn't care which of two touching surfaces comes first. Closed
+  definitions are watertight by construction: every edge is used by two triangles, and shared
+  positions decode alike (ADR 0004). Which bit is a body's own is below ("Places").
+- **Caps.** Back faces only, drawn where the lowest bit set is their own part's. Each writes its
+  depth on the plane the ray entered through, so nothing behind the cut can win. The planes'
   depths across the screen are uniforms (`sectionDepths`), solved from the frame's own view
   projection. A pick on a cut face therefore lands on the plane.
 
-Metal keeps the code in an R8Uint tile attachment, read and written by programmable blending; the
+Metal keeps the code in a tile attachment, read and written by programmable blending; the
 caps read it too, and write `[[depth(greater)]]`. WebGPU has neither, so a pass of its own counts
-into two RGBA16Float targets by additive blending, one channel per bit, and the caps read them as
-textures. Both draws come after the opaque path, so its hidden-surface removal is untouched.
+into RGBA16Float targets by additive blending, and the caps read them as textures. Both draws come
+after the opaque path, so its hidden-surface removal is untouched.
 
-**Annotation meshes** (since 0.10.1) are counted apart from the parts, so a mesh drawn into a part,
-as a finding's region, has its cap, and the part keeps its own around it; counted together, the
-two overlapped and neither had one. Their code is the top bit and the low three bits of their tag:
-on Metal the attachment is R16Uint, parts in the low byte and meshes in the high one; on WebGPU a
-third target, RGBA8Unorm, counts them in steps of 1/255, only while the scene holds a mesh: with
-none, the pass is as before, and costs what it did (0.10.0 and 0.10.1 alike on the 100k-part rack
-cut at x = 0.5, 2880×1800). A mesh's cap keeps 1/1024² of the way
-back to its own depth, so it lies over the cap of the part it is in.
+**Amended (0.17.3): places, so that bodies that overlap have their caps.** Until then the code was
+the body's 7-bit tag and one bit for the total, which names a body only where it is the one body
+there. Where two overlapped at the cut neither had a cap, and the opaque pass's drawing of their
+far walls stood in for one. Where they also stood on a third body, its face showed through instead,
+and the cut looked hollow (`board_mounts.step` again, from glint). That covers a great deal of what
+people cut: copies or options drawn in place on a base, a revision laid over its part, an
+interference beside a third part, a result in the part it lies in.
+
+Now each body has a *place*, 0 to 31 (`render/ties.h`), and the code a bit for each. The bits left
+set name every body that holds the point, however many, and the one in the lowest place is capped.
+
+- **The order.** The earlier body in the file shows, as where faces tie (ADR 0009). But a body waits
+  for those that lie inside it, by their boxes, which would show nowhere otherwise: a casting drawn
+  without its pocket does not hide the result or the insert in it. Annotation layers' meshes go
+  before every part.
+- **Bodies that share space differ in place, and so do those that touch.** Two far walls meeting
+  along an edge are at one depth, and could not say which of two bodies in one place the point is
+  in. Bodies that don't come near each other share places, so few are needed: the 837-part pack
+  takes 18, the motor 18, the gearbox 10, the racks one.
+- **A body's place is past those of everything it shares space with that comes before it.** Along a
+  long row of neighbours that would use them all up, and leave none for a housing that reaches every
+  one. So past two thirds of them a body takes the least that still tells it from what it touches.
+- **The targets.** Metal's attachment is R32Uint. WebGPU has eight places to a target and up to four
+  targets; a scene whose bodies need few counts into few.
+
+**A cap is never behind the plane.** It used to keep 1/1024 of the way back to its own depth, to
+order the far walls of bodies in one place, and a wall or an edge of another body closer than that
+showed through it in specks. Now it lies in front of the plane instead, by 1/8192 of its own stored
+depth, which orders them as well, and by 1/64 of a pixel of the plane's tilt, since a wall clipped
+at the plane is cut where its corners round to. On Metal each of a pixel's four samples has its own
+depth, for the same reason.
+
+**Lines stay behind a cut they lie behind.** An edge is lifted a point toward the eye (ADR 0009), so
+one close behind the cut came through the caps: a dot where an edge of another body ran away from
+it, a line where one ran along it. So the mesh and vertex stages end a line at the cut, and hold it
+to half way between where it is and the cut, told at its middle. It bends where that begins to
+matter, so the rest of a long edge keeps its lift. Only chunks of edges that come to the plane take
+the extra vertices. An edge on the cut itself keeps its lift.
+
+Not chosen: the line's depth from the fragment stage. It is the simplest, and exact, but then the
+GPU cannot turn hidden lines away early. The cut 100k rack went from 4.0 to 5.0 ms on Metal, and
+from 4.5 to 6.8 ms on WebGPU.
+
+| Cut at x = 0.5, 1920 × 1200 | 0.17.2 | 0.17.3 |
+|---|---|---|
+| Metal, the 100k rack (fastest) | 4.05 ms | 4.45 ms |
+| WebGPU on Dawn: the 100k rack, the 837-part pack, the 10M-triangle STL | 4.55, 1.43, 6.45 ms | 4.93, 1.49, 6.63 ms |
+
+Uncut, both cost what they did. Placing the bodies is part of ordering them (ADR 0009): 14 ms in all
+for the 100k rack, from 7, and 0.3 ms for the pack, from 0.15, when a file opens or a part moves.
+
+Checked against the boxes themselves: nine scenes of three to thirty bodies, along the axes and
+turned, 48 views of each, cut by one plane or two. Of 4.7 million pixels that a body holds, 3.5
+million are held by several. 0.17.2 drew 3.1 million wrong; now none is, nor does any line show
+inside a cap. WebGPU draws the same scenes as Metal does. Seven real assemblies, each cut four ways,
+change only where bodies overlap and by specks along lines.
 
 **Known limits:**
-- Where two closed parts overlap at the plane, as in an interference fit, both counts are odd and
-  no part's code results. There the opaque pass's own caps stay, as before. Where their far faces lie in
-  one plane, the first part's is drawn, not a mix of the two (ADR 0009, "Ties"). That order is no
-  depth bias of the kind refused above: each step of it is a few units of depth precision, so it
-  decides ties, and leaves what a facet's sag or a thin wall sets apart as it was.
-- Two parts whose tags are equal, that is whose indices differ by a multiple of 127, cannot be told
-  apart by the code; nor two meshes whose tags' low three bits are, nor 256 mesh surfaces behind a
-  pixel on WebGPU. Two meshes overlapping at the plane are as two parts are: neither has a cap.
+- More than 24 parts holding one point, or 8 annotation meshes, share the last place; those are then
+  counted together, and where an even number of them hold the point they have no cap.
+- Which of two bodies lies inside the other is told by their boxes. An L-shaped bracket whose box
+  holds a pin beside it counts as around the pin, which matters only where the two really overlap.
+- A body that waits for those inside it also comes after any it overlaps that were placed meanwhile,
+  though it is earlier in the file than they.
 - ~~A closed part with a face hidden or ghosted alone counts wrongly behind that face.~~ Since
   2026-11-16 such a part is opened (ADR 0007, "Parts opened by a face"): it no longer encloses
   anything, so it leaves the count and has no cap, and the cut shows its inside.

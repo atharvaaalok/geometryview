@@ -38,13 +38,6 @@ constant bool kTriangleLines [[function_constant(10)]];
 // the far sides of a box of planes are.
 constant bool kCapPass [[function_constant(11)]];
 
-// Whether the view enters the kept region through `plane`, rather than leaving through it: the same
-// for every pixel, since from the kept side of a plane a ray can only leave through it.
-static inline bool sectionEnters(float4 plane, constant FrameUniforms& frame) {
-    return frame.perspective != 0 ? dot(plane.xyz, frame.eye) + plane.w > 0.0
-                                  : dot(plane.xyz, frame.forward) < 0.0;
-}
-
 // Whether a placed part lies wholly on the cut side of some section plane, so that none of it is
 // kept: its box's reach along the normal, from its centre, is the normal in the part's own axes
 // against the box's half sizes.
@@ -83,7 +76,7 @@ constant uint kFlagShell = 0x08;
 // Set on a face ghosted on its own, in a part not ghosted whole. It keeps a skin in every ghost
 // style: drawn as lines only, it would look hidden.
 constant uint kFlagFaceGhost = 0x20;
-// Set on an annotation's mesh, whose cut is counted apart from the parts'.
+// Set on an annotation's mesh.
 constant uint kFlagAnnotation = 0x10;
 // Set on a part or face an extension lights, as hover lights one (ADR 0023).
 constant uint kFlagLit = 0x40;
@@ -105,6 +98,7 @@ struct SurfaceVertex {
     float field;
     uint id [[flat]];
     uint flags [[flat]]; // state flags in the low byte, the body's tag in the next, its look above
+    uint place [[flat, function_constant(kCapPass)]]; // the body's in a cut (OccurrenceTie)
 };
 
 // What the fragment stage sees: the vertex without its clip distances.
@@ -115,6 +109,7 @@ struct SurfaceFragmentIn {
     float field;
     uint id [[flat]];
     uint flags [[flat]];
+    uint place [[flat, function_constant(kCapPass)]];
 };
 
 struct SurfaceOutput {
@@ -366,6 +361,9 @@ decodeVertex(const device Meshlet& m, const device GpuDefinition& definition,
     }
     if (kOccurrenceIds) {
         out.id = occurrenceIndex + 1;
+    }
+    if (kCapPass) {
+        out.place = (occurrence.flags >> kOccurrencePlaceShift) & (kCapPlaces - 1);
     }
     if (kSection) {
         for (uint k = 0; k < kMaxSectionPlanes; ++k) {
@@ -626,24 +624,36 @@ static float capHatch(float2 pixel, uint tag, constant FrameUniforms& frame,
     return max(lines, tag % 4 == 0 ? crossing : 0.0);
 }
 
-// How much of a cap's own depth it keeps on top of the plane's: enough to order caps among
-// themselves, nearest back face first, and too little to fall behind anything else. An
-// annotation's mesh keeps less again, so its cap lies over the cap of the part it is drawn into.
-constant float kCapDepthShare = 1.0 / 1024.0;
-constant float kMeshCapDepthShare = kCapDepthShare * kCapDepthShare;
+// How much of its own depth a cap adds to the plane's: enough to order the back faces of bodies in
+// one place, nearest first, which stand well apart (kTouching in render/ties.cpp), and a hair at
+// most to see. Added, and so never behind the plane, where a wall that starts just behind the cut
+// would show through.
+constant float kCapDepthShare = 1.0 / 8192.0;
+// A cap's margin over the plane, in pixels of the plane's tilt: what a wall cut off at the plane
+// can reach past it, as corners are rounded to a 256th of a pixel.
+constant float kCapMargin = 1.0 / 64.0;
+
+struct CapDepth {
+    float centre; // what picking, outlines and occlusion read, as everywhere (SurfaceVertex::depth)
+    float sample; // what is stored
+};
 
 // A cap's depth: on the plane the pixel's ray entered the kept region through, nearer than
-// everything behind the cut. Never behind the fragment's own depth, as [[depth(greater)]] promises.
-static inline float capDepth(float4 position, constant FrameUniforms& frame, float share) {
+// everything behind the cut. Each of a pixel's samples has its own, or the cap would lie behind a
+// wall that starts just behind a tilted cut, at the samples where the cut is nearer. Never behind
+// the fragment's own depth, as [[depth(greater)]] promises. `sample` is from the pixel's centre.
+static inline CapDepth capDepth(float4 position, float2 sample, constant FrameUniforms& frame) {
     float3 world;
     const float4 plane = frame.sectionDepths[cutEntry(position.xy, frame, world)];
     if (plane.w == 0.0) {
-        return position.z; // the plane is seen edge on
+        return {position.z, position.z}; // the plane is seen edge on
     }
     const float2 ndc = float2(position.x / frame.viewport.x * 2.0 - 1.0,
                               1.0 - position.y / frame.viewport.y * 2.0);
-    const float onPlane = dot(plane.xyz, float3(ndc, 1.0));
-    return max(position.z, onPlane - (onPlane - position.z) * share);
+    const float2 tilt = plane.xy * float2(2.0, -2.0) / frame.viewport; // across a pixel
+    const float depth = dot(plane.xyz, float3(ndc, 1.0)) +
+                        (abs(tilt.x) + abs(tilt.y)) * kCapMargin + position.z * kCapDepthShare;
+    return {max(position.z, depth), max(position.z, depth + dot(tilt, sample))};
 }
 
 static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant FrameUniforms& frame,
@@ -702,27 +712,19 @@ fragment SurfaceOutput surfaceFragment(SurfaceFragmentIn in [[stage_in]],
     return shade(in, frontFacing, frame, style, palette, lines, hatch);
 }
 
-// Counts the closed surfaces behind the cut at each sample, each part's apart: every surface
-// toggles its body's tag into the low bits and the top bit counts them all. Where the cut plane
-// lies inside one closed part, the top bit ends set and the low bits are that part's tag, since
-// every other part is crossed an even number of times. Reading the attachment orders the
-// fragments, as the Apple GPU's programmable blending does.
-//
-// Annotations' meshes are counted apart, in the high byte, by the low three bits of their tags,
-// as the WebGPU renderer counts them: a mesh drawn into a part, as a finding's region or another
-// position of it, then has its cap, and the part keeps its own around it.
+// Counts the closed surfaces behind the cut at each sample, by their bodies' places: every surface
+// toggles the bit of its body's (render/ties.h). A body is crossed an odd number of times just
+// where the point the ray enters the cut at is inside it. Bodies sharing a place never share space,
+// so one of them at most holds that point: the bits left set are the bodies that do, however many,
+// each by its own. Reading the attachment orders the fragments, as the Apple GPU's programmable
+// blending does.
 struct ParityOutput {
     uint code [[color(kAttachmentParity)]];
 };
 
-static inline uint parityCode(uint flags) {
-    const uint tag = (flags >> 8) & 0x7Fu;
-    return (flags & kFlagAnnotation) != 0 ? (0x80u | (tag & 0x07u)) << 8 : 0x80u | tag;
-}
-
 fragment ParityOutput parityFragment(SurfaceFragmentIn in [[stage_in]],
                                      uint code [[color(kAttachmentParity)]]) {
-    return {code ^ parityCode(in.flags)};
+    return {code ^ 1u << in.place};
 }
 
 struct CapOutput {
@@ -733,24 +735,22 @@ struct CapOutput {
     float stored [[depth(greater)]];
 };
 
-// The caps, drawn again by the part the cut plane lies inside: its back face, shaded as before,
-// but on the plane, so a part touching it from behind can neither show through nor claim the cut.
-fragment CapOutput capFragment(SurfaceFragmentIn in [[stage_in]],
-                               bool frontFacing [[front_facing]],
+// The caps, drawn again by the body the cut plane lies inside, the first in place if it lies inside
+// several: its back face, shaded as before, but on the plane, so a part touching it from behind can
+// neither show through nor claim the cut.
+fragment CapOutput capFragment(SurfaceFragmentIn in [[stage_in]], bool frontFacing [[front_facing]],
                                uint code [[color(kAttachmentParity)]],
                                constant FrameUniforms& frame [[buffer(kBufferFrame)]],
                                constant StyleUniforms& style [[buffer(kBufferStyle)]],
-                               const device uint* palette [[buffer(kBufferPalette)]]) {
+                               const device uint* palette [[buffer(kBufferPalette)]],
+                               uint sample [[sample_id]]) {
     const float hatch = cutHatch(in, frame, style);
-    // Its own count, the parts' or the meshes', ends with its own code.
-    const bool mesh = (in.flags & kFlagAnnotation) != 0;
-    const uint own = parityCode(in.flags);
-    if ((code & (mesh ? 0xFF00u : 0x00FFu)) != own || !entryKept(in.position.xy, frame)) {
+    if (code == 0 || ctz(code) != in.place || !entryKept(in.position.xy, frame)) {
         discard_fragment();
     }
     const SurfaceOutput s = shade(in, frontFacing, frame, style, palette, 0.0, hatch);
-    const float depth = capDepth(in.position, frame, mesh ? kMeshCapDepthShare : kCapDepthShare);
-    return {s.color, s.id, depth, s.tags, depth};
+    const CapDepth depth = capDepth(in.position, get_sample_position(sample) - 0.5, frame);
+    return {s.color, s.id, depth.centre, s.tags, depth.sample};
 }
 
 static SurfaceOutput shade(SurfaceFragmentIn in, bool frontFacing, constant FrameUniforms& frame,

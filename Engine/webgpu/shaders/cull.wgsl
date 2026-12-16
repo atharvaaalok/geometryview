@@ -450,6 +450,27 @@ fn chunkInView(o: Occurrence, d: Definition, chunk: u32) -> bool {
     return radius >= kMinChunkPixels * pixelWorld && sphereInView(center, radius);
 }
 
+// Whether a chunk's lines come near enough to a plane the view enters through to be held short of
+// it, as they are from twice their lift behind it (edges.wgsl).
+fn chunkNearCut(o: Occurrence, d: Definition, chunk: u32) -> bool {
+    if (frame.sectionPlaneCount == 0u) {
+        return false;
+    }
+    let w = d.edgeChunks + chunk * 4u;
+    let w0 = geometry[w];
+    let w1 = geometry[w + 1u];
+    let center = boundsCenter(d, o, vec3u(w0 & 0xFFFFu, w0 >> 16u, w1 & 0xFFFFu));
+    let reach = f32(w1 >> 16u) * d.boundsStep +
+                4.0 * liftOf(center, d.edgeLift * length(o.row0.xyz));
+    for (var k = 0u; k < frame.sectionPlaneCount; k++) {
+        let plane = frame.sectionPlanes[k];
+        if (abs(dot(plane.xyz, center) + plane.w) < reach && sectionEnters(plane)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Whether an occurrence has a face highlighted: selected, or under the pointer. A style without
 // creases draws only these occurrences' edges.
 fn highlighted(flags: u32, o: Occurrence, d: Definition) -> bool {
@@ -469,6 +490,7 @@ fn cullEdges(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) g
     workgroupBarrier();
     var local = array<u32, 2>(0xFFFFFFFFu, 0xFFFFFFFFu);
     var instance = vec2u(0u);
+    var times = 1u; // a chunk that comes to a cut is listed twice
     if (index < lists.edgeInstanceCount) {
         instance = instances[lists.instanceCount + index];
         let flags = states[instance.x].flags;
@@ -476,12 +498,16 @@ fn cullEdges(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) g
         let d = definitions[o.definition];
         // A drawing's mesh drawn with its own edges, or none, has none here.
         if ((flags & (kStateHidden | kStateNoEdges)) == 0u && chunkInView(o, d, instance.y)) {
+            if (chunkNearCut(o, d, instance.y)) {
+                instance.y |= kChunkNearCut;
+                times = 2u;
+            }
             if (style.crease > 0.0 || highlighted(flags, o, d)) {
-                local[0] = atomicAdd(&edgeCount[0], 1u);
+                local[0] = atomicAdd(&edgeCount[0], times);
             }
             if ((style.ghostStyle & kGhostLines) != 0u &&
                 (flags & (kStateGhost | kStateFaceGhost | kStateFaded)) != 0u) {
-                local[1] = atomicAdd(&edgeCount[1], 1u);
+                local[1] = atomicAdd(&edgeCount[1], times);
             }
         }
     }
@@ -501,6 +527,9 @@ fn cullEdges(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) g
     for (var k = 0u; k < 2u; k++) {
         if (local[k] != 0xFFFFFFFFu && edgeBase[k] != 0xFFFFFFFFu) {
             slotsOut[edgeBase[k] + local[k]] = instance; // edge regions follow the surfaces'
+            if (times == 2u) {
+                slotsOut[edgeBase[k] + local[k] + 1u] = vec2u(instance.x, instance.y | kChunkBent);
+            }
         }
     }
 }

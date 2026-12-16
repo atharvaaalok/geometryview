@@ -137,6 +137,13 @@ inline std::vector<TiedBox> tiedRevisions() {
     return {{{0, 0, 0}, {50, 30, 20}}, {{0, 0, 0}, {51.5, 30, 20}}, {{0, 0.75, 0}, {50, 30, 20}}};
 }
 
+/// A casting let into a base, and a result drawn in it flush with its top: each reaches into the
+/// last, and only those two nearly coincide.
+inline std::vector<TiedBox> tiedLetIn() {
+    return {
+        {{-30, -30, 0}, {150, 120, 12}}, {{10, 8, 4}, {110, 82, 60}}, {{20, 14, 20}, {90, 70, 60}}};
+}
+
 /// What a ray should show: the first, in order, of the boxes it meets at the nearest depth, where
 /// two within `tolerance` share a depth.
 struct TiedHit {
@@ -192,16 +199,48 @@ inline TiedHit tiedHit(const std::vector<TiedBox>& boxes, const TiedFrame& frame
 /// every edge, is white unless a line is drawn where there is none.
 inline void drawInkOnly(render::Backend& backend, u32 bodies) {
     render::LookSettings settings;
-    backend.setStyle(
-        render::makeStyleUniforms(render::styleNamed(render::StyleName::Technical), settings, 2.0f),
-        false);
+    StyleUniforms style =
+        render::makeStyleUniforms(render::styleNamed(render::StyleName::Technical), settings, 2.0f);
+    style.capInk = 0.0f; // a cut's hatching as light as it goes
+    backend.setStyle(style, false);
     const std::vector<u16> looks(bodies, 0);
     const std::array<u32, 3> white{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
     backend.syncLooks(looks, white);
 }
-inline bool isInk(const std::vector<u8>& bgra, u32 width, int x, int y) {
+/// And with each body in a colour of its own, the next far from the last.
+inline void drawInColours(render::Backend& backend, u32 bodies) {
+    render::LookSettings settings;
+    backend.setStyle(
+        render::makeStyleUniforms(render::styleNamed(render::StyleName::Technical), settings, 2.0f),
+        false);
+    std::vector<u16> looks;
+    std::vector<u32> palette;
+    for (u32 i = 0; i < bodies; ++i) {
+        u32 colour = 0xFF000000u;
+        for (u32 k = 0; k < 3; ++k) {
+            const double wave = 0.5 + 0.5 * std::cos(6.283185 * (i * 0.618034 + k / 3.0));
+            colour |= u32(60.0 + 195.0 * wave) << (8 * k);
+        }
+        looks.push_back(u16(i));
+        palette.insert(palette.end(), 3, colour);
+    }
+    backend.syncLooks(looks, palette);
+}
+/// Whether two pictures drawn so show one body at a pixel: its colour, however much ink is on it.
+inline bool sameColour(const std::vector<u8>& a, const std::vector<u8>& b, u32 width, int x,
+                       int y) {
+    const usize at = (usize(y) * width + usize(x)) * 4;
+    const double most[2] = {double(std::max({a[at], a[at + 1], a[at + 2], u8(1)})),
+                            double(std::max({b[at], b[at + 1], b[at + 2], u8(1)}))};
+    double apart = 0.0;
+    for (usize k = 0; k < 3; ++k) {
+        apart = std::max(apart, std::abs(a[at + k] / most[0] - b[at + k] / most[1]));
+    }
+    return apart < 0.15;
+}
+inline bool isInk(const std::vector<u8>& bgra, u32 width, int x, int y, int below = 200) {
     const u8* pixel = &bgra[(usize(y) * width + usize(x)) * 4];
-    return std::min({pixel[0], pixel[1], pixel[2]}) < 200;
+    return std::min({pixel[0], pixel[1], pixel[2]}) < below;
 }
 
 /// How many pixels of a view show a box, how many of them boxes sharing a plane there, and how
@@ -280,6 +319,200 @@ inline std::vector<nav::Camera> tiedViews(const Aabb& bounds, const TiedFrame& f
         views.push_back(camera);
     }
     return views;
+}
+
+/// Bodies that hold the same points, for cuts through them, and the order a cut shows them in: the
+/// first of those that hold a point is the one it shows there.
+struct TiedCut {
+    const char* name;
+    std::vector<TiedBox> boxes;
+    std::vector<int> order;
+    int annotation = -1; // the body that is an annotation's mesh
+};
+
+inline std::vector<TiedCut> tiedCuts() {
+    std::vector<TiedCut> cuts{
+        // Three brackets in place of one another, standing on the plate they touch.
+        {"on a plate",
+         {{{-20, -15, -6}, {160, 55, 0}},
+          {{0, 0, 0}, {77, 40, 20}},
+          {{15, 0, 0}, {92, 40, 20}},
+          {{32, 0, 0}, {110, 40, 20}}},
+         {0, 1, 2, 3}},
+        // The same let into a block that has no pocket for them: the block holds every point they
+        // do, so they show and it does not, though it comes first.
+        {"in a block",
+         {{{-20, -15, -10}, {160, 55, 30}},
+          {{0, 0, 0}, {77, 40, 20}},
+          {{15, 0, 0}, {92, 40, 20}},
+          {{32, 0, 0}, {110, 40, 20}}},
+         {1, 2, 3, 0}},
+        // A part and a revision of it, longer and narrower, on a base, and the same part again.
+        {"revised on a base",
+         {{{0, 0, 0}, {50, 30, 20}},
+          {{0, 2, 0}, {58, 30, 20}},
+          {{-10, -10, -8}, {70, 40, 0}},
+          {{0, 0, 0}, {50, 30, 20}}},
+         {0, 1, 2, 3}},
+        // A pin too large for its collar, and a spacer against them both.
+        {"interference beside a third",
+         {{{0, 0, 0}, {20, 60, 60}}, {{-40, 20, 20}, {60, 40, 40}}, {{20, 5, 5}, {30, 55, 55}}},
+         {0, 1, 2}},
+        // A result in the part it lies in, flush with one of its sides, and another wholly inside.
+        {"a result in its part",
+         {{{0, 0, 0}, {100, 60, 40}}, {{20, 10, 20}, {60, 45, 40}}, {{40, 20, 5}, {90, 50, 30}}},
+         {1, 2, 0}},
+        // A finding's region in two parts that overlap: an annotation's mesh goes before both.
+        {"an annotation's mesh",
+         {{{0, 0, 0}, {60, 40, 30}}, {{40, 0, 0}, {110, 40, 30}}, {{30, 10, 5}, {70, 30, 45}}},
+         {2, 0, 1},
+         2},
+    };
+    // Bodies in one spot, for each number of targets the WebGPU renderer counts into; more than
+    // there are places for, of which the first still show right.
+    for (const int count : {12, 20, 30}) {
+        TiedCut cut{count == 12 ? "twelve in one spot" : count == 20 ? "twenty" : "thirty", {}, {}};
+        for (int i = 0; i < count; ++i) {
+            cut.boxes.push_back({{i * 4.0, 0, 0}, {i * 4.0 + 130.0, 40, 30}});
+            cut.order.push_back(i);
+        }
+        cuts.push_back(std::move(cut));
+    }
+    return cuts;
+}
+
+inline scene::Scene tiedScene(const TiedCut& cut, const TiedFrame& frame) {
+    scene::Scene scene = tiedScene(cut.boxes, frame);
+    if (cut.annotation >= 0) {
+        scene.document(u32(cut.annotation)).setAnnotation(true);
+    }
+    return scene;
+}
+
+/// A plane cut open toward the eye: through a point, what its normal points to gone.
+struct TiedPlane {
+    Vec3 point, normal;
+};
+
+/// One or two planes for a view, through the bodies, along their own axes or not.
+inline std::vector<TiedPlane> tiedPlanes(const TiedCut& cut, const TiedFrame& frame,
+                                         const nav::Camera& camera, std::mt19937& random) {
+    std::uniform_real_distribution<double> unit(0.0, 1.0);
+    std::vector<TiedPlane> planes;
+    const int count = unit(random) < 0.3 ? 2 : 1;
+    const Vec3 toEye = -camera.forward();
+    for (int tries = 0; int(planes.size()) < count && tries < 200; ++tries) {
+        const TiedBox& box = cut.boxes[usize(unit(random) * double(cut.boxes.size()))];
+        Vec3 at{}, normal{};
+        for (int k = 0; k < 3; ++k) {
+            at[k] = std::lerp(box.lo[usize(k)], box.hi[usize(k)], 0.1 + 0.8 * unit(random));
+            normal[k] = unit(random) * 2.0 - 1.0;
+        }
+        if (unit(random) < 0.5) {
+            normal = frame.axes[usize(unit(random) * 3.0)] * (unit(random) < 0.5 ? -1.0 : 1.0);
+        }
+        normal = simd_normalize(normal);
+        if (simd_dot(normal, toEye) > 0.35) {
+            planes.push_back({frame.toWorld(at), normal});
+        }
+    }
+    return planes;
+}
+
+/// Where a ray enters the cut: how far along it, or less than zero, and through which plane.
+struct TiedEntry {
+    double at = -1.0;
+    int plane = -1;
+};
+inline TiedEntry tiedEntry(const std::vector<TiedPlane>& planes, Vec3 origin, Vec3 direction) {
+    TiedEntry entry;
+    for (usize k = 0; k < planes.size(); ++k) {
+        const double across = simd_dot(planes[k].normal, direction);
+        if (across > -0.05) {
+            return {};
+        }
+        const double t = simd_dot(planes[k].normal, planes[k].point - origin) / across;
+        if (t > entry.at) {
+            entry = {t, int(k)};
+        }
+    }
+    return entry;
+}
+
+/// The bodies that hold a point, a bit each.
+inline u32 tiedHolders(const TiedCut& cut, const TiedFrame& frame, Vec3 world) {
+    const Vec3 p = frame.directionIn(world - frame.origin);
+    u32 holders = 0;
+    for (usize i = 0; i < cut.boxes.size(); ++i) {
+        bool in = true;
+        for (int k = 0; k < 3; ++k) {
+            in = in && p[k] > cut.boxes[i].lo[usize(k)] && p[k] < cut.boxes[i].hi[usize(k)];
+        }
+        holders |= in ? 1u << i : 0;
+    }
+    return holders;
+}
+
+/// How many pixels of a cut lie inside a body, how many inside several, and how many of either
+/// `right` finds drawn wrong, asked of each pixel with the body it should show and the point.
+/// Left out are pixels within a line's reach of where another body shows, but not those another
+/// begins close behind, nor those beside a body that does not show.
+template <class Right>
+void countCut(TiedCount& count, const TiedCut& cut, const TiedFrame& frame,
+              const std::vector<TiedPlane>& planes, const nav::Camera& camera,
+              const nav::Viewport& viewport, int every, const Right& right) {
+    struct Hold {
+        u32 bodies = 0;
+        int plane = -1;
+        Vec3 point{};
+    };
+    const auto first = [&](u32 bodies) {
+        const auto found = std::find_if(cut.order.begin(), cut.order.end(),
+                                        [&](int b) { return (bodies >> b & 1) != 0; });
+        return found == cut.order.end() ? -1 : *found;
+    };
+    const auto alike = [&](const Hold& a, const Hold& b) {
+        return a.plane == b.plane && first(a.bodies) == first(b.bodies);
+    };
+    const auto holdAt = [&](double x, double y) -> Hold {
+        const double ndcX = 2.0 * x / viewport.width - 1.0, ndcY = 1.0 - 2.0 * y / viewport.height;
+        const Vec3 ahead = camera.unproject(ndcX, ndcY, camera.focusDistance, viewport);
+        const Vec3 from = camera.perspective
+                              ? camera.position
+                              : ahead - camera.forward() * camera.focusDistance * 100.0;
+        const Vec3 direction = simd_normalize(ahead - from);
+        const TiedEntry entry = tiedEntry(planes, from, direction);
+        if (entry.at <= 0.0) {
+            return {};
+        }
+        const Vec3 point = from + direction * entry.at;
+        return {tiedHolders(cut, frame, point), entry.plane, point};
+    };
+    const int width = int(viewport.width), height = int(viewport.height);
+    std::vector<Hold> holds(usize(width) * usize(height));
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            holds[usize(y) * usize(width) + usize(x)] = holdAt(x + 0.5, y + 0.5);
+        }
+    }
+    for (int y = 5 + every / 2; y < height - 5; y += every) {
+        for (int x = 5 + every / 2; x < width - 5; x += every) {
+            const Hold& hold = holds[usize(y) * usize(width) + usize(x)];
+            bool clear = hold.bodies != 0;
+            for (int dy = -5; clear && dy <= 5; ++dy) {
+                for (int dx = -5; clear && dx <= 5; ++dx) {
+                    clear = dx * dx + dy * dy > 25 ||
+                            alike(hold, holds[usize(y + dy) * usize(width) + usize(x + dx)]);
+                }
+            }
+            if (!clear) {
+                continue;
+            }
+            ++count.shown;
+            count.tied += std::popcount(hold.bodies) > 1 ? 1 : 0;
+            count.wrong += right(x, y, first(hold.bodies), hold.point) ? 0 : 1;
+        }
+    }
 }
 
 } // namespace geo::test

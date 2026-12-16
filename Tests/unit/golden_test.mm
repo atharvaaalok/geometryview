@@ -245,6 +245,35 @@ TEST_CASE("bodies with faces in one plane match their golden images") {
     }
 }
 
+// Cuts through parts that overlap while standing on, beside or inside another: every cut face is
+// solid, hatched as one part's to that part's own edges, with nothing showing through where two or
+// three hold the same point. Along the parts, across them at a slant, and by two planes at once
+// (ADR 0010; ties_gpu_test.mm checks every pixel).
+TEST_CASE("cuts through parts that overlap match their golden images") {
+    @autoreleasepool {
+        const std::string blob = test::importBoxes(test::overlappingBoxes(), GEO_TEST_WORKER_PATH);
+        GeoRenderOptions options = geo_default_render_options();
+        options.width = kWidth;
+        options.height = kHeight;
+        options.overlay = false;
+        options.azimuth_degrees = 158.0;
+        options.elevation_degrees = 24.0;
+        options.look.color_mode = GeoColorParts;
+        options.section.enabled[1] = true;
+        options.section.position[1] = 0.5f;
+        checkGolden(blob, "overlaps-section.png", options);
+        options.perspective = true;
+        options.look.style = GeoStyleMetal;
+        checkGolden(blob, "overlaps-section-metal.png", options);
+        options.look.style = GeoStyleTechnical;
+        options.section.enabled[2] = true;
+        options.section.position[2] = 0.45f;
+        options.elevation_degrees = 40.0;
+        checkGolden(blob, "overlaps-section-corner.png", options);
+        unlink(blob.c_str());
+    }
+}
+
 // The same cut drawn again is the same picture, to the bit. Its hatching reads screen derivatives,
 // which are undefined after a fragment is discarded: taken there, the lines broke into dashes that
 // changed from run to run (0.11.0), too few pixels for a golden's tolerance to see.
