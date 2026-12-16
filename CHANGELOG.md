@@ -3,6 +3,24 @@
 What each release changed, newest first. Releases before 0.11.2 are described in their notes on
 [GitHub](https://github.com/atharvaaalok/geometryview/releases).
 
+## 0.17.3 (unreleased)
+
+### Fixed
+
+- **A cut through parts that overlap is solid again.** Where two parts shared space at the cut and
+  stood on a third, 0.17.2 drew no cut face: the cut looked hollow, and the third part showed
+  through. Now every cut face is filled and hatched, to its own edges, with up to 24 parts at one
+  point: copies or options drawn in place on a base, a revision laid over its part, an interference
+  beside a third part, a result in the part it lies in. The part that comes first in the file shows
+  where several overlap, as it does on their faces. A part that lies inside another shows in it,
+  whichever comes first, and what an annotation layer draws shows before both. The same in the Mac
+  app, the browser, the iPhone and pictures for AI apps.
+- **No specks or lines of hidden parts in a cut face.** Where an edge or a wall of another part lay
+  just behind the cut, dots of it could show through the hatching.
+- **A result flush with a part's surface no longer tears** where that part itself reaches into
+  another, as a result on top of a casting let into its base. And in a row of parts that each reach
+  into the next, the earlier one shows over the later along the whole row, not at every other pair.
+
 ## 0.17.2 (2026-12-15)
 
 ### Added

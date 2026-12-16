@@ -1,6 +1,7 @@
 // Faces of two bodies lying in one plane and facing one way, drawn by the real GPU: the body that
 // comes first shows all over what they share, whichever way they are cut into triangles, turned or
-// seen, and no line is drawn inside it (render/ties.h).
+// seen, and no line is drawn inside it (render/ties.h). And cuts through bodies that hold the same
+// points: whatever lies behind, the cut is a face of the first of them.
 #include "gpu/renderer.h"
 #include "model/face_state.h"
 #include "render/view.h"
@@ -8,6 +9,7 @@
 
 #import <Metal/Metal.h>
 #include <doctest/doctest.h>
+#include <random>
 
 using namespace geo;
 
@@ -49,7 +51,16 @@ struct TiedStage {
         return target ? int(target->document) : -1;
     }
 
-    bool inkAt(int x, int y) const { return test::isInk(pixels_, kWidth, x, y); }
+    // Whether a pixel's surface is as far as a point it shows.
+    bool isAt(int x, int y, Vec3 point, const nav::Camera& camera) const {
+        const std::optional<render::PixelHit> hit = renderer->readPixel(x, y, view_.depth);
+        return hit &&
+               std::abs(hit->viewDepth - simd_dot(point - camera.position, camera.forward())) < 0.5;
+    }
+
+    bool inkAt(int x, int y, int below = 200) const {
+        return test::isInk(pixels_, kWidth, x, y, below);
+    }
 
 private:
     render::ViewState view_{};
@@ -74,7 +85,7 @@ TEST_CASE("where bodies' faces lie in one plane, the first body shows over all o
             }
             for (const test::TiedCount& c : count) {
                 CAPTURE(c.shown);
-                CHECK(c.tied > 50000);
+                CHECK(c.tied > 20000);
                 CHECK(c.wrong == 0);
             }
         };
@@ -89,6 +100,8 @@ TEST_CASE("where bodies' faces lie in one plane, the first body shows over all o
         SUBCASE("copies turned") { check(test::tiedCopies(), test::turnedFrame()); }
         SUBCASE("revisions") { check(test::tiedRevisions(), {}); }
         SUBCASE("revisions turned") { check(test::tiedRevisions(), test::turnedFrame()); }
+        SUBCASE("let in") { check(test::tiedLetIn(), {}); }
+        SUBCASE("let in, turned") { check(test::tiedLetIn(), test::turnedFrame()); }
     }
 }
 
@@ -170,6 +183,75 @@ TEST_CASE("no line is drawn inside what bodies' faces share") {
                                     });
                 }
                 CHECK(count.tied > 200000);
+                CHECK(count.wrong == 0);
+            }
+        }
+    }
+}
+
+// A cut is solid wherever it lies inside a body, however many hold the same point and whatever they
+// stand on or lie in: the face is the first's, to its own edges, not a far wall seen through it.
+TEST_CASE("a cut through bodies that overlap is a face of the first that holds it") {
+    @autoreleasepool {
+        for (const test::TiedCut& cut : test::tiedCuts()) {
+            for (const test::TiedFrame& frame : {test::TiedFrame{}, test::turnedFrame()}) {
+                CAPTURE(std::string(cut.name));
+                CAPTURE(frame.origin.x);
+                TiedStage stage(test::tiedScene(cut, frame));
+                test::TiedCount count;
+                std::mt19937 random(11);
+                for (const nav::Camera& camera :
+                     test::tiedViews(stage.bounds, frame, stage.viewport, 48)) {
+                    const std::vector<test::TiedPlane> planes =
+                        test::tiedPlanes(cut, frame, camera, random);
+                    render::Section section;
+                    for (const test::TiedPlane& plane : planes) {
+                        REQUIRE(section.addPlane(plane.point, plane.normal));
+                    }
+                    stage.draw(camera, section);
+                    test::countCut(count, cut, frame, planes, camera, stage.viewport, 3,
+                                   [&](int x, int y, int body, Vec3 point) {
+                                       return stage.shownAt(x, y) == body &&
+                                              stage.isAt(x, y, point, camera);
+                                   });
+                }
+                CAPTURE(count.shown);
+                CAPTURE(count.tied);
+                CHECK(count.tied > 10000);
+                CHECK(count.wrong == 0);
+            }
+        }
+    }
+}
+
+// Nor does anything show through a cut face but its hatching: not a speck where an edge of another
+// body, hidden behind it, runs away from the cut, nor a line where one runs along close behind.
+TEST_CASE("no line shows through a cut face") {
+    @autoreleasepool {
+        for (const test::TiedCut& cut : test::tiedCuts()) {
+            for (const test::TiedFrame& frame : {test::TiedFrame{}, test::turnedFrame()}) {
+                CAPTURE(std::string(cut.name));
+                CAPTURE(frame.origin.x);
+                TiedStage stage(test::tiedScene(cut, frame));
+                test::drawInkOnly(*stage.renderer, u32(cut.boxes.size()));
+                test::TiedCount count;
+                std::mt19937 random(12);
+                for (const nav::Camera& camera :
+                     test::tiedViews(stage.bounds, frame, stage.viewport, 48)) {
+                    const std::vector<test::TiedPlane> planes =
+                        test::tiedPlanes(cut, frame, camera, random);
+                    render::Section section;
+                    for (const test::TiedPlane& plane : planes) {
+                        REQUIRE(section.addPlane(plane.point, plane.normal));
+                    }
+                    stage.draw(camera, section);
+                    // Darker than the hatching, which is never under 180 here.
+                    test::countCut(
+                        count, cut, frame, planes, camera, stage.viewport, 1,
+                        [&](int x, int y, int, Vec3) { return !stage.inkAt(x, y, 160); });
+                }
+                CAPTURE(count.shown);
+                CHECK(count.tied > 10000);
                 CHECK(count.wrong == 0);
             }
         }

@@ -64,6 +64,17 @@ inline std::vector<CutBox> flushBoxes() {
             {{150, 18, 8}, {172, 42, 8.2}}};
 }
 
+/// Parts that hold the same points, as a cut along their middle shows them: on a base plate, three
+/// options for a bracket in one place; a pin pressed into a collar too small for it, beside a
+/// spacer; and a casting with two results drawn in it, one flush with its top, let into the plate.
+inline std::vector<CutBox> overlappingBoxes() {
+    return {{{0, 0, 0}, {260, 70, 10}},     {{10, 14, 10}, {60, 56, 26}},
+            {{26, 10, 10}, {76, 60, 22}},   {{44, 14, 10}, {96, 56, 30}},
+            {{112, 10, 10}, {128, 60, 50}}, {{104, 24, 22}, {158, 46, 40}},
+            {{128, 16, 10}, {136, 54, 46}}, {{170, 8, 4}, {250, 62, 44}},
+            {{182, 14, 26}, {216, 56, 44}}, {{200, 20, 12}, {238, 50, 32}}};
+}
+
 /// A flat box whose top is two faces meeting smoothly along its middle.
 inline std::vector<CutBox> splitTopBox() {
     return {{{0, 0, 0}, {4, 4, 2}, false, true}};

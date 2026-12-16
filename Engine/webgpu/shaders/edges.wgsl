@@ -1,11 +1,12 @@
-// Feature edges as screen-space quads: six vertices per segment of each visible edge chunk. Each
+// Feature edges as screen-space quads: six vertices per segment of each visible edge chunk. One that
+// comes to a section's cut is listed twice, so that its segments can bend where they near it. Each
 // segment reads the state of the faces on its sides to decide what it is: a crease on something
 // solid, a highlight around a hovered or selected face, or a dashed line of a ghost. Coverage goes
 // to the ink target, keeping the larger value, so overlapping quads at a joint never ink twice.
 // Ported from edges.metal, whose mesh stage does per segment what this vertex stage does per
 // corner.
 
-@group(1) @binding(0) var<storage, read> edgeSlots: array<vec2u>; // occurrence, chunk
+@group(1) @binding(0) var<storage, read> edgeSlots: array<vec2u>; // occurrence, chunk (cull.wgsl)
 
 // The ghost-lines pass draws ghosts' dashed edges, after ghosts' skins. The other pass draws
 // creases and highlights, before them.
@@ -15,6 +16,7 @@ override kSection: bool = false;
 const kInked = 1u;       // a crease, or a ghost's line
 const kHighlighted = 2u; // around a hovered or selected face
 const kTangent = 4u;     // where two of a part's surfaces meet smoothly, drawn lightly
+const kEdgeVertices = 192u; // a quad's six for each of a chunk's segments
 const kCorners = array<u32, 6>(0u, 1u, 2u, 2u, 1u, 3u);
 
 struct EdgeVertex {
@@ -33,7 +35,7 @@ struct EdgeVertex {
 // of what is just behind show through: the far side of a part thinner than the lift, such as a fan
 // blade at its edges.
 fn lift(p: vec3f, chordLift: f32) -> vec3f {
-    let offset = max(chordLift, frame.edgeFloor * style.pixelsPerPoint * pixelWorldOf(p));
+    let offset = liftOf(p, chordLift);
     var toward = -frame.forward;
     if (frame.perspective != 0u) {
         toward = normalize(frame.eye - p);
@@ -41,10 +43,37 @@ fn lift(p: vec3f, chordLift: f32) -> vec3f {
     return p + toward * offset;
 }
 
+// Whether a line from `a` to `b` lies on a plane the view enters through, to within a small part of
+// its `lift`.
+fn liesOnCut(a: vec3f, b: vec3f, lift: f32) -> bool {
+    for (var k = 0u; k < frame.sectionPlaneCount; k++) {
+        let plane = frame.sectionPlanes[k];
+        let off = max(abs(dot(plane.xyz, a) + plane.w), abs(dot(plane.xyz, b) + plane.w));
+        if (off < lift / 16.0 && sectionEnters(plane)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// How near the cut a point of a line may be drawn, from where its middle is on the screen, since a
+// tilted cut falls away across its width, and its stored depth, both in this sample's view.
+fn shortOf(screen: vec2f, unlifted: f32) -> f32 {
+    return 0.5 * max(cutDepthAt(pixelAt(screen)) - unlifted, 0.0);
+}
+
+// The pixel of a place on the screen measured from its middle, upward.
+fn pixelAt(screen: vec2f) -> vec2f {
+    return vec2f(screen.x + 0.5 * frame.viewport.x, 0.5 * frame.viewport.y - screen.y);
+}
+
 @vertex
 fn edgeVertex(@builtin(vertex_index) vertexId: u32) -> EdgeVertex {
-    let slot = edgeSlots[vertexId / 192u];
-    let index = (vertexId % 192u) / 6u;
+    let listed = edgeSlots[vertexId / kEdgeVertices];
+    let nearCut = (listed.y & kChunkNearCut) != 0u;
+    let quad = select(0u, 1u, (listed.y & kChunkBent) != 0u); // the second starts at the bend
+    let slot = vec2u(listed.x, listed.y & kChunkIndex);
+    let index = (vertexId % kEdgeVertices) / 6u;
     let k = kCorners[vertexId % 6u];
 
     var v: EdgeVertex;
@@ -133,8 +162,35 @@ fn edgeVertex(@builtin(vertex_index) vertexId: u32) -> EdgeVertex {
             b = mix(a, b, (near - wa) / (wb - wa));
         }
     }
-    let alongB = alongA + distance(a, b);
     let chordLift = select(0.0, d.edgeLift * length(o.row0.xyz), rawB == kEdgeNoFace);
+
+    // A line lifted toward the eye must not come through a cut it lies behind. There a body may
+    // hold the cut, whose cap is drawn on it, and the line would show through its solid: a dot
+    // where an edge of another body runs away from the cut, or all of one that runs along close
+    // behind. So the line ends at the cut, and goes half way to it at most, which still lifts it
+    // off its own faces where no cap hides them. Elsewhere it keeps its lift, as does one on the
+    // cut itself, such as the rim of a face cut along.
+    let held = nearCut &&
+               !liesOnCut(a, b, min(liftOf(a, chordLift), liftOf(b, chordLift)));
+    var ends = vec2<bool>(false, false); // at the cut, so not drawn on past it
+    for (var p = 0u; held && p < frame.sectionPlaneCount; p++) {
+        let plane = frame.sectionPlanes[p];
+        let overA = dot(plane.xyz, a) + plane.w;
+        let overB = dot(plane.xyz, b) + plane.w;
+        if (!sectionEnters(plane) || (overA > 0.0) == (overB > 0.0)) {
+            continue; // one wholly cut away is left out below
+        }
+        let cut = mix(a, b, overA / (overA - overB));
+        if (overA > 0.0) {
+            alongA += distance(a, cut);
+            a = cut;
+            ends.x = true;
+        } else {
+            b = cut;
+            ends.y = true;
+        }
+    }
+    let alongB = alongA + distance(a, b);
     let clipA = frame.viewProjection * vec4f(lift(a, chordLift), 1.0);
     let clipB = frame.viewProjection * vec4f(lift(b, chordLift), 1.0);
     if (kind == 0u || clipA.w <= 1e-6 || clipB.w <= 1e-6) {
@@ -154,19 +210,43 @@ fn edgeVertex(@builtin(vertex_index) vertexId: u32) -> EdgeVertex {
     let width = max(lined, select(0.0, style.highlight, (kind & kHighlighted) != 0u));
     let halfWidth = 0.5 * width + 1.0; // a pixel more, for the soft edge
 
-    let t = f32(k >> 1u);
+    // Where it bends: where the line, going on from its lifted end, comes to what the cut allows.
+    var bend = 1.0; // along the segment, in the world
+    var unlifted = vec2f(0.0); // the ends' stored depths
+    if (held) {
+        let atA = frame.viewProjection * vec4f(a, 1.0);
+        let atB = frame.viewProjection * vec4f(b, 1.0);
+        unlifted = vec2f(atA.z / atA.w, atB.z / atB.w);
+        let overA = clipA.z / clipA.w - unlifted.x - shortOf(screenA, unlifted.x);
+        let overB = clipB.z / clipB.w - unlifted.y - shortOf(screenB, unlifted.y);
+        if ((overA > 0.0) != (overB > 0.0)) {
+            let along = overA / (overA - overB); // on the screen
+            bend = along * clipA.w / mix(clipB.w, clipA.w, along);
+        }
+    }
+
+    let joint = quad + (k >> 1u);
+    let t = select(select(bend, 1.0, joint == 2u || !nearCut), 0.0, joint == 0u);
     let side = select(-1.0, 1.0, (k & 1u) != 0u);
-    var s = mix(screenA, screenB, t) + direction * (t * 2.0 - 1.0) * halfWidth * 0.5 +
-            normal * side * halfWidth;
+    let clip = mix(clipA, clipB, t);
+    let alongHere = t * clipB.w / clip.w; // on the screen
+    let middle = mix(screenA, screenB, alongHere);
+    // An end reaches past its corner, to join the next segment's.
+    let past = select(select(0.0, 0.5, t == 1.0 && !ends.y), -0.5, t == 0.0 && !ends.x);
+    var s = middle + direction * past * halfWidth + normal * side * halfWidth;
     // The composite samples at pixel + wobble, so a boundary appears shifted by minus the wobble
     // there; lines move with it.
-    let pixel = vec2f(s.x + halfViewport.x, halfViewport.y - s.y);
-    let wobble = wobbleOffset(pixel);
+    let wobble = wobbleOffset(pixelAt(s));
     s -= vec2f(wobble.x, -wobble.y);
-    let clip = mix(clipA, clipB, t);
-    v.position = vec4f(s / halfViewport * clip.w, clip.z, clip.w);
+    var depth = clip.z;
+    if (held) {
+        let most = cutDepthAt(pixelAt(s)) -
+                   shortOf(middle, mix(unlifted.x, unlifted.y, alongHere));
+        depth = min(depth, most * clip.w);
+    }
+    v.position = vec4f(s / halfViewport * clip.w, depth, clip.w);
     v.across = side * halfWidth;
-    v.along = mix(alongA / pixelWorldOf(a), alongB / pixelWorldOf(b), t);
+    v.along = mix(alongA / pixelWorldOf(a), alongB / pixelWorldOf(b), alongHere);
     v.kind = kind;
     v.world = mix(a, b, t);
     return v;

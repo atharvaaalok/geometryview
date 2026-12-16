@@ -55,12 +55,12 @@ constexpr Format kDepthFormat = Format::Depth32Float;
 constexpr Format kShadowFormat = Format::R8Unorm;
 constexpr Format kAccumFormat = Format::RGBA16Float;
 constexpr Format kOcclusionFormat = Format::R32Float;
-// Each part's count of the surfaces behind a section's cut, by bit of its tag: the total and the
-// low three bits, then the high four. Half floats count exactly far past any real model's depth.
+// The count of the surfaces behind a section's cut, by their bodies' places (render/ties.h): eight
+// places to a target (surface.wgsl's placeCounts). Four are the most a pass may have of this size.
 constexpr Format kParityFormat = Format::RGBA16Float;
-// Annotation meshes' count, apart from the parts': the total and three bits of their tags, in
-// steps of 1/255. Exact up to 255 surfaces behind a pixel, and half the parts' size.
-constexpr Format kMeshParityFormat = Format::RGBA8Unorm;
+constexpr u32 kPlacesPerTarget = 8;
+constexpr u32 kParityTargets = kCapPlaces / kPlacesPerTarget;
+static_assert(kParityTargets * 8 <= 32); // bytes a sample, WebGPU's least maxColorAttachmentBytes
 
 // The shaders' Definition: where a definition's streams start in the geometry buffer, in words.
 struct GpuDefinitionW {
@@ -141,7 +141,7 @@ enum class Kind : u32 {
     Edges,
     Classify,
     Parity, // a section's count of the surfaces behind the cut, in a pass of its own
-    Cap,    // the caps, on the plane, by the part the count finds the plane inside
+    Cap,    // the caps, on the plane, by the first body the count finds the plane inside
 };
 
 struct PipelineKey {
@@ -150,15 +150,15 @@ struct PipelineKey {
     bool ghostLines = false, peel = false;
     // The lists' indices carry their corners, and whether this pass inks each triangle's sides.
     bool corners = false, lines = false;
-    // The parity pass counts annotation meshes too, in a third target.
-    bool meshes = false;
+    // How many targets the parity pass counts into, less one.
+    u32 moreCounts = 0;
     // A ghost pass of the parts faded by an opacity of their own, not ghosted (kStateFaded).
     bool faded = false;
 
     u32 bits() const {
         return u32(kind) | u32(physical) << 4 | u32(section) << 5 | u32(closed) << 6 |
                u32(pickable) << 7 | u32(ghostLines) << 8 | u32(peel) << 9 | u32(corners) << 10 |
-               u32(lines) << 11 | u32(meshes) << 12 | u32(faded) << 13;
+               u32(lines) << 11 | moreCounts << 12 | u32(faded) << 14;
     }
 };
 
@@ -409,7 +409,6 @@ struct Renderer::State {
     std::vector<OccurrenceInfo> occurrenceInfo;
     u32 surfaceInstances = 0, edgeInstances = 0;
     u64 triangles = 0, edgeSegments = 0;
-    bool annotationMeshes = false; // whether the scene holds an annotation's mesh, to count apart
     Lists listTable{};
 
     // What the states and looks last said, for planning the lists.
@@ -479,7 +478,7 @@ struct Renderer::State {
     // Targets for one size.
     u32 width = 0, height = 0;
     wgpu::Texture color, ids, depthCopy, ink, tags, depth, shadowMask, occlusionTexture, accum;
-    wgpu::Texture parityLow, parityHigh, parityMesh;
+    std::array<wgpu::Texture, kParityTargets> parity;
     std::vector<u32> shellGroups; // as last written into the occurrence table
     render::SceneTies ties;
     wgpu::Texture offscreen;
@@ -493,7 +492,8 @@ struct Renderer::State {
     struct Sized {
         u32 width = 0, height = 0;
         wgpu::Texture color, ids, depthCopy, ink, tags, depth, shadowMask, occlusionTexture, accum;
-        wgpu::Texture parityLow, parityHigh, parityMesh, offscreen;
+        std::array<wgpu::Texture, kParityTargets> parity;
+        wgpu::Texture offscreen;
         wgpu::BindGroup sheetGroup, resolveGroup, capGroup, occlusionGroup, compositeGroup;
     };
     Sized detailSized;
@@ -516,9 +516,7 @@ struct Renderer::State {
         swap(shadowMask, other.shadowMask);
         swap(occlusionTexture, other.occlusionTexture);
         swap(accum, other.accum);
-        swap(parityLow, other.parityLow);
-        swap(parityHigh, other.parityHigh);
-        swap(parityMesh, other.parityMesh);
+        swap(parity, other.parity);
         swap(offscreen, other.offscreen);
         swap(sheetGroup, other.sheetGroup);
         swap(resolveGroup, other.resolveGroup);
@@ -590,7 +588,8 @@ struct Renderer::State {
         capLayout = makeLayout(device, {bufferLayout(0, Stage::Vertex, B::ReadOnlyStorage),
                                         textureLayout(3, Stage::Fragment, TS::UnfilterableFloat),
                                         textureLayout(4, Stage::Fragment, TS::UnfilterableFloat),
-                                        textureLayout(5, Stage::Fragment, TS::UnfilterableFloat)});
+                                        textureLayout(5, Stage::Fragment, TS::UnfilterableFloat),
+                                        textureLayout(6, Stage::Fragment, TS::UnfilterableFloat)});
         wgpu::BindGroupLayoutEntry sampler{};
         sampler.binding = 1;
         sampler.visibility = Stage::Fragment;
@@ -1144,7 +1143,7 @@ struct Renderer::State {
 
         std::array<wgpu::ColorTargetState, 5> targets = mainTargets();
         std::array<wgpu::ColorTargetState, 3> classifyTargets{};
-        std::array<wgpu::ColorTargetState, 3> parityTargets{};
+        std::array<wgpu::ColorTargetState, kParityTargets> parityTargets{};
         wgpu::ColorTargetState shadowTarget{};
         shadowTarget.format = kShadowFormat;
         const char* fragmentEntry = edges       ? "edgeFragment"
@@ -1209,17 +1208,16 @@ struct Renderer::State {
             cull = wgpu::CullMode::None;
             break;
         case Kind::Parity:
-            // Every closed surface behind the cut, whatever its depth, counted by bit of its tag:
-            // the parts' in two targets, and annotation meshes', when the scene has any, in a
-            // third.
+            // Every closed surface behind the cut, whatever its depth, counted by its body's place,
+            // in as many targets as the scene's places take.
             for (wgpu::ColorTargetState& target : parityTargets) {
                 target.format = kParityFormat;
                 target.blend = &add;
             }
-            parityTargets[2].format = kMeshParityFormat;
             targetList = parityTargets.data();
-            targetCount = key.meshes ? 3 : 2;
-            fragmentEntry = key.meshes ? "parityFragment" : "parityPartsFragment";
+            targetCount = key.moreCounts + 1;
+            fragmentEntry = std::array{"parityFragment1", "parityFragment2", "parityFragment3",
+                                       "parityFragment4"}[key.moreCounts];
             depthState = nullptr;
             cull = wgpu::CullMode::None;
             break;
@@ -1255,8 +1253,10 @@ struct Renderer::State {
                             : key.kind == Kind::Cap      ? capPipelineLayout
                                                          : surfacePipelineLayout;
         descriptor.vertex.module = fragment.module;
+        const bool cut = key.kind == Kind::Parity || key.kind == Kind::Cap;
         descriptor.vertex.entryPoint = edges       ? "edgeVertex"
                                        : key.lines ? "linedVertex"
+                                       : cut       ? "cutVertex"
                                                    : "surfaceVertex";
         descriptor.vertex.constantCount = vertexConstants.size();
         descriptor.vertex.constants = vertexConstants.data();
@@ -1412,7 +1412,6 @@ struct Renderer::State {
         u32 definitionBase = 0, idBase = 0;
         triangles = 0;
         edgeSegments = 0;
-        annotationMeshes = false;
         for (u32 d = 0; d < scene.documentCount(); ++d) {
             const scene::Document& document = scene.document(d);
             if (!document.hasModel()) {
@@ -1471,7 +1470,6 @@ struct Renderer::State {
                 out.definition = definitionBase + record.definition;
                 out.idBase = idBase + document.idBase(i);
                 out.flags = (document.annotation() ? kOccurrenceAnnotation : 0) | tied[global];
-                annotationMeshes |= document.annotation();
                 gpuOccurrences.push_back(out);
                 OccurrenceInfo info;
                 const format::DefinitionRecord* geometryRecord =
@@ -1584,9 +1582,10 @@ struct Renderer::State {
             if (shadow && !ghostWhole) {
                 need(kListShadow);
             }
-            edgeNeed[0] += info.edgeChunks;
+            // Twice, as a chunk that comes to a section's cut is listed (cull.wgsl).
+            edgeNeed[0] += u64(2) * info.edgeChunks;
             if (ghost) {
-                edgeNeed[1] += info.edgeChunks;
+                edgeNeed[1] += u64(2) * info.edgeChunks;
             }
         }
         Lists table{};
@@ -1735,9 +1734,7 @@ struct Renderer::State {
         occlusionTexture = texture(halfWidth, halfHeight, kOcclusionFormat,
                                    Usage::StorageBinding | Usage::TextureBinding, "occlusion");
         accum = texture(width, height, kAccumFormat, attachment, "accumulated colour");
-        parityLow = nullptr; // made by the first section drawn at this size
-        parityHigh = nullptr;
-        parityMesh = nullptr;
+        parity = {}; // made by the first section drawn at this size
         capGroup = nullptr;
         offscreen = nullptr; // made by the first offscreen render at this size
         sheetGroup = makeGroup(device, sheetLayout, {textureEntry(0, shadowMask), [&] {
@@ -1899,52 +1896,46 @@ struct Renderer::State {
         pass.End();
     }
 
-    // With a section open, each part's count of the closed surfaces behind the cut, by bit of
-    // its tag, for the caps of the main pass that follows: the part the plane lies inside is the
-    // only one crossed an odd number of times.
+    // With a section open, the count of the closed surfaces behind the cut, by their bodies'
+    // places, for the caps of the main pass that follows: those the plane lies inside are the only
+    // ones crossed an odd number of times.
     void encodeParity(const wgpu::CommandEncoder& encoder, u32 slot) {
-        if (!parityLow) {
-            const Usage usage = Usage::RenderAttachment | Usage::TextureBinding;
-            parityLow = texture(width, height, kParityFormat, usage, "section count, low bits");
-            parityHigh = texture(width, height, kParityFormat, usage, "section count, high bits");
-            parityMesh = nullptr;
-        }
-        // The meshes' count only while the scene has an annotation's mesh: else a texel stands in
-        // for the caps' binding, never read, and the pass costs what it did before meshes had one.
-        const bool meshes = annotationMeshes;
-        const u32 meshWidth = meshes ? width : 1, meshHeight = meshes ? height : 1;
-        if (!parityMesh || parityMesh.GetWidth() != meshWidth ||
-            parityMesh.GetHeight() != meshHeight) {
-            const Usage usage = Usage::RenderAttachment | Usage::TextureBinding;
-            parityMesh =
-                texture(meshWidth, meshHeight, kMeshParityFormat, usage, "section count, meshes");
-            capGroup = nullptr;
-        }
-        wgpu::RenderPassColorAttachment attachments[3] = {};
-        const wgpu::Texture* textures[3] = {&parityLow, &parityHigh, &parityMesh};
-        const u32 targets = meshes ? 3 : 2;
-        for (u32 t = 0; t < targets; ++t) {
-            attachments[t].view = textures[t]->CreateView();
-            attachments[t].loadOp = wgpu::LoadOp::Clear;
-            attachments[t].storeOp = wgpu::StoreOp::Store;
-            attachments[t].clearValue = {0, 0, 0, 0};
+        // Targets for the places the scene's bodies take, which is one for most: a texel stands in
+        // for the rest in the caps' binding, never read.
+        const u32 targets = (ties.places() + kPlacesPerTarget - 1) / kPlacesPerTarget;
+        std::array<wgpu::RenderPassColorAttachment, kParityTargets> attachments{};
+        for (u32 t = 0; t < kParityTargets; ++t) {
+            const u32 w = t < targets ? width : 1, h = t < targets ? height : 1;
+            if (!parity[t] || parity[t].GetWidth() != w || parity[t].GetHeight() != h) {
+                parity[t] =
+                    texture(w, h, kParityFormat, Usage::RenderAttachment | Usage::TextureBinding,
+                            "section count");
+                capGroup = nullptr;
+            }
+            if (t < targets) {
+                attachments[t].view = parity[t].CreateView();
+                attachments[t].loadOp = wgpu::LoadOp::Clear;
+                attachments[t].storeOp = wgpu::StoreOp::Store;
+                attachments[t].clearValue = {0, 0, 0, 0};
+            }
         }
         wgpu::RenderPassDescriptor descriptor{};
         descriptor.colorAttachmentCount = targets;
-        descriptor.colorAttachments = attachments;
+        descriptor.colorAttachments = attachments.data();
         wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&descriptor);
         const u32 offset = u32(slot * kUniformStride);
         pass.SetBindGroup(0, sceneGroup, 1, &offset);
         pass.SetBindGroup(1, surfaceGroup);
         pass.SetIndexBuffer(indices, indexFormat());
-        pass.SetPipeline(
-            pipeline({.kind = Kind::Parity, .section = true, .closed = true, .meshes = meshes}));
+        pass.SetPipeline(pipeline(
+            {.kind = Kind::Parity, .section = true, .closed = true, .moreCounts = targets - 1}));
         drawList(pass, 0);
         pass.End();
         if (!capGroup) {
             capGroup = makeGroup(device, capLayout,
-                                 {bufferEntry(0, slots), textureEntry(3, parityLow),
-                                  textureEntry(4, parityHigh), textureEntry(5, parityMesh)});
+                                 {bufferEntry(0, slots), textureEntry(3, parity[0]),
+                                  textureEntry(4, parity[1]), textureEntry(5, parity[2]),
+                                  textureEntry(6, parity[3])});
         }
     }
 

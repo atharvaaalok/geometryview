@@ -389,12 +389,13 @@ others give way to it:
   across the screen however the plane is cut. In perspective that is
   stored depth's own slope, from the plane's distance to the eye. The limit on steepness is one for
   a whole plane, too (`FrameUniforms.steepAt`).
-- **Each body has a rank** (`render/ties.h`): the smallest not taken by an earlier body it shares
+- **Each body has a rank** (`render/ties.h`): one past that of every earlier body it shares
   space with, by their boxes. Bodies that only touch share none, since the faces where they meet
   look opposite ways, and bodies alone share none: the racks' parts all keep 0. Boxes are generous,
   so in a compact assembly, whose parts' boxes reach into each other, most parts have a rank. But
-  ranks count only neighbours, so few are needed: 8 at most in the 837-part battery pack, the
-  121-part motor and the 89-part gearbox.
+  ranks count only neighbours, so few are needed: at most 19 in the 837-part battery pack, 45 in the
+  121-part motor and 8 in the 89-part gearbox. (In 0.17.2 a rank was the smallest one free, so in a
+  row of bodies each reaching only into the next, the third showed over the second.)
 - **A rank is a step of depth precision** (`FrameUniforms.tieStep`): 4 units of 2^-24, at the
   largest of the numbers a position is worked out from. One was already enough in every view
   tried. It is also 1/1024 more of the hold, since normals of bodies turned differently are rounded
@@ -402,17 +403,21 @@ others give way to it:
   steepest, and far less at most angles.
 - **Bodies that nearly coincide also give way along their normals** by the grid steps both are
   stored to: those whose boxes share a tenth of their union, as copies and revisions do. A label on
-  a panel does not, so it never sinks into what it is on.
+  a panel does not, so it never sinks into what it is on. No body gives way by less than an earlier
+  one it shares space with, or rank and give would pull against each other and tear the shared face:
+  a result flush with the top of a casting let into its base did, until 0.17.3.
 - **Annotation layers' and extensions' meshes go before every part**, so a result mesh or a
   finding's region lying on a part's face shows, without a lift of its own.
 - **In a cut, a closed part's far side is held back a little more than its slope asks**
   (`kFarSteeper`, as if 2 steeper). The opaque pass draws it until the cap covers it (ADR 0010), and
   a pixel of it showed here and there along an edge where it met another body's face at about the
-  same slope. Not as far as any face may be: where two parts overlap at the plane neither has a cap
-  and their far sides stand in for one, so what is behind them must not show through.
-- **Where it is kept:** the top 24 bits of `GpuOccurrence.flags`, so no table grows and no binding is
-  added. Ghosts and the see-through shell break their ties the same way. Picking, outlines and
-  occlusion read the depth as drawn, as before, and the body picked is the one seen.
+  same slope. Until 0.17.3 no more than that was safe: where two parts overlapped at the plane
+  neither had a cap, and their far sides stood in for one. Even this much let what was behind them
+  show through. Now every point that a body holds has a cap (ADR 0010).
+- **Where it is kept:** the top 24 bits of `GpuOccurrence.flags`, so no table grows and no binding
+  is added. The five below them are the body's place in a cut (ADR 0010). Ghosts and the
+  see-through shell break their ties the same way. Picking, outlines and occlusion read the depth as
+  drawn, as before, and the body picked is the one seen.
 
 Not chosen:
 - **A fixed offset for each body, by its index or its tag.** There are 126 tags: at a step large
@@ -433,8 +438,8 @@ and WebKit builds the pipelines.
 | Metal, the same three | 6.64, 19.46, 2.47 ms | 6.67, 19.61, 2.48 ms |
 
 Ordering the bodies is the engine thread's, when a file's structure arrives, when the last of its
-geometry does, and when parts move: 0.3 ms for the 837-part pack, 8 ms for the 100,000-part rack,
-80 ms for the million. A sync that finds nothing placed changed costs 0.5 and 5 ms on the racks.
+geometry does, and when parts move: 0.3 ms for the 837-part pack, 14 ms for the 100,000-part rack,
+half of it for their places in a cut. A sync that finds nothing placed changed costs 0.7 ms there.
 
 Only the goldens of cuts changed, by 0.5 to 1.2%: lines along a part's back edges, drawn too thick
 where its far side showed beside them, are as thick as the others, and a mesh cut where it lies in a
@@ -452,7 +457,7 @@ at most in orthographic and 0.1% in perspective. The gallery's pictures are the 
   there too would add up over the many parts inside a machine's housing, and could sink a thin
   label or foil into what it is on.
 - **Beyond 67 million box tests**, as tens of thousands of bodies all in one place would need, the
-  rest keep rank 0, and a body sharing space with over 255 ranks shares the last.
+  rest keep rank 0, and a body past rank 255 takes the least that tells it from its neighbours.
 
 Tested in `ties_test.cpp` (the order), `ties_gpu_test.mm` (every pixel's body, a thin label, and no
 ink inside a shared area, whole and cut), `webgpu_test.mm`, and the `flush` goldens.

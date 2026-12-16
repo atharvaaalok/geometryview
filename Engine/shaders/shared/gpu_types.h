@@ -103,9 +103,9 @@ enum AttachmentIndex : unsigned {
     // Which body a pixel shows, as a small tag that differs between neighbours: r for solid
     // surfaces and g for ghosts in front of them. Outlines are drawn where tags change.
     kAttachmentTags = 4,
-    // With a section open, which closed part the cut plane lies inside at each sample: every
-    // surface behind the cut toggles its body's tag into the low seven bits, and the top bit
-    // counts the surfaces. Where the top bit ends set, the low bits are the tag of the part.
+    // With a section open, which closed bodies the cut plane lies inside at each sample: every
+    // surface behind the cut toggles the bit of its body's place (OccurrenceTie), and the bits that
+    // end set are the places of those that hold the point.
     kAttachmentParity = 5,
 };
 
@@ -150,9 +150,13 @@ enum OccurrenceFlags : uint32_t {
     kOccurrenceAnnotation = 1u << 0,
 };
 
-// An occurrence's tie (render/ties.h), in the high bits of its flags: its rank in the byte from
-// here, and how far it gives way along its normals, in world units, as a half float in the top two.
+// An occurrence's tie (render/ties.h), in its flags above the one it has of its own. From the first
+// shift, its place in a cut: the bit its closed surfaces toggle in a section's count, which no body
+// sharing its space toggles. From the next, its rank in a byte, and how far it gives way along its
+// normals, in world units, as a half float in the top two.
 enum OccurrenceTie : uint32_t {
+    kOccurrencePlaceShift = 3,
+    kCapPlaces = 32,
     kOccurrenceTieShift = 8,
     kMaxTieRank = 0xFF,
 };
