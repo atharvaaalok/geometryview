@@ -2883,6 +2883,7 @@ test("a page of the viewer's own site embeds it (embed=1): the model, its layers
     // the frame's (the browser keeps another site's frames apart), and nothing starts.
     const theirs = await devtools({ open: `${elsewhere}/elsewhere.html` });
     pages.push(theirs);
+    assert.ok(await theirs.until(`location.href === "${elsewhere}/elsewhere.html" && document.readyState === "complete"`));
     await theirs.evaluate(`document.body.innerHTML = '<iframe id="view" src="${host.base}/${link}"></iframe>'`);
     const refused = await devtools({ frame: `${host.base}/${link}` });
     try {
