@@ -136,7 +136,8 @@
         "spike_webgpu",
         "engine_webgpu",
         "geometryview-webgpu-bench",
-        "geometryview-web"
+        "geometryview-web",
+        "geometryview-thumbs-web"
       ]
     }
   ],
